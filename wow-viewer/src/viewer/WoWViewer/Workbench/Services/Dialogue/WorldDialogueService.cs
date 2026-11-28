@@ -19,6 +19,8 @@ public sealed class WorldDialogueService
 
     private EntityDialogueFlavorData? _flavorData;
     private string _loadedVersion = string.Empty;
+    private string _loadedFlavorFile = string.Empty;
+    private int _loadAttemptState; // 0 = idle, 1 = loading, 2 = loaded, -1 = missing/error
     private readonly Dictionary<int, DateTime> _creatureLastBarkTime = new();
     private DateTime _lastGlobalBarkTime = DateTime.MinValue;
 
@@ -29,7 +31,10 @@ public sealed class WorldDialogueService
 
     public string LoadedVersion => _loadedVersion;
     public bool HasFlavorData => _flavorData != null;
+    public bool IsLoading => Volatile.Read(ref _loadAttemptState) == 1;
+    public bool LoadAttempted => Volatile.Read(ref _loadAttemptState) != 0;
     public int BarkCount => _flavorData?.CreatureBarks.Count ?? 0;
+    public int GossipCount => _flavorData?.CreatureGossip.Count ?? 0;
     public int QuestCount => _flavorData?.Quests.Count ?? 0;
 
     /// <summary>True when the loaded flavor dataset has ambient barks for this creature entry.</summary>
@@ -43,30 +48,23 @@ public sealed class WorldDialogueService
     /// </summary>
     public async Task LoadFlavorDataAsync(string version, string datasetRoot, CancellationToken cancellationToken = default)
     {
-        if (string.Equals(_loadedVersion, version, StringComparison.OrdinalIgnoreCase) && _flavorData != null)
-            return;
-
-        string flavorFile = Path.Combine(datasetRoot, "dialogue_flavor.json");
-        if (!File.Exists(flavorFile))
+        string? flavorFile = DialogueSpawnPolicy.ResolveFlavorFilePath(version, datasetRoot);
+        if (flavorFile != null
+            && string.Equals(_loadedVersion, version, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(_loadedFlavorFile, flavorFile, StringComparison.OrdinalIgnoreCase)
+            && _flavorData != null)
         {
-            // Probe default directory structure under data/population/{version}
-            string fallback = Path.Combine(AppContext.BaseDirectory, "data", "population", version, "dialogue_flavor.json");
-            if (File.Exists(fallback))
-                flavorFile = fallback;
-            else
-            {
-                string devFallback = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "data", "population", version, "dialogue_flavor.json"));
-                if (File.Exists(devFallback))
-                    flavorFile = devFallback;
-            }
-        }
-
-        if (!File.Exists(flavorFile))
-        {
-            ViewerLog.Info(ViewerLog.Category.Terrain, $"[Dialogue] Flavor dataset not found for {version} at {flavorFile}");
             return;
         }
 
+        if (flavorFile == null || !File.Exists(flavorFile))
+        {
+            Interlocked.Exchange(ref _loadAttemptState, -1);
+            ViewerLog.Info(ViewerLog.Category.Terrain, $"[Dialogue] Flavor dataset not found for {version} (root: '{datasetRoot}')");
+            return;
+        }
+
+        Interlocked.Exchange(ref _loadAttemptState, 1);
         try
         {
             await using var stream = File.OpenRead(flavorFile);
@@ -75,13 +73,20 @@ public sealed class WorldDialogueService
             {
                 _flavorData = data;
                 _loadedVersion = version;
+                _loadedFlavorFile = flavorFile;
                 _creatureLastBarkTime.Clear();
+                Interlocked.Exchange(ref _loadAttemptState, 2);
                 ViewerLog.Info(ViewerLog.Category.Terrain,
-                    $"[Dialogue] Loaded {data.Version} flavor: {data.CreatureBarks.Count} creature barks, {data.Quests.Count} quests, {data.CreatureGossip.Count} gossip entries");
+                    $"[Dialogue] Loaded {data.Version} flavor ({flavorFile}): {data.CreatureBarks.Count} creature barks, {data.Quests.Count} quests, {data.CreatureGossip.Count} gossip entries");
+            }
+            else
+            {
+                Interlocked.Exchange(ref _loadAttemptState, -1);
             }
         }
         catch (Exception ex)
         {
+            Interlocked.Exchange(ref _loadAttemptState, -1);
             ViewerLog.Error(ViewerLog.Category.Terrain, $"[Dialogue] Error loading flavor dataset for {version}: {ex.Message}");
         }
     }
@@ -131,7 +136,7 @@ public sealed class WorldDialogueService
 
             // Pick line from authentic creature barks
             var bark = barks[Random.Shared.Next(barks.Count)];
-            string lineText = bark.Text;
+            string lineText = DialogueSpawnPolicy.FormatDialogueText(bark.Text);
             DialogueChatType chatType = bark.Type;
 
             // Dispatch bark

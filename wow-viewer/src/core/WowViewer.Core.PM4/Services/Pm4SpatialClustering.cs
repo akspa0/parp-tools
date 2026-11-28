@@ -190,8 +190,33 @@ public static class Pm4SpatialClustering
 
                 bool shouldCluster = false;
 
-                // 1. Shared quantized connector keys
-                if (a.ConnectorKeys != null && b.ConnectorKeys != null && a.ConnectorKeys.Count > 0 && b.ConnectorKeys.Count > 0)
+                // 1. Explicit MSLK cross-tile topological matching (Spec 303)
+                if (a.MslkCrossTileTargets != null && b.OwnedSurfaceIndices != null && a.MslkCrossTileTargets.Count > 0 && b.OwnedSurfaceIndices.Count > 0)
+                {
+                    foreach (var target in a.MslkCrossTileTargets)
+                    {
+                        if (target.TargetTileX == b.TileX && target.TargetTileY == b.TileY && b.OwnedSurfaceIndices.Contains(target.TargetMsurIndex))
+                        {
+                            shouldCluster = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (!shouldCluster && b.MslkCrossTileTargets != null && a.OwnedSurfaceIndices != null && b.MslkCrossTileTargets.Count > 0 && a.OwnedSurfaceIndices.Count > 0)
+                {
+                    foreach (var target in b.MslkCrossTileTargets)
+                    {
+                        if (target.TargetTileX == a.TileX && target.TargetTileY == a.TileY && a.OwnedSurfaceIndices.Contains(target.TargetMsurIndex))
+                        {
+                            shouldCluster = true;
+                            break;
+                        }
+                    }
+                }
+
+                // 2. Shared quantized connector keys
+                if (!shouldCluster && a.ConnectorKeys != null && b.ConnectorKeys != null && a.ConnectorKeys.Count > 0 && b.ConnectorKeys.Count > 0)
                 {
                     foreach (var key in a.ConnectorKeys)
                     {
@@ -203,7 +228,27 @@ public static class Pm4SpatialClustering
                     }
                 }
 
-                // 2. Coincident MSCN connector points (distance <= mscnCoincidenceTolerance)
+                // 3. Coincident MSPV interface portal vertices (Spec 303: distance <= mscnCoincidenceTolerance)
+                if (!shouldCluster && a.MspvWorldPoints != null && b.MspvWorldPoints != null && a.MspvWorldPoints.Count > 0 && b.MspvWorldPoints.Count > 0)
+                {
+                    for (int ai = 0; ai < a.MspvWorldPoints.Count; ai++)
+                    {
+                        var ptA = a.MspvWorldPoints[ai];
+                        for (int bi = 0; bi < b.MspvWorldPoints.Count; bi++)
+                        {
+                            var ptB = b.MspvWorldPoints[bi];
+                            if (Vector3.DistanceSquared(ptA, ptB) <= mscnDistSqThreshold)
+                            {
+                                shouldCluster = true;
+                                break;
+                            }
+                        }
+                        if (shouldCluster)
+                            break;
+                    }
+                }
+
+                // 4. Coincident MSCN connector points (distance <= mscnCoincidenceTolerance)
                 if (!shouldCluster && a.MscnWorldPoints.Count > 0 && b.MscnWorldPoints.Count > 0)
                 {
                     for (int ai = 0; ai < a.MscnWorldPoints.Count; ai++)

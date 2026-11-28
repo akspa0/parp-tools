@@ -25,7 +25,7 @@ namespace WoWViewer.DataSources;
 /// </summary>
 public sealed class CascDataSource : IDataSource
 {
-    private const long MaxCachedBytes = 768L * 1024 * 1024;
+    private const long MaxCachedBytes = 1024L * 1024 * 1024;
 
     private readonly IReadOnlyList<CascStorage> _storages;
     private readonly CommunityListfile _listfile;
@@ -38,10 +38,17 @@ public sealed class CascDataSource : IDataSource
     private readonly ConcurrentQueue<uint> _cacheOrder = new();
     private long _cachedBytes;
     private readonly ConcurrentDictionary<uint, byte> _prefetchSeen = new();
-    private readonly Channel<uint> _prefetchQueue = Channel.CreateUnbounded<uint>(new UnboundedChannelOptions { SingleReader = false });
+    private readonly ConcurrentDictionary<uint, byte> _dependenciesEnqueued = new();
+    private readonly ConcurrentDictionary<uint, Lazy<byte[]?>> _inFlightReads = new();
+    // Two-lane prefetch (Spec 275 CASC-2): model/WMO roots, SFID skins, and GFID groups drain ahead
+    // of bulk TXID/MOMT textures and MODI doodad fan-out so continent texture floods never starve geometry.
+    private readonly Channel<uint> _priorityPrefetchQueue = Channel.CreateUnbounded<uint>(new UnboundedChannelOptions { SingleReader = false });
+    private readonly Channel<uint> _bulkPrefetchQueue = Channel.CreateUnbounded<uint>(new UnboundedChannelOptions { SingleReader = false });
+    private readonly SemaphoreSlim _prefetchSignal = new(0);
     private readonly CancellationTokenSource _prefetchCancellation = new();
     private long _prefetchCompleted;
     private long _cacheHits;
+    private long _coalescedHits;
     private long _loaderMisses, _loaderMissTicks, _prefetchReadTicks;
 
     public CascDataSource(IReadOnlyList<CascStorage> storages, CommunityListfile listfile)
@@ -84,7 +91,8 @@ public sealed class CascDataSource : IDataSource
         Interlocked.Read(ref _loaderMisses),
         Interlocked.Read(ref _loaderMissTicks) * 1000.0 / Stopwatch.Frequency,
         Interlocked.Read(ref _prefetchCompleted),
-        Interlocked.Read(ref _prefetchReadTicks) * 1000.0 / Stopwatch.Frequency);
+        Interlocked.Read(ref _prefetchReadTicks) * 1000.0 / Stopwatch.Frequency,
+        Interlocked.Read(ref _coalescedHits));
 
     public bool FileExists(string virtualPath) =>
         TryGetFileDataId(virtualPath, out uint fileDataId) && FileExists(fileDataId);
@@ -96,6 +104,9 @@ public sealed class CascDataSource : IDataSource
 
     public byte[]? ReadFile(uint fileDataId)
     {
+        if (fileDataId == 0)
+            return null;
+
         if (_bytes.TryGetValue(fileDataId, out byte[]? cached))
         {
             Interlocked.Increment(ref _cacheHits);
@@ -103,7 +114,7 @@ public sealed class CascDataSource : IDataSource
         }
 
         long started = Stopwatch.GetTimestamp();
-        byte[]? data = ReadFromStorages(fileDataId);
+        byte[]? data = ReadAndCacheCoalesced(fileDataId, isPrefetch: false);
         Interlocked.Increment(ref _loaderMisses);
         Interlocked.Add(ref _loaderMissTicks, Stopwatch.GetTimestamp() - started);
         return data;
@@ -112,8 +123,11 @@ public sealed class CascDataSource : IDataSource
     public void PrefetchFile(string virtualPath)
     {
         if (TryGetFileDataId(virtualPath, out uint fileDataId))
-            EnqueuePrefetch(fileDataId);
+            EnqueuePrefetch(fileDataId, highPriority: true);
     }
+
+    public void PrefetchFile(uint fileDataId, bool highPriority = true) =>
+        EnqueuePrefetch(fileDataId, highPriority);
 
     public void RegisterFileDataIdAlias(string virtualPath, uint fileDataId)
     {
@@ -141,11 +155,14 @@ public sealed class CascDataSource : IDataSource
     public void Dispose()
     {
         _prefetchCancellation.Cancel();
-        _prefetchQueue.Writer.TryComplete();
+        _priorityPrefetchQueue.Writer.TryComplete();
+        _bulkPrefetchQueue.Writer.TryComplete();
         if (FileDataIdPaths.Resolver == _resolver)
             FileDataIdPaths.Resolver = null;
         foreach (CascStorage storage in _storages)
             storage.Dispose();
+        _prefetchCancellation.Dispose();
+        _prefetchSignal.Dispose();
     }
 
     /// <summary>Resolves explicit IDs, registered aliases, or a virtual path through the CASC listfile.</summary>
@@ -167,39 +184,89 @@ public sealed class CascDataSource : IDataSource
         return null;
     }
 
-    private void EnqueuePrefetch(uint fileDataId)
+    private byte[]? ReadAndCacheCoalesced(uint fileDataId, bool isPrefetch)
+    {
+        if (_bytes.TryGetValue(fileDataId, out byte[]? existing))
+            return existing;
+
+        bool createdOwner = false;
+        Lazy<byte[]?> lazy = _inFlightReads.GetOrAdd(
+            fileDataId,
+            id =>
+            {
+                createdOwner = true;
+                return new Lazy<byte[]?>(() => ReadFromStorages(id), LazyThreadSafetyMode.ExecutionAndPublication);
+            });
+
+        if (!createdOwner)
+            Interlocked.Increment(ref _coalescedHits);
+
+        try
+        {
+            long started = isPrefetch ? Stopwatch.GetTimestamp() : 0;
+            byte[]? data = lazy.Value;
+            if (isPrefetch && createdOwner)
+                Interlocked.Add(ref _prefetchReadTicks, Stopwatch.GetTimestamp() - started);
+
+            if (data is not null)
+            {
+                AddToCache(fileDataId, data);
+                if (_dependenciesEnqueued.TryAdd(fileDataId, 0))
+                    EnqueueDependencies(data);
+            }
+
+            return data;
+        }
+        finally
+        {
+            if (createdOwner)
+                _inFlightReads.TryRemove(new KeyValuePair<uint, Lazy<byte[]?>>(fileDataId, lazy));
+        }
+    }
+
+    private void EnqueuePrefetch(uint fileDataId, bool highPriority)
     {
         if (fileDataId == 0 || _bytes.ContainsKey(fileDataId) || !_prefetchSeen.TryAdd(fileDataId, 0))
             return;
 
-        _prefetchQueue.Writer.TryWrite(fileDataId);
+        ChannelWriter<uint> writer = highPriority ? _priorityPrefetchQueue.Writer : _bulkPrefetchQueue.Writer;
+        if (writer.TryWrite(fileDataId))
+            _prefetchSignal.Release();
     }
 
     private async Task PrefetchWorkerAsync(CancellationToken cancellationToken)
     {
         try
         {
-            await foreach (uint fileDataId in _prefetchQueue.Reader.ReadAllAsync(cancellationToken))
+            while (!cancellationToken.IsCancellationRequested)
             {
+                await _prefetchSignal.WaitAsync(cancellationToken).ConfigureAwait(false);
+                if (!_priorityPrefetchQueue.Reader.TryRead(out uint fileDataId)
+                    && !_bulkPrefetchQueue.Reader.TryRead(out fileDataId))
+                {
+                    continue;
+                }
+
+                if (_bytes.ContainsKey(fileDataId))
+                    continue;
+
                 try
                 {
-                    long started = Stopwatch.GetTimestamp();
-                    byte[]? data = ReadFromStorages(fileDataId);
-                    Interlocked.Add(ref _prefetchReadTicks, Stopwatch.GetTimestamp() - started);
-                    if (data is null)
-                        continue;
-
-                    AddToCache(fileDataId, data);
-                    EnqueueDependencies(data);
-                    Interlocked.Increment(ref _prefetchCompleted);
+                    byte[]? data = ReadAndCacheCoalesced(fileDataId, isPrefetch: true);
+                    if (data is not null)
+                        Interlocked.Increment(ref _prefetchCompleted);
                 }
                 catch (Exception ex)
                 {
+                    _prefetchSeen.TryRemove(fileDataId, out _);
                     ViewerLog.Debug(ViewerLog.Category.MpqData, $"[CASC] prefetch {fileDataId} failed: {ex.Message}");
                 }
             }
         }
         catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
         {
         }
     }
@@ -209,12 +276,17 @@ public sealed class CascDataSource : IDataSource
         if (!_bytes.TryAdd(fileDataId, data))
             return;
 
+        _prefetchSeen.TryAdd(fileDataId, 0);
         _cacheOrder.Enqueue(fileDataId);
         Interlocked.Add(ref _cachedBytes, data.Length);
         while (Interlocked.Read(ref _cachedBytes) > MaxCachedBytes && _cacheOrder.TryDequeue(out uint evict))
         {
             if (_bytes.TryRemove(evict, out byte[]? removed))
+            {
                 Interlocked.Add(ref _cachedBytes, -removed.Length);
+                // Allow evicted entries to be re-prefetched if the camera returns across a continent.
+                _prefetchSeen.TryRemove(evict, out _);
+            }
         }
     }
 
@@ -224,9 +296,9 @@ public sealed class CascDataSource : IDataSource
         if (M2ChunkedFileIds.TryRead(data, out M2ChunkedFileIds ids))
         {
             if (ids.SkinFileDataIds.Length > 0)
-                EnqueuePrefetch(ids.SkinFileDataIds[0]);
+                EnqueuePrefetch(ids.SkinFileDataIds[0], highPriority: true);
             foreach (uint texture in ids.TextureFileDataIds)
-                EnqueuePrefetch(texture);
+                EnqueuePrefetch(texture, highPriority: false);
             return;
         }
 
@@ -255,11 +327,11 @@ public sealed class CascDataSource : IDataSource
                 case "GFID":
                     // Only the full-detail groups: GFID repeats the group list per LOD (see ReadGroupFileDataIds).
                     foreach (uint groupFileDataId in WowViewer.Core.IO.Converters.WmoV17ToV14Converter.ReadGroupFileDataIds(data))
-                        EnqueuePrefetch(groupFileDataId);
+                        EnqueuePrefetch(groupFileDataId, highPriority: true);
                     break;
                 case "MODI":
                     for (int i = 0; i + 4 <= size; i += 4)
-                        EnqueuePrefetch(BitConverter.ToUInt32(data, payload + i));
+                        EnqueuePrefetch(BitConverter.ToUInt32(data, payload + i), highPriority: false);
                     break;
             }
 
@@ -271,9 +343,9 @@ public sealed class CascDataSource : IDataSource
         {
             for (int record = materials.Offset; record + 64 <= materials.Offset + materials.Size; record += 64)
             {
-                EnqueuePrefetch(BitConverter.ToUInt32(data, record + 0x0C));
-                EnqueuePrefetch(BitConverter.ToUInt32(data, record + 0x18));
-                EnqueuePrefetch(BitConverter.ToUInt32(data, record + 0x24));
+                EnqueuePrefetch(BitConverter.ToUInt32(data, record + 0x0C), highPriority: false);
+                EnqueuePrefetch(BitConverter.ToUInt32(data, record + 0x18), highPriority: false);
+                EnqueuePrefetch(BitConverter.ToUInt32(data, record + 0x24), highPriority: false);
             }
         }
     }
@@ -296,7 +368,8 @@ public readonly record struct CascDataSourceReadStats(
     long LoaderMisses,
     double LoaderMissTotalMs,
     long PrefetchReads,
-    double PrefetchReadTotalMs)
+    double PrefetchReadTotalMs,
+    long CoalescedHits = 0)
 {
     public double LoaderMissAverageMs => LoaderMisses == 0 ? 0 : LoaderMissTotalMs / LoaderMisses;
 

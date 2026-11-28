@@ -24,12 +24,11 @@ internal sealed partial class MainMenuBarService
                 DrawKeyboardBindingGroup("Global", ViewerKeyBindingCatalog.All.Where(binding => binding.IsGlobal));
                 foreach (ViewerKeyContext context in new[]
                 {
-                    ViewerKeyContext.Quick,
                     ViewerKeyContext.Inspect,
                     ViewerKeyContext.Scene,
-                    ViewerKeyContext.Utilities,
+                    ViewerKeyContext.Editor,
+                    ViewerKeyContext.Archaeology,
                     ViewerKeyContext.Audio,
-                    ViewerKeyContext.Experimental,
                     ViewerKeyContext.Capture,
                 })
                 {

@@ -135,9 +135,13 @@ Currently, asset streaming suffers from two major bottlenecks:
   - Implement `WorldAssetPriorityQueue` with distance + frustum weighting.
   - Wire camera position and frustum updates into the priority queue.
 - **Phase 5: WMO Material Texture Off-Thread Streaming & DXT Upload**
-  - Connect WMO material textures to off-thread BLP decoding.
-  - Replace uncompressed RGBA upload with direct `glCompressedTexImage2D`.
-  - Implement cross-WMO shared texture caching.
+  - Connect WMO material textures to off-thread BLP decoding (`WmoMaterialTextureStreamer`).
+  - Remove per-draw `ProcessDeferredMaterialTextureLoads` from `WmoRenderer` draw calls; run once per frame under a bounded upload budget.
+  - Replace uncompressed RGBA upload with direct `glCompressedTexImage2D` and cross-WMO `M2TextureCache` sharing.
 - **Phase 6: Integration, Validation & Benchmarks**
   - Run full test suite (`dotnet test`).
   - Measure frame time and hitch duration under high-speed flight across MPQ and CASC maps.
+- **Phase 7 (2026-11-28 Operator Amendment — CASC-2 Continent Hardening)**
+  - `CascDataSource`: two-lane prefetch (`_priorityPrefetchQueue` drained before `_bulkPrefetchQueue`), `Lazy<byte[]?>` in-flight read coalescing shared between `ReadFile` and prefetch workers, caching synchronous `ReadFile` results + triggering `EnqueueDependencies`, raising cache cap to `1 GB`, and removing evicted IDs from `_prefetchSeen`.
+  - `StandardTerrainAdapter`: register `MAID` tile aliases before `ResolveExistingTiles` and resolve continent tile backing directly from `MAID` without materializing `_dataSource.GetFileList(".adt")`.
+  - `WorldAssetPathResolver`, `WorldAssetManager`, and `WmoDoodadController`: thread-safe caches, skip `.mdx`/`.mdl` probes on `CascDataSource`, add `SFID` lookup to WMO doodad M2s, and defer `.skin` listfile scans until `SFID` and direct `00.skin` candidates miss.

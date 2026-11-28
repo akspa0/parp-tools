@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
@@ -324,9 +325,9 @@ public sealed partial class Pm4OverlayScene
     private readonly CorePm4PerFileCache _pm4PerFileInMemoryCache = new(capacity: 256);
     // MSCN = scene-graph connector anchors; one per MSUR surface (placed via MSUR.MscnRefIndex).
     // See wow-viewer/docs/architecture/pm4-chunk-semantics.md.
-    internal readonly Dictionary<(int tileX, int tileY), List<Vector3>> _pm4TileMscnPoints = new();
+    internal readonly ConcurrentDictionary<(int tileX, int tileY), List<Vector3>> _pm4TileMscnPoints = new();
     // MSPV = path-vertex positions reached via MSPI from MSLK link records. Only present when surfaces are connected.
-    internal readonly Dictionary<(int tileX, int tileY), List<Vector3>> _pm4TileMspvPoints = new();
+    internal readonly ConcurrentDictionary<(int tileX, int tileY), List<Vector3>> _pm4TileMspvPoints = new();
     internal readonly Dictionary<(int tileX, int tileY), Pm4OverlayTileStats> _pm4TileStats = new();
     internal readonly Dictionary<(int tileX, int tileY), List<Vector3>> _pm4TilePositionRefs = new();
     internal readonly Dictionary<string, Pm4ResearchContext> _pm4ResearchBySourcePath = new(StringComparer.OrdinalIgnoreCase);
@@ -365,10 +366,12 @@ public sealed partial class Pm4OverlayScene
         if (_pm4TileCompoundObjects.Count <= 1)
             return;
 
-        EnsurePm4MscnData();
+        // Note: Do not synchronously read or parse PM4 files from disk/MPQ on the UI thread here.
+        // Stitched cross-tile compounds utilize boundary AABB adjacency and any in-memory MSCN/MSPV points.
         var (stitchedTiles, stitchedLookup) = Pm4CompoundObjectService.StitchCrossTileCompoundObjects(
             _pm4TileCompoundObjects,
-            _pm4TileMscnPoints);
+            _pm4TileMscnPoints,
+            _pm4TileMspvPoints);
 
         _pm4TileCompoundObjects.Clear();
         foreach (var kv in stitchedTiles)

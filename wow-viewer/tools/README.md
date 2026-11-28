@@ -22,7 +22,7 @@ dotnet run --project I:/parp/parp-tools/wow-viewer/tools/inspect/WowViewer.Tool.
 ## Release Archives
 
 Each platform has a separate self-contained viewer ZIP and CLI-tools ZIP. The CLI-tools ZIP contains
-all nine apphosts, project DLLs, dependency manifests, runtime configuration files, this README, and
+all ten apphosts, project DLLs, dependency manifests, runtime configuration files, this README, and
 helper scripts at its root (scripts are in `scripts/`). Shared DBDs, listfiles, runtime libraries, and
 project dependencies are published once into the common tools output directory; there are no per-tool
 copies of those files. The viewer is not in the CLI-tools ZIP. No .NET runtime is required. From the
@@ -42,6 +42,7 @@ but portable scripts and tests should take client roots as parameters.
 | `capture/` | `WowViewer.Tool.Capture` | Headless terrain tile render via `render`. |
 | `validation-capture/` | `WowViewer.Tool.ValidationCapture` | Production scene capture, batch capture, and render profiling via `capture`, `capture-batch`, and `profile-render`. |
 | `mask-validate/` | `WowViewer.Tool.MaskValidate` | ADT texture/mask validation for loose ADTs or MPQ-backed archive paths. |
+| `population/` | `WowViewer.Tool.PopulationExtractor` | TrinityCore (3.3.5a) and Alpha-Core (0.5.3) SQL world spawn, creature, gameobject, and gossip dataset extractor. |
 | `wdl-read/` | `WowViewer.Tool.WdlRead` | WDL MARE read and synthetic WDL lattice generation via `read` and `synth`. |
 | `wmo-minimap/` | `WowViewer.Tool.WmoMinimap` | Minimap archive probes and WMO minimap DBC-chain investigation. |
 | `enrich/` | `WowViewer.Tool.V22Enrich` | V18 store asset enrichment stream generation for M2, WMO, and BLP references. |

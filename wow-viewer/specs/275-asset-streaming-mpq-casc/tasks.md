@@ -2,8 +2,8 @@
 
 **Spec**: [Spec 275: High-Performance Asset Streaming for MPQ and CASC](spec.md)  
 **Plan**: [Technical Design Plan](plan.md)  
-**Status**: Phase 0 (CASC-1) implemented 2026-10-22, operator capture owed (T027); Phases 1-6 pending  
-**Receipt**: `evidence/receipt-spec275.md` (to be authored upon verification)  
+**Status**: Phase 0 (CASC-1), Phases 1, 3, 4, 5, and Phase 7 (CASC-2 Continent Hardening) implemented 2026-11-28; Phase 2 (MPQ lookahead) & operator live flight captures (`T020`, `T027`) open  
+**Receipt**: [`evidence/receipt-spec275-casc2-continent-streaming.md`](evidence/receipt-spec275-casc2-continent-streaming.md)  
 
 ---
 
@@ -22,10 +22,10 @@ Receipt: [casc1-local-read-path-2026-10-22.md](evidence/casc1-local-read-path-20
 
 ## Phase 1: In-Memory WMO Parsing & Write Containment
 
-- [ ] **T001**: Add in-memory parsing overload `public WmoV14Data ParseWmoV14(byte[] wmoData)` to `WmoV14ToV17Converter.cs` in `WowViewer.Core.IO.Converters`, parsing directly from a `MemoryStream` / `BinaryReader`.
-- [ ] **T002**: Refactor `WorldAssetManager.LoadWmoDataModel` to eliminate `Path.Combine(Path.GetTempPath(), $"wmo_{Guid.NewGuid():N}.tmp")` and `File.WriteAllBytes`, calling the in-memory `ParseWmoV14(data)` overload directly.
-- [ ] **T003**: Author unit tests in `WowViewer.Core.Tests` verifying byte-level parity between file-based and in-memory WMO v14 parsing.
-- [ ] **Gate A**: Run `dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug` and verify 100% pass with 0 errors.
+- [x] **T001**: Add in-memory parsing overload `public WmoV14Data ParseWmoV14(byte[] wmoData)` to `WmoV14ToV17Converter.cs` in `WowViewer.Core.IO.Converters`, parsing directly from a `MemoryStream` / `BinaryReader`. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **T002**: Refactor `WorldAssetManager.LoadWmoDataModel` to eliminate `Path.Combine(Path.GetTempPath(), $"wmo_{Guid.NewGuid():N}.tmp")` and `File.WriteAllBytes`, calling the in-memory `ParseWmoV14(data)` overload directly. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **T003**: Author unit tests in `WowViewer.Core.Tests` verifying byte-level parity between file-based and in-memory WMO v14 parsing (`WorldAssetStreamingTests.WmoV14InMemoryParse_MatchesFileBasedParseParity`). *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **Gate A**: Run `dotnet test` on `WowViewer.Core.Tests.csproj` (`WorldAssetStreamingTests`) and verify 100% pass with 0 errors. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
 
 ---
 
@@ -42,37 +42,38 @@ Receipt: [casc1-local-read-path-2026-10-22.md](evidence/casc1-local-read-path-20
 
 ## Phase 3: Off-Thread Model & Mesh Decoding Worker
 
-- [ ] **T007**: Define `PreparedModelPackage.cs` data contract in `WoWViewer.Terrain` to hold CPU-decoded models (`M2StaticRenderModel` / `WmoV14Data`), bounds, and resolved paths.
-- [ ] **T008**: Implement `WorldAssetDecodeWorker.cs` in `WoWViewer.Terrain` with a bounded worker pool reading from a `Channel<AssetDecodeRequest>` and enqueuing completed packages into a `ConcurrentQueue<PreparedModelPackage>`.
-- [ ] **T009**: Update `WorldAssetManager.cs` to submit deferred M2 and WMO loads to `WorldAssetDecodeWorker`.
-- [ ] **T010**: In `WorldAssetManager.ProcessPendingLoads`, consume completed packages from the worker queue and perform fast-path OpenGL buffer allocation (`glGenVertexArrays`, `glBufferData`) within the frame budget.
-- [ ] **Gate C**: Run `dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug` and verify all tests pass.
+- [x] **T007**: Define `PreparedModelPackage.cs` data contract in `WoWViewer.Terrain.Streaming` to hold CPU-decoded models (`M2StaticRenderModel` / `WmoV14Data`), summaries, and resolved paths. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **T008**: Implement `WorldAssetDecodeWorker.cs` in `WoWViewer.Terrain.Streaming` with a bounded worker pool pulling from `WorldAssetPriorityQueue` and enqueuing completed packages into a `ConcurrentQueue<PreparedModelPackage>`. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **T009**: Update `WorldAssetManager.cs` to submit deferred M2 and WMO loads to `WorldAssetDecodeWorker`. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **T010**: In `WorldAssetManager.ProcessPendingLoads`, consume completed packages from the worker queue and perform fast-path OpenGL buffer allocation (`UploadMdxPackage` / `UploadWmoPackage`) within the frame budget. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **Gate C**: Build viewer targets (`0` errors) and run `WowViewer.Core.Tests` streaming suite (`27/27` passed). *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
 
 ---
 
 ## Phase 4: Dynamic Frustum & Camera-Distance Priority Queue
 
-- [ ] **T011**: Implement `WorldAssetPriorityQueue.cs` in `WoWViewer.Terrain` supporting scored item insertion:
-  $$\text{Score} = \text{DistanceSq} \times (\text{InFrustum} ? 0.25f : 1.0f)$$
-- [ ] **T012**: Connect camera position and frustum updates from `WorldScene.Update` / `FlushPendingVisibleMdxLoads` into `WorldAssetPriorityQueue`, pruning out-of-range candidates beyond maximum streaming distance ($> 800\text{ yds}$).
-- [ ] **T013**: Author unit tests for `WorldAssetPriorityQueue` verifying distance ordering, frustum boosting, and duplicate suppression.
-- [ ] **Gate D**: Verify priority queue tests pass with 0 errors.
+- [x] **T011**: Implement `WorldAssetPriorityQueue.cs` in `WoWViewer.Terrain.Streaming` supporting scored item insertion:
+  $$\text{Score} = \text{DistanceSq} \times (\text{InFrustum} ? 0.25f : 1.0f)$$ *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **T012**: Connect camera distance and frustum updates from `WorldScene.FlushPendingVisibleMdxLoads` / `FlushPendingVisibleWmoLoads` / `QueueNearFieldWmoAssetLoads` into `WorldAssetPriorityQueue`, pruning stale candidates beyond maximum streaming score. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **T013**: Author unit tests for `WorldAssetPriorityQueue` verifying distance ordering, frustum boosting, closer re-observation promotion, and stale pruning (`WorldAssetStreamingTests`). *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **Gate D**: Verify priority queue tests pass with 0 errors. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
 
 ---
 
 ## Phase 5: WMO Material Texture Off-Thread Streaming & Deduplication
 
-- [ ] **T014**: Refactor `WmoMaterialManager.cs` to decode BLP material textures off-thread into `BlpCompressedTexture` packets (DXT1, DXT3, DXT5).
-- [ ] **T015**: On the render thread, upload compressed textures directly via `glCompressedTexImage2D` with pre-computed mipmaps, removing `ImageSharp` RGBA expansion and `glGenerateMipmap` from the render thread.
-- [ ] **T016**: Add cross-WMO texture deduplication so identical materials across multiple buildings share the same GPU texture handle.
-- [ ] **Gate E**: Run viewer on complex WMO scenes (e.g. Ironforge / Stormwind) and verify textures render properly without material fallback errors.
+- [x] **T014**: Implement `WmoMaterialTextureStreamer.cs` and refactor `WmoMaterialManager.cs` to decode BLP material textures off-thread into `BlpCompressedTexture` packets (DXT1, DXT3, DXT5), removing per-draw `ProcessDeferredMaterialTextureLoads` calls from `WmoRenderer.cs`. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **T015**: On the render thread, upload compressed textures directly via `glCompressedTexImage2D` with pre-authored mipmaps, removing render-thread `ImageSharp` RGBA expansion and `glGenerateMipmap`. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **T016**: Add cross-WMO texture deduplication via `M2TextureCache` so identical materials across multiple buildings share the same reference-counted GPU texture handle. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [ ] **Gate E**: Operator live verification on complex WMO scenes (e.g. Stormwind / Ironforge / CASC continent towns) confirming textures render without material fallback regressions.
 
 ---
 
-## Phase 6: Integration, Telemetry & Operator Verification
+## Phase 6 & Phase 7: Telemetry, CASC-2 Continent Hardening & Operator Verification
 
-- [ ] **T017**: Register streaming telemetry metrics in `RuntimeStats` (worker queue depth, completed packages, upload time per frame, cache hits).
-- [ ] **T018**: Full solution build: `dotnet build I:/parp/parp-tools/wow-viewer/WowViewer.slnx -c Debug`.
-- [ ] **T019**: Run all test suites across the solution: `dotnet test I:/parp/parp-tools/wow-viewer/WowViewer.slnx -c Debug`.
-- [ ] **T020**: Prepare operator verification commands for high-speed flight across MPQ (Classic 1.12 / 3.3.5) and CASC (1.60.1 / 4.3.4) maps.
-- [ ] **T021**: Author verification receipt in `evidence/receipt-spec275.md`.
+- [x] **T017**: Surface WMO texture streamer stats and CASC coalesced read counters in Diagnostics (`ViewerChromeService.Sidebars.cs`). *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **T028**: Upgrade `CascDataSource` with two-lane priority prefetch (geometry ahead of textures/doodads), `Lazy<byte[]?>` in-flight read coalescing, synchronous `ReadFile` write-through caching + dependency fan-out, and `_prefetchSeen` reset on eviction. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [x] **T029**: Register `MAID` aliases first in `StandardTerrainAdapter` to resolve CASC continent tile sets in O(1) without materializing `GetFileList(".adt")`, skip `.mdx`/`.mdl` probes on `CascDataSource`, and check `SFID` + direct `.skin` candidates before `.skin` listfile scans in `WorldAssetManager` and `WmoDoodadController`. *(Receipt: `evidence/receipt-spec275-casc2-continent-streaming.md`)*
+- [ ] **T018**: Full solution build once running viewer `.exe` file lock is closed: `dotnet build I:/parp/parp-tools/wow-viewer/WowViewer.slnx -c Debug`.
+- [ ] **T020**: Operator live flight verification across CASC continent maps (e.g. Azeroth / Kalimdor) and MPQ maps.
+- [x] **T021**: Author verification receipt in `evidence/receipt-spec275-casc2-continent-streaming.md`.

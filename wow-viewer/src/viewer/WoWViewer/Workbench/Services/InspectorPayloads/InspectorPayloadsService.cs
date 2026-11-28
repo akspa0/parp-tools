@@ -3,12 +3,15 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using WowViewer.Core.Population;
 using WowViewer.Core.Runtime.World.Inspection;
 using WowViewer.Core.Runtime.World;
 using WowViewer.Core.Wmo;
+using WoWViewer.Population;
 using WoWViewer.Rendering;
 using WoWViewer.Terrain;
 using WoWViewer.Workbench;
+using WoWViewer.Workbench.Services.Dialogue;
 using ObjectInstance = WowViewer.Core.Runtime.World.WorldObjectInstance;
 using static WoWViewer.ViewerApp;
 
@@ -230,6 +233,8 @@ internal sealed partial class InspectorPayloadsService
             }
         }
 
+        AppendSpawnDialogueAndQuests(builder, inst);
+
         builder.AddSection("WMO Actions")
             .Action("frame_selection", "Frame in Camera")
             .Action("copy_asset_path", "Copy Asset Path");
@@ -374,6 +379,8 @@ internal sealed partial class InspectorPayloadsService
             }
         }
 
+        AppendSpawnDialogueAndQuests(builder, inst);
+
         var actions = builder.AddSection("Model Actions")
             .Action("frame_selection", "Frame in Camera")
             .Action("copy_asset_path", "Copy Asset Path");
@@ -384,6 +391,96 @@ internal sealed partial class InspectorPayloadsService
         actions.Action("fill_pm4_doodads", "Fill PM4 Doodads with Model");
         if (_pm4DoodadDuplication.CanUndo)
             actions.Action("undo_pm4_duplication", "Undo PM4 Operation");
+    }
+
+    private void AppendSpawnDialogueAndQuests(InspectorContentBuilder builder, ObjectInstance inst)
+    {
+        if (!DialogueSpawnPolicy.TryMatchSpawnForInstance(in inst, _sqlSpawnStreaming.CachedMapSpawns, out WorldSpawnRecord? spawn)
+            || spawn == null)
+        {
+            return;
+        }
+
+        _sqlSpawnStreaming.EnsureFlavorDataLoadedForActiveVersion();
+        WorldDialogueService dialogue = _sqlSpawnStreaming.DialogueService;
+
+        if (!dialogue.HasFlavorData)
+        {
+            var loadingSection = builder.AddSection("Dialogue & Gossip");
+            loadingSection.Row(
+                "Dataset Status",
+                dialogue.IsLoading ? "Loading flavor data..." : "Flavor dataset not loaded");
+            loadingSection.Action("open_gossip_panel", "Open Gossip Panel");
+            return;
+        }
+
+        if (spawn.SpawnType == WorldSpawnType.Creature)
+        {
+            IReadOnlyList<string> gossipList = dialogue.GetGossipForCreature(spawn.EntryId);
+            IReadOnlyList<DialogueTextRecord> barks = dialogue.GetBarksForCreature(spawn.EntryId);
+
+            var gossipSection = builder.AddSection("Dialogue & Gossip");
+            if (gossipList.Count == 0 && barks.Count == 0)
+            {
+                gossipSection.Row("Gossip / Barks", "None recorded");
+            }
+            else
+            {
+                for (int i = 0; i < gossipList.Count; i++)
+                {
+                    string label = gossipList.Count == 1 ? "Greeting" : $"Greeting {i + 1}";
+                    gossipSection.Row(label, $"\"{DialogueSpawnPolicy.FormatDialogueText(gossipList[i])}\"", isImportant: i == 0);
+                }
+
+                int barkPreviewCount = Math.Min(barks.Count, 5);
+                for (int i = 0; i < barkPreviewCount; i++)
+                {
+                    DialogueTextRecord bark = barks[i];
+                    gossipSection.Row($"Bark ({bark.Type})", $"\"{DialogueSpawnPolicy.FormatDialogueText(bark.Text)}\"");
+                }
+
+                if (barks.Count > barkPreviewCount)
+                    gossipSection.Row("Additional Barks", $"+{barks.Count - barkPreviewCount} more in Gossip panel");
+
+                gossipSection.Action("speak_greeting_in_chat", "Speak Greeting in Chat");
+            }
+
+            gossipSection.Action("open_gossip_panel", "Open Gossip Panel");
+        }
+
+        IReadOnlyList<QuestTemplateRecord> quests = spawn.SpawnType == WorldSpawnType.Creature
+            ? dialogue.GetQuestsForCreature(spawn.EntryId)
+            : dialogue.GetQuestsForGameObject(spawn.EntryId);
+
+        if (quests.Count > 0 || spawn.SpawnType == WorldSpawnType.Creature)
+        {
+            var questSection = builder.AddSection("Quests Offered");
+            if (quests.Count == 0)
+            {
+                questSection.Row("Offered Quests", "None recorded");
+            }
+            else
+            {
+                for (int i = 0; i < quests.Count; i++)
+                {
+                    QuestTemplateRecord quest = quests[i];
+                    var detailRows = new List<InspectorRow>
+                    {
+                        new("Quest ID", $"{quest.QuestId}"),
+                        new("Level", $"{quest.QuestLevel} (Min {quest.MinLevel})"),
+                    };
+                    if (!string.IsNullOrWhiteSpace(quest.Objectives))
+                        detailRows.Add(new InspectorRow("Objectives", DialogueSpawnPolicy.FormatDialogueText(quest.Objectives)));
+                    if (!string.IsNullOrWhiteSpace(quest.Details))
+                        detailRows.Add(new InspectorRow("Details", DialogueSpawnPolicy.FormatDialogueText(quest.Details)));
+
+                    questSection.Table($"[{quest.QuestLevel}] {quest.Title}", detailRows);
+                }
+
+                if (spawn.SpawnType == WorldSpawnType.GameObject)
+                    questSection.Action("open_gossip_panel", "Open Gossip Panel");
+            }
+        }
     }
 
     private void BuildStandaloneModelInspector(InspectorContentBuilder builder)
@@ -566,6 +663,15 @@ internal sealed partial class InspectorPayloadsService
 
             case "clear_pm4_selection":
                 _worldScene?.Pm4Overlay.ClearPm4ObjectSelection();
+                break;
+
+            case "open_gossip_panel":
+                _sqlSpawnStreaming.SelectGossipSpawnFromCurrentSelection();
+                _host.UiManager.OpenViewer(ViewerPanel.Gossip);
+                break;
+
+            case "speak_greeting_in_chat":
+                _sqlSpawnStreaming.SpeakSelectedCreatureGreetingInChat();
                 break;
 
             case "open_pm4_workbench":

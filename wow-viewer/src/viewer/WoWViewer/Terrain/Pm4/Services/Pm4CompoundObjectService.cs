@@ -82,7 +82,8 @@ internal static class Pm4CompoundObjectService
     public static (Dictionary<(int tileX, int tileY), List<Pm4CompoundObject>> TileCompounds, Dictionary<(int tileX, int tileY, uint ck24, int objectPart), Pm4CompoundObject> HullLookup)
         StitchCrossTileCompoundObjects(
             Dictionary<(int tileX, int tileY), List<Pm4CompoundObject>> perTileCompounds,
-            Dictionary<(int tileX, int tileY), List<Vector3>> tileMscnPoints,
+            IReadOnlyDictionary<(int tileX, int tileY), List<Vector3>> tileMscnPoints,
+            IReadOnlyDictionary<(int tileX, int tileY), List<Vector3>>? tileMspvPoints = null,
             float mscnCoincidenceTolerance = DefaultMscnCoincidenceToleranceYards,
             float boundaryAabbTolerance = DefaultAdjacencyToleranceYards)
     {
@@ -130,11 +131,88 @@ internal static class Pm4CompoundObjectService
             return (updatedTileCompounds, updatedLookup);
         }
 
-        // Build cross-tile descriptors with MSCN world points and connector keys
-        var descriptors = new List<Pm4CrossTileCompoundDescriptor>(allInitial.Count);
+        // Fast-path: identify which compounds actually have an adjacent-tile candidate within boundary tolerance.
+        // Compounds strictly within the interior of their tile with no adjacent-tile neighbor within tolerance
+        // are immediately assigned as single-compound objects without building expensive point descriptors.
+        var candidateIndices = new HashSet<int>();
         for (int i = 0; i < allInitial.Count; i++)
         {
-            var comp = allInitial[i];
+            var a = allInitial[i];
+            for (int j = i + 1; j < allInitial.Count; j++)
+            {
+                var b = allInitial[j];
+                if (a.TileX == b.TileX && a.TileY == b.TileY) continue;
+                if (Math.Abs(a.TileX - b.TileX) > 1 || Math.Abs(a.TileY - b.TileY) > 1) continue;
+                if (Pm4SpatialClustering.OverlapsWithTolerance(a.WorldBoundsMin, a.WorldBoundsMax, b.WorldBoundsMin, b.WorldBoundsMax, boundaryAabbTolerance))
+                {
+                    candidateIndices.Add(i);
+                    candidateIndices.Add(j);
+                }
+            }
+        }
+
+        int nextUnifiedId = 0;
+
+        // If no compounds are near boundaries across adjacent tiles, pass through all as single compounds
+        if (candidateIndices.Count == 0)
+        {
+            foreach (var original in allInitial)
+            {
+                var unified = new Pm4CompoundObject(nextUnifiedId++, original.SpanningTiles, original.ConstituentHulls);
+                foreach (var tile in unified.SpanningTiles)
+                {
+                    if (!updatedTileCompounds.TryGetValue(tile, out var list))
+                    {
+                        list = new List<Pm4CompoundObject>();
+                        updatedTileCompounds[tile] = list;
+                    }
+                    if (!list.Contains(unified))
+                        list.Add(unified);
+                }
+
+                for (int i = 0; i < unified.ConstituentHulls.Count; i++)
+                {
+                    var h = unified.ConstituentHulls[i];
+                    if (hullToTile.TryGetValue(h, out var tile))
+                        updatedLookup[(tile.TileX, tile.TileY, h.Ck24, h.ObjectPartId)] = unified;
+                }
+            }
+            return (updatedTileCompounds, updatedLookup);
+        }
+
+        // Pass through non-candidate interior compounds immediately
+        for (int i = 0; i < allInitial.Count; i++)
+        {
+            if (!candidateIndices.Contains(i))
+            {
+                var original = allInitial[i];
+                var unified = new Pm4CompoundObject(nextUnifiedId++, original.SpanningTiles, original.ConstituentHulls);
+                foreach (var tile in unified.SpanningTiles)
+                {
+                    if (!updatedTileCompounds.TryGetValue(tile, out var list))
+                    {
+                        list = new List<Pm4CompoundObject>();
+                        updatedTileCompounds[tile] = list;
+                    }
+                    if (!list.Contains(unified))
+                        list.Add(unified);
+                }
+
+                for (int hIdx = 0; hIdx < unified.ConstituentHulls.Count; hIdx++)
+                {
+                    var h = unified.ConstituentHulls[hIdx];
+                    if (hullToTile.TryGetValue(h, out var tile))
+                        updatedLookup[(tile.TileX, tile.TileY, h.Ck24, h.ObjectPartId)] = unified;
+                }
+            }
+        }
+
+        // Build cross-tile descriptors for candidate compounds only
+        var candidateList = candidateIndices.Select(idx => allInitial[idx]).ToList();
+        var descriptors = new List<Pm4CrossTileCompoundDescriptor>(candidateList.Count);
+        for (int i = 0; i < candidateList.Count; i++)
+        {
+            var comp = candidateList[i];
             var mscnPoints = new List<Vector3>();
             var connectorKeys = new HashSet<CorePm4ConnectorKey>();
 
@@ -158,6 +236,23 @@ internal static class Pm4CompoundObjectService
                 }
             }
 
+            var mspvPoints = new List<Vector3>();
+            if (tileMspvPoints != null && tileMspvPoints.TryGetValue((comp.TileX, comp.TileY), out var tileMspv) && tileMspv.Count > 0)
+            {
+                var expandedMin = comp.WorldBoundsMin - new Vector3(boundaryAabbTolerance);
+                var expandedMax = comp.WorldBoundsMax + new Vector3(boundaryAabbTolerance);
+                for (int pIdx = 0; pIdx < tileMspv.Count; pIdx++)
+                {
+                    var p = tileMspv[pIdx];
+                    if (p.X >= expandedMin.X && p.X <= expandedMax.X &&
+                        p.Y >= expandedMin.Y && p.Y <= expandedMax.Y &&
+                        p.Z >= expandedMin.Z && p.Z <= expandedMax.Z)
+                    {
+                        mspvPoints.Add(p);
+                    }
+                }
+            }
+
             descriptors.Add(new Pm4CrossTileCompoundDescriptor(
                 CompoundId: comp.CompoundId,
                 TileX: comp.TileX,
@@ -165,20 +260,20 @@ internal static class Pm4CompoundObjectService
                 BoundsMin: comp.WorldBoundsMin,
                 BoundsMax: comp.WorldBoundsMax,
                 MscnWorldPoints: mscnPoints,
-                ConnectorKeys: connectorKeys));
+                ConnectorKeys: connectorKeys,
+                MspvWorldPoints: mspvPoints));
         }
 
-        // Cluster using core cross-tile MSCN and boundary algorithm
+        // Cluster candidate compounds
         var clusters = Pm4SpatialClustering.ClusterCrossTileCompounds(descriptors, mscnCoincidenceTolerance, boundaryAabbTolerance);
 
-        // Build unified compound objects
-        int nextUnifiedId = 0;
+        // Build unified compound objects for candidate compounds
         foreach (var clusterIndices in clusters.OrderByDescending(c => c.Count))
         {
             Pm4CompoundObject unified;
             if (clusterIndices.Count == 1)
             {
-                var original = allInitial[clusterIndices[0]];
+                var original = candidateList[clusterIndices[0]];
                 unified = new Pm4CompoundObject(nextUnifiedId++, original.SpanningTiles, original.ConstituentHulls);
             }
             else
@@ -187,7 +282,7 @@ internal static class Pm4CompoundObjectService
                 var spanningTiles = new HashSet<(int TileX, int TileY)>();
                 foreach (int idx in clusterIndices)
                 {
-                    var c = allInitial[idx];
+                    var c = candidateList[idx];
                     mergedHulls.AddRange(c.ConstituentHulls);
                     foreach (var t in c.SpanningTiles)
                         spanningTiles.Add(t);

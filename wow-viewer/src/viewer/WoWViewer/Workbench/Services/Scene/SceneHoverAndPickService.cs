@@ -53,10 +53,12 @@ namespace WoWViewer;
 internal sealed partial class SceneHoverAndPickService
 {
     private readonly IViewerAppHost _host;
+    private readonly SelectionContextPresenter _selectionContextPresenter;
 
     internal SceneHoverAndPickService(IViewerAppHost host)
     {
         _host = host;
+        _selectionContextPresenter = new SelectionContextPresenter(host);
     }
 
     // Host bridge (same names as the former ViewerApp members).
@@ -481,10 +483,11 @@ internal sealed partial class SceneHoverAndPickService
             return;
         }
 
+        SelectionCategoryStyle hoverStyle = SelectionContextPresenter.ResolveHoverStyle(in info);
         ImGui.SetWindowFontScale(1.22f);
-        TextColoredUnformatted(GetHoveredAssetTitleColor(info), info.DisplayName);
+        TextColoredUnformatted(hoverStyle.HeaderColor, info.DisplayName);
         ImGui.SetWindowFontScale(1.0f);
-        TextColoredUnformatted(new Vector4(1.0f, 0.91f, 0.56f, 1.0f), info.AssetKind);
+        TextColoredUnformatted(new Vector4(1.0f, 0.91f, 0.56f, 1.0f), $"{info.AssetKind}  ·  {hoverStyle.Label}");
 
         if (!string.IsNullOrWhiteSpace(info.SourcePath))
         {
@@ -522,74 +525,11 @@ internal sealed partial class SceneHoverAndPickService
         ImGui.PopStyleVar(3);
     }
 
-    private static Vector4 GetHoveredAssetTitleColor(HoveredAssetInfo info)
-    {
-        return info.AssetKind switch
-        {
-            "PM4" => new Vector4(1.0f, 0.82f, 0.32f, 1.0f),
-            "WMO" => new Vector4(0.78f, 0.92f, 1.0f, 1.0f),
-            "WMO Doodad" => new Vector4(0.96f, 0.84f, 0.58f, 1.0f),
-            "WL liquid" => new Vector4(0.60f, 0.88f, 1.0f, 1.0f),
-            _ => new Vector4(0.92f, 0.96f, 1.0f, 1.0f)
-        };
-    }
-
     internal void DrawSelectedEntityNameplate()
     {
-        if (_worldScene?.Selection.SelectedInstance is not { } inst)
-            return;
-        if (string.IsNullOrEmpty(inst.DisplayName))
-            return;
-        if (!TryGetSceneViewportRect(out float vpX, out float vpY, out float vpW, out float vpH))
-            return;
-
-        var view = _camera.GetViewMatrix();
-        float aspect = vpW / Math.Max(vpH, 1f);
-        var proj = Matrix4x4.CreatePerspectiveFieldOfView(_fovDegrees * MathF.PI / 180f, aspect, 0.1f, GetSceneFarPlane());
-
-        Vector3 headPos = inst.BoundsResolved
-            ? new Vector3((inst.BoundsMin.X + inst.BoundsMax.X) * 0.5f, (inst.BoundsMin.Y + inst.BoundsMax.Y) * 0.5f, inst.BoundsMax.Z + 0.35f)
-            : new Vector3(inst.PlacementPosition.X, inst.PlacementPosition.Y, inst.PlacementPosition.Z + 2.0f);
-
-        if (!SceneViewportMath.TryProjectWorldToViewport(headPos, view, proj, vpW, vpH, out Vector2 projected))
-            return;
-
-        if (projected.X < 20f || projected.X > vpW - 20f || projected.Y < 20f || projected.Y > vpH - 20f)
-            return;
-
-        var drawList = ImGui.GetForegroundDrawList();
-        float screenX = vpX + projected.X;
-        float screenY = vpY + projected.Y;
-
-        string name = inst.DisplayName;
-        string? title = !string.IsNullOrEmpty(inst.Subname) ? $"<{inst.Subname}>" : null;
-        bool isNpc = string.Equals(inst.AssetKind, "NPC Spawn", StringComparison.OrdinalIgnoreCase);
-
-        Vector2 nameSize = ImGui.CalcTextSize(name);
-        Vector2 titleSize = title != null ? ImGui.CalcTextSize(title) : Vector2.Zero;
-        float totalWidth = Math.Max(nameSize.X, titleSize.X);
-        float totalHeight = nameSize.Y + (title != null ? titleSize.Y + 2f : 0f);
-
-        Vector2 rectMin = new(screenX - totalWidth * 0.5f - 8f, screenY - totalHeight - 6f);
-        Vector2 rectMax = new(screenX + totalWidth * 0.5f + 8f, screenY + 4f);
-
-        // Dark pill background with WoW-style border
-        uint bgColor = ImGui.ColorConvertFloat4ToU32(new Vector4(0.04f, 0.05f, 0.09f, 0.85f));
-        uint borderColor = ImGui.ColorConvertFloat4ToU32(isNpc ? new Vector4(1f, 0.82f, 0.2f, 0.85f) : new Vector4(0.4f, 0.85f, 1f, 0.85f));
-        drawList.AddRectFilled(rectMin, rectMax, bgColor, 4f);
-        drawList.AddRect(rectMin, rectMax, borderColor, 4f, ImDrawFlags.None, 1.2f);
-
-        // Name text
-        uint nameColor = ImGui.ColorConvertFloat4ToU32(isNpc ? new Vector4(1f, 0.88f, 0.15f, 1f) : new Vector4(0.45f, 0.9f, 1f, 1f));
-        Vector2 namePos = new(screenX - nameSize.X * 0.5f, rectMin.Y + 3f);
-        drawList.AddText(namePos, nameColor, name);
-
-        // Title text if present
-        if (title != null)
-        {
-            uint titleColor = ImGui.ColorConvertFloat4ToU32(new Vector4(0.95f, 0.82f, 0.4f, 0.95f));
-            Vector2 titlePos = new(screenX - titleSize.X * 0.5f, namePos.Y + nameSize.Y + 2f);
-            drawList.AddText(titlePos, titleColor, title);
-        }
+        // Spec 286 U3/U4 (FR-016..FR-018): contextual top-middle viewport selection header
+        // replaces the former floating projected nameplate so there is one authoritative
+        // selected-identity surface sharing SelectionCategoryPolicy with hover and bounds.
+        _selectionContextPresenter.DrawViewportSelectionHeader();
     }
 }

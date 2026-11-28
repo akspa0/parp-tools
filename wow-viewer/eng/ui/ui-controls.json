@@ -115,11 +115,27 @@
       "visible": true
     },
     {
+      "id": "archaeology-rail-icon",
+      "label": "Archaeology",
+      "region": "Right action bar",
+      "shortcut": null,
+      "help": "Open or close the Archaeology workbench in the right dock (weak signal, UniqueId timeline, layers, playback, and cartography).",
+      "visible": true
+    },
+    {
+      "id": "archaeology-workbench-menu",
+      "label": "Archaeology Workbench",
+      "region": "Top menu > View > Workspaces",
+      "shortcut": null,
+      "help": "Switch the right dock to the Archaeology workbench.",
+      "visible": true
+    },
+    {
       "id": "assets-rail-icon",
       "label": "Assets",
       "region": "Left action bar",
       "shortcut": null,
-      "help": "Open the Assets browser window.",
+      "help": "Open or close the Assets catalog in the left dock.",
       "visible": true
     },
     {
@@ -207,7 +223,7 @@
       "label": "Bounding Boxes",
       "region": "Options > Overlays",
       "shortcut": null,
-      "help": "Draw world object bounding boxes.",
+      "help": "Draw world object bounding boxes using the shared deterministic category color policy (Tree, WMO, NPC, GameObject, and explicit Unknown fallback).",
       "visible": true
     },
     {
@@ -435,6 +451,22 @@
       "visible": true
     },
     {
+      "id": "editor-rail-icon",
+      "label": "Editor",
+      "region": "Right action bar",
+      "shortcut": null,
+      "help": "Open or close the Editor workbench in the right dock (placement authoring, terrain tools, data I/O, and converters).",
+      "visible": true
+    },
+    {
+      "id": "editor-workbench-menu",
+      "label": "Editor Workbench",
+      "region": "Top menu > View > Workspaces",
+      "shortcut": null,
+      "help": "Switch the right dock to the Editor workbench.",
+      "visible": true
+    },
+    {
       "id": "enable-bounded-auto-accept-this-run-only",
       "label": "Enable Bounded Auto-Accept (This Run Only)",
       "region": "Inspector",
@@ -551,7 +583,7 @@
       "label": "Hover Tooltips",
       "region": "Viewer > World",
       "shortcut": null,
-      "help": "Show hover tooltips for the asset under the pointer.",
+      "help": "Show hover tooltips for the asset under the pointer, colored by the shared category policy.",
       "visible": true
     },
     {
@@ -574,8 +606,8 @@
       "id": "inspect-rail-icon",
       "label": "Inspector",
       "region": "Right action bar",
-      "shortcut": null,
-      "help": "Open or close the selected-asset Inspector window.",
+      "shortcut": "I",
+      "help": "Open or close the selected-asset Inspector panel in the right dock.",
       "visible": true
     },
     {
@@ -872,6 +904,14 @@
       "region": "Viewer > World",
       "shortcut": null,
       "help": "Open the consolidated Export & Report Workbench for world exports.",
+      "visible": true
+    },
+    {
+      "id": "options-rail-icon",
+      "label": "Options",
+      "region": "Left action bar",
+      "shortcut": null,
+      "help": "Open or close display, overlay, grid, object, and simulation options in the left dock.",
       "visible": true
     },
     {
@@ -1255,7 +1295,7 @@
       "label": "Show Selected Object Bounds",
       "region": "Viewer > World",
       "shortcut": null,
-      "help": "Draw the bounds of the selected object.",
+      "help": "Draw the oriented bounds of the selected object using the shared category accent color and independent selection highlight.",
       "visible": true
     },
     {
@@ -1293,9 +1333,9 @@
     {
       "id": "bottom-spawns",
       "label": "Spawns",
-      "region": "Bottom action bar",
+      "region": "Right action bar",
       "shortcut": null,
-      "help": "Open the map spawn and population window.",
+      "help": "Open or close the map spawns and population browser in the right dock.",
       "visible": true
     },
     {
@@ -1419,6 +1459,14 @@
       "visible": true
     },
     {
+      "id": "viewer-workbench-menu",
+      "label": "Viewer Workbench",
+      "region": "Top menu > View > Workspaces",
+      "shortcut": "I",
+      "help": "Switch the right dock to the Viewer inspection panels.",
+      "visible": true
+    },
+    {
       "id": "visual-pm4-shape-library",
       "label": "Visual PM4 Shape Library",
       "region": "Inspector",
@@ -1487,7 +1535,7 @@
       "label": "World Bounding Boxes",
       "region": "Viewer > World",
       "shortcut": null,
-      "help": "Draw world object bounding boxes.",
+      "help": "Draw world object bounding boxes using the shared deterministic category color policy (Tree, WMO, NPC, GameObject, and explicit Unknown fallback).",
       "visible": true
     },
     {

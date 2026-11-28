@@ -625,51 +625,71 @@ public sealed partial class Pm4OverlayScene
         return null;
     }
 
+    private volatile bool _pm4NodesLoading;
+
+    internal void TriggerBackgroundNodeLoad()
+    {
+        if (_pm4NodesLoading || _pm4TileObjects.Count == 0) return;
+        _pm4NodesLoading = true;
+        Task.Run(() =>
+        {
+            try
+            {
+                EnsurePm4NodeData(loadMscn: _showPm4MscnNodes, loadMspv: _showPm4MspvNodes);
+            }
+            finally
+            {
+                _pm4NodesLoading = false;
+            }
+        });
+    }
+
+    internal void EnsurePm4NodeData(bool loadMscn, bool loadMspv)
+    {
+        if (_pm4TileObjects.Count == 0)
+            return;
+
+        foreach (var tileKey in _pm4TileObjects.Keys.ToList())
+        {
+            bool needMscn = loadMscn && !_pm4TileMscnPoints.ContainsKey(tileKey);
+            bool needMspv = loadMspv && !_pm4TileMspvPoints.ContainsKey(tileKey);
+            if (!needMscn && !needMspv)
+                continue;
+
+            var bytes = ReadPm4FileForTile(tileKey);
+            if (bytes == null || bytes.Length == 0) continue;
+            var pm4 = CorePm4DocumentReader.Read(bytes, $"tile_{tileKey.tileX}_{tileKey.tileY}.pm4");
+            if (pm4 == null) continue;
+
+            if (needMscn && pm4.KnownChunks.Mscn.Count > 0)
+            {
+                var pts = new List<Vector3>(pm4.KnownChunks.Mscn.Count);
+                foreach (var p in pm4.KnownChunks.Mscn)
+                    pts.Add(ConvertPm4VertexToRenderer(p, tileKey.tileX, tileKey.tileY, false, Pm4AxisConvention.XYPlaneZUp, CanonicalCoordinateModeResolution.PlanarTransform));
+                _pm4TileMscnPoints[tileKey] = pts;
+            }
+
+            if (needMspv && pm4.KnownChunks.Mspv.Count > 0)
+            {
+                var pts = new List<Vector3>(pm4.KnownChunks.Mspv.Count);
+                foreach (var p in pm4.KnownChunks.Mspv)
+                    pts.Add(ConvertPm4VertexToRenderer(p, tileKey.tileX, tileKey.tileY, false, Pm4AxisConvention.XYPlaneZUp, CanonicalCoordinateModeResolution.PlanarTransform));
+                _pm4TileMspvPoints[tileKey] = pts;
+            }
+        }
+    }
+
     /// <summary>
     /// Lazily populate <see cref="_pm4TileMscnPoints"/> from the staged PM4 files.
     /// MSCN = scene-graph connector anchors. One Vector3 per MSUR surface (placed via MSUR.MscnRefIndex).
     /// </summary>
-    internal void EnsurePm4MscnData()
-    {
-        if (_pm4TileObjects.Count == 0)
-            return;
-        foreach (var tileKey in _pm4TileObjects.Keys.ToList())
-        {
-            if (_pm4TileMscnPoints.ContainsKey(tileKey))
-                continue;
-            var bytes = ReadPm4FileForTile(tileKey);
-            if (bytes == null) continue;
-            var pm4 = CorePm4DocumentReader.Read(bytes, $"tile_{tileKey.tileX}_{tileKey.tileY}.pm4");
-            if (pm4.KnownChunks.Mscn.Count == 0) continue;
-            var pts = new List<Vector3>(pm4.KnownChunks.Mscn.Count);
-            foreach (var p in pm4.KnownChunks.Mscn)
-                pts.Add(ConvertPm4VertexToRenderer(p, tileKey.tileX, tileKey.tileY, false, Pm4AxisConvention.XYPlaneZUp, CanonicalCoordinateModeResolution.PlanarTransform));
-            _pm4TileMscnPoints[tileKey] = pts;
-        }
-    }
+    internal void EnsurePm4MscnData() => EnsurePm4NodeData(loadMscn: true, loadMspv: false);
 
     /// <summary>
     /// Lazily populate <see cref="_pm4TileMspvPoints"/> from the staged PM4 files.
     /// MSPV = path-vertex positions reached via MSPI from MSLK link records. Only present when surfaces are connected.
     /// </summary>
-    internal void EnsurePm4MspvData()
-    {
-        if (_pm4TileObjects.Count == 0)
-            return;
-        foreach (var tileKey in _pm4TileObjects.Keys.ToList())
-        {
-            if (_pm4TileMspvPoints.ContainsKey(tileKey))
-                continue;
-            var bytes = ReadPm4FileForTile(tileKey);
-            if (bytes == null) continue;
-            var pm4 = CorePm4DocumentReader.Read(bytes, $"tile_{tileKey.tileX}_{tileKey.tileY}.pm4");
-            if (pm4.KnownChunks.Mspv.Count == 0) continue;
-            var pts = new List<Vector3>(pm4.KnownChunks.Mspv.Count);
-            foreach (var p in pm4.KnownChunks.Mspv)
-                pts.Add(ConvertPm4VertexToRenderer(p, tileKey.tileX, tileKey.tileY, false, Pm4AxisConvention.XYPlaneZUp, CanonicalCoordinateModeResolution.PlanarTransform));
-            _pm4TileMspvPoints[tileKey] = pts;
-        }
-    }
+    internal void EnsurePm4MspvData() => EnsurePm4NodeData(loadMscn: false, loadMspv: true);
 
     private static float ComputePm4ResearchMatchScore(Pm4OverlayObject obj, CorePm4ObjectHypothesis hypothesis)
     {

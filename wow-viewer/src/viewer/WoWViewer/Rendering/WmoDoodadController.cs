@@ -560,62 +560,80 @@ internal sealed class WmoDoodadController : IDisposable
         WarcraftNetM2Adapter.ValidateModelProfile(modelData, resolvedModelPath, _buildVersion);
         string buildProfileId = FormatProfileRegistry.ResolveModelProfile(_buildVersion)?.ProfileId ?? "unknown";
 
-        var candidatePaths = new List<string>(WarcraftNetM2Adapter.BuildSkinCandidates(resolvedModelPath));
-        string? bestSkinPath = ResolveBestSkinPath(resolvedModelPath);
-        if (!string.IsNullOrWhiteSpace(bestSkinPath))
-            candidatePaths.Add(bestSkinPath);
+        // Spec 275 CASC-2: check SFID and numbered .skin candidates first; only scan the .skin
+        // file list when direct candidates miss (eliminating CASC listfile scans and fixing unnamed MODI doodads).
+        var directCandidates = new List<string>(6);
+        if (WarcraftNetM2Adapter.TryGetSkinPathFromFileDataIds(modelData) is { } sfidSkinPath)
+            directCandidates.Add(sfidSkinPath);
+        directCandidates.AddRange(WarcraftNetM2Adapter.BuildSkinCandidates(resolvedModelPath));
 
         Exception? lastSkinError = null;
         bool anySkinFound = false;
+        var triedSkins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (string skinPath in candidatePaths.Distinct(StringComparer.OrdinalIgnoreCase))
+        IModelRenderer? TryLoadFromSkins(IEnumerable<string> skinPaths)
         {
-            byte[]? skinBytes = ReadDoodadFileData(skinPath);
-            if (skinBytes == null || skinBytes.Length == 0)
-                continue;
-
-            anySkinFound = true;
-
-            try
+            foreach (string skinPath in skinPaths)
             {
-                ViewerLog.Trace($"[M2] Trying WMO doodad skin for {Path.GetFileName(originalModelPath)}: {skinPath} ({skinBytes.Length} bytes)");
-                M2StaticRenderModel runtimeModel = WowViewerM2RuntimeBridge.BuildStaticRenderModel(modelData, skinBytes, resolvedModelPath, skinPath);
-                MdxFile? adapted = null;
+                if (!triedSkins.Add(skinPath))
+                    continue;
+
+                byte[]? skinBytes = ReadDoodadFileData(skinPath);
+                if (skinBytes == null || skinBytes.Length == 0)
+                    continue;
+
+                anySkinFound = true;
+
                 try
                 {
-                    if (!WowViewerM2RuntimeBridge.PreferNativeStaticRenderer)
-                        adapted = WarcraftNetM2Adapter.BuildRuntimeModel(modelData, skinBytes, resolvedModelPath, _buildVersion);
+                    ViewerLog.Trace($"[M2] Trying WMO doodad skin for {Path.GetFileName(originalModelPath)}: {skinPath} ({skinBytes.Length} bytes)");
+                    M2StaticRenderModel runtimeModel = WowViewerM2RuntimeBridge.BuildStaticRenderModel(modelData, skinBytes, resolvedModelPath, skinPath);
+                    MdxFile? adapted = null;
+                    try
+                    {
+                        if (!WowViewerM2RuntimeBridge.PreferNativeStaticRenderer)
+                            adapted = WarcraftNetM2Adapter.BuildRuntimeModel(modelData, skinBytes, resolvedModelPath, _buildVersion);
+                    }
+                    catch (Exception adapterEx)
+                    {
+                        ViewerLog.Debug(ViewerLog.Category.Mdx,
+                            $"[M2] M2->MDX adapter fallback failed for {Path.GetFileName(resolvedModelPath)}: {adapterEx.Message} (native renderer will be used)");
+                    }
+
+                    var route = M2RouteDecision.Create(originalModelPath, buildProfileId, M2RouteType.AdapterSkin, M2RouteType.AdapterSkin, skinPath);
+                    _doodadRouteDecisions[NormalizeDoodadPath(originalModelPath)] = route;
+                    M2RouteDiagnostics.LogRouteDecision(route);
+
+                    ViewerLog.Info(ViewerLog.Category.Mdx,
+                        $"[M2] Selected WMO doodad skin for {Path.GetFileName(originalModelPath)}: {skinPath} ({skinBytes.Length} bytes)");
+                    return WowViewerM2RuntimeBridge.CreateRenderer(
+                        _gl,
+                        runtimeModel,
+                        adapted,
+                        Path.GetDirectoryName(resolvedModelPath)?.Replace('/', '\\') ?? _modelDir,
+                        _dataSource,
+                        _texResolver,
+                        _buildVersion,
+                        resolvedModelPath,
+                        deferInitialTextureLoads: _deferInitialDoodadLoads);
                 }
-                catch (Exception adapterEx)
+                catch (Exception ex)
                 {
+                    lastSkinError = ex;
                     ViewerLog.Debug(ViewerLog.Category.Mdx,
-                        $"[M2] M2->MDX adapter fallback failed for {Path.GetFileName(resolvedModelPath)}: {adapterEx.Message} (native renderer will be used)");
+                        $"[M2] WMO doodad skin candidate failed for {Path.GetFileName(originalModelPath)}: {skinPath} ({ex.Message})");
                 }
-
-                var route = M2RouteDecision.Create(originalModelPath, buildProfileId, M2RouteType.AdapterSkin, M2RouteType.AdapterSkin, skinPath);
-                _doodadRouteDecisions[NormalizeDoodadPath(originalModelPath)] = route;
-                M2RouteDiagnostics.LogRouteDecision(route);
-
-                ViewerLog.Info(ViewerLog.Category.Mdx,
-                    $"[M2] Selected WMO doodad skin for {Path.GetFileName(originalModelPath)}: {skinPath} ({skinBytes.Length} bytes)");
-                return WowViewerM2RuntimeBridge.CreateRenderer(
-                    _gl,
-                    runtimeModel,
-                    adapted,
-                    Path.GetDirectoryName(resolvedModelPath)?.Replace('/', '\\') ?? _modelDir,
-                    _dataSource,
-                    _texResolver,
-                    _buildVersion,
-                    resolvedModelPath,
-                    deferInitialTextureLoads: _deferInitialDoodadLoads);
             }
-            catch (Exception ex)
-            {
-                lastSkinError = ex;
-                ViewerLog.Debug(ViewerLog.Category.Mdx,
-                    $"[M2] WMO doodad skin candidate failed for {Path.GetFileName(originalModelPath)}: {skinPath} ({ex.Message})");
-            }
+
+            return null;
         }
+
+        if (TryLoadFromSkins(directCandidates) is { } directRenderer)
+            return directRenderer;
+
+        string? bestSkinPath = ResolveBestSkinPath(resolvedModelPath);
+        if (!string.IsNullOrWhiteSpace(bestSkinPath) && TryLoadFromSkins([bestSkinPath]) is { } scannedRenderer)
+            return scannedRenderer;
 
         if (!anySkinFound)
         {
@@ -758,7 +776,10 @@ internal sealed class WmoDoodadController : IDisposable
         try
         {
             byte[]? skinBytes = null;
-            foreach (string skinPath in WarcraftNetM2Adapter.BuildSkinCandidates(resolvedModelPath).Distinct(StringComparer.OrdinalIgnoreCase))
+            IEnumerable<string> candidates = WarcraftNetM2Adapter.BuildSkinCandidates(resolvedModelPath);
+            if (WarcraftNetM2Adapter.TryGetSkinPathFromFileDataIds(modelData) is { } sfidSkinPath)
+                candidates = candidates.Prepend(sfidSkinPath);
+            foreach (string skinPath in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 skinBytes = ReadDoodadFileData(skinPath);
                 if (skinBytes != null && skinBytes.Length > 0)

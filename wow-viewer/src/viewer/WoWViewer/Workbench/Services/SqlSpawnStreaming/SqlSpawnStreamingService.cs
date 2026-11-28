@@ -80,14 +80,17 @@ internal sealed class SqlSpawnStreamingService
     private readonly FakeChatWindowService _chatWindow = new();
     private readonly WorldEventRegistry _eventRegistry = new();
     private int _selectedEventId = 0; // 0 = Base World Only, -1 = Show All, >0 = specific holiday event
-    private int _lastSelectedSpawnId = -1;
+    private (WorldSpawnType Type, int SpawnId, int EntryId)? _lastSelectedSpawnKey;
     private bool _showChatOverlay = true;
+    private bool _isLoadingFlavor;
 
     private WorldSpawnRecord? _selectedGossipSpawn = null;
 
     internal WorldDialogueService DialogueService => _dialogueService;
     internal FakeChatWindowService ChatWindow => _chatWindow;
     internal WorldEventRegistry EventRegistry => _eventRegistry;
+    internal IReadOnlyList<WorldSpawnRecord>? CachedMapSpawns =>
+        _sqlMapSpawnsCacheMapId == _currentMapId ? _sqlMapSpawnsCache : null;
 
     public enum PopulationDatasetMode
     {
@@ -203,21 +206,57 @@ internal sealed class SqlSpawnStreamingService
 
     internal static string? ResolveDatasetPathForVersion(string version)
     {
-        string[] candidates =
-        {
-            Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "data", "population", version)),
-            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "data", "population", version)),
-            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "data", "population", version)),
-            $@"I:\parp\parp-tools\wow-viewer\data\population\{version}"
-        };
-
-        foreach (var c in candidates)
-        {
-            if (Directory.Exists(c) && SqlWorldPopulationService.DetectIsJsonDataset(c))
-                return c;
-        }
+        string? candidate = DialogueSpawnPolicy.ResolvePopulationDatasetRoot(version);
+        if (candidate != null && SqlWorldPopulationService.DetectIsJsonDataset(candidate))
+            return candidate;
 
         return null;
+    }
+
+    internal string ResolveTargetDatasetVersion() => _datasetMode switch
+    {
+        PopulationDatasetMode.Alpha053 => "0.5.3",
+        PopulationDatasetMode.Wrath335a => "3.3.5a",
+        _ => DetectActiveClientVersion(),
+    };
+
+    internal void EnsureFlavorDataLoadedForActiveVersion(bool forceReload = false)
+    {
+        string targetVersion = ResolveTargetDatasetVersion();
+        if (!forceReload
+            && _dialogueService.HasFlavorData
+            && string.Equals(_dialogueService.LoadedVersion, targetVersion, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (_isLoadingFlavor || _dialogueService.IsLoading)
+            return;
+
+        if (!forceReload
+            && _dialogueService.LoadAttempted
+            && !_dialogueService.HasFlavorData
+            && string.Equals(_activeVersionDetected, targetVersion, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        EnsureDatasetRootConfigured();
+        string datasetRoot = _sqlAlphaCoreRoot;
+        _activeVersionDetected = targetVersion;
+        _isLoadingFlavor = true;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _dialogueService.LoadFlavorDataAsync(targetVersion, datasetRoot).ConfigureAwait(false);
+            }
+            finally
+            {
+                _isLoadingFlavor = false;
+            }
+        });
     }
 
     internal void EnsureDatasetRootConfigured()
@@ -229,12 +268,7 @@ internal sealed class SqlSpawnStreamingService
             return;
         }
 
-        string targetVersion = _datasetMode switch
-        {
-            PopulationDatasetMode.Alpha053 => "0.5.3",
-            PopulationDatasetMode.Wrath335a => "3.3.5a",
-            _ => DetectActiveClientVersion()
-        };
+        string targetVersion = ResolveTargetDatasetVersion();
 
         _activeVersionDetected = targetVersion;
         string? resolved = ResolveDatasetPathForVersion(targetVersion);
@@ -286,37 +320,12 @@ internal sealed class SqlSpawnStreamingService
             return;
         if (_worldScene.Selection.SelectedObjectType != Terrain.ObjectType.Mdx)
             return;
-        if (_sqlMapSpawnsCache == null || _sqlMapSpawnsCacheMapId != _currentMapId)
-            return;
 
         var inst = _worldScene.Selection.SelectedInstance.Value;
-        var spawn = _sqlMapSpawnsCache.FirstOrDefault(s =>
-            (inst.SpawnId.HasValue ? s.SpawnId == inst.SpawnId.Value : s.SpawnId == inst.UniqueId) &&
-            (string.IsNullOrEmpty(s.ModelPath) || string.Equals(Path.GetFileName(s.ModelPath), inst.ModelName, StringComparison.OrdinalIgnoreCase)));
-        if (spawn == null)
+        if (!DialogueSpawnPolicy.TryMatchSpawnForInstance(in inst, CachedMapSpawns, out WorldSpawnRecord? spawn) || spawn == null)
             return;
 
-        // Auto-activate dialogue / gossip / quests into chat once when selecting a new entity
-        if (_lastSelectedSpawnId != spawn.SpawnId)
-        {
-            _lastSelectedSpawnId = spawn.SpawnId;
-            if (spawn.SpawnType == WorldSpawnType.Creature)
-            {
-                var gossip = _dialogueService.GetGossipForCreature(spawn.EntryId);
-                if (gossip.Count > 0)
-                    _chatWindow.PostNpcBark(spawn.Name, gossip[0], DialogueChatType.Say);
-
-                var quests = _dialogueService.GetQuestsForCreature(spawn.EntryId);
-                if (quests.Count > 0)
-                    _chatWindow.PostSystemMessage($"[{spawn.Name}] offers {quests.Count} quest(s): {string.Join(", ", quests.Take(3).Select(q => q.Title))}");
-            }
-            else if (spawn.SpawnType == WorldSpawnType.GameObject)
-            {
-                var goQuests = _dialogueService.GetQuestsForGameObject(spawn.EntryId);
-                if (goQuests.Count > 0)
-                    _chatWindow.PostSystemMessage($"[{spawn.Name}] contains {goQuests.Count} quest(s): {string.Join(", ", goQuests.Take(3).Select(q => q.Title))}");
-            }
-        }
+        EnsureFlavorDataLoadedForActiveVersion();
 
         var mdxRenderer = _worldScene.Assets.GetMdx(inst.ModelKey);
         var animator = mdxRenderer?.Animator;
@@ -423,118 +432,256 @@ internal sealed class SqlSpawnStreamingService
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip($"Open Gossip panel in right sidebar with {gossipCount} gossip, {barkCount} barks, and {questCount} quests.");
         }
+    }
 
+    internal void PostGossipLineToChat(string sender, string rawText, DialogueChatType chatType = DialogueChatType.Say)
+    {
+        string formatted = DialogueSpawnPolicy.FormatDialogueText(rawText);
+        if (string.IsNullOrWhiteSpace(formatted))
+            return;
 
+        _showChatOverlay = true;
+        _chatWindow.IsVisible = true;
+        _chatWindow.PostNpcBark(sender, formatted, chatType);
+        _host.UiManager.ExpandChat();
+    }
 
+    internal void PostQuestToChat(QuestTemplateRecord quest)
+    {
+        string details = DialogueSpawnPolicy.FormatDialogueText(
+            !string.IsNullOrWhiteSpace(quest.Details) ? quest.Details : quest.Objectives);
+        string line = string.IsNullOrWhiteSpace(details)
+            ? $"Quest [{quest.QuestLevel}] {quest.Title}"
+            : $"Quest [{quest.QuestLevel}] {quest.Title}: {details}";
 
+        _showChatOverlay = true;
+        _chatWindow.IsVisible = true;
+        _chatWindow.PostSystemMessage(line);
+        _host.UiManager.ExpandChat();
+    }
 
+    internal void SelectGossipSpawnFromCurrentSelection()
+    {
+        WorldSpawnRecord? resolved = ResolveCurrentSelectedSpawn();
+        if (resolved != null)
+            _selectedGossipSpawn = resolved;
+    }
+
+    internal void SpeakSelectedCreatureGreetingInChat()
+    {
+        WorldSpawnRecord? spawn = GetActiveGossipSpawn();
+        if (spawn == null || spawn.SpawnType != WorldSpawnType.Creature)
+            return;
+
+        EnsureFlavorDataLoadedForActiveVersion();
+        var gossip = _dialogueService.GetGossipForCreature(spawn.EntryId);
+        if (gossip.Count > 0)
+        {
+            PostGossipLineToChat(spawn.Name, gossip[0], DialogueChatType.Say);
+            return;
+        }
+
+        var barks = _dialogueService.GetBarksForCreature(spawn.EntryId);
+        if (barks.Count > 0)
+            PostGossipLineToChat(spawn.Name, barks[0].Text, barks[0].Type);
     }
 
     internal void DrawGossipPanelContent()
     {
+        EnsureFlavorDataLoadedForActiveVersion();
+
         WorldSpawnRecord? spawn = GetActiveGossipSpawn();
         if (spawn == null)
         {
             SharedUiWidgets.DrawEmptyState(
                 "No Dialogue Selected",
-                "Select an NPC, creature, or game object in the world to view its gossip, ambient barks, and offered quests.");
+                "Select an NPC, creature, or game object in the world (or in Map Spawns) to view its gossip, ambient barks, and offered quests.");
             return;
         }
-
-
-
-
-
-
-
-
-
 
         string headerTitle = spawn.SpawnType == WorldSpawnType.Creature
             ? $"NPC: {spawn.Name}" + (!string.IsNullOrEmpty(spawn.Subname) ? $" <{spawn.Subname}>" : "")
             : $"GameObject: {spawn.Name}";
-        ImGui.TextColored(new Vector4(0.85f, 1f, 0.85f, 1f), headerTitle);
-        ImGui.TextDisabled($"SpawnId: {spawn.SpawnId}  Entry: {spawn.EntryId}");
+        ImGui.TextColored(UiTokens.Success, headerTitle);
+        ImGui.TextDisabled($"SpawnId: {spawn.SpawnId}  Entry: {spawn.EntryId}  Dataset: {(_dialogueService.HasFlavorData ? _dialogueService.LoadedVersion : ResolveTargetDatasetVersion())}");
         ImGui.Separator();
 
-        if (spawn.SpawnType == WorldSpawnType.Creature)
+        if (!_dialogueService.HasFlavorData)
         {
-            var gossipList = _dialogueService.GetGossipForCreature(spawn.EntryId);
-            if (gossipList.Count > 0)
+            if (_isLoadingFlavor || _dialogueService.IsLoading)
             {
-                ImGui.TextColored(new Vector4(1f, 0.85f, 0.45f, 1f), $"NPC Gossip & Dialogue ({gossipList.Count}):");
-                for (int i = 0; i < gossipList.Count; i++)
-                {
-                    string text = gossipList[i];
-                    ImGui.TextWrapped($"\"{text}\"");
-                    if (ImGui.SmallButton($"Speak in Chat##gossip_{i}"))
-                        _chatWindow.PostNpcBark(spawn.Name, text, DialogueChatType.Say);
-                    ImGui.Spacing();
-                }
-                ImGui.Separator();
+                SharedUiWidgets.DrawEmptyState(
+                    "Loading Dialogue Dataset",
+                    $"Loading flavor data for {ResolveTargetDatasetVersion()}...");
             }
-
-            var barks = _dialogueService.GetBarksForCreature(spawn.EntryId);
-            if (barks.Count > 0)
+            else
             {
-                ImGui.TextColored(new Vector4(0.8f, 0.9f, 1f, 1f), $"Ambient Barks ({barks.Count}):");
-                for (int i = 0; i < Math.Min(barks.Count, 10); i++)
-                {
-                    var b = barks[i];
-                    ImGui.TextWrapped($"[{b.Type}] \"{b.Text}\"");
-                    ImGui.SameLine();
-                    if (ImGui.SmallButton($"Bark##bark_{i}"))
-                        _chatWindow.PostNpcBark(spawn.Name, b.Text, b.Type);
-                }
-                ImGui.Separator();
+                SharedUiWidgets.DrawEmptyState(
+                    "Dialogue Dataset Not Loaded",
+                    $"Could not locate dialogue_flavor.json for {ResolveTargetDatasetVersion()}. Verify your population dataset path in Map Spawns.");
+                if (SharedUiWidgets.ActionButton("Retry Load Flavor Data##RetryFlavor", small: true))
+                    EnsureFlavorDataLoadedForActiveVersion(forceReload: true);
             }
+            return;
         }
 
+        var gossipList = spawn.SpawnType == WorldSpawnType.Creature
+            ? _dialogueService.GetGossipForCreature(spawn.EntryId)
+            : Array.Empty<string>();
+        var barks = spawn.SpawnType == WorldSpawnType.Creature
+            ? _dialogueService.GetBarksForCreature(spawn.EntryId)
+            : Array.Empty<DialogueTextRecord>();
         var offeredQuests = spawn.SpawnType == WorldSpawnType.Creature
             ? _dialogueService.GetQuestsForCreature(spawn.EntryId)
             : _dialogueService.GetQuestsForGameObject(spawn.EntryId);
-        if (offeredQuests.Count > 0)
+
+        if (gossipList.Count == 0 && barks.Count == 0 && offeredQuests.Count == 0)
         {
-            ImGui.TextColored(new Vector4(1f, 0.82f, 0.2f, 1f), $"Offered Quests ({offeredQuests.Count}):");
+            SharedUiWidgets.DrawEmptyState(
+                "No Recorded Dialogue",
+                $"No gossip greetings, ambient barks, or offered quests are recorded in the {_dialogueService.LoadedVersion} dataset for {spawn.Name} (Entry {spawn.EntryId}).");
+            return;
+        }
+
+        if (gossipList.Count > 0 && SharedUiWidgets.SectionHeader($"NPC Gossip & Dialogue ({gossipList.Count})", defaultOpen: true, id: "GossipGreetings"))
+        {
+            for (int i = 0; i < gossipList.Count; i++)
+            {
+                string formatted = DialogueSpawnPolicy.FormatDialogueText(gossipList[i]);
+                ImGui.TextWrapped($"\"{formatted}\"");
+                if (SharedUiWidgets.ActionButton($"Speak in Chat##gossip_{i}", small: true))
+                    PostGossipLineToChat(spawn.Name, gossipList[i], DialogueChatType.Say);
+                ImGui.Spacing();
+            }
+        }
+
+        if (barks.Count > 0 && SharedUiWidgets.SectionHeader($"Ambient Barks ({barks.Count})", defaultOpen: true, id: "GossipBarks"))
+        {
+            for (int i = 0; i < Math.Min(barks.Count, 15); i++)
+            {
+                var b = barks[i];
+                string formattedBark = DialogueSpawnPolicy.FormatDialogueText(b.Text);
+                ImGui.TextWrapped($"[{b.Type}] \"{formattedBark}\"");
+                if (SharedUiWidgets.ActionButton($"Bark in Chat##bark_{i}", small: true))
+                    PostGossipLineToChat(spawn.Name, b.Text, b.Type);
+                ImGui.Spacing();
+            }
+        }
+
+        if (offeredQuests.Count > 0 && SharedUiWidgets.SectionHeader($"Offered Quests ({offeredQuests.Count})", defaultOpen: true, id: "GossipQuests"))
+        {
             for (int i = 0; i < offeredQuests.Count; i++)
             {
                 var q = offeredQuests[i];
                 ImGui.BulletText($"[{q.QuestLevel}] {q.Title}");
                 if (!string.IsNullOrEmpty(q.Objectives))
-                    ImGui.TextDisabled($"   Objectives: {q.Objectives}");
+                    ImGui.TextDisabled($"   Objectives: {DialogueSpawnPolicy.FormatDialogueText(q.Objectives)}");
                 if (!string.IsNullOrEmpty(q.Details))
                 {
-                    ImGui.TextWrapped($"   {q.Details}");
-                    if (ImGui.SmallButton($"Post Quest Text##q_{q.QuestId}"))
-                        _chatWindow.PostSystemMessage($"Quest [{q.QuestLevel}] {q.Title}: {q.Details}");
+                    ImGui.TextWrapped($"   {DialogueSpawnPolicy.FormatDialogueText(q.Details)}");
                 }
+                if (SharedUiWidgets.ActionButton($"Post Quest Text##q_{q.QuestId}_{i}", small: true))
+                    PostQuestToChat(q);
                 ImGui.Spacing();
             }
         }
+    }
 
+    private WorldSpawnRecord? ResolveCurrentSelectedSpawn()
+    {
+        if (_worldScene != null && _worldScene.Selection.SelectedInstance.HasValue)
+        {
+            var inst = _worldScene.Selection.SelectedInstance.Value;
+            if (DialogueSpawnPolicy.TryMatchSpawnForInstance(in inst, CachedMapSpawns, out WorldSpawnRecord? matched)
+                && matched != null)
+            {
+                return matched;
+            }
+        }
+
+        return null;
     }
 
     private WorldSpawnRecord? GetActiveGossipSpawn()
     {
-        if (_worldScene != null && _worldScene.Selection.SelectedInstance.HasValue && _sqlMapSpawnsCache != null)
+        WorldSpawnRecord? matched = ResolveCurrentSelectedSpawn();
+        if (matched != null)
         {
-            var inst = _worldScene.Selection.SelectedInstance.Value;
-            var matched = _sqlMapSpawnsCache.FirstOrDefault(s =>
-                (inst.SpawnId.HasValue ? s.SpawnId == inst.SpawnId.Value : s.SpawnId == inst.UniqueId) &&
-                (string.IsNullOrEmpty(s.ModelPath) || string.Equals(Path.GetFileName(s.ModelPath), inst.ModelName, StringComparison.OrdinalIgnoreCase)));
-            if (matched != null)
+            _selectedGossipSpawn = matched;
+            return matched;
+        }
+
+        return _selectedGossipSpawn;
+    }
+
+    private void UpdateSelectionDialogueState()
+    {
+        if (_worldScene == null || !_worldScene.Selection.SelectedInstance.HasValue)
+        {
+            _lastSelectedSpawnKey = null;
+            return;
+        }
+
+        WorldSpawnRecord? spawn = ResolveCurrentSelectedSpawn();
+        if (spawn == null)
+        {
+            _lastSelectedSpawnKey = null;
+            return;
+        }
+
+        _selectedGossipSpawn = spawn;
+        var key = (spawn.SpawnType, spawn.SpawnId, spawn.EntryId);
+        if (_lastSelectedSpawnKey == key)
+            return;
+
+        EnsureFlavorDataLoadedForActiveVersion();
+        if (!_dialogueService.HasFlavorData)
+        {
+            // Wait until flavor loading finishes (or definitively fails) before latching the key,
+            // so clicking an NPC right after map load still speaks as soon as data arrives.
+            if (_isLoadingFlavor || _dialogueService.IsLoading || !_dialogueService.LoadAttempted)
+                return;
+        }
+
+        _lastSelectedSpawnKey = key;
+        bool postedAny = false;
+
+        if (spawn.SpawnType == WorldSpawnType.Creature)
+        {
+            var gossip = _dialogueService.GetGossipForCreature(spawn.EntryId);
+            if (gossip.Count > 0)
             {
-                _selectedGossipSpawn = matched;
-                return matched;
+                _chatWindow.PostNpcBark(spawn.Name, DialogueSpawnPolicy.FormatDialogueText(gossip[0]), DialogueChatType.Say);
+                postedAny = true;
+            }
+
+            var quests = _dialogueService.GetQuestsForCreature(spawn.EntryId);
+            if (quests.Count > 0)
+            {
+                _chatWindow.PostSystemMessage($"[{spawn.Name}] offers {quests.Count} quest(s): {string.Join(", ", quests.Take(3).Select(q => q.Title))}");
+                postedAny = true;
             }
         }
-        return _selectedGossipSpawn;
+        else if (spawn.SpawnType == WorldSpawnType.GameObject)
+        {
+            var goQuests = _dialogueService.GetQuestsForGameObject(spawn.EntryId);
+            if (goQuests.Count > 0)
+            {
+                _chatWindow.PostSystemMessage($"[{spawn.Name}] contains {goQuests.Count} quest(s): {string.Join(", ", goQuests.Take(3).Select(q => q.Title))}");
+                postedAny = true;
+            }
+        }
+
+        if (postedAny && _showChatOverlay && _chatWindow.IsVisible)
+            _host.UiManager.ExpandChat();
     }
 
     internal void UpdateSqlSpawnStreaming()
     {
         if (_worldScene == null)
             return;
+
+        UpdateSelectionDialogueState();
 
         // Proximity ambient barks for camera near NPCs
         if (_lastAppliedSpawns != null && _lastAppliedSpawns.Count > 0 && _sqlMapSpawnsCacheMapId == _currentMapId)
@@ -665,9 +812,10 @@ internal sealed class SqlSpawnStreamingService
                 // Load events registry for holiday filtering
                 await _eventRegistry.LoadAsync(root).ConfigureAwait(false);
 
-                // Load dialogue & flavor dataset
+                // Load dialogue & flavor dataset matching the selected population dataset version
                 string clientVer = DetectActiveClientVersion();
-                await _dialogueService.LoadFlavorDataAsync(clientVer, root).ConfigureAwait(false);
+                string datasetVer = ResolveTargetDatasetVersion();
+                await _dialogueService.LoadFlavorDataAsync(datasetVer, root).ConfigureAwait(false);
 
                 var mapSpawns = await _sqlPopulationService
                     .LoadMapSpawnsAsync(targetMapId, requestedMax, incCreatures, incGos)
@@ -839,13 +987,9 @@ internal sealed class SqlSpawnStreamingService
             return false;
         if (_worldScene.Selection.SelectedObjectType != Terrain.ObjectType.Mdx)
             return false;
-        if (_sqlMapSpawnsCache == null || _sqlMapSpawnsCacheMapId != _currentMapId)
-            return false;
 
         var inst = _worldScene.Selection.SelectedInstance.Value;
-        return _sqlMapSpawnsCache.Any(s =>
-            (inst.SpawnId.HasValue ? s.SpawnId == inst.SpawnId.Value : s.SpawnId == inst.UniqueId) &&
-            (string.IsNullOrEmpty(s.ModelPath) || string.Equals(Path.GetFileName(s.ModelPath), inst.ModelName, StringComparison.OrdinalIgnoreCase)));
+        return DialogueSpawnPolicy.TryMatchSpawnForInstance(in inst, CachedMapSpawns, out _);
     }
 
     internal void DrawPopulationSubTabContent()
@@ -1102,13 +1246,19 @@ internal sealed class SqlSpawnStreamingService
                         ImGui.TableSetColumnIndex(2);
                         bool isSelected = _selectedSpawnListIndex == sp.SpawnId;
                         if (ImGui.Selectable($"{sp.Name}##sp_{sp.SpawnId}", isSelected, ImGuiSelectableFlags.SpanAllColumns | ImGuiSelectableFlags.AllowDoubleClick))
+                        {
                             _selectedSpawnListIndex = sp.SpawnId;
+                            _selectedGossipSpawn = sp;
+                        }
 
                         // Check the double-click on the item itself; inside a table row the
                         // Selectable's return value can be consumed by the row before the
                         // double-click is observed.
                         if (ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
+                        {
+                            _selectedGossipSpawn = sp;
                             TeleportCameraToSpawn(sp);
+                        }
 
                         ImGui.TableSetColumnIndex(3);
                         ImGui.TextUnformatted($"{sp.PositionWow.X:F1}, {sp.PositionWow.Y:F1}, {sp.PositionWow.Z:F1}");
@@ -1116,6 +1266,7 @@ internal sealed class SqlSpawnStreamingService
                         ImGui.TableSetColumnIndex(4);
                         if (ImGui.SmallButton($"Goto##btn_{sp.SpawnId}"))
                         {
+                            _selectedGossipSpawn = sp;
                             TeleportCameraToSpawn(sp);
                         }
                     }

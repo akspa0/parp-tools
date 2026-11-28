@@ -2,7 +2,7 @@
 
 Preservation, conversion, reverse engineering, analysis, and 3D visualization tooling for World of Warcraft client data.
 
-**Current Development Version**: `v0.7.0-dev` (from `wow-viewer/eng/Version.props`). **Latest stable release**: `v0.6.0.1`. Client support is format- and build-specific; see the [support matrix](wow-viewer/README.md#client-era-support-matrix) and [active status/proof gates](wow-viewer/specs/STATUS.md). **Bring your own data** — no game data is shipped. [Latest stable release notes](wow-viewer/docs/releases/v0.6.0.1.md)
+**Current Version**: `v0.7.0` (from `wow-viewer/eng/Version.props`). Client support is format- and build-specific; see the [support matrix](wow-viewer/README.md#client-era-support-matrix) and [active status/proof gates](wow-viewer/specs/STATUS.md). **Bring your own data** — no game data is shipped. [Latest release notes](wow-viewer/docs/releases/v0.7.0.md)
 **Primary Project Directory**: `wow-viewer/`  
 **Target Runtime**: .NET 10 (`net10.0`) & Python 3.12+ (`uv`)
 
@@ -43,6 +43,7 @@ parp-tools/
 │   │   ├── converter/                   # wowviewer-converter: Alpha ↔ LK map format converter
 │   │   ├── harvest/                     # wowviewer-harvest: terrain tensor extractor & minimap composer
 │   │   ├── capture/                     # Headless validation and golden frame capture
+│   │   ├── population/                  # Multi-version SQL spawn & gossip extractor
 │   │   └── validation-capture/          # Visual screenshot and regression capture
 │   ├── data-harvester/             # Python ML dataset builder and training workflows (uv)
 │   ├── tests/                      # xUnit test suites (Core, Editor, IO, PM4)

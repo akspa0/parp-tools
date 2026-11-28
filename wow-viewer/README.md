@@ -1,6 +1,6 @@
 # WoWViewer Toolkit (`wow-viewer`)
 
-The primary development and runtime workspace for `parp-tools`. This project provides a library-first .NET 10 architecture for parsing, inspecting, rendering, and reconciling World of Warcraft client data. **Current development version: v0.7.0-dev** (see [`eng/Version.props`](eng/Version.props)); latest stable release: **v0.6.0.1**. Client support is format- and build-specific: legacy coverage ranges from complete to partial by era, 5.0.1 has been tested, and modern CASC has been tested on WoW: Forever `wow_classic_beta` 1.60.1.69876 (11.2.7-based). The 12.x M2 path is Warcraft.NET-backed. Current implementation and proof status: [`specs/STATUS.md`](specs/STATUS.md).
+The primary development and runtime workspace for `parp-tools`. This project provides a library-first .NET 10 architecture for parsing, inspecting, rendering, and reconciling World of Warcraft client data. **Current version: v0.7.0** (see [`eng/Version.props`](eng/Version.props) and [`docs/releases/v0.7.0.md`](docs/releases/v0.7.0.md)). Client support is format- and build-specific: legacy coverage ranges from complete to partial by era, 5.0.1 has been tested, and modern CASC has been tested on WoW: Forever `wow_classic_beta` 1.60.1.69876 (11.2.7-based). The 12.x M2 path is Warcraft.NET-backed. Current implementation and proof status: [`specs/STATUS.md`](specs/STATUS.md).
 
 > **Bring your own data.** parp-tools ships no game data. Point it at your own client install, MPQ set, CASC install or extracted map folder.
 
@@ -36,9 +36,9 @@ An interactive desktop viewer built with Silk.NET, OpenGL, and ImGui:
 - **`wowviewer-converter` (`tools/converter`)**: Bidirectional converter between Alpha monolithic WDT maps and modern LK ADT/WDT directories.
 - **`wowviewer-harvest` (`tools/harvest`)**: High-throughput extraction of terrain tensors (elevation, normals, alpha masks) into Zarr/NPZ archives and synthetic minimap images.
 - **`wowviewer-capture` (`tools/capture`) & `validation-capture`**: Automated headless camera renders and regression visual captures.
-- **`mask-validate`, `wdl-read`, `wmo-minimap`, and `v22-enrich`**: ADT texture-mask validation, WDL read/synthesis, WMO/minimap data probes, and V18 asset enrichment.
+- **`mask-validate`, `population`, `wdl-read`, `wmo-minimap`, and `v22-enrich`**: ADT texture-mask validation, multi-version SQL population extraction, WDL read/synthesis, WMO/minimap data probes, and V18 asset enrichment.
 
-Each of the four platform releases has a separate CLI-tools ZIP containing all nine compiled apphosts
+Each of the four platform releases has a separate CLI-tools ZIP containing all ten compiled apphosts
 and project manifests in one shared output directory; common libraries, DBDs and listfiles are emitted
 once. The viewer ZIP stays smaller and independent. See
 [`tools/README.md`](tools/README.md) for direct launch examples and the complete tool map.
@@ -105,17 +105,15 @@ dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.T
 
 ## Desktop Viewer UI Layout
 
-The scene is framed by a left action rail / left dock and a right action rail / right dock. The
-minimap sits at the top of the right dock; chat is a fixed dock between the sidebars.
+The 3D scene is framed by compact left and right pictogram action rails (`[` and `]`; `Tab` hides all chrome) that toggle anchored, resizable `LeftDock` and `RightDock` panels without floating tool windows over the viewport:
 
-- **Left dock**: Workspace, Files, Maps, Assets, Taxi, Capture, Diagnostics, Options, and Layers.
-- **Right dock**: destination-scoped Inspector/World/Model/PM4/Exports content, with Editor,
-  Archaeology, and Spawns panels in their owning destinations.
-- **Bottom bar**: the PM4 scene toggle, a Layers & Opacity drop-up, Viewer/Editor/Archaeology/Options
-  destination switches, and FPS/frame-time diagnostics.
+- **Left action rail & `LeftDock`**: `Workspace` (camera, fog, lighting, skybox), `File Browser` (including `WC3 Beta` data), `Maps` (auto-opens once per client activation), `Assets`, `Texture Masks`, `Taxi`, `Capture`, `Diagnostics`, `Audio`, and `Options`.
+- **Right action rail & `RightDock`**: sits cleanly below the upper-right `Minimap` (`M` toggles fullscreen) and hosts `Inspector` (`I`), `World`, `Gossip`, `PM4` (`P`), `Reconstruction`, `Exports`, and `Spawns`, plus the docked `Editor` and `Archaeology` workbenches (also reachable from `View > Workspaces`).
+- **Viewport overlays & chat**: a top-middle contextual selection header displays the selected object's name and category color (shared with hover tooltips and bounding boxes); the lower-left `Chat` dock starts collapsed.
+- **Bottom toolbar & status bar**: non-scrolling toolbar with per-liquid-family toggles (`Water`, `Ocean`, `Magma`, `Slime`), `Doodads`, `WMOs`, `Terrain`, `PM4`, `Tile`/`Chunk`/`Cell` grids, `Mute` (muted by default), `Layers`, and `M2/MDX` + `WMO` opacity sliders; status bar below with coordinates and FPS-hover diagnostics disclosure.
 
 The control catalog is [`eng/ui/ui-controls.json`](eng/ui/ui-controls.json); the generated
-[`UI-REFERENCE.md`](docs/WoWViewer/UI-REFERENCE.md) is the authoritative control list.
+[`UI-REFERENCE.md`](docs/WoWViewer/UI-REFERENCE.md) (194 controls, searchable via `Help > UI Reference`) is build-enforced.
 
 See the **[Desktop Viewer User Guide](docs/WoWViewer/USERGUIDE.md)** for a full manual detailing every keybinding, destination, and workflow, and the **[UI reference](docs/WoWViewer/UI-REFERENCE.md)** for the generated list of every control.
 
@@ -157,7 +155,7 @@ Alpha 0.5.3–0.5.5 uses a distinct monolithic WDT map format; later clients use
 | **Later legacy** | Through 5.0.1 | **5.0.1 tested; overall partial** | Format-family coverage varies across later legacy builds |
 | **Modern CASC** | WoW: Forever 1.60.1 (build 703xx+) | **Tested** | `wow_classic_beta` is 11.2.7-based; `MAID`/`MDID` terrain, FileDataID placements, `MD21` M2, `GFID`/`MODI` WMO, DB2, and DAT v26 terrain project files; 12.x M2 parsing uses Warcraft.NET |
 
-**Support summary (v0.7.0-dev):** 0.5.3–0.11 complete; 0.12–5.x partial, with 5.0.1 tested; modern CASC tested on WoW: Forever `wow_classic_beta` 1.60.1.69876. Support remains format/build-specific rather than a blanket guarantee for an entire era.
+**Support summary (v0.7.0):** 0.5.3–0.11 complete; 0.12–5.x partial, with 5.0.1 tested; modern CASC tested on WoW: Forever `wow_classic_beta` 1.60.1.69876. Support remains format/build-specific rather than a blanket guarantee for an entire era.
 
 The M2 reader path for 12.x data uses Warcraft.NET; per-format and per-build validation remains distinct from the tested 1.60.1 and 703xx+ builds.
 

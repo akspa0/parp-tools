@@ -28,19 +28,17 @@ dotnet run --project I:/parp/parp-tools/wow-viewer/src/viewer/WoWViewer/WoWViewe
 configuration. Do not bake it into source code, tests, or portable documentation examples that
 are meant to run elsewhere.
 
-## Main Surfaces
+## Main Surfaces (`ViewerUiManager` v0.7.0)
 
 | Surface | Role |
 |---|---|
-| Navigator | Client roots, file tree, world maps, phase maps, and source selection. |
-| Viewport | Streaming world render, fly camera, selection, overlays, terrain, WMO, M2/MDX, lighting, and audio markers. |
-| Quick | Compact status and common operational shortcuts. |
-| Inspect | Selected model, terrain, ADT/MCNK, PM4, scene investigation, animation, and action details. |
-| Scene | Placements, level-of-detail controls, and scene-scoped state. |
-| Utilities | Minimap, audio, performance counters, frame history, captures, and diagnostics. |
-| Experimental | Terrain lab, archaeology, and bounded prototype surfaces. |
+| Top Menu (`File`, `View`, `Help`) | Shared path-picker file/client loaders, `Workspaces` switcher, `Text Size` & layout/scale recovery, `Keyboard Shortcuts` (`F1`), searchable `UI Reference`, and `About`. |
+| Left Action Rail & `LeftDock` (`[`) | `Workspace` (camera, fog, lighting, sky), `File Browser` (`WC3 Beta` + client archives), `Maps` (auto-opens on client activation), `Assets`, `Texture Masks`, `Taxi`, `Capture`, `Diagnostics`, `Audio`, and `Options`. |
+| Right Action Rail & `RightDock` (`]`) | Docked below the upper-right `Minimap` (`M` fullscreen): `Inspector` (`I`), `World`, `Gossip`, `PM4` (`P`), `Reconstruction`, `Exports`, `Spawns`, plus the `Editor` and `Archaeology` workbenches. |
+| Viewport & Contextual Header | Full-width OpenGL 3.3 scene, 3D client cursor, top-middle contextual selected-object bar with shared category colors, hover tooltips, and collapsed-by-default lower-left `Chat` dock. |
+| Bottom Toolbar & Status Bar | Non-scrolling scene toggles (`Water`, `Ocean`, `Magma`, `Slime`, `Doodads`, `WMOs`, `Terrain`, `PM4`, `Tile`/`Chunk`/`Cell`, `Mute`, `Layers`, M2/WMO opacity) and status strip with FPS-hover diagnostics disclosure. |
 
-See [the user guide](../../../docs/WoWViewer/USERGUIDE.md) for controls and end-user workflows.
+See [the user guide](../../../docs/WoWViewer/USERGUIDE.md) and [generated UI reference](../../../docs/WoWViewer/UI-REFERENCE.md) for controls and end-user workflows.
 
 ## Development Boundaries
 

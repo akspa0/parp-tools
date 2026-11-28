@@ -166,7 +166,7 @@ internal sealed partial class ViewerUiManager
 
     internal void ToggleRightDock(ViewerPanel panel)
     {
-        if (_rightDockOpen && ViewerPanel == panel)
+        if (_rightDockOpen && Destination == WorkbenchTab.Viewer && ViewerPanel == panel)
         {
             _rightDockOpen = false;
         }
@@ -175,8 +175,22 @@ internal sealed partial class ViewerUiManager
             if (Destination != WorkbenchTab.Viewer) Navigate(WorkbenchTab.Viewer);
             ViewerPanel = panel;
             _rightDockOpen = true;
+            _host.ShowRightSidebar = true;
         }
         SaveLayout();
+    }
+
+    internal void ToggleDestinationDock(WorkbenchTab destination)
+    {
+        if (_rightDockOpen && Destination == destination)
+        {
+            _rightDockOpen = false;
+            SaveLayout();
+        }
+        else
+        {
+            Navigate(destination);
+        }
     }
 
     internal void CloseRightDock()
@@ -336,6 +350,14 @@ internal sealed partial class ViewerUiManager
         }
         while (_host.MainMenuBar.TryTakePopupRequest(out string popup)) _popups.Request(popup);
         _popups.Draw();
+    }
+
+    internal void ExpandChat()
+    {
+        if (!_chatCollapsed)
+            return;
+        _chatCollapsed = false;
+        SaveLayout();
     }
 
     private void DrawChat()

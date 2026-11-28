@@ -34,7 +34,8 @@ Last verified against `WowViewer.slnx`, `Directory.Build.props`, `.gitmodules` a
 | `WowViewer.Tool.Harvest` | CLI terrain tensor harvester | `tools/harvest/` |
 | `WowViewer.Tool.Capture` / `ValidationCapture` | Headless capture | `tools/capture/`, `tools/validation-capture/` |
 | `WowViewer.Tool.MaskValidate` · `WdlRead` · `WmoMinimap` | Focused CLIs | `tools/mask-validate/`, `tools/wdl-read/`, `tools/wmo-minimap/` |
-| `WowViewer.Tool.V22Enrich` | On disk, **not** in `WowViewer.slnx` | `tools/enrich/` |
+| `WowViewer.Tool.PopulationExtractor` | Multi-version SQL world spawn & gossip extractor | `tools/population/` |
+| `WowViewer.Tool.V22Enrich` | V18 store asset enrichment stream generator | `tools/enrich/` |
 | ~~`WowViewer.Tool.AnimFarm`~~ | **Does not exist.** Spec 053 stopped after its loader layer; `tools/animfarm/` is an empty solution folder. | — |
 | Data harvester (Python) | Dataset building, model training/inference | `data-harvester/` |
 

@@ -178,10 +178,14 @@ internal sealed class Pm4WorkbenchSidebarService
             bool showPm4Mscn = overlay.ShowPm4MscnNodes;
             if (ImGui.Checkbox("MSCN Nodes (cyan, boundary chain)", ref showPm4Mscn))
                 overlay.ShowPm4MscnNodes = showPm4Mscn;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("MSCN: Ordered boundary contour chains forming navmesh perimeter loops and cross-tile connector anchors.");
 
             bool showPm4Mspv = overlay.ShowPm4MspvNodes;
             if (ImGui.Checkbox("MSPV Nodes (magenta, MSLK wall vertices)", ref showPm4Mspv))
                 overlay.ShowPm4MspvNodes = showPm4Mspv;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("MSPV: 3D interface vertices for vertical walls, steps, and cross-tile boundary portals defined by MSLK adjacency links via MSPI.");
 
             bool renderNodesAsCubes = overlay.Pm4RenderNodesAsCubes;
             if (ImGui.Checkbox("Nodes as Solid Cubes", ref renderNodesAsCubes))

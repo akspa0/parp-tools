@@ -668,10 +668,9 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         // instead of the ~15.6 ms default granularity. The OS reverts this at process exit.
         if (OperatingSystem.IsWindows())
             timeBeginPeriod(1);
-        // TEMPORARY DIAGNOSTIC (UI flicker hunt): logs per-frame shell state, layout rects and
-        // ImGui draw-data sizes to output/settings/ui-oscilloscope.log. On by default during
-        // the flicker investigation; PARP_UI_OSCILLOSCOPE=0 opts out.
-        if (Environment.GetEnvironmentVariable("PARP_UI_OSCILLOSCOPE") != "0")
+        // Opt-in UI frame/layout diagnostic: logs per-frame shell state, layout rects and
+        // ImGui draw-data sizes to output/settings/ui-oscilloscope.log only when PARP_UI_OSCILLOSCOPE=1.
+        if (Environment.GetEnvironmentVariable("PARP_UI_OSCILLOSCOPE") == "1")
             _uiOscilloscope = new UiOscilloscope();
         _input = _window.CreateInput();
         _imGui = new ImGuiController(_gl, _window, _input);
@@ -800,8 +799,9 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         _minimapRenderer?.ProcessPendingLoads(
             maxLoads: (_fullscreenMinimap || _showMinimapWindow) ? 32 : 16,
             maxBudgetMs: (_fullscreenMinimap || _showMinimapWindow) ? 6.0 : 2.0);
-        // Spec 256 P2b: upload native M2 textures decoded off-thread (budgeted; at least one per frame).
+        // Spec 256 P2b / Spec 275 Phase 5: upload M2 and WMO textures decoded off-thread (budgeted).
         Rendering.M2TextureStreamer.ProcessCompleted(budgetMs: 4.0);
+        Rendering.WmoMaterialTextureStreamer.ProcessCompleted(budgetMs: 3.0);
         _sqlSpawnStreaming.UpdateSqlSpawnStreaming();
         _terrainWeakSignalRestore.UpdateTerrainWeakSignalRestoreForCamera();
     }
@@ -900,28 +900,35 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         _f1WasPressed = kb.IsKeyPressed(Key.F1);
 
         bool escPressed = kb.IsKeyPressed(Key.Escape);
-        if (canSceneConsumeKeyboard && escPressed && !_escKeyWasPressed)
+        if (escPressed && !_escKeyWasPressed && !ImGui.GetIO().WantTextInput)
         {
-            if (_fullscreenMinimap)
+            if (_uiManager.Popups.IsOpen)
             {
-                _minimapAndStatus.ToggleFullscreenMinimap();
+                _uiManager.CloseTopmostPopup();
             }
-            else if (_sceneClusterSelector3D != null && _sceneClusterSelector3D.IsActive)
+            else if (canSceneConsumeKeyboard)
             {
-                _sceneClusterSelector3D.Close();
-                _sceneHoverPick.ClearPendingClickSelection();
-            }
-            else if (_worldScene != null)
-            {
-                _sceneHoverPick.ClearPendingClickSelection();
-                _investigation.ClearSelectedWlLiquidBody(clearListIsolation: true);
-                _worldScene.Selection.ClearSelection();
-                _worldScene.TaxiActors.ClearTaxiSelection();
-                _worldScene.Pm4Overlay.ClearPm4ObjectSelection();
-                _taxiAndAreaPoi.ClearSelectedAreaPoiInfo();
-                _selectedObjectIndex = -1;
-                _selectedObjectType = "";
-                _selectedObjectInfo = "";
+                if (_fullscreenMinimap)
+                {
+                    _minimapAndStatus.ToggleFullscreenMinimap();
+                }
+                else if (_sceneClusterSelector3D != null && _sceneClusterSelector3D.IsActive)
+                {
+                    _sceneClusterSelector3D.Close();
+                    _sceneHoverPick.ClearPendingClickSelection();
+                }
+                else if (_worldScene != null)
+                {
+                    _sceneHoverPick.ClearPendingClickSelection();
+                    _investigation.ClearSelectedWlLiquidBody(clearListIsolation: true);
+                    _worldScene.Selection.ClearSelection();
+                    _worldScene.TaxiActors.ClearTaxiSelection();
+                    _worldScene.Pm4Overlay.ClearPm4ObjectSelection();
+                    _taxiAndAreaPoi.ClearSelectedAreaPoiInfo();
+                    _selectedObjectIndex = -1;
+                    _selectedObjectType = "";
+                    _selectedObjectInfo = "";
+                }
             }
         }
         _escKeyWasPressed = escPressed;
@@ -929,17 +936,14 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         bool pPressed = kb.IsKeyPressed(Key.P);
         if (canSceneConsumeKeyboard && pPressed && !_pKeyWasPressed)
         {
-            _showRightSidebar = true;
-            _uiManager.OpenViewer(ViewerPanel.PM4);
+            _uiManager.ToggleRightDock(ViewerPanel.PM4);
         }
         _pKeyWasPressed = pPressed;
 
         bool iPressed = kb.IsKeyPressed(Key.I);
         if (canSceneConsumeKeyboard && iPressed && !_iKeyWasPressed)
         {
-            _showRightSidebar = !_showRightSidebar;
-            if (_showRightSidebar)
-                _uiManager.OpenViewer(ViewerPanel.Inspector);
+            _uiManager.ToggleRightDock(ViewerPanel.Inspector);
         }
         _iKeyWasPressed = iPressed;
 

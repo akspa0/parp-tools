@@ -1,13 +1,13 @@
 # WoWViewer Comprehensive User Guide
 
-**Application Version**: `v0.6.0.1`
+**Application Version**: `v0.7.0`
 **Platform Support**: Windows x64, Linux x64, macOS (Apple Silicon arm64 / Intel x64)
 
 `WoWViewer` is an interactive 3D desktop application for inspecting, analyzing, rendering, and reconciling World of Warcraft client data.
 
-**Bring your own data.** No game data is shipped. Open your own client install, MPQ set, CASC install or extracted map folder.
+**Bring your own data.** No game data is shipped. Open your own client install, MPQ set, CASC install, WC3 Beta folder, or extracted map folder.
 
-**Supported clients:** 0.5.3 – 0.11 **complete**; 0.12 – 5.x **partial**; WoW: Forever 1.60.1 (`wow_classic_beta`, CASC) **stable**.
+**Supported clients:** 0.5.3 – 0.11 **complete**; 0.12 – 5.x **partial** (5.0.1 tested); WC3 Beta **beta**; WoW: Forever 1.60.1 (`wow_classic_beta`, CASC) **tested**.
 
 ---
 
@@ -17,15 +17,15 @@
 3. [User Interface Overview](#3-user-interface-overview)
 4. [Camera Controls and Shortcuts](#4-camera-controls-and-shortcuts)
 5. [World Viewing and Streaming](#5-world-viewing-and-streaming)
-6. [Camera Path Studio](#6-camera-path-studio)
+6. [Camera Path Studio & Taxi Riding](#6-camera-path-studio--taxi-riding)
 7. [Audio System and Positional Emitters](#7-audio-system-and-positional-emitters)
-8. [Lighting, Atmosphere, and Time of Day](#8-lighting-atmosphere-and-time-of-day)
-9. [PM4 Inspection (Viewer)](#9-pm4-inspection-viewer)
+8. [Lighting, Atmosphere, Sky, and Time of Day](#8-lighting-atmosphere-sky-and-time-of-day)
+9. [PM4 Inspection & Restoration Workbench](#9-pm4-inspection--restoration-workbench)
 10. [Phased Terrain Dual-Map Overlay](#10-phased-terrain-dual-map-overlay)
 11. [Rosetta Multi-Version Zarr Datastore & Cross-Era Loading](#11-rosetta-multi-version-zarr-datastore--cross-era-loading)
 12. [Modern CASC Clients: WoW: Forever](#12-modern-casc-clients-wow-forever)
 13. [DAT v26 Terrain Project Files (alpha)](#13-dat-v26-terrain-project-files-alpha)
-14. [Archaeology: Phase Maps and Map Layering](#14-archaeology-phase-maps-and-map-layering)
+14. [Archaeology: Phase Maps, Donor Tiles, and Map Layering](#14-archaeology-phase-maps-donor-tiles-and-map-layering)
 15. [Development Map Restoration and Experimental Research](#15-development-map-restoration-and-experimental-research)
 16. [Troubleshooting and FAQ](#16-troubleshooting-and-faq)
 
@@ -34,21 +34,18 @@
 ## 1. Getting Started
 
 ### Using Prebuilt Binaries
-1. Download the self-contained archive for your platform from the [GitHub Releases Page](https://github.com/akspa0/parp-tools/releases).
+1. Download the self-contained archive (`ParpToolsWoWViewer-viewer-<rid>.zip`) for your platform from the [GitHub Releases Page](https://github.com/akspa0/parp-tools/releases).
 2. Extract the archive into any directory. No .NET runtime installation is required.
 3. Run `ParpToolsWoWViewer` (or `ParpToolsWoWViewer.exe` on Windows).
 
 > [!NOTE]
-> Native OS open-file dialogs are supported on Windows. On Linux and macOS, launch content using the `--game-path`, `--build`, and `--world` CLI options.
+> The in-app shared path picker works across platforms; native OS file dialogs are Windows-only. You can also launch directly into a client and map via `--game-path`, `--build`, and `--world`.
 
-The matching `ParpToolsWoWViewer-tools-<rid>.zip` is a separate download containing all nine self-contained
-CLI apphosts and project manifests in one shared output directory; common libraries and data files are included
-once. They can run without installing .NET. See the bundled
-[`tools/README.md`](../../tools/README.md) for the Inspector, converter, harvest, validation, capture,
-WDL, WMO and enrichment commands.
+The matching `ParpToolsWoWViewer-tools-<rid>.zip` is a separate download containing all **ten** self-contained
+CLI apphosts (`Inspect`, `Converter`, `Harvest`, `Capture`, `ValidationCapture`, `MaskValidate`, `PopulationExtractor`, `WdlRead`, `WmoMinimap`, and `V22Enrich`) in one shared output directory so common libraries, DBDs, and listfiles are included once. See [`tools/README.md`](../../tools/README.md).
 
 ### Running from Source
-Ensure [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) is installed:
+Ensure [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and PowerShell 7 (`pwsh`) are installed:
 ```powershell
 # Clone and build
 git clone https://github.com/akspa0/parp-tools.git
@@ -60,23 +57,18 @@ dotnet run --project src/viewer/WoWViewer/WoWViewer.csproj -c Debug
 ```
 
 ### Setting Up Client Data
-`WoWViewer` reads game archives directly from game folders containing MPQ files or loose directory structures:
-1. Use **File > Open Game Folder (MPQ)...** (or **File > Open CASC Install (local)...** for a Battle.net
-   install) and browse to the client root with the shared path picker.
-2. For a CASC install, pick the game version in the product list the picker shows.
-3. In the left sidebar, open **Workspace** to see the active data source, and **World Overview** to see
-   the discovered maps.
-4. In the map list, click **Load** on the world you want (e.g. `Azeroth`, `Kalimdor`, `Development`).
+1. Use **File > Open Game Folder (MPQ)...** (or **File > Open CASC Install (local)...** / **(local + CDN fill)...** for a Battle.net install) and select the client root in the path picker.
+2. For a CASC install, choose the target product/build in the **Open CASC Install** dialog.
+3. Upon a successful client activation, the **Maps** panel opens automatically in the left dock showing the active client's discovered maps (or an explicit empty state if the source contains zero maps).
+4. Click **Load** on a map to load its default start position, or click **Spawn** (when a WDL preview is available) to choose a start tile from the transient spawn chooser.
 
 ---
 
 ## 2. Command-Line Launch Arguments
 
-You can pass command-line arguments to automate startup or load specific worlds directly:
-
 | Argument | Description | Example |
 |---|---|---|
-| `--game-path <path>` | Path to staged game directory or MPQ archive root | `--game-path "C:\YourClients\WoW"` |
+| `--game-path <path>` | Path to staged game directory, MPQ archive root, or CASC root | `--game-path "C:\YourClients\WoW"` |
 | `--build <version>` | Pin the specific build version | `--build "3.3.5.12340"` |
 | `--world <path>` | Virtual path or file path to WDT/ADT map | `--world "World\Maps\Azeroth\Azeroth.wdt"` |
 | `--listfile <path>` | Supply an external custom listfile | `--listfile "listfile.csv"` |
@@ -92,425 +84,198 @@ You can pass command-line arguments to automate startup or load specific worlds 
 
 ## 3. User Interface Overview
 
-The viewer is one shell with three destinations. The top bar carries the global actions, the bottom
-bar switches destination, and each sidebar shows only the surfaces of the current destination.
+`WoWViewer` v0.7.0 uses a scene-first dual-dock shell (`ViewerUiManager`, layout schema `v7`). The 3D viewport occupies the full window behind compact anchored icon rails; tool panels open only on demand inside resizable left and right docks rather than drifting across the scene as floating windows.
 
 ```text
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ File   View   Help                                        ┌───────────────┐  │
-│                                                           │    MINIMAP    │  │
-│                                                           └───────────────┘  │
-├───────────────┬──────────────────────────────────────────────┬───────────────┤
-│ Left sidebar  │                                              │ Right sidebar │
-│ (destination) │                 viewport                     │ (destination) │
-├───────────────┴──────────────────────────────────────────────┴───────────────┤
-│ Chat (bottom-left)                                          [Options ▾]      │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ Viewer │ Editor │ Archaeology │ Options                    FPS / ms          │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ Status bar: coordinates, tile, facing, audio and runtime stats               │
-└──────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│ File   View   Help                                           ┌────────────────┐  │
+├────┬───────────┬─────────────────────────────────────────────┤    MINIMAP     ├──┤
+│ L  │ LeftDock  │        ┌──────────────────────────┐         │  [~] [+] [-] M │R │
+│ E  │ (opt-in,  │        │ Selected Object · Kind   │         ├───────────┬────┤I │
+│ F  │ resizable)│        └──────────────────────────┘         │ RightDock │    │G │
+│ T  │           │                                             │ (opt-in,  │    │H │
+│    │           │                 3D VIEWPORT                 │ resizable)│    │T │
+│ R  │           │                                             │           │    │  │
+│ A  │           │ ┌─────────────────────────┐                 │           │    │R │
+│ I  │           │ │ [Expand chat] (docked)  │                 │           │    │A │
+│ L  │           │ └─────────────────────────┘                 │           │    │I │
+├────┴───────────┴─────────────────────────────────────────────┴───────────┴────┴──┤
+│ Water Ocean Magma Slime │ Doodads WMOs Terrain PM4 │ Tile Chunk Cell │ Mute      │
+│ [Layers]   M2/MDX Opacity [────●──]   WMO Opacity [──────●]                      │
+├──────────────────────────────────────────────────────────────────────────────────┤
+│ Local / WoW coords · Tile · Facing                      Area · Pending · FPS 60  │
+└──────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### The shell
+### Shell regions
 
-- **Top bar** — `File`, `View`, `Help`. The File menu opens data and settings, the View menu toggles
-  the chrome and the sidebars and resets the camera or the shell layout, and the Help menu opens
-  **Keyboard Shortcuts** (`F1`), **UI Reference** and **About**.
-- **Left sidebar** — collapsible sections that depend on the destination (below).
-- **Right sidebar** — the destination's tabs or page selector (below).
-- **Minimap** — floats over the top-right of the viewport. It can be collapsed to a small button,
-  hidden entirely, or docked into the top of the right sidebar; the choice is remembered. `M` shows
-  or hides it.
-- **Chat** — the bottom-left dock, which also carries the population controls.
-- **Bottom bar** — the destination switcher (**Viewer | Editor | Archaeology**), the **Options**
-  button, and the FPS / frame-time readout. The readout stays visible in every destination.
-- **Status bar** — the strip at the very bottom: camera coordinates, tile and facing on the left,
-  the runtime readout (or the last status message) and the audio mute toggle on the right. File
-  operations report their result here.
-
-### File menu
-
-Every open action uses the shared path picker, so you browse to the target instead of typing a path:
-**Open File...**, **Open Alpha WDT (loose map)...**, **Open Loose PM4 / PD4 File...**, **Open Game
-Folder (MPQ)...**, **Open CASC Install (local)...**, **Open CASC Install (local + CDN fill)...**,
-**Open DAT Terrain Folder...**, **Open Saved Game Folder**, **Attach Loose Map Folder...** and
-**Load Loose Map Folder Against Saved Base**. The menu also holds **Save Current Game Folder As
-Known-Good Base**, **Forget Known-Good Base**, **Settings...** and **Quit**.
-
-The **View** menu holds **Reset Camera**, **Hide UI Chrome** (`Tab`), **Left Sidebar** (`[`) and
-**Right Sidebar** (`]`); **Visual Options...** (the Options window: render quality, lighting, theme,
-minimap, overlays, layers, grids and objects) and **Camera and Fog...** (the Workspace window); a
-**Text Size** submenu with a slider and 100%–175% presets; and three named recoveries that never
-unload the client or map: **Reset Text Size Only**, **Reset Layout Only** and **Reset Layout and
-Text Size**.
-
-### Viewer destination
-
-The right sidebar has four tabs: **Inspector**, **World**, **Model**, **PM4**.
-
-- **Inspector** — pages *Context*, *Scene Investigation*, *MCNK Flags*, *World Context*.
-  - **Context** shows the selected WMO, WMO doodad, MDX/M2, PM4 object or WL liquid. A selected
-    WMO exposes its doodad sets here. When terrain is the target, it uses a pinned chunk first,
-    then the hovered chunk, then the chunk under the camera. With no resident chunk, it shows
-    an active-world overview.
-  - **Scene Investigation** holds the visual investigation toolbox, and **MCNK Flags** the MCNK
-    flag overlay: Impassable, River, Ocean, Magma, Slime, Shadows, MCCV and BakedShadows. Enable
-    the overlay and Impassable to use **Highlight Diagonal Weak Corners**.
-  - **World Context** holds the hover/pick range, POI and AreaTrigger controls.
-- **World** — pages *Objects*, *Placements*, *LOD & Budget*, *Exports*.
-- **Model** — pages *Info*, *Animations*, *Actions & Exports*.
-- **PM4** — the PM4 inspection surface, described in section 9.
-
-To pin terrain, left-click a visible chunk when the click does not select a scene object or
-belong to an active editing tool. Context displays its area name/ID, MCNK flags, holes, height
-range, textures and alpha layers, shadow/MCCV presence, liquids and tile placement counts.
-Use **Frame Chunk**, **Copy Texture Summary**, **Copy Coordinates** or **Clear Chunk Selection**.
-Pins are scoped to the current terrain source and expire when their chunk is no longer resident.
-
-The left sidebar shows **Workspace**, **World Overview**, **File Browser**, **Scene Tools**,
-**Assets** and **Diagnostics**. **Scene Tools** has the *Taxi* and *Capture* pages; **Diagnostics**
-opens the log and performance windows and shows the runtime statistics.
-
-### Editor destination
-
-The right sidebar is a page selector with **Placement & Objects**, **Terrain Tools**, **Data I/O**
-and **Converters**.
-
-- **Placement & Objects** — *Archaeology Tasks*, *Rosetta Object Library*, *Population*.
-- **Terrain Tools** — the terrain lab, the terrain import/export actions, and the terrain file
-  operations.
-- **Data I/O** — *New Map Creator* and *Archaeology Imports*.
-- **Converters** — *Map Converter* and *WMO Converter*.
-
-The **Rosetta Object Library** reads a Rosetta manifest or library JSON. Enter **Manifest / Library
-Path** and choose **Load**, use **Browse...**, or choose **Scan Default**. Search or filter M2/WMO
-entries and sort by size or name. The selected entry shows bounds, span, volume, footprint and
-calibration occurrences. **Inspect 3D Model in Viewport** opens the asset through the active
-client; **Copy Model Path** and **Set as Active Placement Model** support placement workflows.
-The available entries depend on the loaded manifest and client assets.
-
-The left sidebar adds **Editor Workspace** (a shortcut list of the Editor pages) and
-**Project Output** (the output root and the resolved output directory).
-
-### Archaeology destination
-
-The right sidebar is a page selector with **Weak Signal & Stratigraphy**, **UniqueId Timeline**,
-**Layers & Provenance**, **Playback & Capture** and **Cartography**. PM4 is not an archaeology
-page: the panel offers **Inspect PM4 in Viewer**, which switches to the Viewer's PM4 surface
-(section 9). Cartography includes its merged-data output actions; the UI consolidation does not
-itself implement additional map composition capabilities.
-
-**Playback & Capture** combines archaeology range playback with **Camera Paths & Video Capture**.
-Use **Apply playback to next capture** to arm the next queued capture with the configured
-archaeology playback range. In its Capture Automation selector, configure the `ffmpeg` executable,
-output folder, container and frame rate, then use **Start Video Recording** / **Stop Video
-Recording**. Switch the selector to Camera Path for **Play**, **Play + Video** and **Stop**. A
-scene-only recording samples the viewport before ImGui; use `Tab` before recording only when a
-full-window scene is desired. Verify the configured executable and output file on the active
-machine before relying on a recording.
-
-The left sidebar adds **Archaeology Workspace** and **Layer Projects** (which points at
-**Cartography** for the layer actions).
-
-### Chat panel
-
-The chat is a **docked panel**, not a floating window. It spans the scene between the left and
-right sidebars and sits on the bottom edge of the scene area, so it never covers a sidebar, the
-bottom bar or the status bar. It cannot be dragged or resized. **Collapse chat** reduces it to a
-one-line bar and **Expand chat** restores it; the collapsed state is remembered between sessions.
-
-### Options sub-menu
-
-The **Options** button in the bottom bar (and the **Options** button in the chat header) opens a
-sub-menu anchored to the right sidebar. It is grouped as:
-
-| Group | Contents |
-|---|---|
-| Display | Render Quality, Lighting, Theme |
-| Overlays | Alpha, Shadows, MCCV, Contours, Liquid, WL, Bounding Boxes, PM4 Overlay, Color Spawns |
-| Layers | Terrain layer toggles, Holes, WDL |
-| Grids | Tiles, Chunks, Cells |
-| Objects | Object transparency, Terrain WF, M2/WMO WF, Anim, 3D Cursor, cursor model status and **Reload cursor model** |
-| Audio | Audio output and per-zone audio settings |
-| Simulation | Spawn BBs Only (Auto-Stream stays in the chat population controls) |
-
-### Opening and exporting files
-
-- **Open File...** (in the File menu and in the left sidebar **Workspace** section) opens the shared
-  path picker, so you browse to the file instead of typing a path.
-- Exports open the same picker for the output path, write the file, and report the written path in
-  the status line. A failed export is reported instead of failing silently.
-- The File menu no longer carries export/import trees. Export actions live with the destination
-  that owns them, for example **Viewer > World > Exports**.
-- **WC3 Beta data**: the left sidebar's **File Browser** section has an **Open WC3 Beta data** block
-  that browses to a WC3 Beta install or extracted data folder (optionally with a listfile) and loads
-  it as the active data source. The support level is labelled *WC3 Beta* in the viewer and in the
-  [UI reference](UI-REFERENCE.md) because it targets clients without modern tooling.
-
-### Control reference
-
-Every documented control, its shortcut and its home surface are listed in the generated
-[UI reference](UI-REFERENCE.md). The same list is searchable in the running viewer under
-**Help > UI Reference**.
+- **Top Menu Bar (`File`, `View`, `Help`)**:
+  - **File**: shared path-picker loaders (**Open File...**, **Open Alpha WDT (loose map)...**, **Open Loose PM4 / PD4 File...**, **Open Game Folder (MPQ)...**, **Open CASC Install (local)...**, **Open CASC Install (local + CDN fill)...**, **Open DAT Terrain Folder...**, **Open Saved Game Folder**, **Attach Loose Map Folder...**, **Load Loose Map Folder Against Saved Base**), **Save/Forget Known-Good Base**, **Settings...**, and **Quit**.
+  - **View**: **Reset Camera**, **Hide UI Chrome** (`Tab`), **Left Sidebar** (`[`), **Right Sidebar** (`]`), **Workspaces** (**Viewer Workbench** `I`, **Editor Workbench**, **Archaeology Workbench**), **Texture Masks & Blending...**, **Visual Options...**, **Camera and Fog...**, **Text Size** (slider `0.85x`–`2.20x` + `100%`–`175%` presets, scaling both text and widget padding/row metrics), and three non-destructive resets that preserve the loaded client/map: **Reset Text Size Only**, **Reset Layout Only**, and **Reset Layout and Text Size**.
+  - **Help**: **Keyboard Shortcuts** (`F1`), searchable **UI Reference** (all 194 documented controls), and **About**.
+- **Left Action Rail (`[`) & `LeftDock`**:
+  - **Workspace**: quick folder/file open, camera speed/FOV, detail-tile budget, **Fog**, **Lighting**, and **Sky** (24h time-of-day, client `World\Skybox` `.mdx`/`.m2` + `LightSkybox` DBC selector, procedural colors, stars/moon/clouds).
+  - **File Browser**: browse/search active archive files, preview/extract **WC3 Beta** assets (`Open WC3 Beta data`).
+  - **Maps**: active world overview, discovered maps list (`Load` / `Spawn`), and DAT map export when a DAT folder is active. Opens automatically once per successful client activation; closing it is respected until the next client load or manual click.
+  - **Assets**: visual client asset catalog.
+  - **Texture Masks**: per-layer terrain visibility (`L0`–`Ln`), opacity, alpha-channel overlay selection (`A1`–`An`), and burgundy MCCV underside hole detection.
+  - **Taxi** & **Capture**: flight-path riding/playlists and camera-path/video capture studio.
+  - **Diagnostics**: unified **Stats**, **Performance**, and **Log** tabs.
+  - **Audio**: OpenAL master/music/ambience/SFX volumes, mute, 3D emitter pins, and `SoundEntries` preview.
+  - **Options**: **Display** (Render Quality, Lighting, Theme, Minimap), **Overlays** (Alpha, Shadows, MCCV, Contours, Liquid, WL, Bounding Boxes, PM4 Overlay, Color Spawns), **Texture Masks**, **Grids**, **Objects** (wireframes, animation, 3D Cursor & **Reload cursor model**), **Audio**, and **Simulation** (Spawn BBs Only).
+- **Minimap (upper-right)**: independent framed square map with collapse/expand (`[~]`), zoom (`+` / `-` or scroll wheel), pan (drag), triple-click teleport, and fullscreen map (`M`).
+- **Right Action Rail (`]`) & `RightDock`** (tucked below the minimap, resizable from its left splitter):
+  - **Inspector** (`I`): pages *Context*, *Animations*, *Model Info*, *Scene Investigation*, *MCNK Flags*, and *World Context*.
+  - **World**: pages *Objects*, *Placements*, and *LOD & Budget* (links directly to `Exports`).
+  - **Gossip**: NPC creature gossip menus, quest flavor, and dialogue inspection.
+  - **PM4** (`P`): unified PM4 Cockpit, Visual Shape Library, Human-in-the-Loop Pairing, and Forensics (Section 9).
+  - **Reconstruction**: live map-layer stack composition.
+  - **Exports**: single consolidated export hub for World/Model GLB, Terrain Alpha/Heightmap/MCCV/DAT, and PM4 OBJ/GLB/JSON/Markdown artifacts.
+  - **Spawns**: SQL population streaming and map spawn browser.
+  - **Editor** (below rail separator, or `View > Workspaces > Editor Workbench`): docked Editor pages (*Placement & Objects*, *Terrain Tools*, *Data I/O*, *Converters*) plus *Project Output*.
+  - **Archaeology** (below rail separator, or `View > Workspaces > Archaeology Workbench`): docked Archaeology pages (*Weak Signal & Stratigraphy*, *UniqueId Timeline*, *Layers & Provenance*, *Playback & Capture*, *Cartography*).
+- **Contextual Selection Header & Shared Category Colors**:
+  - Selecting any world object, spawn, or PM4 structure displays a bright, readable identity bar at the top-middle of the visible scene viewport (falling back honestly to model filename, `FileDataID`, or placement ID when unnamed — never fabricated HP).
+  - Hover tooltips, the selection header, and enabled bounding boxes share one deterministic category policy (`SelectionCategoryPolicy`): **Tree** (evidenced foliage paths/tokens — forest green), **WMO** (sky blue), **WMO Doodad** (warm brass), **NPC** (vibrant lime-green), **GameObject** (warm amber), **PM4 Surface** (violet/gold), **Liquid** (aqua), **Navigation** (azure), and explicit **Unknown** fallback (never guessing every M2/MDX is a tree).
+- **Chat Dock (lower-left)**: starts collapsed (`Expand chat`) so the scene stays unobstructed; holds world barker/gossip logs and population controls when expanded.
+- **Bottom Toolbar & Status Bar**:
+  - Non-scrolling adaptive toolbar: per-liquid-family checkboxes (**Water**, **Ocean**, **Magma**, **Slime**), **Doodads**, **WMOs**, **Terrain**, **PM4**, **Tile** / **Chunk** / **Cell** grids, **Mute** (single mute control, muted by default), **Layers** (opens the left-dock Layers/Texture Masks panel), and **M2/MDX Opacity** + **WMO Opacity** sliders.
+  - Status bar: local/WoW coordinates, tile, and facing on the left; area, pending loads, and **FPS** on the right. Hovering **FPS** discloses the full multi-line frame/streaming/asset diagnostics tooltip inside client bounds.
 
 ---
 
 ## 4. Camera Controls and Shortcuts
 
-### Global Navigation
+### Global Navigation & Shell Shortcuts
 | Key / Input | Action |
 |---|---|
 | `W` / `A` / `S` / `D` | Move camera forward, left, backward, right |
-| `Q` / `E` | Move camera vertically down / up |
+| `Q` / `E` | Move camera vertically up / down |
 | **Right Mouse Button + Drag** | Look around (first-person mouse look) |
-| **Shift (Hold)** | Camera speed boost ($3\times$) |
-| **Mouse Wheel** | Adjust camera base movement speed |
-| `Tab` | Toggle UI chrome visibility (fullscreen mode) |
-| `[` | Show or hide the left sidebar |
-| `]` | Show or hide the right sidebar |
-| `I` | Open the Viewer Inspector (right sidebar) |
-| `M` | Show or hide the minimap |
-| `P` | Open the Viewer PM4 inspection panel |
-| `F1` | Open the keyboard shortcuts popup |
-| `Esc` | Close the topmost popup |
-| **Triple-Click on Minimap** | Teleport camera instantly to clicked tile |
-
-> The scene input path also binds `M` to the fullscreen minimap overlay while terrain is loaded; both
-> bindings exist in the current code.
+| **Shift (Hold)** | Camera speed boost (`5x`) |
+| **Mouse Wheel** (over viewport) | Move camera forward/backward along view ray |
+| `Tab` | Show or hide all UI chrome |
+| `[` | Show or hide the left action rail |
+| `]` | Show or hide the right action rail |
+| `I` | Toggle the **Inspector** panel in the right dock |
+| `P` | Toggle the **PM4** workbench in the right dock |
+| `M` | Toggle the fullscreen minimap when terrain is loaded |
+| `F1` | Open the **Keyboard Shortcuts** popup |
+| `Esc` | Close the topmost modal popup, close fullscreen minimap, or clear scene selection |
+| **Triple-Click on Minimap** | Teleport camera to the clicked tile |
 
 ---
 
 ## 5. World Viewing and Streaming
 
-### Bounded Tile Admission
-To ensure smooth frame rates and bounded memory usage, `WoWViewer` streams terrain using a camera-centered residency ring:
-- **Inner Ring (Radius 2)**: 25 ADT tiles kept resident around the camera.
-- **Directional Lookahead**: Additional tiles are prioritized in the forward view frustum.
-- **WDL Underlay**: Distant horizons outside the high-detail ring render low-detail WDL terrain meshes, preventing abrupt popping.
+`WoWViewer` streams terrain using a bounded camera-centered residency ring:
+- **Detailed ADT Ring**: configurable or automatic detailed tile count (`Workspace` or `World > LOD & Budget`), keeping nearby tiles at full mesh/object resolution.
+- **Directional Lookahead & WDL Underlay**: prioritizes forward view tiles while distant horizons render low-detail WDL terrain meshes.
 
 ---
 
-## 6. Camera Path Studio
+## 6. Camera Path Studio & Taxi Riding
 
-Located under **Viewer > Scene Tools > Capture** (left sidebar) and **Archaeology > Playback &
-Capture**, the Camera Path Studio lets you author smooth cinematic fly-throughs, record viewpoints,
-and export native WoW camera assets.
+### Camera Path Studio
+Open **Capture** on the left action rail (or **Archaeology > Playback & Capture**) and select **Camera Path**:
+1. Position the camera and click **Add Current Camera Key**, move to additional viewpoints, and click **Play**.
+2. Enable **Preload path before capture** / **Warm Path** to stream route tiles ahead of recording, or use **Play + Video** with `ffmpeg` configured to record smooth cinematic MP4/MKV captures.
 
-Open the **Capture** page and switch its page selector to **Camera Path**. Load the intended map,
-position the camera and click **Add Current Camera Key**. Move to another viewpoint and add a second
-key, then click **Play**. Interactive playback advances while terrain and objects stream. **Stop**
-ends playback; **Loop** repeats the path.
-
-**Preload path before capture** controls capture readiness. **Warm Path** prepares the route,
-**Release Warmup** releases its residency, and **Play + Video** waits for enabled warmup before
-recording. Paths retain their map/build binding; an unrelated map or build is rejected and
-changing the active map during playback stops it.
-
-### Taxi riding
-
-Open **Viewer > Scene Tools > Taxi** in the left sidebar, use **Load Taxi Paths** if needed, select a
-route and click **Ride Selected Route**. Choose **Cockpit** or **Chase** in **Ride Camera Mode**. Starting
-a ride enables taxi display and mount actors. Once attached, the selected ride continues to
-advance even if route visibility or selection filters change; asset loading does not gate its
-route position. Use **Detach Ride Camera** to return to free flight. Starting a camera path detaches
-the taxi camera. A world-source change also detaches the ride.
-
-### Camera Path Keybindings (Active when Capture page is open)
-| Key | Action |
+| Key (when Capture is open) | Action |
 |---|---|
-| `K` | Insert camera keyframe at current playhead position and orientation |
-| `U` | Update selected keyframe to current camera pose |
-| `Delete` | Delete selected keyframe |
-| `Space` | Play / Pause camera path animation |
-| `Left` / `Right` Arrow | Select previous / next keyframe |
+| `K` / `U` / `Delete` | Insert, update, or delete camera keyframe |
+| `Space` | Play / Pause camera path |
+| `Left` / `Right` | Select previous / next keyframe |
 | `Ctrl + Left` / `Ctrl + Right` | Retime selected keyframe |
-| `Z` / `X` | Roll camera counter-clockwise / clockwise |
+| `Z` / `X` | Roll camera left / right |
 | `Home` / `End` | Jump to start / end of path |
-| `Ctrl + S` | Save camera path as portable `.json` project |
-| `Ctrl + E` | Export camera path as a native `.m2` model |
+| `Ctrl + S` / `Ctrl + E` | Save `.json` camera path / Export native `.m2` camera |
+
+### Taxi Riding & Playlists
+Open **Taxi** on the left action rail, click **Load Taxi Paths** if needed, pick a route (or build a multi-route playlist), and click **Ride Selected Route** in **Cockpit** or **Chase** mode. Use **Detach Ride Camera** to return to free flight.
 
 ---
 
 ## 7. Audio System and Positional Emitters
 
-Located under **Options > Audio**, the OpenAL audio engine renders true 3D spatialized sound:
-- **Positional Emitters**: As ADT tiles stream in, sound emitters declared in `MCSE` chunks and `MCNK` liquid flags are automatically registered.
-- **3D Emitter Pins**: Enable visual pins in the viewport to see emitter positions:
-  - 🟡 **Amber**: Positional sound effect (`MCSE`).
-  - 🔵 **Cyan**: Liquid / water sound emitter.
-  - 🟣 **Purple**: Ambient environmental emitter.
-- **SoundEntries Previewer**: Search and audition any sound effect in `SoundEntries.dbc`.
+Open **Audio** on the left action rail (quick mute is on the bottom toolbar and starts **muted by default**):
+- **Positional Emitters**: ADT `MCSE` chunks and `MCNK` liquid sound emitters register automatically as tiles stream in.
+- **Master / Category Volumes**: independent Master, Music, Ambience, and SFX controls.
+- **3D Emitter Pins & `SoundEntries` Previewer**: inspect active emitters in 3D space and audition `SoundEntries.dbc` entries.
 
 ---
 
-## 8. Lighting, Atmosphere, and Time of Day
+## 8. Lighting, Atmosphere, Sky, and Time of Day
 
-- **Alpha 0.5.3 World Clock**: The Alpha client advances on a 2,880-unit world cycle (24 real minutes). The lighting engine synchronizes terrain vertex lighting, ambient colors, directional sun/moon vectors, and skybox palettes.
-- **Time Slider**: In the terrain lighting controls (**Editor > Terrain Tools > Terrain Lab**, and **Archaeology > Weak Signal & Stratigraphy**), dragging the slider freezes the clock at a specific time of day for photography and inspection. The same block holds the **Automatic 24-minute cycle** switch.
-- **Lighting Diagnostics**: **Options > Display > Lighting** reports the LIT source, the LIT entries, a LIT sample and the effective lighting.
-- **LIT & DBC Fallback**: Evaluates `.lit` lighting files when present, with automatic fallback to `Light.dbc` and `LightParams.dbc`.
+Open **Workspace** on the left action rail:
+- **Sky Controls**: toggle sky rendering, select sky source (**Auto from lighting**, **Procedural**, or **Sky model** enumerating every `.mdx`/`.m2` under `World\Skybox` alongside `LightSkybox` DBC entries), scrub or lock the 24-hour time-of-day clock, customize zenith/horizon/fog colors, and toggle stars/moon/clouds.
+- **Lighting & LIT**: evaluates `.lit` profiles (Alpha 0.5.3 2,880-unit world clock) with automatic fallback to `Light.dbc` / `LightParams.dbc`.
 
 ---
 
-## 9. PM4 Inspection (Viewer)
+## 9. PM4 Inspection & Restoration Workbench
 
-PM4 inspection is a Viewer surface: the **PM4** tab of the right sidebar, with the **Viewer**
-destination active. It has five pages — **Overlay**, **Selection**, **Info**, **Outliner** and
-**Object Groups** — under a collapsible **PM4 Glossary / Evidence** summary of the record fields.
+Open **PM4** (`P`) on the right action rail to access the unified PM4 Cockpit and restoration suite:
 
-- **Overlay** — the overlay switches (PM4 Overlay, Solid Fill, X-Ray, Bounds, CK24 Bounds, Recovered
-  placements, Placement-Z markers, MPRL refs, Centroids, MSCN nodes), a loose PM4/PD4 loader and
-  **Reload PM4**. A loose file can also be opened from **File > Open Loose PM4 / PD4 File...**, which
-  uses the shared path picker and reports the loaded path in the status line.
-- **Selection**, **Info**, **Outliner** and **Object Groups** — the selection details, the decoded
-  record information, the scene outliner and the object-group breakdown for the selected PM4 object.
-  Click a PM4 object in the viewport to inspect it here.
-
-### What is no longer a viewer surface
-
-PM4 object **matching, alignment and reconciliation** are not viewer surfaces any more. They moved
-to the offline patcher tool specified in Spec 281
-([`specs/281-museum-adt-patcher`](../../specs/281-museum-adt-patcher/spec.md)), which pairs a folder
-of WoWMuseum ADTs with a folder of original PM4 files and writes patched 3.3.5 LK ADTs with a
-provenance report, without opening the viewer.
-
-The viewer keeps inspection only. The **Archaeology** destination offers **Inspect PM4 in Viewer** as
-a navigation shortcut to this surface; it does not duplicate it.
+- **Whole-Object & Cross-Tile Compound Selection**: elevation-sliced PM4 hulls are automatically assembled into unified 3D `Pm4CompoundObject` structures and stitched across adjacent 533.33-yard tile boundaries via coincident `MSCN` contour chains, `MSPV` portal vertices, and `MSLK` topological links. Clicking any triangle selects and bounds the whole structure across all spanning tiles.
+- **Multi-Palette Color Coding**: switch overlay palettes in the sidebar legend, including `SemanticCategory` (`MSUR.0x08` mapping doodads `0x03`, floor tiers `0x10..0x13`, angled roofs `0x14`, terrain linkers, and connectors) which preserves surface colors on selection.
+- **Quick Action Bar & Human-in-the-Loop Pairing**:
+  - **Harvest Pairings from Placed Models**: scans resident and donor objects to learn verified hull-to-model rules (`<map>.pairings.json`).
+  - **Visual PM4 Shape Library & Review Queue**: dual 2D footprint + elevation cards, calibrated `-X` centroid offset, 3D viewport proposal preview, and `Accept` / `Reject` / `Replace` review with persisted audit history.
+  - **Apply All Rules Across Map**: non-blocking background propagation across all map tiles (including unloaded `.pm4` files) with progress bar, cancellation, donor harvest fallback, and LK v18 ADT output under `output/patched_adts/<mapName>/`.
+- **Exports (`Right Action Bar > Exports`)**: export individual or multi-tile PM4 collision structures and textured/MCCV terrain as multi-node `.glb`, `.obj`, JSON ledgers, or Markdown batch summaries. Loose `.pm4`/`.pd4` files can also be opened via **File > Open Loose PM4 / PD4 File...**.
 
 ---
 
 ## 10. Phased Terrain Dual-Map Overlay
 
-In Cataclysm (4.x) and later expansions, game zones feature dynamic phases where sparse ADT tiles modify specific regions of a continent (e.g. `Gilneas`, `Gilneas2`, `GilneasPhase1` over `Azeroth`).
-
-### Using Phased Map Overlays:
-1. **Load Base Map**: Open the primary continent map (e.g. `Azeroth`) from the map list in the left
-   sidebar's **World Overview** section.
-2. **Add the Phase Map**: In **Archaeology > Layers & Provenance**:
-   - Pick the phase map from the **Add phase map...** list, or type its folder name in the **Manual
-     map directory** field and press **Add**.
-   - **Add DAT folder...** adds a folder of DAT terrain files as a donor layer instead.
-3. **Compose the Layer**: Each layer in the stack can be enabled, locked against accidental edits,
-   reordered with **Up** / **Down**, and aligned with its offset, rotation and mirror controls.
-   **Only take what this phase actually has** gates which channels the layer contributes, and
-   **Compose placed tiles only** restricts it to the donor tiles you picked.
-4. **Seamless Tile Merging**: The viewer dynamically substitutes terrain geometry, MCNK chunk textures, and placed doodads from the phase map for all affected tiles while keeping unaffected continent tiles loaded.
-5. **Minimap Synchronization**: The minimap automatically displays the secondary map's BLP tiles where available.
-6. **Clear Overlay**: Use **Remove** on the layer (unlock it first if it is locked) to return instantly to the unmodified base continent terrain.
+1. Load a base continent map (e.g., `Azeroth`) from **Maps** on the left action rail.
+2. Open **Reconstruction** on the right action rail (or **Archaeology > Layers & Provenance**).
+3. Choose a phase map from **Add phase map...**, enter a **Manual map directory**, or click **Add DAT folder...**.
+4. Enable, lock, reorder, or align layers (offset, rotation, mirror, Z transform, or placed-tile/chunk masks). Use **Remove** to return to the unmodified base map.
 
 ---
 
 ## 11. Rosetta Multi-Version Zarr Datastore & Cross-Era Loading
 
-The Rosetta Datastore is a unified, version-agnostic interchange format stored in Zarr v3 with globally content-addressed deduplicated assets in Parquet (`global_assets/catalog.parquet`).
-
-### Cross-Era Asset Interoperability:
-- **Transparent Format Shifting**: The viewer automatically shifts model extensions (`.mdx` $\leftrightarrow$ `.mdl` $\leftrightarrow$ `.m2`) across client eras.
-  - When viewing an Alpha 0.5.3 map (`.mdx` doodad references) against a WotLK 3.3.5 client, models resolve seamlessly to `.m2`.
-  - When viewing modern maps against older clients, `.m2` models resolve to `.mdx`/`.mdl` when available.
-
-### Browsing the Rosetta library
-
-Open **Editor > Placement & Objects > Rosetta Object Library** and load a manifest or library JSON as
-described above. The former File > Load from Rosetta Datastore menu has been retired.
+- **Transparent Format Shifting**: `.mdx` ↔ `.mdl` ↔ `.m2` model references resolve across client eras automatically.
+- **Rosetta Object Library**: open **Editor** on the right action rail → **Placement & Objects** → **Rosetta Object Library** to load, filter, and inspect Rosetta calibration manifests.
 
 ---
 
 ## 12. Modern CASC Clients: WoW: Forever
 
-Added in v0.5.4-alpha. Tested against **WoW: Forever**, the `wow_classic_beta` product, build 1.60.1.69876 (a 12.0-based client).
-
-### Opening an install
-1. **File → Open CASC Install (local + CDN fill)...** (or **(local)...** to read only what is on disk) and pick the folder that contains `.build.info` (for example the `World of Warcraft` folder the Battle.net launcher installed). Picking a game folder such as `_retail_` also works.
-2. The **Open CASC Install** window lists every game version in `.build.info` (for example `1.60.1.69876 wow_classic_beta` and `1.15.9.69722 wow_classic_era`), and shows which ones have a game folder on disk. Select one.
-   - **Fetch missing files from Blizzard's CDN** starts ticked when opened with **(local + CDN fill)** and unticked with **(local)**. It downloads files the build lists but the install does not have on disk, for the same build, and caches them under `output\cache\casc`. In the tested install most `wow_classic_beta` textures were not on disk, so without it terrain and models render untextured. With it off, no game data is downloaded; if the launcher has updated `.build.info` before downloading that build's manifests, those manifests alone are fetched and this is logged.
-   - **Fall back to the other products for missing files** (off by default) reads a file from another listed version when the selected one lacks it. This mixes data across game versions.
-   - The selected version's build number picks the DB2 definitions.
-3. The map list is read from the build's `Map.db2` (for example **[451] Development Land**). Load a map as usual.
-
-### What is supported
-- Terrain tiles from the WDT's `MAID` table. Full-resolution tileset textures blended per chunk from `MDID`, up to 8 layers per chunk. The layer bar shows L4–L7 once loaded terrain uses them (Azeroth in 1.60.1 has chunks with 5 to 8 layers).
-- M2 models (`MD21`): skins from `SFID`, textures from `TXID`.
-- WMO buildings: groups from `GFID`, material textures from `MOMT` FileDataIDs, doodads from `MODI`.
-- Area names, lights and liquid types from the build's DB2 tables, using WoWDBDefs.
-
-### Loading speed
-- The first visit to a map downloads its textures (with CDN fill). Downloads run in parallel in the background. Later visits read from the cache.
-- Measured on `development`: the 460 WMO textures took 5.3 s to download in parallel, and about 1 s to read once cached.
-
-### Known limitations
-- Up to 8 texture layers per chunk (raised from 4 in v0.6.0-alpha). Layers whose texture FileDataID is 0 in the shipped data have no texture.
-- Height-based texture blending (`MHID`) is not applied yet.
-- The Azeroth WDT's `MAI2` chunk is not interpreted.
+1. **File → Open CASC Install (local + CDN fill)...** (or **(local)...**) and select the Battle.net `World of Warcraft` folder containing `.build.info`.
+2. Choose the product/build (tested on `1.60.1.69876 wow_classic_beta`). Local reads use cached archive handles with automatic stock fallback; CDN fill caches missing textures/models under `output/cache/casc`.
+3. Select a map from the auto-opened **Maps** panel (`MAID`/`MDID` up to 8 layers, 64-bit high-res holes, `MD21` M2, `GFID`/`MODI` WMO, DB2 via WoWDBDefs).
 
 ---
 
 ## 13. DAT v26 Terrain Project Files (alpha)
 
-DAT v26 files are raw terrain project files: the uncompiled data client ADTs are built from. They shipped in the same `wow_classic_beta` build. Format details: [`docs/architecture/adt-v26-format.md`](../architecture/adt-v26-format.md). The reader and renderer were added in v0.5.4-alpha; decoded objects/normals/colours and the experimental writer were added in v0.6.0-alpha.
-
-1. (Optional, for textures) open the CASC install first, as in section 12.
-2. **File → Open DAT Terrain Folder...** and pick a folder of DAT v26 files. File names do not matter: files are recognised by content and placed by their `ALOC` tile coordinates. Heights, normals (`ANRM`), vertex colours (`ACVT`), texture layers and `ACDO` object placements render.
-3. **Height scale**: the height divisor options (÷36 inches by default, plus 1×, ÷12 and ÷100) are implemented by the DAT terrain provider, and the default ÷36 treats heights as inches: −18,559.47 ÷ 36 = −515.54, matching the shipped ocean floor. No current menu entry exposes the height-scale submenu.
-4. **Viewer > World > Exports** (section **DAT Conversion**) → **Export Nearby Tiles as DAT v26 (experimental)** writes the ADT tiles within 2 tiles of the camera (terrain, texture layers, vertex colours, normals, objects) to `output/dat_v26_export`. Reopen that folder with the step 2 command to compare.
-
-Shadows (`ASHD`) are all zero in the corpus and are not rendered. The format has no liquid, hole or area data in this corpus, and it is not the project's save/interchange format. The horizontal scale relative to shipped ADTs is not established.
+1. Optionally open a CASC install first for textures, then choose **File → Open DAT Terrain Folder...** (`ALOC` tile placement, `ANRM` normals, `ACVT` vertex colors, `ACDO` objects; default height scale `÷36` inches).
+2. Export loaded DAT maps or nearby standard ADT tiles as experimental DAT v26 from **Exports** on the right action rail (**World & Terrain Geometry > DAT Conversion**).
 
 ---
 
-## 14. Archaeology: Phase Maps and Map Layering
+## 14. Archaeology: Phase Maps, Donor Tiles, and Map Layering
 
-The **Archaeology** destination of the right sidebar is where one map is shown over another. The
-overlay is composed in **Layers & Provenance**.
-
-- **Any map over any map.** The **Add phase map...** list shows every discovered map that is neither the
-  loaded base map nor already a layer. Maps the client's own DBC/DB2 tables know are labelled with
-  their map id, the rest as `[custom]`. Pick one to overlay it. Tiles present in the overlay map
-  replace the base tiles; everything else stays the base map.
-- **Any map directory.** The **Manual map directory** field accepts a map folder that is not in the
-  list; **Add** adds it as a layer. **Add DAT folder...** adds a folder of DAT terrain files as a
-  donor layer instead.
-- **Clearing.** Use **Remove** on the layer to return to the unmodified base map.
-
-Section 10 describes the overlay behaviour (terrain, chunk textures, doodads, minimap) in detail. Annotated
-screenshots for this tab are planned for the integrated help in v0.6.1.
+Open **Archaeology** on the right action rail (`View > Workspaces > Archaeology Workbench`):
+- **Weak Signal & Stratigraphy** and **UniqueId Timeline**: inspect chronological UniqueId work-layers, quantiles, cross-map forks, and scrub the interactive Time Machine.
+- **Layers & Provenance** and **Cartography**: compose any map over any map, pick donor tiles on the minimap-backed **Donor Tile Grid Picker** with 16×16 per-chunk masks, toggle chunks directly in 3D via **Viewport chunk edit**, and preview/accept/undo rigid **Donor group transforms**.
 
 ---
 
 ## 15. Development Map Restoration and Experimental Research
 
-### Restoring the `development` map (v0.6.0, partial)
-
-The `restore-unauthored` PM4 command combines the `335-dev` base tiles, original development placements,
-PM4 collision data, the prepared association ledger, and minimap colors for untextured tiles. It writes
-monolithic LK 3.3.5 ADTs into a separate output tree and validates each written tile by reading it back.
-The command does not create a WDT; open the base `development.wdt` with the generated tree attached as a
-loose-map overlay.
-
-Follow the step-by-step [Development Map Restoration guide](development-map-restoration.md) for input
-layout, safe smoke/full-batch commands, output validation, viewer launch, and troubleshooting. The result
-is partial; in particular, museum objects on adjacent tiles that are not recovered by the current PM4
-resolver remain a known gap.
-
-### Terrain reconstruction research (experimental, unstable)
-
-The Zarr datasets, elevation/trestle models and ComfyUI nodes under `data-harvester/` reconstruct terrain from
-images with little human interaction. This work is **unexplored and unstable**, needs your own data and a GPU,
-and is intentionally not documented here beyond this note.
+- **Restoring `development`**: follow the [Development Map Restoration guide](development-map-restoration.md) for CLI `restore-unauthored` workflows, or use the interactive **PM4** workbench (Section 9) to curate pairings and materialize patched LK 3.3.5 ADTs.
+- **Terrain ML research (`data-harvester/`)**: Zarr datasets, elevation/trestle networks, and ComfyUI nodes are experimental research requiring your own client data and GPU.
 
 ---
 
 ## 16. Troubleshooting and FAQ
 
-### Q: A CASC map shows untextured terrain or models?
-**A**: The install probably lacks the texture data on disk. Reopen it with **File → Open CASC Install (local + CDN fill)...**.
-
-### Q: Why is terrain black or missing textures?
-**A**: Ensure your client root points to the folder containing the `Data` directory (or loose `World\` folders). If the client uses MPQ archives, verify `ArchiveCatalog` has enumerated the listfiles.
-
-### Q: Why are some dense city interiors slow?
-**A**: In large multi-district WMOs (such as Stormwind), interior groups can be budget-intensive. Optimize performance by reducing the view distance slider in **Viewer > World > LOD & Budget**.
-
-### Q: Audio reports "OpenAL soft library missing"?
-**A**: Ensure `soft_oal.dll` (Windows) or `libopenal.so` (Linux) / `libopenal.dylib` (macOS) is present in the application folder. The viewer continues normally with audio disabled if the library is not found.
+- **Untextured CASC terrain or models**: reopen the install with **File → Open CASC Install (local + CDN fill)...** so missing build files can be cached from CDN.
+- **UI text too small/large or panels misplaced**: open **View** and click **Reset Text Size Only**, **Reset Layout Only**, or **Reset Layout and Text Size**.
+- **Dense city interiors feel heavy**: lower the active detail-tile or object distance budget in **Workspace** or **World > LOD & Budget**.
+- **No sound playing**: audio starts muted by default — uncheck **Mute** on the bottom toolbar and verify `soft_oal.dll` / `libopenal` is present.

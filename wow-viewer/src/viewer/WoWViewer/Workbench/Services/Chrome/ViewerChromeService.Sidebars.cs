@@ -150,6 +150,9 @@ internal sealed partial class ViewerChromeService
         var streamed = M2TextureStreamer.Stats;
         ImGui.TextWrapped($"  M2 textures streamed: queued {streamed.Queued}  decoded {streamed.Decoded} (avg {streamed.AvgDecodeMs:0.0} ms)"
             + $"  shared {streamed.SharedHits}  uploaded {streamed.Uploaded} (avg {streamed.AvgUploadMs:0.0} ms)  pending {M2TextureStreamer.PendingCount}");
+        var wmoStreamed = WmoMaterialTextureStreamer.Stats;
+        ImGui.TextWrapped($"  WMO textures streamed: queued {wmoStreamed.Queued}  decoded {wmoStreamed.Decoded} (avg {wmoStreamed.AvgDecodeMs:0.0} ms)"
+            + $"  shared {wmoStreamed.SharedHits}  uploaded {wmoStreamed.Uploaded} (avg {wmoStreamed.AvgUploadMs:0.0} ms)  pending {WmoMaterialTextureStreamer.PendingCount}");
         if (ImGui.SmallButton("Reset load phases"))
             phases.Reset();
 
@@ -169,7 +172,7 @@ internal sealed partial class ViewerChromeService
             ImGui.TextWrapped($"CASC reads: fast {storage.FastReads} (avg {storage.FastAverageMs:0.00} ms)  stock {storage.StockReads} (avg {storage.StockAverageMs:0.00} ms)"
                 + $"  checked vs stock {storage.ShadowChecked - storage.ShadowMismatches}/{storage.ShadowChecked}  fast path {(storage.FastEnabled ? "on" : "off")}");
             ImGui.TextWrapped($"  loader misses {reads.LoaderMisses} (avg {reads.LoaderMissAverageMs:0.00} ms, total {reads.LoaderMissTotalMs / 1000.0:0.0} s)"
-                + $"  prefetch read avg {reads.PrefetchReadAverageMs:0.00} ms");
+                + $"  coalesced {reads.CoalescedHits}  prefetch read avg {reads.PrefetchReadAverageMs:0.00} ms");
             if (storage.DisabledReason is { } fastReadDisabledReason)
                 ImGui.TextWrapped($"  fast path disabled: {fastReadDisabledReason}");
         }

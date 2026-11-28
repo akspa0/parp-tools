@@ -12,20 +12,9 @@ namespace WoWViewer;
 /// </summary>
 internal sealed class ViewerActionBarsService
 {
-    private enum IconKind { Workspace, Open, Assets, Taxi, Capture, Inspector, World, Model, Gossip, Pm4, Maps, Diagnostics, Export, Audio, Spawns, Layers, Archaeology }
-
-    private sealed class WindowState
-    {
-        public bool Open;
-    }
+    private enum IconKind { Workspace, Open, Assets, Taxi, Capture, Inspector, World, Model, Gossip, Pm4, Maps, Diagnostics, Export, Audio, Spawns, Layers, Reconstruction, Archaeology, Editor, Options }
 
     private readonly IViewerAppHost _host;
-    private readonly Dictionary<string, WindowState> _windows = new(StringComparer.Ordinal)
-    {
-        ["workspace"] = new(), ["assets"] = new(), ["taxi"] = new(), ["capture"] = new(),
-        ["inspector"] = new(), ["world"] = new(), ["model"] = new(), ["gossip"] = new(), ["pm4"] = new(),
-        ["destination"] = new(), ["maps"] = new(), ["files"] = new(), ["diagnostics"] = new(), ["options"] = new(), ["layers"] = new(),
-    };
 
     internal ViewerActionBarsService(IViewerAppHost host) => _host = host;
 
@@ -65,7 +54,7 @@ internal sealed class ViewerActionBarsService
         var size = new Vector2(34f * scale, 34f * scale);
         bool dockOpen = _host.UiManager.LeftDockOpen;
         LeftPanel active = _host.UiManager.ActiveLeftPanel;
-        DrawActionBarIcon("Workspace", "ActionWorkspace", IconKind.Workspace, size, "Open camera, fog, and source controls", () => _host.UiManager.ToggleLeftDock(LeftPanel.Workspace), dockOpen && active == LeftPanel.Workspace);
+        DrawActionBarIcon("Workspace", "ActionWorkspace", IconKind.Workspace, size, "Open camera, fog, lighting, sky, and source controls", () => _host.UiManager.ToggleLeftDock(LeftPanel.Workspace), dockOpen && active == LeftPanel.Workspace);
         DrawActionBarIcon("File Browser", "ActionFiles", IconKind.Open, size, "Browse files in the active client", () => _host.UiManager.ToggleLeftDock(LeftPanel.Files), dockOpen && active == LeftPanel.Files);
         DrawActionBarIcon("Maps", "ActionMaps", IconKind.Maps, size, "Browse maps and choose a spawn point", () => _host.UiManager.ToggleLeftDock(LeftPanel.Maps), dockOpen && active == LeftPanel.Maps);
         DrawActionBarIcon("Assets", "ActionAssets", IconKind.Assets, size, "Browse and preview assets", () => _host.UiManager.ToggleLeftDock(LeftPanel.Assets), dockOpen && active == LeftPanel.Assets);
@@ -75,6 +64,7 @@ internal sealed class ViewerActionBarsService
         DrawActionBarIcon("Capture", "ActionCapture", IconKind.Capture, size, "Open camera and capture tools", () => _host.UiManager.ToggleLeftDock(LeftPanel.Capture), dockOpen && active == LeftPanel.Capture);
         DrawActionBarIcon("Diagnostics", "ActionDiagnostics", IconKind.Diagnostics, size, "Open runtime statistics, logs, and performance controls", () => _host.UiManager.ToggleLeftDock(LeftPanel.Diagnostics), dockOpen && active == LeftPanel.Diagnostics);
         DrawActionBarIcon("Audio", "ActionAudio", IconKind.Audio, size, "Open audio controls, volumes, and emitter diagnostics", () => _host.UiManager.ToggleLeftDock(LeftPanel.Audio), dockOpen && active == LeftPanel.Audio);
+        DrawActionBarIcon("Options", "ActionOptions", IconKind.Options, size, "Open display, overlay, grid, object, and simulation options", () => _host.UiManager.ToggleLeftDock(LeftPanel.Options), dockOpen && active == LeftPanel.Options);
     }
 
     internal void DrawRightBar()
@@ -82,36 +72,20 @@ internal sealed class ViewerActionBarsService
         float scale = MathF.Max(1f, _host.UiManager.Layout.Scale);
         var size = new Vector2(34f * scale, 34f * scale);
         bool dockOpen = _host.UiManager.RightDockOpen;
+        WorkbenchTab destination = _host.UiManager.Destination;
+        bool isViewer = destination == WorkbenchTab.Viewer;
         ViewerPanel active = _host.UiManager.ViewerPanel;
         // One line per call: the UI control scanner reads source line-by-line.
-        DrawActionBarIcon("Inspector", "ActionInspector", IconKind.Inspector, size, "Inspect the selected scene asset", () => _host.UiManager.ToggleRightDock(ViewerPanel.Inspector), dockOpen && active == ViewerPanel.Inspector);
-        DrawActionBarIcon("World", "ActionWorld", IconKind.World, size, "Inspect objects, placements, and world data", () => _host.UiManager.ToggleRightDock(ViewerPanel.World), dockOpen && active == ViewerPanel.World);
-        DrawActionBarIcon("Gossip", "ActionGossip", IconKind.Gossip, size, "Inspect creature gossip, quests, and dialogue", () => _host.UiManager.ToggleRightDock(ViewerPanel.Gossip), dockOpen && active == ViewerPanel.Gossip);
-        DrawActionBarIcon("PM4", "ActionPm4", IconKind.Pm4, size, "Inspect PM4 navigation and object data", () => _host.UiManager.ToggleRightDock(ViewerPanel.PM4), dockOpen && active == ViewerPanel.PM4);
-        DrawActionBarIcon("Reconstruction", "ActionReconstruction", IconKind.Archaeology, size, "Open the Reconstruction Workbench map layers panel", () => _host.UiManager.ToggleRightDock(ViewerPanel.Reconstruction), dockOpen && active == ViewerPanel.Reconstruction);
-        DrawActionBarIcon("Exports", "ActionExports", IconKind.Export, size, "Export PM4 OBJ/JSON models, placement ledgers, and reports", () => _host.UiManager.ToggleRightDock(ViewerPanel.Exports), dockOpen && active == ViewerPanel.Exports);
-        DrawActionBarIcon("Spawns", "ActionSpawns", IconKind.Spawns, size, "Browse map spawns and population points", () => _host.UiManager.ToggleRightDock(ViewerPanel.Spawns), dockOpen && active == ViewerPanel.Spawns);
-    }
-
-    /// <summary>
-    /// Draw the four bottom actions at the placements the footer fit policy computed. The caller
-    /// owns the row origin so destination buttons, these actions and Options share one measured
-    /// layout instead of each drawing left-to-right into a scrolling window.
-    /// </summary>
-    internal void DrawBottomActions(FooterFitResult fit, float originX, float y)
-    {
-        float height = ImGui.GetFrameHeight();
-
-        // Literal labels stay inline so the UI control scanner keeps finding these four routes.
-        FooterItemPlacement spawns = fit.Get("bottom-spawns");
-        if (spawns.Visible)
-        {
-            ImGui.SetCursorPos(new Vector2(originX + spawns.X, y));
-            if (ImGui.Button("Spawns##BottomSpawns", new Vector2(spawns.Width, height)))
-                _host.UiManager.Popups.Request(ViewerUiManager.MapSpawnsPopupId);
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Choose a map spawn or open population controls");
-        }
-        // No bar-toggle buttons: Tab hides all chrome and [ / ] toggle the rails from the keyboard.
+        DrawActionBarIcon("Inspector", "ActionInspector", IconKind.Inspector, size, "Inspect the selected scene asset (I)", () => _host.UiManager.ToggleRightDock(ViewerPanel.Inspector), dockOpen && isViewer && active == ViewerPanel.Inspector);
+        DrawActionBarIcon("World", "ActionWorld", IconKind.World, size, "Inspect objects, placements, and world data", () => _host.UiManager.ToggleRightDock(ViewerPanel.World), dockOpen && isViewer && active == ViewerPanel.World);
+        DrawActionBarIcon("Gossip", "ActionGossip", IconKind.Gossip, size, "Inspect creature gossip, quests, and dialogue", () => _host.UiManager.ToggleRightDock(ViewerPanel.Gossip), dockOpen && isViewer && active == ViewerPanel.Gossip);
+        DrawActionBarIcon("PM4", "ActionPm4", IconKind.Pm4, size, "Inspect PM4 navigation and object data (P)", () => _host.UiManager.ToggleRightDock(ViewerPanel.PM4), dockOpen && isViewer && active == ViewerPanel.PM4);
+        DrawActionBarIcon("Reconstruction", "ActionReconstruction", IconKind.Reconstruction, size, "Open the Reconstruction Workbench map layers panel", () => _host.UiManager.ToggleRightDock(ViewerPanel.Reconstruction), dockOpen && isViewer && active == ViewerPanel.Reconstruction);
+        DrawActionBarIcon("Exports", "ActionExports", IconKind.Export, size, "Export PM4 OBJ/JSON models, placement ledgers, and reports", () => _host.UiManager.ToggleRightDock(ViewerPanel.Exports), dockOpen && isViewer && active == ViewerPanel.Exports);
+        DrawActionBarIcon("Spawns", "ActionSpawns", IconKind.Spawns, size, "Browse map spawns and population points", () => _host.UiManager.ToggleRightDock(ViewerPanel.Spawns), dockOpen && isViewer && active == ViewerPanel.Spawns);
+        ImGui.Separator();
+        DrawActionBarIcon("Editor", "ActionEditor", IconKind.Editor, size, "Open the Editor workbench: placement authoring, terrain tools, data I/O, and converters", () => _host.UiManager.ToggleDestinationDock(WorkbenchTab.Editor), dockOpen && destination == WorkbenchTab.Editor);
+        DrawActionBarIcon("Archaeology", "ActionArchaeology", IconKind.Archaeology, size, "Open the Archaeology workbench: weak signal, UniqueId timeline, layers, playback, and cartography", () => _host.UiManager.ToggleDestinationDock(WorkbenchTab.Archaeology), dockOpen && destination == WorkbenchTab.Archaeology);
     }
 
     internal void DrawToolWindows()
@@ -119,15 +93,11 @@ internal sealed class ViewerActionBarsService
         // Spec 291: all left tools, options, and destinations dock inside UiRegion.LeftDock and UiRegion.RightDock.
     }
 
-    private void ToggleWindow(string key) => _windows[key].Open = !_windows[key].Open;
-
     private void DrawActionBarIcon(string label, string id, IconKind icon, Vector2 size,
-        string help, Action action, bool? selected = null)
+        string help, Action action, bool selected = false)
     {
         Vector2 position = ImGui.GetCursorScreenPos();
-        string key = icon == IconKind.Open ? "files" : icon.ToString().ToLowerInvariant();
-        bool isSelected = selected ?? (_windows.TryGetValue(key, out var window) && window.Open);
-        if (SharedUiWidgets.IconButton(label, id, size, help, isSelected)) action();
+        if (SharedUiWidgets.IconButton(label, id, size, help, selected)) action();
 
         ImDrawListPtr draw = ImGui.GetWindowDrawList();
         Vector2 center = position + size * 0.5f;
@@ -261,6 +231,18 @@ internal sealed class ViewerActionBarsService
                 draw.AddRect(new(center.X - half * 0.7f, center.Y - half * 0.4f), new(center.X + half * 0.7f, center.Y + half * 0.3f), muted, 0f, ImDrawFlags.None, stroke);
                 draw.AddRect(new(center.X - half * 0.5f, center.Y), new(center.X + half * 0.9f, center.Y + half * 0.7f), ink, 0f, ImDrawFlags.None, stroke);
                 break;
+            case IconKind.Reconstruction:
+                // Stacked phase-map diamond plates.
+                for (int i = -1; i <= 1; i++)
+                {
+                    float offsetY = i * unit * 0.16f;
+                    uint plateColor = i == -1 ? ink : muted;
+                    draw.AddLine(new(center.X, center.Y - half * 0.55f + offsetY), new(center.X + half, center.Y + offsetY), plateColor, stroke);
+                    draw.AddLine(new(center.X + half, center.Y + offsetY), new(center.X, center.Y + half * 0.55f + offsetY), plateColor, stroke);
+                    draw.AddLine(new(center.X, center.Y + half * 0.55f + offsetY), new(center.X - half, center.Y + offsetY), plateColor, stroke);
+                    draw.AddLine(new(center.X - half, center.Y + offsetY), new(center.X, center.Y - half * 0.55f + offsetY), plateColor, stroke);
+                }
+                break;
             case IconKind.Archaeology:
                 // Trowel over a stratigraphy column: three stacked strata with a diagonal tool.
                 draw.AddLine(new(center.X - half, center.Y + half * 0.2f), new(center.X + half * 0.2f, center.Y + half * 0.2f), muted, stroke);
@@ -269,27 +251,23 @@ internal sealed class ViewerActionBarsService
                 draw.AddLine(new(center.X + half * 0.1f, center.Y - half), new(center.X + half, center.Y - half * 0.1f), ink, stroke * 1.4f);
                 draw.AddCircleFilled(new(center.X + half * 0.1f, center.Y - half), unit * 0.07f, ink, 8);
                 break;
+            case IconKind.Editor:
+                // Diagonal stylus/pen over an authoring baseline.
+                draw.AddLine(new(center.X - half, center.Y + half), new(center.X + half, center.Y + half), muted, stroke);
+                draw.AddLine(new(center.X - half * 0.65f, center.Y + half * 0.65f), new(center.X + half * 0.75f, center.Y - half * 0.75f), ink, stroke * 1.5f);
+                draw.AddCircleFilled(new(center.X - half * 0.75f, center.Y + half * 0.75f), unit * 0.06f, ink, 8);
+                break;
+            case IconKind.Options:
+                // Crisp 8-spoke cog/gear ring.
+                draw.AddCircle(center, half * 0.68f, ink, 16, stroke * 1.2f);
+                draw.AddCircle(center, half * 0.28f, muted, 12, stroke);
+                for (int i = 0; i < 8; i++)
+                {
+                    float angle = i * MathF.PI * 0.25f;
+                    Vector2 dir = new(MathF.Cos(angle), MathF.Sin(angle));
+                    draw.AddLine(center + dir * (half * 0.68f), center + dir * half, ink, stroke * 1.2f);
+                }
+                break;
         }
     }
-
-    private void DrawToolWindow(string key, string title, Vector2 position, Vector2 logicalSize, Action content)
-    {
-        WindowState state = _windows[key];
-        if (!state.Open) return;
-
-        float scale = MathF.Max(1f, _host.UiManager.Layout.Scale);
-        Vector2 display = _host.UiManager.DisplaySize;
-        UiRect rect = UiLayout.ToolWindowRect(display, position, logicalSize, scale);
-        ImGui.SetNextWindowPos(rect.Position, ImGuiCond.Appearing);
-        ImGui.SetNextWindowSize(rect.Size, ImGuiCond.Appearing);
-        ImGui.SetNextWindowSizeConstraints(Vector2.Min(new Vector2(280f, 180f) * scale, rect.Size),
-            Vector2.Max(rect.Size, display - new Vector2(16f * scale)));
-        SharedUiWidgets.PushSurfaceStyle(scale);
-        if (ImGui.Begin($"{title}###ActionWindow_{key}", ref state.Open,
-                ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoCollapse))
-            content();
-        ImGui.End();
-        SharedUiWidgets.PopSurfaceStyle();
-    }
-
 }

@@ -47,6 +47,21 @@
     <!-- Spec 286 U2: the maps activation policy is pure, shared with the viewer. -->
     <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\DataSourceSession\MapsActivationPolicy.cs"
              Link="UI\MapsActivationPolicy.cs" />
+    <!-- Spec 286 U3/U4: contextual selection presentation, header geometry, and shared category policy. -->
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\Scene\SelectionCategoryPolicy.cs"
+             Link="UI\SelectionCategoryPolicy.cs" />
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\Scene\SelectionPresentation.cs"
+             Link="UI\SelectionPresentation.cs" />
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\Scene\SelectionContextLayout.cs"
+             Link="UI\SelectionContextLayout.cs" />
+    <!-- Spec 278 / 286 NPC Gossip & Spawn Resolution: pure spawn matching, path discovery, and dialogue formatting. -->
+    <Compile Include="..\..\src\viewer\WoWViewer\Population\WorldSpawnRecord.cs"
+             Link="Population\WorldSpawnRecord.cs" />
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\Dialogue\DialogueSpawnPolicy.cs"
+             Link="Dialogue\DialogueSpawnPolicy.cs" />
+    <!-- Spec 275 Phase 4: pure camera-distance and frustum priority queue. -->
+    <Compile Include="..\..\src\viewer\WoWViewer\Terrain\Streaming\WorldAssetPriorityQueue.cs"
+             Link="Streaming\WorldAssetPriorityQueue.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -15,8 +15,21 @@ internal sealed partial class MainMenuBarService
 
         if (ImGui.MenuItem("Reset Camera")) ResetCamera();
         if (ImGui.MenuItem("Hide UI Chrome", "Tab", _hideUiChrome)) _hideUiChrome = !_hideUiChrome;
-        ImGui.MenuItem("Left Sidebar", "", ref _showLeftSidebar);
-        ImGui.MenuItem("Right Sidebar", "I", ref _showRightSidebar);
+        if (ImGui.MenuItem("Left Sidebar", "[", _showLeftSidebar)) _shellLayout.ToggleLeftSidebar();
+        if (ImGui.MenuItem("Right Sidebar", "]", _showRightSidebar)) _shellLayout.ToggleRightSidebar();
+
+        ImGui.Separator();
+
+        if (ImGui.BeginMenu("Workspaces"))
+        {
+            bool isViewer = _shellLayout.Destination == WoWViewer.Workbench.WorkbenchTab.Viewer;
+            bool isEditor = _shellLayout.Destination == WoWViewer.Workbench.WorkbenchTab.Editor;
+            bool isArchaeology = _shellLayout.Destination == WoWViewer.Workbench.WorkbenchTab.Archaeology;
+            if (ImGui.MenuItem("Viewer Workbench", "I", isViewer)) _shellLayout.OpenViewer( _shellLayout.ViewerPanel);
+            if (ImGui.MenuItem("Editor Workbench", "", isEditor)) _shellLayout.Navigate(WoWViewer.Workbench.WorkbenchTab.Editor);
+            if (ImGui.MenuItem("Archaeology Workbench", "", isArchaeology)) _shellLayout.Navigate(WoWViewer.Workbench.WorkbenchTab.Archaeology);
+            ImGui.EndMenu();
+        }
 
         ImGui.Separator();
 

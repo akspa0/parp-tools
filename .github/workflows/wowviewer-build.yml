@@ -22,12 +22,14 @@ name: WoWViewer build
 
 on:
   push:
-    branches: [main, v0.5.0-prerelease, v0.5.4-dev, v0.6.1-dev]
+    branches: [main, v0.5.0-prerelease, v0.5.4-dev, v0.6.1-dev, v0.7.0-dev]
     paths:
       - 'wow-viewer/src/**'
       - 'wow-viewer/tools/**'
       - 'wow-viewer/libs/**'
       - 'wow-viewer/*.props'
+      - 'wow-viewer/eng/**'
+      - 'wow-viewer/docs/WoWViewer/UI-REFERENCE.md'
       - 'wow-viewer/*.slnx'
       - '.github/workflows/wowviewer-build.yml'
   pull_request:
@@ -36,6 +38,8 @@ on:
       - 'wow-viewer/tools/**'
       - 'wow-viewer/libs/**'
       - 'wow-viewer/*.props'
+      - 'wow-viewer/eng/**'
+      - 'wow-viewer/docs/WoWViewer/UI-REFERENCE.md'
       - 'wow-viewer/*.slnx'
       - '.github/workflows/wowviewer-build.yml'
   workflow_dispatch:
@@ -101,7 +105,7 @@ jobs:
           -o publish/${{ matrix.rid }}
       # Compile every CLI apphost into one shared tools output directory. This intentionally shares
       # common DBDs, listfiles, runtime assemblies, and project dependencies instead of copying them
-      # into nine per-tool folders; viewer output remains a separate artifact.
+      # into ten per-tool folders; viewer output remains a separate artifact.
       - name: Publish all CLI tools (${{ matrix.rid }})
         shell: bash
         run: |
@@ -127,7 +131,7 @@ jobs:
             fi
             tool_count=$((tool_count + 1))
           done < <(find wow-viewer/tools -type f -name '*.csproj' -print | sort)
-          test "$tool_count" -eq 9
+          test "$tool_count" -eq 10
           echo "Published and verified ${tool_count} CLI tools."
           if [[ "${{ matrix.rid }}" == win-* ]]; then
             "${tools_output}/WowViewer.Tool.Inspect.exe" --help >/dev/null

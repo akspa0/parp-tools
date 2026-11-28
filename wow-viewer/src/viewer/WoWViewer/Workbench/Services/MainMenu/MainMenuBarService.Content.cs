@@ -129,7 +129,7 @@ internal sealed partial class MainMenuBarService
         ImGui.TextUnformatted(ViewerProductName);
         ImGui.TextDisabled($"Version {GetViewerDisplayVersion()}");
         ImGui.Spacing();
-        ImGui.TextWrapped("World/model viewer and debugging surface for WoW Alpha, Wrath, and early Cataclysm data.");
+        ImGui.TextWrapped("Interactive 3D world/model viewer, archaeology workbench, and PM4 restoration suite for WoW Alpha 0.5.3 through 5.x and WoW: Forever (CASC).");
         ImGui.Spacing();
         ImGui.TextWrapped("Author: github.com/akspa0/parp-tools");
         ImGui.Spacing();

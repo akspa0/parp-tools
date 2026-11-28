@@ -1775,6 +1775,10 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
         if (cameraTileX < 0 || cameraTileY < 0)
             return;
 
+        Vector3 refPos = _hasLastRenderedCameraPosition
+            ? _lastRenderedCameraPosition
+            : _terrainManager.GetInitialCameraPosition();
+
         IReadOnlyList<(int tileX, int tileY)> retainedTiles = _terrainManager.LastRetainedTiles;
         for (int tileIndex = 0; tileIndex < retainedTiles.Count; tileIndex++)
         {
@@ -1786,7 +1790,11 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                 continue;
 
             for (int instanceIndex = 0; instanceIndex < wmoInstances.Count; instanceIndex++)
-                _assets.PrioritizeWmoLoad(wmoInstances[instanceIndex].ModelKey);
+            {
+                ObjectInstance inst = wmoInstances[instanceIndex];
+                float distSq = DistanceSquaredPointToAabb(refPos, inst.BoundsMin, inst.BoundsMax);
+                _assets.PrioritizeWmoLoad(inst.ModelKey, distSq, inFrustum: false);
+            }
         }
     }
 
@@ -1842,10 +1850,18 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
             Math.Max(0, _assetLoadPolicy.MaxPriorityLoadBacklog - _assets.PriorityMdxLoadCount));
 
         int queued = 0;
-        for (int i = 0; i < _pendingVisibleMdxLoadScratch.Count && queued < budget; i++)
+        for (int i = 0; i < _pendingVisibleMdxLoadScratch.Count; i++)
         {
-            _assets.PrioritizeMdxLoad(_pendingVisibleMdxLoadScratch[i].Key);
-            queued++;
+            var entry = _pendingVisibleMdxLoadScratch[i];
+            if (queued < budget || _assets.PriorityMdxLoadCount < _assetLoadPolicy.MaxPriorityLoadBacklog * 4)
+            {
+                _assets.PrioritizeMdxLoad(entry.Key, entry.Value, inFrustum: true);
+                queued++;
+            }
+            else
+            {
+                break;
+            }
         }
     }
 
@@ -1863,18 +1879,40 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
             Math.Max(0, _assetLoadPolicy.MaxPriorityLoadBacklog - _assets.PriorityWmoLoadCount));
 
         int queued = 0;
-        for (int i = 0; i < _pendingVisibleWmoLoadScratch.Count && queued < budget; i++)
+        for (int i = 0; i < _pendingVisibleWmoLoadScratch.Count; i++)
         {
-            _assets.PrioritizeWmoLoad(_pendingVisibleWmoLoadScratch[i].Key);
-            queued++;
+            var entry = _pendingVisibleWmoLoadScratch[i];
+            if (queued < budget || _assets.PriorityWmoLoadCount < _assetLoadPolicy.MaxPriorityLoadBacklog * 2)
+            {
+                _assets.PrioritizeWmoLoad(entry.Key, entry.Value, inFrustum: true);
+                queued++;
+            }
+            else
+            {
+                break;
+            }
         }
     }
 
     private void ProcessDeferredAssetLoads()
     {
         int pendingLoadCount = _assets.PendingAssetLoadCount;
+        int readyPackageCount = _assets.ReadyDecodedPackageCount;
         int maxLoads = _assetLoadPolicy.MaxDeferredLoadsPerFrame;
         double maxBudgetMs = _assetLoadPolicy.MaxDeferredLoadBudgetMs;
+
+        // Spec 275 Phase 3: CPU decoding runs off-thread in WorldAssetDecodeWorker, so ProcessPendingLoads
+        // only performs fast GPU buffer uploads (~0.2–0.5 ms each). Drain ready packages briskly.
+        if (readyPackageCount >= 8)
+        {
+            maxLoads = Math.Max(maxLoads, 16);
+            maxBudgetMs = Math.Max(maxBudgetMs, 5.0);
+        }
+        else if (readyPackageCount > 0)
+        {
+            maxLoads = Math.Max(maxLoads, 8);
+            maxBudgetMs = Math.Max(maxBudgetMs, 4.0);
+        }
 
         double previousFrameCpuMs = LastRenderFrameStats.TotalCpuMs;
         if (previousFrameCpuMs >= 33.0)
@@ -3747,9 +3785,15 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                             // box as "centroid marker", never as the object's extent.
                             bool doodadPlaceholderBounds = selectedInstance.AssetKind == "WMO Doodad"
                                 && !selectedInstance.BoundsResolved;
+                            string selectedDefaultKind = _selection.SelectedObjectType switch
+                            {
+                                ObjectType.Wmo => "WMO",
+                                ObjectType.WmoDoodad => "WMO Doodad",
+                                _ => "M2/MDX",
+                            };
                             Vector3 selectedBoundsAccentBResolved = doodadPlaceholderBounds
                                 ? new Vector3(1.0f, 0.55f, 0.10f)   // orange = placeholder, not real extent
-                                : Pm4ColorHighlight;
+                                : SelectionBoundsOverlayAdapter.ResolveSelectedCategoryColor(in selectedInstance, selectedDefaultKind);
                             // Guard against a degenerate (zero-volume) box only. This floor used to
                             // be 0.75 yd, which made the box stop describing the object: a scroll a
                             // third of a yard across was drawn inside 1.5 yd of wireframe, and the
@@ -3936,17 +3980,7 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                             if (spawnOnly && !isSpawn)
                                 continue;
 
-                            Vector3 color;
-                            if (isSpawn && colorSpawns)
-                            {
-                                color = ExternalSpawnLayer.IsNpcSpawn(in inst)
-                                    ? ExternalSpawnLayer.ColorNpcSpawnBounds
-                                    : ExternalSpawnLayer.ColorGameObjectSpawnBounds;
-                            }
-                            else
-                            {
-                                color = Pm4ColorMddfBounds;
-                            }
+                            Vector3 color = SelectionBoundsOverlayAdapter.ResolveEnabledBoundsColor(in inst, "M2/MDX", colorSpawns);
 
                             if (isSpawn && inst.SelectionBoundsResolved)
                             {
@@ -3967,17 +4001,7 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                             if (spawnOnly && !isSpawn)
                                 continue;
 
-                            Vector3 color;
-                            if (isSpawn && colorSpawns)
-                            {
-                                color = ExternalSpawnLayer.IsNpcSpawn(in inst)
-                                    ? ExternalSpawnLayer.ColorNpcSpawnBounds
-                                    : ExternalSpawnLayer.ColorGameObjectSpawnBounds;
-                            }
-                            else
-                            {
-                                color = Pm4ColorModfBounds;
-                            }
+                            Vector3 color = SelectionBoundsOverlayAdapter.ResolveEnabledBoundsColor(in inst, "WMO", colorSpawns);
 
                             if (isSpawn && inst.SelectionBoundsResolved)
                             {

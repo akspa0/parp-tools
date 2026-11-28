@@ -353,4 +353,72 @@ public sealed class Pm4SpatialClusteringTests
         Assert.True(dimensions.Y < 90.0f, $"dimensions.Y was {dimensions.Y}, expected < 90 yd");
         Assert.True(dimensions.Z < 60.0f, $"dimensions.Z was {dimensions.Z}, expected < 60 yd");
     }
+
+    [Fact]
+    public void ClusterCrossTileCompounds_WithCoincidentMspvNodes_ClustersTogether()
+    {
+        // Spec 303: When MSCN is empty, coincident MSPV interface portal vertices on a tile boundary
+        // cluster the two compound objects together.
+        var compA = new Pm4CrossTileCompoundDescriptor(
+            CompoundId: 0,
+            TileX: 13,
+            TileY: 51,
+            BoundsMin: new Vector3(27200.0f, 7300.0f, 10.0f),
+            BoundsMax: new Vector3(27208.0f, 7320.0f, 15.0f),
+            MscnWorldPoints: Array.Empty<Vector3>(),
+            MspvWorldPoints: new[] { new Vector3(27200.001f, 7305.2f, 12.3f) });
+
+        var compB = new Pm4CrossTileCompoundDescriptor(
+            CompoundId: 1,
+            TileX: 13,
+            TileY: 50,
+            BoundsMin: new Vector3(27195.0f, 7300.0f, 10.0f),
+            BoundsMax: new Vector3(27200.0f, 7320.0f, 15.0f),
+            MscnWorldPoints: Array.Empty<Vector3>(),
+            MspvWorldPoints: new[] { new Vector3(27200.003f, 7305.201f, 12.298f) }); // delta ~0.003 yd
+
+        var clusters = Pm4SpatialClustering.ClusterCrossTileCompounds(
+            new[] { compA, compB },
+            mscnCoincidenceTolerance: 0.5f,
+            boundaryAabbTolerance: 2.5f);
+
+        Assert.Single(clusters);
+        Assert.Equal(2, clusters[0].Count);
+        Assert.Contains(0, clusters[0]);
+        Assert.Contains(1, clusters[0]);
+    }
+
+    [Fact]
+    public void ClusterCrossTileCompounds_WithExplicitMslkCrossTileLink_ClustersTogether()
+    {
+        // Spec 303: When MSCN and MSPV point streams are empty, an explicit MSLK cross-tile link
+        // targeting a surface owned by compound B on tile B clusters them together.
+        var compA = new Pm4CrossTileCompoundDescriptor(
+            CompoundId: 0,
+            TileX: 13,
+            TileY: 51,
+            BoundsMin: new Vector3(27200.0f, 7300.0f, 10.0f),
+            BoundsMax: new Vector3(27208.0f, 7320.0f, 15.0f),
+            MscnWorldPoints: Array.Empty<Vector3>(),
+            MslkCrossTileTargets: new[] { new Pm4CrossTileLinkTarget(13, 50, 42) });
+
+        var compB = new Pm4CrossTileCompoundDescriptor(
+            CompoundId: 1,
+            TileX: 13,
+            TileY: 50,
+            BoundsMin: new Vector3(27195.0f, 7300.0f, 10.0f),
+            BoundsMax: new Vector3(27200.0f, 7320.0f, 15.0f),
+            MscnWorldPoints: Array.Empty<Vector3>(),
+            OwnedSurfaceIndices: new HashSet<int> { 40, 41, 42, 43 });
+
+        var clusters = Pm4SpatialClustering.ClusterCrossTileCompounds(
+            new[] { compA, compB },
+            mscnCoincidenceTolerance: 0.5f,
+            boundaryAabbTolerance: 2.5f);
+
+        Assert.Single(clusters);
+        Assert.Equal(2, clusters[0].Count);
+        Assert.Contains(0, clusters[0]);
+        Assert.Contains(1, clusters[0]);
+    }
 }

@@ -8,8 +8,8 @@
 
 ## P0 — Version and guardrails
 
-- [ ] **T001** Bump `wow-viewer/eng/Version.props` to `0.7.0` (`VersionPrefix`, `AssemblyVersion`,
-  `FileVersion`, `InformationalVersion`).
+- [x] **T001** Bump `wow-viewer/eng/Version.props` to `0.7.0` (`VersionPrefix`, `AssemblyVersion`,
+  `FileVersion`, `InformationalVersion`). Receipt: [`../286-view-controls-userguide/evidence/u3-u4-u5-v070-receipt.md`](../286-view-controls-userguide/evidence/u3-u4-u5-v070-receipt.md).
 - [ ] **T002** Add a preset-ownership test that reads the §4 table and fails when a surface is drawn
   outside its owning preset.
 - [ ] **T003** Add a shell-visibility test that fails when a hidden part still consumes layout

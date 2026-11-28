@@ -502,10 +502,11 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
         bool ignoreDepth,
         ref int nodesPrepared)
     {
-        if (overlay._showPm4MscnNodes)
-            overlay.EnsurePm4MscnData();
-        if (overlay._showPm4MspvNodes)
-            overlay.EnsurePm4MspvData();
+        if ((overlay._showPm4MscnNodes || overlay._showPm4MspvNodes) &&
+            (overlay._pm4TileMscnPoints.Count < overlay._pm4TileObjects.Count || overlay._pm4TileMspvPoints.Count < overlay._pm4TileObjects.Count))
+        {
+            overlay.TriggerBackgroundNodeLoad();
+        }
 
         gl.Enable(EnableCap.Blend);
         gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
@@ -523,8 +524,10 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
         if (overlay._showPm4MscnNodes && overlay._pm4TileMscnPoints.Count > 0)
         {
             int limit = 15000;
-            foreach (var kv in overlay._pm4TileMscnPoints)
+            var mscnTiles = overlay._pm4TileMscnPoints.ToArray();
+            for (int tIdx = 0; tIdx < mscnTiles.Length && mscnDrawn < limit; tIdx++)
             {
+                var kv = mscnTiles[tIdx];
                 var pts = kv.Value;
                 if (pts == null || !overlay.ShouldRenderPm4Tile(kv.Key.tileX, kv.Key.tileY)) continue;
                 for (int i = 0; i < pts.Count && mscnDrawn < limit; i++)
@@ -540,8 +543,10 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
         if (overlay._showPm4MspvNodes && overlay._pm4TileMspvPoints.Count > 0)
         {
             int limit = 8000;
-            foreach (var kv in overlay._pm4TileMspvPoints)
+            var mspvTiles = overlay._pm4TileMspvPoints.ToArray();
+            for (int tIdx = 0; tIdx < mspvTiles.Length && mspvDrawn < limit; tIdx++)
             {
+                var kv = mspvTiles[tIdx];
                 var pts = kv.Value;
                 if (pts == null || !overlay.ShouldRenderPm4Tile(kv.Key.tileX, kv.Key.tileY)) continue;
                 for (int i = 0; i < pts.Count && mspvDrawn < limit; i++)

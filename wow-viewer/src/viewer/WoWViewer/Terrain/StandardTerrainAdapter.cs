@@ -101,6 +101,7 @@ public class StandardTerrainAdapter : ITerrainAdapter
     private readonly object _placementLock = new();
     private readonly Dictionary<string, int> _mdxNameIndex = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _wmoNameIndex = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<int> _maidTileIndices = new();
     private string? _currentLoadingMapName;
 
     public StandardTerrainAdapter(
@@ -119,11 +120,13 @@ public class StandardTerrainAdapter : ITerrainAdapter
         // Parse MPHD
         _mphdFlags = ReadMphdFlags(wdtBytes);
 
-        // Parse MAIN chunk to enumerate tiles and store tile flags
+        // Parse MAIN chunk to enumerate tiles and store tile flags.
+        // Register WDT MAID FileDataIDs BEFORE resolving existing tiles so unnamed CASC tiles are
+        // visible immediately and continent opens skip scanning 1.4M listfile entries.
         _mainChunkTileFlags = ReadMainChunkFlags(wdtBytes);
+        RegisterMaidTileAliases(wdtBytes);
         _existingTiles = ResolveExistingTiles(wdtBytes);
         _existingTileSet = new HashSet<int>(_existingTiles);
-        RegisterMaidTileAliases(wdtBytes);
 
         _adtProfile = ResolveTerrainProfile(buildVersion, _existingTiles);
         _mcnkParseOptions = new Mcnk.ParseOptions
@@ -209,6 +212,7 @@ public class StandardTerrainAdapter : ITerrainAdapter
             int row = slot / 64;
             int column = slot % 64;
             string basePath = $"{_mapDir}\\{_mapName}_{column}_{row}";
+            bool slotHasTileData = false;
             for (int field = 0; field < suffixes.Length; field++)
             {
                 uint fileDataId = BitConverter.ToUInt32(wdtBytes, payload + slot * 32 + field * 4);
@@ -217,7 +221,12 @@ public class StandardTerrainAdapter : ITerrainAdapter
 
                 _dataSource.RegisterFileDataIdAlias(basePath + suffixes[field], fileDataId);
                 registered++;
+                if (field < 4) // root, obj0, obj1, tex0
+                    slotHasTileData = true;
             }
+
+            if (slotHasTileData)
+                _maidTileIndices.Add(slot);
         }
 
         ViewerLog.Important(ViewerLog.Category.Terrain, $"WDT MAID: registered {registered} tile file FileDataIDs for '{_mapName}'");
@@ -1195,6 +1204,20 @@ public class StandardTerrainAdapter : ITerrainAdapter
     private List<int> ResolveExistingTiles(byte[] wdtBytes)
     {
         var wdtTiles = ReadMainChunk(wdtBytes);
+        if (_maidTileIndices.Count > 0)
+        {
+            var maidMerged = new HashSet<int>(_maidTileIndices);
+            foreach (int tileIndex in wdtTiles)
+            {
+                if (_maidTileIndices.Contains(tileIndex) || TileHasBackingFiles(tileIndex))
+                    maidMerged.Add(tileIndex);
+            }
+
+            ViewerLog.Important(ViewerLog.Category.Terrain,
+                $"Standard WDT MAID tile coverage for '{_mapName}': WDT={wdtTiles.Count}, MAID={_maidTileIndices.Count}, merged={maidMerged.Count}");
+            return maidMerged.OrderBy(static tileIndex => tileIndex).ToList();
+        }
+
         var indexedTiles = EnumerateIndexedMapTiles();
         if (indexedTiles.Count == 0)
             return wdtTiles;

@@ -2,12 +2,14 @@ using System.Numerics;
 
 namespace WoWViewer;
 
-internal enum UiRegion { Scene, TopBar, BottomBar, StatusBar, LeftSidebar, LeftDock, RightSidebar, RightDock, Options, Minimap, Chat }
+internal enum UiRegion { Scene, TopBar, BottomBar, StatusBar, LeftSidebar, LeftDock, RightSidebar, RightDock, Options, Minimap, Chat, SelectionHeader }
 
-internal readonly record struct UiRect(float X, float Y, float Width, float Height)
+public readonly record struct UiRect(float X, float Y, float Width, float Height)
 {
     public Vector2 Position => new(X, Y);
     public Vector2 Size => new(Width, Height);
+    public float Right => X + Width;
+    public float Bottom => Y + Height;
     public bool Contains(float x, float y) => Width > 0 && Height > 0 && x >= X && y >= Y && x < X + Width && y < Y + Height;
 }
 
@@ -121,6 +123,7 @@ internal sealed class UiLayout
             [UiRegion.Options] = new(new(ox, Math.Max(top, h - status - bottom - oh), ow, oh), !hidden && options),
             [UiRegion.Minimap] = new(minimapRect, !hidden && minimapVisible),
             [UiRegion.Chat] = new(chatRect, !hidden && chatVisible),
+            [UiRegion.SelectionHeader] = new(default, false),
         };
     }
 

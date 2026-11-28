@@ -99,6 +99,45 @@ second time. A synthetic probe measured 250-385 us per read regardless of size, 
 - **SC-CASC-1**: Operator-owned: Perf panel loader-miss count/time and streaming hitches are no worse
   than with `PARP_CASC_FAST_READS=0`, ideally better. FPS/visual claims come only from operator captures.
 
-**Not in this amendment (proposed only, awaiting the operator's capture):** camera-distance prefetch
-ordering (Phase 4 here), in-flight read coalescing, re-prefetch after cache eviction, caching
-synchronous reads, and BLTE decode allocation. None is started.
+**Not in this amendment (superseded by §6 below):** camera-distance prefetch ordering, in-flight read
+coalescing, re-prefetch after cache eviction, and caching synchronous reads.
+
+---
+
+## 6. Operator amendment — CASC continent streaming & CASC-2 cache/prefetch hardening (2026-11-28)
+
+**Origin:** operator: "reading files from CASC is sluggish and thus, rendering objects makes CASC
+versions of the game data very not friendly - it is not really useful on large continent maps, but
+works fine on small maps."
+
+**Measured root causes in code (continent vs small-map scaling):**
+1. **`CascDataSource` cache self-eviction & permanent prefetch lockout:** On continent maps, WMO
+   `EnqueueDependencies` fans out hundreds of MBs of `MODI`/`TXID`/`MOMT` `.blp` textures into the
+   same FIFO prefetch channel and `768 MB` FIFO cache as M2/skin/WMO geometry, evicting geometry
+   bytes before `ProcessPendingLoads` (1–4 models/frame) reaches them; evicted FileDataIDs stay in
+   `_prefetchSeen` permanently and are never prefetched again; synchronous `ReadFile(uint)` misses
+   neither coalesce in-flight reads nor populate `_bytes` or `EnqueueDependencies`.
+2. **`StandardTerrainAdapter` continent WDT open scan:** `ResolveExistingTiles` ran before
+   `RegisterMaidTileAliases` and called `_dataSource.GetFileList(".adt")`, materializing all ~1.4M
+   CASC listfile paths synchronously on map open even when the WDT's `MAID` chunk already lists
+   every tile's exact FileDataIDs.
+3. **Redundant CASC path probes & `.skin` listfile scans:** `WorldAssetPathResolver` probed `.mdx`
+   and `.mdl` misses before `.m2` on CASC; `PrefetchModelBytes` and `LoadMdxModel` /
+   `WmoDoodadController` scanned `GetFileList(".skin")` on the render thread even when `MD21` `SFID`
+   already supplied the skin FileDataID (and `WmoDoodadController` omitted `SFID` completely).
+4. **Synchronous render-thread M2/WMO geometry & WMO material RGBA decoding (Phases 1, 3, 4, 5):**
+   `LoadMdxModel`, `LoadWmoModel` (10–80 `GFID` group reads + parse), and per-draw
+   `WmoRenderer.ProcessDeferredMaterialTextureLoads` (`ImageSharp` RGBA + `glGenerateMipmap`, unshared
+   per WMO) ran on the render thread.
+
+**Requirements added by this amendment:**
+- **FR-CASC-4 (Two-Lane Priority Prefetch & In-Flight Coalescing):** `CascDataSource` MUST separate
+  high-priority geometry prefetches (model/WMO roots, `SFID` skins, `GFID` groups) from bulk
+  texture/doodad fan-out (`TXID`, `MOMT`, `MODI`), coalesce concurrent reads of the same FileDataID,
+  cache synchronous `ReadFile(uint)` hits, and clear `_prefetchSeen` on cache eviction so continent
+  backtracking can re-prefetch evicted entries.
+- **FR-CASC-5 (O(1) `MAID` Continent Tile Resolution & `SFID`-First Skin Lookup):** Opening a CASC
+  WDT with `MAID` MUST register `MAID` aliases first and derive tile presence from `MAID` without
+  materializing the 1.4M-entry listfile; M2 and WMO doodad loaders MUST try `SFID` and direct
+  numbered `.skin` candidates before scanning `.skin` file lists, and skip `.mdx`/`.mdl`-first
+  probes on `CascDataSource`.

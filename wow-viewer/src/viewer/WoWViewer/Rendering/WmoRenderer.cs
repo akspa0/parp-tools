@@ -785,7 +785,6 @@ public class WmoRenderer : ISceneRenderer, IGpuInstancedWmoRenderer, ISceneLight
             return;
 
         ResetRenderStats();
-        ProcessDeferredMaterialTextureLoads();
         _liquidRenderer.EnsureLiquidMeshesUpToDate();
 
         bool renderOpaquePass = pass != WmoRenderPass.Transparent;
@@ -1063,7 +1062,6 @@ public class WmoRenderer : ISceneRenderer, IGpuInstancedWmoRenderer, ISceneLight
         Vector3 lightDir, Vector3 lightColor, Vector3 ambientColor)
     {
         ResetRenderStats();
-        ProcessDeferredMaterialTextureLoads();
         EnsureGpuInstanceBuffer();
 
         _gpuInstanceMatrices.Clear();
