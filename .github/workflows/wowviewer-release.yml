@@ -62,7 +62,7 @@ jobs:
           # Tags with a suffix (v0.5.4-alpha, v0.6.0-beta, v1.0.0-rc1) are published as GitHub pre-releases,
           # unless the notes file opts in to a full release with a `<!-- release: full -->` line.
           prerelease=()
-          title="parp-tools WoW Viewer ${TAG}"
+          title="parp-tools WoWViewer ${TAG}"
           notes="wow-viewer/docs/releases/${TAG}.md"
           if [[ "$TAG" == *-* ]]; then
             if [ -f "$notes" ] && grep -qx '<!-- release: full -->' "$notes"; then

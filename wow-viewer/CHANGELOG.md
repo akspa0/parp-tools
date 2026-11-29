@@ -1,4 +1,4 @@
-# Changelog — parp-tools WoW Viewer
+# Changelog — parp-tools WoWViewer
 
 Release notes for each tagged version live in [`docs/releases/`](docs/releases/) and are what the
 GitHub Release publishes. This file is the index and the short version.

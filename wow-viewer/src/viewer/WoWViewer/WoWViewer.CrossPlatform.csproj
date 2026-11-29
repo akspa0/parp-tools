@@ -11,8 +11,8 @@
     <!-- Version/AssemblyVersion/FileVersion/InformationalVersion are inherited from
          eng/Version.props (via Directory.Build.props chain) so the viewer, libraries,
          and the About box all report the same version. Do not hardcode versions here. -->
-    <Product>parp-tools WoW Viewer</Product>
-    <Description>parp-tools WoW Viewer v0.7.0 for WoW Alpha 0.5.3 through 5.x and WoW: Forever (CASC, cross-platform publish target)</Description>
+    <Product>parp-tools WoWViewer</Product>
+    <Description>parp-tools WoWViewer v0.7.0 for WoW Alpha 0.5.3 through 5.x and WoW: Forever (CASC, cross-platform publish target)</Description>
   </PropertyGroup>
 
   <ItemGroup>

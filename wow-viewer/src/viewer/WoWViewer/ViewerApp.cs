@@ -81,7 +81,7 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
 
 
 
-    private const string ViewerProductTitle = "WoWViewer";
+    private const string ViewerProductTitle = "parp-tools WoWViewer";
     internal static readonly string ViewerDisplayVersion = GetViewerDisplayVersion();
     internal static string ViewerProductName => $"{ViewerProductTitle} v{ViewerDisplayVersion}";
 

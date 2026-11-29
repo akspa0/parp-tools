@@ -1,4 +1,4 @@
-# WoWViewer Comprehensive User Guide
+# parp-tools WoWViewer Comprehensive User Guide
 
 **Application Version**: `v0.7.0`
 **Platform Support**: Windows x64, Linux x64, macOS (Apple Silicon arm64 / Intel x64)
