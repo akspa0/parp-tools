@@ -15,21 +15,6 @@ public interface IEditorPageHost
     void DrawConverters();
 
     /// <summary>
-    /// Spec 231 D1: single authoritative draw site for the PM4 export command
-    /// set (JSON dump, OBJ set, LLM bundle, visible report, correlation JSON).
-    /// All PM4 panels link here instead of drawing their own export buttons.
-    /// </summary>
-    void DrawPm4Exports();
-
-    /// <summary>
-    /// Spec 231 T031: the PM4 workbench inspector (overlay/selection/correlation
-    /// tabs — transform, match, reconcile, collection, and graph tools) hosted as
-    /// a Placement & Objects section. The correlation tab draws the single
-    /// surviving correlation page (D2).
-    /// </summary>
-    void DrawPm4Workbench();
-
-    /// <summary>
     /// Spec 234 US3: New Map creator in the Editor tab.
     /// </summary>
     void DrawNewMapCreator();

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using WowViewer.Core.Runtime.World;
 using System.Numerics;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -187,7 +188,8 @@ internal sealed partial class StandaloneModelLoaderService
         // Detect era FIRST — 1.0.0 and 1.12.1 models have embedded geometry and don't
         // need a format profile or external .skin files. Only WotLK+ (264+) needs the
         // profile registry + external .skin companion path.
-        M2Era1121EraTag detectedEra = M2ModelReaderDispatcher.DetectEra(m2Bytes.AsSpan(), resolvedModelPath);
+        byte[] md20Payload = M2ChunkedFileIds.GetMd20Payload(m2Bytes);
+        M2Era1121EraTag detectedEra = M2ModelReaderDispatcher.DetectEra(md20Payload.AsSpan(), resolvedModelPath);
 
         if (TryLoadStandaloneCameraPathM2(m2Bytes, resolvedModelPath))
         {
@@ -386,13 +388,13 @@ internal sealed partial class StandaloneModelLoaderService
 
     private bool TryLoadStandaloneCameraPathM2(byte[] m2Bytes, string resolvedModelPath)
     {
-        if (!WarcraftNetM2Adapter.IsMd20(m2Bytes))
+        if (!WarcraftNetM2Adapter.IsM2FamilyContainer(m2Bytes))
             return false;
 
         try
         {
             using MemoryStream stream = new(m2Bytes, writable: false);
-            M2ModelDocument model = M2ModelReader.Read(stream, resolvedModelPath);
+            M2ModelDocument model = M2CameraPathImporter.ReadModel(stream, resolvedModelPath);
             if (!M2CameraPathOverlayBuilder.CanBuild(model))
                 return false;
 
@@ -519,12 +521,17 @@ internal sealed partial class StandaloneModelLoaderService
                 // Use the legacy MDX renderer for .mdx files. The chunked MDX-to-M2
                 // runtime conversion path produces incorrect animation for converted
                 // MDX data (M2 CPU skinning doesn't properly handle Alpha-era models).
-                MdxRuntimeSharedInfo? sharedRuntimeInfo = TryReadSharedMdxRuntimeInfo(sourcePath, modelBytes);
+                MdxRuntimeSharedInfo? sharedRuntimeInfo = _dataSource is Wc3DataSource
+                    ? null
+                    : TryReadSharedMdxRuntimeInfo(sourcePath, modelBytes);
 
                 using (var ms = new MemoryStream(modelBytes))
                 using (var br = new BinaryReader(ms))
                 {
-                    var mdx = MdxFile.Load(br);
+                    // WC3 (v800) MDX framing differs from what the shared reader expects; the WC3-only adapter re-frames it.
+                    var mdx = _dataSource is Wc3DataSource
+                        ? WowViewer.Core.IO.Wc3.Wc3MdxAdapter.Read(modelBytes)
+                        : MdxFile.Load(br);
                     LoadMdxModel(mdx, dir, sourcePath, sharedRuntimeInfo: sharedRuntimeInfo,
                         explicitTextureVariations: explicitTextureVariations);
                 }
@@ -1146,6 +1153,12 @@ internal sealed partial class StandaloneModelLoaderService
 
         try
         {
+            if (!DataFileViewerService.IsHandledByModelLoader(ext))
+            {
+                LoadGenericFileFromDataSource(virtualPath);
+                return;
+            }
+
             if (ext is ".mdx" or ".mdl" or ".m2")
             {
                 resolvedVirtualPath = ResolveStandaloneCanonicalModelPath(virtualPath);
@@ -1214,6 +1227,25 @@ internal sealed partial class StandaloneModelLoaderService
             _statusMessage = $"Load failed: {BuildStatusExceptionSummary(ex)}";
             _modelInfo = "";
         }
+    }
+
+    /// <summary>Images, text and any other file: shown without the model/WMO/WDT loaders; never touches world data.</summary>
+    private void LoadGenericFileFromDataSource(string virtualPath)
+    {
+        DataFileView view = DataFileViewerService.Open(_dataSource!, virtualPath, _gl);
+        _renderer?.Dispose();
+        _renderer = null;
+        ExitToStandaloneView();
+        _loadedMdx = null;
+        _loadedWmo = null;
+        _loadedM2Runtime = null;
+        _renderer = view.Renderer;
+        _loadedFilePath = virtualPath;
+        _modelInfo = view.Info;
+        _statusMessage = view.Status;
+        if (view.Renderer == null)
+            _host.ShowModelInfo = true;
+        _window.Title = $"{ViewerProductName} - {_loadedFileName}";
     }
 
     private void LoadMdxModel(MdxFile mdx, string dir, string? virtualPath = null, bool isM2AdapterModel = false,
@@ -1358,6 +1390,7 @@ internal sealed partial class StandaloneModelLoaderService
         _modelInfo = $"Path: {virtualPath ?? runtimeModel.Model.Identity.CanonicalModelPath}\n" +
                      $"Type: {runtimeTypeLabel}\n" +
                      $"Version: {runtimeModel.Model.Version}\n" +
+                     $"Flags: 0x{runtimeModel.Model.Flags:X4} ({FormatFlagsDescriber.DescribeM2ModelFlags(runtimeModel.Model.Flags)})\n" +
                      $"Name: {runtimeModel.Model.ModelName ?? Path.GetFileNameWithoutExtension(runtimeModel.Model.Identity.CanonicalModelPath)}\n\n" +
                      $"Sections: {sectionCount}\n" +
                      $"Transparent Sections: {transparentSectionCount}\n" +
@@ -1527,7 +1560,8 @@ internal sealed partial class StandaloneModelLoaderService
         _camera.Pitch = -10f;
 
         _modelInfo = $"Path: {_loadedFileName ?? "<unknown>"}\n" +
-                     $"Type: WMO v{wmo.Version}\n\n" +
+                     $"Type: WMO v{wmo.Version}\n" +
+                     $"Flags: 0x{wmo.Flags:X4} ({FormatFlagsDescriber.DescribeWmoRootFlags(wmo.Flags)})\n\n" +
                      $"Groups: {wmo.Groups.Count}\n" +
                      $"Vertices: {totalVerts:N0}\n" +
                      $"Triangles: {totalTris:N0}\n\n" +

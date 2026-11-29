@@ -106,6 +106,9 @@ internal sealed class Pm4OverlayObject
         Vector3 boundsMax,
         IReadOnlyList<Pm4ConnectorKey> connectorKeys)
     {
+        // Cached bounds may predate the localized-bounds fix. Recompute them from the localized
+        // geometry so a stale cache cannot reintroduce the map-spanning selection box.
+        (Vector3 computedMin, Vector3 computedMax) = ComputeBounds(localizedLines, localizedTriangles);
         return new Pm4OverlayObject(
             sourcePath,
             mshdField00,
@@ -129,8 +132,8 @@ internal sealed class Pm4OverlayObject
             baseRotationRadians,
             planarTransform,
             connectorKeys,
-            boundsMin,
-            boundsMax,
+            computedMin,
+            computedMax,
             geometryIsLocalized: true);
     }
 
@@ -233,22 +236,18 @@ internal sealed class Pm4OverlayObject
         AverageSurfaceHeight = averageSurfaceHeight;
         PlanarTransform = planarTransform;
         ConnectorKeys = connectorKeys;
-        if (geometryIsLocalized)
-        {
-            BoundsMin = cachedBoundsMin;
-            BoundsMax = cachedBoundsMax;
-        }
-        else
-        {
-            (BoundsMin, BoundsMax) = ComputeBounds(lines, triangles);
-        }
-
-        Center = (BoundsMin + BoundsMax) * 0.5f;
-        PlacementAnchor = IsFiniteVector(placementAnchor) ? placementAnchor : Center;
+        // The geometry is localized around PlacementAnchor below. Bounds must be computed in the
+        // same space as the stored lines/triangles, otherwise the selection box is transformed a
+        // second time and spans the whole map. Compute them after localization.
+        PlacementAnchor = IsFiniteVector(placementAnchor)
+            ? placementAnchor
+            : (cachedBoundsMin + cachedBoundsMax) * 0.5f;
         BaseRotationRadians = float.IsFinite(baseRotationRadians) ? baseRotationRadians : 0f;
         BaseTransform = Pm4OverlayScene.BuildPm4BaseTransform(PlacementAnchor, BaseRotationRadians);
         if (geometryIsLocalized)
         {
+            BoundsMin = cachedBoundsMin;
+            BoundsMax = cachedBoundsMax;
             Lines = lines;
             Triangles = triangles;
         }
@@ -259,6 +258,34 @@ internal sealed class Pm4OverlayObject
 
             Lines = LocalizeLines(lines, inverseBaseTransform);
             Triangles = LocalizeTriangles(triangles, inverseBaseTransform);
+            (BoundsMin, BoundsMax) = ComputeBounds(Lines, Triangles);
+        }
+
+        Center = (BoundsMin + BoundsMax) * 0.5f;
+    }
+
+    private WowViewer.Core.PM4.Matching.Pm4Geometry3DShapeSignature? _shape3D;
+    public WowViewer.Core.PM4.Matching.Pm4Geometry3DShapeSignature Shape3D
+    {
+        get
+        {
+            if (_shape3D == null)
+            {
+                var triList = new List<(Vector3 A, Vector3 B, Vector3 C)>(Triangles.Count);
+                for (int i = 0; i < Triangles.Count; i++)
+                    triList.Add((Triangles[i].A, Triangles[i].B, Triangles[i].C));
+
+                List<(Vector3 From, Vector3 To)>? lineList = null;
+                if (Lines != null && Lines.Count > 0)
+                {
+                    lineList = new List<(Vector3 From, Vector3 To)>(Lines.Count);
+                    for (int i = 0; i < Lines.Count; i++)
+                        lineList.Add((Lines[i].From, Lines[i].To));
+                }
+
+                _shape3D = WowViewer.Core.PM4.Matching.Pm4Geometry3DShapeSignature.FromGeometry(triList, lineList);
+            }
+            return _shape3D;
         }
     }
 
@@ -374,23 +401,42 @@ internal sealed class Pm4OverlayObject
 
 internal sealed class Pm4ResearchContext
 {
+    private readonly Lazy<CorePm4ExplorationSnapshot> _lazySnapshot;
+    private readonly Lazy<CorePm4DecodeAuditReport> _lazyDecodeAudit;
+    private readonly Lazy<CorePm4TileObjectHypothesisReport> _lazyHypothesisReport;
+
+    public Pm4ResearchContext(
+        string sourcePath,
+        Func<CorePm4ExplorationSnapshot> snapshotFactory,
+        Func<CorePm4DecodeAuditReport> decodeAuditFactory,
+        Func<CorePm4TileObjectHypothesisReport> hypothesisReportFactory,
+        Pm4File? rawDocument = null)
+    {
+        SourcePath = sourcePath;
+        _lazySnapshot = new Lazy<CorePm4ExplorationSnapshot>(snapshotFactory);
+        _lazyDecodeAudit = new Lazy<CorePm4DecodeAuditReport>(decodeAuditFactory);
+        _lazyHypothesisReport = new Lazy<CorePm4TileObjectHypothesisReport>(hypothesisReportFactory);
+        RawDocument = rawDocument;
+    }
+
     public Pm4ResearchContext(
         string sourcePath,
         CorePm4ExplorationSnapshot snapshot,
         CorePm4DecodeAuditReport decodeAudit,
         CorePm4TileObjectHypothesisReport hypothesisReport,
         Pm4File? rawDocument = null)
+        : this(
+            sourcePath,
+            () => snapshot,
+            () => decodeAudit,
+            () => hypothesisReport,
+            rawDocument)
     {
-        SourcePath = sourcePath;
-        Snapshot = snapshot;
-        DecodeAudit = decodeAudit;
-        HypothesisReport = hypothesisReport;
-        RawDocument = rawDocument;
     }
 
     public string SourcePath { get; }
-    public CorePm4ExplorationSnapshot Snapshot { get; }
-    public CorePm4DecodeAuditReport DecodeAudit { get; }
-    public CorePm4TileObjectHypothesisReport HypothesisReport { get; }
+    public CorePm4ExplorationSnapshot Snapshot => _lazySnapshot.Value;
+    public CorePm4DecodeAuditReport DecodeAudit => _lazyDecodeAudit.Value;
+    public CorePm4TileObjectHypothesisReport HypothesisReport => _lazyHypothesisReport.Value;
     public Pm4File? RawDocument { get; }
 }

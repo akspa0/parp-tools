@@ -70,6 +70,7 @@ public sealed class PhaseLayerProjectEntry
     public float RotationDegrees { get; set; }
     public float RotationOriginTileX { get; set; }
     public float RotationOriginTileY { get; set; }
+    public DonorGroupTransform? GroupTransform { get; set; }
     public bool MirrorHorizontal { get; set; }
     public bool MirrorVertical { get; set; }
     public bool UsePlacedTilesOnly { get; set; }
@@ -103,6 +104,7 @@ public sealed class PhaseLayerProjectEntry
         RotationDegrees = layer.RotationDegrees,
         RotationOriginTileX = layer.RotationOriginTileX,
         RotationOriginTileY = layer.RotationOriginTileY,
+        GroupTransform = layer.GroupTransform,
         MirrorHorizontal = layer.MirrorHorizontal,
         MirrorVertical = layer.MirrorVertical,
         UsePlacedTilesOnly = layer.UsePlacedTilesOnly,
@@ -118,6 +120,10 @@ public sealed class PhaseLayerProjectEntry
             TargetTileX = placement.TargetTileX,
             TargetTileY = placement.TargetTileY,
             Locked = placement.Locked,
+            Included = placement.Included,
+            ZOffset = placement.ZOffset,
+            ZScale = placement.ZScale,
+            ChunkMask = placement.ChunkMask?.ToHex(),
         }).ToList(),
     };
 
@@ -136,6 +142,7 @@ public sealed class PhaseLayerProjectEntry
             RotationDegrees = RotationDegrees,
             RotationOriginTileX = RotationOriginTileX,
             RotationOriginTileY = RotationOriginTileY,
+            GroupTransform = GroupTransform,
             MirrorHorizontal = MirrorHorizontal,
             MirrorVertical = MirrorVertical,
             UsePlacedTilesOnly = UsePlacedTilesOnly,
@@ -147,7 +154,9 @@ public sealed class PhaseLayerProjectEntry
         };
         foreach (PhaseTilePlacementDto placement in TilePlacements)
             layer.TilePlacements.Add(new PhaseTilePlacement(
-                placement.DonorTileX, placement.DonorTileY, placement.TargetTileX, placement.TargetTileY, placement.Locked));
+                placement.DonorTileX, placement.DonorTileY, placement.TargetTileX, placement.TargetTileY,
+                placement.Locked, placement.Included, placement.ZOffset, placement.ZScale,
+                string.IsNullOrWhiteSpace(placement.ChunkMask) ? null : PhaseChunkMask.FromHex(placement.ChunkMask)));
         return layer;
     }
 }
@@ -161,4 +170,16 @@ public sealed class PhaseTilePlacementDto
 
     /// <summary>Spec 232 FR-14: blocks later layers from replacing this target tile.</summary>
     public bool Locked { get; set; }
+
+    /// <summary>Spec 293: operator include/exclude for this placed tile (default true).</summary>
+    public bool Included { get; set; } = true;
+
+    /// <summary>Spec 293: per-tile world-Z offset applied on top of the layer's.</summary>
+    public float ZOffset { get; set; }
+
+    /// <summary>Spec 293: per-tile world-Z scale applied on top of the layer's.</summary>
+    public float ZScale { get; set; } = 1f;
+
+    /// <summary>Spec 293: 16×16 chunk inclusion mask as 64 hex characters; null means all chunks.</summary>
+    public string? ChunkMask { get; set; }
 }

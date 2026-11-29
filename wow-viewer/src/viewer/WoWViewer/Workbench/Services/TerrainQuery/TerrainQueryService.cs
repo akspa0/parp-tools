@@ -72,7 +72,7 @@ internal sealed partial class TerrainQueryService
     private ref int _lastMcnkWeakCornerCount => ref _host.LastMcnkWeakCornerCount;
     private ref McnkOverlayFlags _mcnkOverlayFlags => ref _host.McnkOverlayFlags;
     private HashSet<(int tileX, int tileY, int chunkX, int chunkY)> _selectedChunks => _host.SelectedChunks;
-    private ShellLayoutService _shellLayout => _host.ShellLayout;
+    private ViewerUiManager _shellLayout => _host.UiManager;
     private ref bool _showCameraPathOverlay => ref _host.ShowCameraPathOverlay;
     private ref bool _showMcnkFlagOverlay => ref _host.ShowMcnkFlagOverlay;
     private ref bool _showMcnkWeakCorners => ref _host.ShowMcnkWeakCorners;
@@ -93,7 +93,9 @@ internal sealed partial class TerrainQueryService
         if (renderer == null && !drawCameraPathOverlay)
             return;
 
-        bool drawChunkClipboardOverlay = renderer != null && _chunkClipboardShowOverlay
+        bool drawChunkClipboardOverlay = renderer != null
+            && _shellLayout.Destination == WorkbenchTab.Editor
+            && _chunkClipboardShowOverlay
             && (_selectedChunks.Count > 0 || _chunkClipboardLockedTargetKey != null || _chunkClipboardCopiedKey != null);
         bool drawMcnkOverlay = renderer != null && ShouldDrawMcnkFlagOverlay(renderer);
         if (!drawChunkClipboardOverlay && !drawMcnkOverlay && !drawCameraPathOverlay)

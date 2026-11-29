@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Numerics;
 using WowViewer.Core.Runtime.World.Terrain.Stratigraphy;
@@ -26,6 +27,7 @@ namespace WoWViewer.Terrain;
 public class StandardTerrainAdapter : ITerrainAdapter
 {
     private const uint WdtUsesGlobalMapObjFlag = 0x0001u;
+    private const uint McnkFourCc = (uint)('K' | ('N' << 8) | ('C' << 16) | ('M' << 24)); // "KNCM" little-endian
 
     private readonly Mcnk.ParseOptions _mcnkParseOptions;
     private readonly IDataSource _dataSource;
@@ -34,6 +36,7 @@ public class StandardTerrainAdapter : ITerrainAdapter
     private readonly List<int> _existingTiles;
     private readonly HashSet<int> _existingTileSet;
     private readonly uint _mphdFlags;
+    private readonly Dictionary<int, uint> _mainChunkTileFlags;
     private readonly bool _useBigAlpha;
     private readonly string? _buildVersion;
     private readonly AdtProfile _adtProfile;
@@ -98,6 +101,7 @@ public class StandardTerrainAdapter : ITerrainAdapter
     private readonly object _placementLock = new();
     private readonly Dictionary<string, int> _mdxNameIndex = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _wmoNameIndex = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<int> _maidTileIndices = new();
     private string? _currentLoadingMapName;
 
     public StandardTerrainAdapter(
@@ -116,10 +120,13 @@ public class StandardTerrainAdapter : ITerrainAdapter
         // Parse MPHD
         _mphdFlags = ReadMphdFlags(wdtBytes);
 
-        // Parse MAIN chunk to enumerate tiles
+        // Parse MAIN chunk to enumerate tiles and store tile flags.
+        // Register WDT MAID FileDataIDs BEFORE resolving existing tiles so unnamed CASC tiles are
+        // visible immediately and continent opens skip scanning 1.4M listfile entries.
+        _mainChunkTileFlags = ReadMainChunkFlags(wdtBytes);
+        RegisterMaidTileAliases(wdtBytes);
         _existingTiles = ResolveExistingTiles(wdtBytes);
         _existingTileSet = new HashSet<int>(_existingTiles);
-        RegisterMaidTileAliases(wdtBytes);
 
         _adtProfile = ResolveTerrainProfile(buildVersion, _existingTiles);
         _mcnkParseOptions = new Mcnk.ParseOptions
@@ -179,6 +186,11 @@ public class StandardTerrainAdapter : ITerrainAdapter
         }
     }
 
+    public uint MphdFlags => _mphdFlags;
+
+    public uint GetMainTileFlags(int tileX, int tileY)
+        => _mainChunkTileFlags.TryGetValue(tileX * 64 + tileY, out uint f) ? f : 0;
+
     /// <summary>
     /// Spec 239: FileDataID-era WDTs name each tile's files in MAID (8 uint32 per MAIN slot: root, obj0,
     /// obj1, tex0, lod, mapTexture, mapTextureN, minimap). Registering them as path aliases lets every
@@ -200,6 +212,7 @@ public class StandardTerrainAdapter : ITerrainAdapter
             int row = slot / 64;
             int column = slot % 64;
             string basePath = $"{_mapDir}\\{_mapName}_{column}_{row}";
+            bool slotHasTileData = false;
             for (int field = 0; field < suffixes.Length; field++)
             {
                 uint fileDataId = BitConverter.ToUInt32(wdtBytes, payload + slot * 32 + field * 4);
@@ -208,7 +221,12 @@ public class StandardTerrainAdapter : ITerrainAdapter
 
                 _dataSource.RegisterFileDataIdAlias(basePath + suffixes[field], fileDataId);
                 registered++;
+                if (field < 4) // root, obj0, obj1, tex0
+                    slotHasTileData = true;
             }
+
+            if (slotHasTileData)
+                _maidTileIndices.Add(slot);
         }
 
         ViewerLog.Important(ViewerLog.Category.Terrain, $"WDT MAID: registered {registered} tile file FileDataIDs for '{_mapName}'");
@@ -224,13 +242,76 @@ public class StandardTerrainAdapter : ITerrainAdapter
                 StringComparison.OrdinalIgnoreCase))
             return resolvedProfile;
 
-        if (!TryDetectSplitAdtCompanion(existingTiles, out bool hasTexCompanion, out bool hasObjCompanion, out string? detectedTileBasePath))
-            return resolvedProfile;
+        if (TryDetectSplitAdtCompanion(existingTiles, out bool hasTexCompanion, out bool hasObjCompanion, out string? detectedTileBasePath))
+        {
+            var splitProfile = FormatProfileRegistry.AdtProfile40xUnknown;
+            ViewerLog.Important(ViewerLog.Category.Terrain,
+                $"Split ADT companions detected for map '{_mapName}' at '{detectedTileBasePath}' (texture={hasTexCompanion}, object={hasObjCompanion}); promoting terrain profile from {resolvedProfile.ProfileId} to {splitProfile.ProfileId} while keeping build={buildVersion ?? "unknown"} for non-terrain systems.");
+            return splitProfile;
+        }
 
-        var splitProfile = FormatProfileRegistry.AdtProfile40xUnknown;
-        ViewerLog.Important(ViewerLog.Category.Terrain,
-            $"Split ADT companions detected for map '{_mapName}' at '{detectedTileBasePath}' (texture={hasTexCompanion}, object={hasObjCompanion}); promoting terrain profile from {resolvedProfile.ProfileId} to {splitProfile.ProfileId} while keeping build={buildVersion ?? "unknown"} for non-terrain systems.");
-        return splitProfile;
+        if (string.Equals(resolvedProfile.ProfileId, FormatProfileRegistry.AdtProfile060070Baseline.ProfileId, StringComparison.OrdinalIgnoreCase))
+        {
+            if (TryDetectLichKingAdt(existingTiles))
+            {
+                var lkProfile = FormatProfileRegistry.AdtProfile33512340;
+                ViewerLog.Important(ViewerLog.Category.Terrain,
+                    $"Lich King ADT signatures detected for map '{_mapName}'; promoting terrain profile from {resolvedProfile.ProfileId} to {lkProfile.ProfileId}.");
+                return lkProfile;
+            }
+        }
+
+        return resolvedProfile;
+    }
+
+    private bool TryDetectLichKingAdt(IReadOnlyList<int> existingTiles)
+    {
+        if (_useBigAlpha)
+            return true;
+
+        foreach (int idx in existingTiles)
+        {
+            int tileRow = idx / 64;
+            int tileColumn = idx % 64;
+            string tilePath = $"{_mapDir}\\{_mapName}_{tileColumn}_{tileRow}.adt";
+
+            byte[]? headerBytes = _dataSource.ReadFile(tilePath);
+            if (headerBytes == null || headerBytes.Length < 0x200)
+                continue;
+
+            // Search for MH2O chunk in the ADT: MH2O only exists in Lich King (3.0.1+) and later
+            for (int i = 0; i + 8 <= Math.Min(headerBytes.Length, 0x1000); )
+            {
+                uint fcc = BitConverter.ToUInt32(headerBytes, i);
+                int sz = BitConverter.ToInt32(headerBytes, i + 4);
+                if (fcc == 0x4F32484Du) // "MH2O"
+                    return true;
+                if (sz <= 0 || i + 8 + sz > headerBytes.Length)
+                    break;
+                i += 8 + sz;
+            }
+
+            // Also check MCNK header: if ofsMcnr is 0x520 (MCCV present between MCVT and MCNR) or sizeMcal > 0
+            for (int i = 0; i + 0x88 <= headerBytes.Length; i++)
+            {
+                uint fcc = BitConverter.ToUInt32(headerBytes, i);
+                if (fcc == 0x4B4E434Du || fcc == 0x4D434E4Bu) // "MCNK" or "KNCM"
+                {
+                    int mcnkDataStart = i + 8;
+                    if (mcnkDataStart + 0x30 <= headerBytes.Length)
+                    {
+                        uint ofsMcnr = BitConverter.ToUInt32(headerBytes, mcnkDataStart + 0x18);
+                        uint sizeMcal = BitConverter.ToUInt32(headerBytes, mcnkDataStart + 0x28);
+                        if (ofsMcnr == 0x520 || sizeMcal > 0)
+                            return true;
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+
+        return false;
     }
 
     private bool TryDetectSplitAdtCompanion(IReadOnlyList<int> existingTiles, out bool hasTextureCompanion, out bool hasObjectCompanion, out string? detectedTileBasePath)
@@ -443,12 +524,21 @@ public class StandardTerrainAdapter : ITerrainAdapter
             if ((source.SourceTileX != tileX || source.SourceTileY != tileY || layer.HasTileOffset || layer.HasCellOffset) && !phase.Result.PlacementsPreTransformed)
                 TranslatePhasePlacements(phase, source.SourceTileX, source.SourceTileY, tileX, tileY, layer);
 
-            MergePhaseTile(parent, phase, layer, tileX, tileY);
+            ApplyChunkMask(phase.Result.Chunks, source);
+            MergePhaseTile(parent, phase, layer, tileX, tileY, source);
         }
 
         PublishTileTextures(tileX, tileY, parent.Textures);
         PostProcessTileAlpha(parent.Result.Chunks);
         return parent.Result;
+    }
+
+    private static void ApplyChunkMask(List<TerrainChunkData> chunks, PhaseTileSource source)
+    {
+        if (source.ChunkMask is not { } mask)
+            return;
+
+        chunks.RemoveAll(chunk => !mask.IsIncludedAfterTransforms(chunk.ChunkX, chunk.ChunkY, source.Transforms));
     }
 
     private static void RehomeChunksForTarget(
@@ -691,10 +781,11 @@ public class StandardTerrainAdapter : ITerrainAdapter
     /// saying nothing about objects and the base map's survive.
     /// </para>
     /// </remarks>
-    private void MergePhaseTile(ParsedTileSource parent, ParsedTileSource phase, PhaseLayerSettings layer, int tileX, int tileY)
+    private void MergePhaseTile(ParsedTileSource parent, ParsedTileSource phase, PhaseLayerSettings layer, int tileX, int tileY, PhaseTileSource source)
     {
         // Operator directive 2026-09-09: per-layer world-Z offset/scale on contributed content.
-        PhaseLayerZ.Apply(layer, phase.Result);
+        // Spec 293: a per-tile placement may add its own Z offset/scale on top of the layer's.
+        PhaseLayerZ.Apply(layer, phase.Result, source.ZOffset, source.ZScale);
 
         // Spec 232 T064: magnetic WDL edge-snap on footprint-boundary tile edges.
         if (layer.EdgeBlendWdl > 0f && (layer.Channels & PhaseDataChannel.Heightmap) != 0)
@@ -1113,6 +1204,20 @@ public class StandardTerrainAdapter : ITerrainAdapter
     private List<int> ResolveExistingTiles(byte[] wdtBytes)
     {
         var wdtTiles = ReadMainChunk(wdtBytes);
+        if (_maidTileIndices.Count > 0)
+        {
+            var maidMerged = new HashSet<int>(_maidTileIndices);
+            foreach (int tileIndex in wdtTiles)
+            {
+                if (_maidTileIndices.Contains(tileIndex) || TileHasBackingFiles(tileIndex))
+                    maidMerged.Add(tileIndex);
+            }
+
+            ViewerLog.Important(ViewerLog.Category.Terrain,
+                $"Standard WDT MAID tile coverage for '{_mapName}': WDT={wdtTiles.Count}, MAID={_maidTileIndices.Count}, merged={maidMerged.Count}");
+            return maidMerged.OrderBy(static tileIndex => tileIndex).ToList();
+        }
+
         var indexedTiles = EnumerateIndexedMapTiles();
         if (indexedTiles.Count == 0)
             return wdtTiles;
@@ -1308,8 +1413,11 @@ public class StandardTerrainAdapter : ITerrainAdapter
                 return textures;
             }
 
-            ViewerLog.Important(ViewerLog.Category.Terrain,
-                $"MCIN offset zero in ADT ({tileX},{tileY}); using top-level MCNK scan fallback with {mcnkOffsets.Count} chunks");
+            if (ViewerLog.Verbose)
+            {
+                ViewerLog.Trace(
+                    $"[Terrain] MCIN offset zero in ADT ({tileX},{tileY}); using top-level MCNK scan fallback with {mcnkOffsets.Count} chunks");
+            }
         }
         else
         {
@@ -1389,8 +1497,8 @@ public class StandardTerrainAdapter : ITerrainAdapter
                     continue;
                 }
 
-                string sig = Encoding.ASCII.GetString(adtBytes, off, 4);
-                if (sig != "KNCM") // MCNK reversed
+                uint sig = BinaryPrimitives.ReadUInt32LittleEndian(adtBytes.AsSpan(off, 4));
+                if (sig != McnkFourCc) // "KNCM" in little-endian
                 {
                     invalidSignatureCount++;
                     continue;
@@ -1744,8 +1852,8 @@ public class StandardTerrainAdapter : ITerrainAdapter
             if (off <= 0 || off + 8 > adtBytes.Length)
                 continue;
 
-            string sig = Encoding.ASCII.GetString(adtBytes, off, 4);
-            if (sig != "KNCM")
+            uint sig = BinaryPrimitives.ReadUInt32LittleEndian(adtBytes.AsSpan(off, 4));
+            if (sig != McnkFourCc)
                 continue;
 
             int mcnkSize = BitConverter.ToInt32(adtBytes, off + 4);
@@ -1783,7 +1891,7 @@ public class StandardTerrainAdapter : ITerrainAdapter
 
         while (position + 8 <= adtBytes.Length)
         {
-            string signature = Encoding.ASCII.GetString(adtBytes, position, 4);
+            uint signature = BinaryPrimitives.ReadUInt32LittleEndian(adtBytes.AsSpan(position, 4));
             int size = BitConverter.ToInt32(adtBytes, position + 4);
             if (size < 0)
             {
@@ -1791,7 +1899,7 @@ public class StandardTerrainAdapter : ITerrainAdapter
                 break;
             }
 
-            if (signature == "KNCM")
+            if (signature == McnkFourCc)
                 offsets.Add(position);
 
             // Native 5.0.1 walks chunks as next = payload + size with no alignment padding
@@ -3438,6 +3546,31 @@ public class StandardTerrainAdapter : ITerrainAdapter
             }
         }
         return tiles;
+    }
+
+    private static Dictionary<int, uint> ReadMainChunkFlags(byte[] wdtBytes)
+    {
+        var map = new Dictionary<int, uint>();
+        int mainOff = FindChunk(wdtBytes, "MAIN");
+        if (mainOff < 0) return map;
+
+        int mainSize = BitConverter.ToInt32(wdtBytes, mainOff + 4);
+        int mainData = mainOff + 8;
+
+        if (mainSize < 64 * 64 * 8) return map;
+
+        for (int i = 0; i < 64 * 64; i++)
+        {
+            int entryOff = mainData + (i * 8);
+            if (entryOff + 8 > wdtBytes.Length) break;
+
+            uint flags = BitConverter.ToUInt32(wdtBytes, entryOff);
+            if (flags != 0)
+            {
+                map[i] = flags;
+            }
+        }
+        return map;
     }
 
     /// <summary>

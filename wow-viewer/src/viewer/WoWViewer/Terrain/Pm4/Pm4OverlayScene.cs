@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
@@ -79,6 +80,7 @@ using static WoWViewer.Terrain.Pm4OverlayCacheCodec;
 using static WoWViewer.Terrain.Pm4OverlayGeometry;
 using static WoWViewer.Terrain.Pm4OverlayCoordinates;
 using static WoWViewer.Terrain.Pm4OverlayColors;
+using WoWViewer.Terrain.Pm4;
 
 namespace WoWViewer.Terrain;
 
@@ -120,6 +122,48 @@ public sealed partial class Pm4OverlayScene
     private const float NoCullRadius = WorldScene.NoCullRadius;
     internal static Vector3 ConvertMprlPositionToWorld(Vector3 refPos) => Pm4OverlayMprlHelpers.ConvertMprlPositionToWorld(refPos);
     private static float RayAABBIntersect(Vector3 origin, Vector3 dir, Vector3 bmin, Vector3 bmax) => WorldScene.RayAABBIntersect(origin, dir, bmin, bmax);
+
+    /// <summary>
+    /// Nearest ray/triangle hit over an object's localized triangles, transformed by the same
+    /// geometry matrix the renderer uses. Returns -1 when no triangle is hit.
+    /// </summary>
+    private static float RayTrianglesIntersect(Vector3 origin, Vector3 dir, List<Pm4Triangle> triangles, Matrix4x4 transform)
+    {
+        if (triangles == null || triangles.Count == 0)
+            return -1f;
+
+        if (Matrix4x4.Invert(transform, out Matrix4x4 invTransform))
+        {
+            Vector3 localOrigin = Vector3.Transform(origin, invTransform);
+            Vector3 localTarget = Vector3.Transform(origin + dir, invTransform);
+            Vector3 localDir = localTarget - localOrigin;
+
+            float best = -1f;
+            for (int i = 0; i < triangles.Count; i++)
+            {
+                var tr = triangles[i];
+                float t = WowViewer.Core.PM4.Services.Pm4SpatialMath.RayTriangleIntersect(localOrigin, localDir, tr.A, tr.B, tr.C);
+                if (t >= 0f && (best < 0f || t < best))
+                    best = t;
+            }
+            return best;
+        }
+
+        // Fallback for non-invertible transform matrix
+        float fallbackBest = -1f;
+        for (int i = 0; i < triangles.Count; i++)
+        {
+            var tr = triangles[i];
+            Vector3 a = Vector3.Transform(tr.A, transform);
+            Vector3 b = Vector3.Transform(tr.B, transform);
+            Vector3 c = Vector3.Transform(tr.C, transform);
+            float t = WowViewer.Core.PM4.Services.Pm4SpatialMath.RayTriangleIntersect(origin, dir, a, b, c);
+            if (t >= 0f && (fallbackBest < 0f || t < fallbackBest))
+                fallbackBest = t;
+        }
+
+        return fallbackBest;
+    }
     private static void TransformBounds(Vector3 min, Vector3 max, Matrix4x4 m, out Vector3 outMin, out Vector3 outMax)
         => WorldScene.TransformBounds(min, max, m, out outMin, out outMax);
     private static void TransformBounds(Vector3 boundsMin, Vector3 boundsMax, in Matrix4x4 transform, out Vector3 transformedMin, out Vector3 transformedMax)
@@ -129,6 +173,7 @@ public sealed partial class Pm4OverlayScene
 
     private static float? JsonFiniteOrNull(float value) => float.IsFinite(value) ? value : null;
     private readonly Pm4OverlayCacheService? _pm4OverlayCacheService;
+    internal Pm4.Services.Pm4OverlayMeshRenderer MeshRenderer { get; } = new();
     // Spec 054: on-disk per-file PM4 overlay cache. Constructed lazily
     // on first PM4 load from the same cache root the per-window cache
     // uses. Holds small per-PM4-file gzip blobs; one entry per file.
@@ -142,7 +187,7 @@ public sealed partial class Pm4OverlayScene
     internal const int Pm4MaxTrianglesPerTile = int.MaxValue;
     private const int Pm4MaxPositionRefsTotal = int.MaxValue;
     private const int Pm4MaxPositionRefsPerTile = int.MaxValue;
-    internal const float Pm4MaxEdgeLength = 512f;
+    internal const float Pm4MaxEdgeLength = 64f;
     private const int Pm4MinCameraTileRadius = 1;
     private const int Pm4MaxCameraTileRadius = 2;
     private const double Pm4ExpandWindowThresholdMs = 120.0;
@@ -153,6 +198,8 @@ public sealed partial class Pm4OverlayScene
     internal bool _showPm4SolidOverlay = true;
     internal bool _showPm4ObjectBounds;
     internal bool _showPm4Ck24Bounds;
+    internal bool _showPm4ExtrudedWalls;
+    internal bool _pm4GateToLoadedTerrain;
     internal bool _showPm4GeneratedPlacements;
     internal bool _pm4GeneratedPlacementsTerrainlessOnly = true;
     internal bool _showPm4PlacementZPlane;
@@ -167,19 +214,24 @@ public sealed partial class Pm4OverlayScene
     internal float _pm4MspvCubeSize = 1.0f;
     internal float _pm4MscnCubeAlpha = 0.95f;
     internal float _pm4MspvCubeAlpha = 0.95f;
+    // Far-distance cull for PM4 mesh/node geometry (renderer units, camera -> nearest AABB point).
+    // PM4 geometry is rebuilt on the CPU every frame, so this is the main PM4 frame-cost lever.
+    internal float _pm4RenderDistance = 1000f;
+    internal const float Pm4MinRenderDistance = 100f;
+    internal const float Pm4MaxRenderDistance = 4000f;
     internal float _pm4WireframeLineWidth = 2.5f;
     internal bool _pm4RenderNodesAsCubes = true;
-    private bool _pm4SplitCk24ByConnectivity;
+    private bool _pm4SplitCk24ByConnectivity = true;
     private bool _showPm4Type40 = true;
     private bool _showPm4Type80 = true;
     private bool _showPm4TypeOther = true;
-    private bool _pm4SplitCk24ByMscnRef = true;
+    private bool _pm4SplitCk24ByMscnRef = false;
     // MSPV/MSPI path windows are a vertical planar quad mesh — the walls that stand between the
     // MSUR walkable surfaces. Measured corpus-wide: 98% of windows are exactly 4 indices, 99.6%
     // coplanar, and not one of 598,790 faces has Z as its dominant normal. The viewer has never
     // drawn them, so half the decoded geometry has been invisible.
     private bool _pm4ShowPathWalls = true;
-    private Pm4OverlayColorMode _pm4ColorMode = Pm4OverlayColorMode.PlacementZ;
+    private Pm4OverlayColorMode _pm4ColorMode = Pm4OverlayColorMode.InstanceCluster;
     internal Vector3 _pm4OverlayTranslation = Vector3.Zero;
     internal Vector3 _pm4OverlayRotationDegrees = Vector3.Zero;
     internal Vector3 _pm4OverlayScale = Vector3.One;
@@ -273,9 +325,9 @@ public sealed partial class Pm4OverlayScene
     private readonly CorePm4PerFileCache _pm4PerFileInMemoryCache = new(capacity: 256);
     // MSCN = scene-graph connector anchors; one per MSUR surface (placed via MSUR.MscnRefIndex).
     // See wow-viewer/docs/architecture/pm4-chunk-semantics.md.
-    internal readonly Dictionary<(int tileX, int tileY), List<Vector3>> _pm4TileMscnPoints = new();
+    internal readonly ConcurrentDictionary<(int tileX, int tileY), List<Vector3>> _pm4TileMscnPoints = new();
     // MSPV = path-vertex positions reached via MSPI from MSLK link records. Only present when surfaces are connected.
-    internal readonly Dictionary<(int tileX, int tileY), List<Vector3>> _pm4TileMspvPoints = new();
+    internal readonly ConcurrentDictionary<(int tileX, int tileY), List<Vector3>> _pm4TileMspvPoints = new();
     internal readonly Dictionary<(int tileX, int tileY), Pm4OverlayTileStats> _pm4TileStats = new();
     internal readonly Dictionary<(int tileX, int tileY), List<Vector3>> _pm4TilePositionRefs = new();
     internal readonly Dictionary<string, Pm4ResearchContext> _pm4ResearchBySourcePath = new(StringComparer.OrdinalIgnoreCase);
@@ -294,6 +346,47 @@ public sealed partial class Pm4OverlayScene
     internal readonly Dictionary<(int tileX, int tileY, uint ck24), Vector3> _pm4TileCk24Scales = new();
     internal (int tileX, int tileY, uint ck24, int objectPart)? _selectedPm4ObjectKey;
     internal (int tileX, int tileY, uint ck24)? _selectedPm4ObjectGroupKey;
+    internal readonly Dictionary<(int tileX, int tileY), List<Pm4CompoundObject>> _pm4TileCompoundObjects = new();
+    internal readonly Dictionary<(int tileX, int tileY, uint ck24, int objectPart), Pm4CompoundObject> _pm4HullToCompoundLookup = new();
+    internal Pm4CompoundObject? _selectedCompoundObject;
+
+    internal Pm4CompoundObject? SelectedCompoundObject => _selectedCompoundObject;
+    internal IReadOnlyList<Pm4CompoundObject>? GetTileCompoundObjects(int tileX, int tileY) =>
+        _pm4TileCompoundObjects.TryGetValue((tileX, tileY), out var list) ? list : null;
+    internal bool TryGetCompoundForHull((int tileX, int tileY, uint ck24, int objectPart) key, out Pm4CompoundObject? compound) =>
+        _pm4HullToCompoundLookup.TryGetValue(key, out compound);
+    internal bool IsHullInSelectedCompound((int tileX, int tileY, uint ck24, int objectPart) key) =>
+        _selectedCompoundObject != null && _pm4HullToCompoundLookup.TryGetValue(key, out var comp) && comp == _selectedCompoundObject;
+
+    /// <summary>
+    /// Stitches compound objects across adjacent loaded tile seams using MSCN connector anchor points (Spec 301).
+    /// </summary>
+    internal void RunCrossTileStitchingPass()
+    {
+        if (_pm4TileCompoundObjects.Count <= 1)
+            return;
+
+        // Note: Do not synchronously read or parse PM4 files from disk/MPQ on the UI thread here.
+        // Stitched cross-tile compounds utilize boundary AABB adjacency and any in-memory MSCN/MSPV points.
+        var (stitchedTiles, stitchedLookup) = Pm4CompoundObjectService.StitchCrossTileCompoundObjects(
+            _pm4TileCompoundObjects,
+            _pm4TileMscnPoints,
+            _pm4TileMspvPoints);
+
+        _pm4TileCompoundObjects.Clear();
+        foreach (var kv in stitchedTiles)
+            _pm4TileCompoundObjects[kv.Key] = kv.Value;
+
+        _pm4HullToCompoundLookup.Clear();
+        foreach (var kv in stitchedLookup)
+            _pm4HullToCompoundLookup[kv.Key] = kv.Value;
+
+        if (_selectedPm4ObjectKey.HasValue && _pm4HullToCompoundLookup.TryGetValue(_selectedPm4ObjectKey.Value, out var newComp))
+        {
+            _selectedCompoundObject = newComp;
+        }
+    }
+
     public bool ShowPm4Overlay
     {
         get => _showPm4Overlay;
@@ -351,8 +444,13 @@ public sealed partial class Pm4OverlayScene
                 return false;
 
             _pm4TileObjects[(tileX, tileY)] = objects;
+            var (compounds, hullLookup) = Pm4CompoundObjectService.AssembleTileCompoundObjects(tileX, tileY, objects);
+            _pm4TileCompoundObjects[(tileX, tileY)] = compounds;
+            foreach (var kv in hullLookup)
+                _pm4HullToCompoundLookup[kv.Key] = kv.Value;
             _pm4LoadedCameraWindow = (tileX, tileY, tileX, tileY);
             _pm4LoadAttempted = true;
+            RunCrossTileStitchingPass();
             _showPm4Overlay = true;
             _pm4Status = $"Loaded loose PM4/PD4 '{Path.GetFileName(filePath)}' ({Pm4VersionFormatter.Format(pm4.Version)}): {objects.Count} objects, {pm4.KnownChunks.Msvt.Count} verts, {pm4.KnownChunks.Msur.Count} surfaces.";
             ViewerLog.Important(ViewerLog.Category.Terrain, "[PM4] " + _pm4Status);
@@ -383,6 +481,7 @@ public sealed partial class Pm4OverlayScene
     public bool ShowPm4SolidOverlay { get => _showPm4SolidOverlay; set => _showPm4SolidOverlay = value; }
     public bool ShowPm4ObjectBounds { get => _showPm4ObjectBounds; set => _showPm4ObjectBounds = value; }
     public bool ShowPm4Ck24Bounds { get => _showPm4Ck24Bounds; set => _showPm4Ck24Bounds = value; }
+    public bool ShowPm4ExtrudedWalls { get => _showPm4ExtrudedWalls; set => _showPm4ExtrudedWalls = value; }
 
     /// <summary>
     /// Draws a flat marker at each object's <c>MSUR._0x1C</c> read as a Z height, so the claim that
@@ -426,6 +525,12 @@ public sealed partial class Pm4OverlayScene
 
     public string? Pm4GeneratedPlacementSource => Pm4GeneratedPlacements.SourcePath;
 
+    public bool Pm4GateToLoadedTerrain
+    {
+        get => _pm4GateToLoadedTerrain;
+        set => _pm4GateToLoadedTerrain = value;
+    }
+
     public bool ShowPm4PlacementZPlane { get => _showPm4PlacementZPlane; set => _showPm4PlacementZPlane = value; }
 
     /// <summary>
@@ -461,6 +566,7 @@ public sealed partial class Pm4OverlayScene
     public float Pm4MspvCubeSize { get => _pm4MspvCubeSize; set => _pm4MspvCubeSize = MathF.Max(0.1f, value); }
     public float Pm4MscnCubeAlpha { get => _pm4MscnCubeAlpha; set => _pm4MscnCubeAlpha = Math.Clamp(value, 0.1f, 1f); }
     public float Pm4MspvCubeAlpha { get => _pm4MspvCubeAlpha; set => _pm4MspvCubeAlpha = Math.Clamp(value, 0.1f, 1f); }
+    public float Pm4RenderDistance { get => _pm4RenderDistance; set => _pm4RenderDistance = Math.Clamp(value, Pm4MinRenderDistance, Pm4MaxRenderDistance); }
     public float Pm4WireframeLineWidth { get => _pm4WireframeLineWidth; set => _pm4WireframeLineWidth = MathF.Max(1.0f, value); }
     public bool Pm4RenderNodesAsCubes { get => _pm4RenderNodesAsCubes; set => _pm4RenderNodesAsCubes = value; }
     public bool Pm4SplitCk24ByConnectivity { get => _pm4SplitCk24ByConnectivity; set => _pm4SplitCk24ByConnectivity = value; }
@@ -1284,10 +1390,14 @@ public sealed partial class Pm4OverlayScene
 
     private void ClearPm4OverlayRuntimeState()
     {
+        MeshRenderer.InvalidateAll();
         _pm4LoadedCameraWindow = null;
         _pm4CoveredMapTiles.Clear();
         _pm4KnownMapTiles.Clear();
         _pm4TileObjects.Clear();
+        _pm4TileCompoundObjects.Clear();
+        _pm4HullToCompoundLookup.Clear();
+        _selectedCompoundObject = null;
         _pm4TileMscnPoints.Clear();
         _pm4TileMspvPoints.Clear();
         _pm4TileStats.Clear();
@@ -1389,6 +1499,7 @@ public sealed partial class Pm4OverlayScene
         {
             _selectedPm4ObjectKey = null;
             _selectedPm4ObjectGroupKey = null;
+            _selectedCompoundObject = null;
             return;
         }
 
@@ -1396,11 +1507,13 @@ public sealed partial class Pm4OverlayScene
         {
             _selectedPm4ObjectKey = selectedObjectKey;
             _selectedPm4ObjectGroupKey = ResolvePm4ObjectGroupKey(selectedObjectKey.Value);
+            _pm4HullToCompoundLookup.TryGetValue(selectedObjectKey.Value, out _selectedCompoundObject);
             return;
         }
 
         _selectedPm4ObjectKey = null;
         _selectedPm4ObjectGroupKey = null;
+        _selectedCompoundObject = null;
     }
 
     internal Vector3 GetPm4LoadAnchorCameraPosition()
@@ -1601,6 +1714,10 @@ public sealed partial class Pm4OverlayScene
             }
 
             _pm4TileObjects[tileKey] = objects;
+            var (compounds, hullLookup) = Pm4CompoundObjectService.AssembleTileCompoundObjects(tile.TileX, tile.TileY, objects);
+            _pm4TileCompoundObjects[tileKey] = compounds;
+            foreach (var kv in hullLookup)
+                _pm4HullToCompoundLookup[kv.Key] = kv.Value;
             _pm4TileStats[tileKey] = new Pm4OverlayTileStats(
                 tile.TileX,
                 tile.TileY,
@@ -1620,6 +1737,7 @@ public sealed partial class Pm4OverlayScene
 
         _pm4TotalFiles = Math.Max(_pm4TotalFiles, cacheData.TotalFiles);
         RecalculatePm4OverlayRuntimeTotals();
+        RunCrossTileStitchingPass();
     }
 
     /// <summary>
@@ -1777,10 +1895,38 @@ public sealed partial class Pm4OverlayScene
 
     internal bool ShouldRenderPm4Tile(int tileX, int tileY)
     {
-        // PM4 overlay loading is already constrained by the PM4 camera window and object-level
-        // culling. Gating PM4 by terrain AOI slices large structures across adjacent tiles,
-        // which makes multi-tile WMO footprints like Stormwind Harbour disappear in pieces.
+        // 1. Distance check from camera to tile 2D bounding center
+        if (_host.HasLastRenderedCameraPosition)
+        {
+            Vector3 camPos = _host.LastRenderedCameraPosition;
+            float tileCenterX = 17066.666f - (tileX + 0.5f) * 533.3333f;
+            float tileCenterY = 17066.666f - (tileY + 0.5f) * 533.3333f;
+            float dx = camPos.X - tileCenterX;
+            float dy = camPos.Y - tileCenterY;
+            float maxDist = _pm4RenderDistance + 380f;
+            if ((dx * dx + dy * dy) > (maxDist * maxDist))
+                return false;
+        }
+
+        // 2. Terrain tile gating (if enabled)
+        if (_pm4GateToLoadedTerrain)
+        {
+            TerrainManager? terrainManager = _host.TerrainManager;
+            if (terrainManager != null && terrainManager.LoadedTileCount > 0)
+            {
+                if (terrainManager.TileExists(tileX, tileY) && !terrainManager.IsTileLoaded(tileX, tileY))
+                    return false;
+            }
+        }
+
         return true;
+    }
+
+    /// <summary>True when a world-space point lies within the PM4 render distance of the camera.</summary>
+    internal bool IsWithinPm4RenderDistance(in Vector3 cameraPos, in Vector3 point)
+    {
+        float maxDistance = _pm4RenderDistance;
+        return Vector3.DistanceSquared(cameraPos, point) <= maxDistance * maxDistance;
     }
 
     internal readonly struct Pm4IndexedSurface
@@ -1830,53 +1976,6 @@ public sealed partial class Pm4OverlayScene
             0f,
             false);
 
-    private void RebuildPm4MergedObjectGroups()
-    {
-        _pm4MergedObjectGroupKeys.Clear();
-
-        var groups = new List<CorePm4ConnectorMergeCandidate>();
-        foreach (var tileEntry in _pm4TileObjects)
-        {
-            foreach (IGrouping<(int tileX, int tileY, uint ck24), Pm4OverlayObject> objectGroup in tileEntry.Value.GroupBy(obj => BuildPm4BaseObjectGroupKey((tileEntry.Key.tileX, tileEntry.Key.tileY, obj.Ck24, obj.ObjectPartId))))
-            {
-                var baseGroupKey = objectGroup.Key;
-                Vector3 boundsMin = new(float.MaxValue, float.MaxValue, float.MaxValue);
-                Vector3 boundsMax = new(float.MinValue, float.MinValue, float.MinValue);
-                bool hasBounds = false;
-                var connectorKeys = new HashSet<CorePm4ConnectorKey>();
-
-                foreach (Pm4OverlayObject obj in objectGroup)
-                {
-                    IncludePointInBounds(obj.BoundsMin, ref boundsMin, ref boundsMax, ref hasBounds);
-                    IncludePointInBounds(obj.BoundsMax, ref boundsMin, ref boundsMax, ref hasBounds);
-
-                    for (int i = 0; i < obj.ConnectorKeys.Count; i++)
-                        connectorKeys.Add(ToCorePm4ConnectorKey(obj.ConnectorKeys[i]));
-                }
-
-                if (!hasBounds)
-                {
-                    boundsMin = Vector3.Zero;
-                    boundsMax = Vector3.Zero;
-                }
-
-                Vector3 center = (boundsMin + boundsMax) * 0.5f;
-                groups.Add(new CorePm4ConnectorMergeCandidate(
-                    new CorePm4ObjectGroupKey(baseGroupKey.tileX, baseGroupKey.tileY, baseGroupKey.ck24),
-                    boundsMin,
-                    boundsMax,
-                    center,
-                    connectorKeys));
-
-                _pm4MergedObjectGroupKeys[baseGroupKey] = baseGroupKey;
-            }
-        }
-
-        IReadOnlyDictionary<CorePm4ObjectGroupKey, CorePm4ObjectGroupKey> mergedGroupMap = CorePm4PlacementMath.BuildMergedGroupMap(groups);
-        foreach ((CorePm4ObjectGroupKey sourceKey, CorePm4ObjectGroupKey mergedKey) in mergedGroupMap)
-            _pm4MergedObjectGroupKeys[(sourceKey.TileX, sourceKey.TileY, sourceKey.Ck24)] = (mergedKey.TileX, mergedKey.TileY, mergedKey.Ck24);
-    }
-
     internal enum Pm4AxisConvention
     {
         XZPlaneYUp,
@@ -1893,47 +1992,6 @@ public sealed partial class Pm4OverlayScene
         _pm4LoadAttempted = false;
         BeginPm4OverlayLoad(ignoreCache: true);
     }
-
-    // ──────────────────────────────────────────────────────────────────────
-    // PM4 color system: light pastels for containers, dark pastels for mesh,
-    // saturated colors reserved for markers/highlights/selection.
-    // See wow-viewer/docs/architecture/pm4-color-palette.md (to be written).
-    // ──────────────────────────────────────────────────────────────────────
-
-    /// <summary>Light pastel — PM4 object bounds (per-object, sub-merged).</summary>
-    internal static readonly Vector3 Pm4ColorObjectBounds = new(1.00f, 0.75f, 0.80f);
-
-    /// <summary>Light pastel — PM4 CK24 bounds (merged across sub-objects).</summary>
-    private static readonly Vector3 Pm4ColorCk24Bounds = new(0.70f, 1.00f, 0.80f);
-
-    /// <summary>Light pastel — selected bounds inner fill.</summary>
-    internal static readonly Vector3 Pm4ColorSelectedBounds = new(1.00f, 1.00f, 0.95f);
-
-    /// <summary>Light pastel — MDDF (M2) instance bounds.</summary>
-    internal static readonly Vector3 Pm4ColorMddfBounds = new(1.00f, 0.70f, 1.00f);
-
-    /// <summary>Light pastel — MODF (WMO) instance bounds.</summary>
-    internal static readonly Vector3 Pm4ColorModfBounds = new(0.75f, 0.95f, 1.00f);
-
-    /// <summary>Dark pastel — PM4 centroid pin (per-object center marker).</summary>
-    internal static readonly Vector3 Pm4ColorCentroid = new(0.70f, 0.55f, 0.50f);
-
-    /// <summary>Saturated — MSCN scene-graph connector anchor. One cube per MSUR surface (placed via MSUR.MscnRefIndex). Bright cyan, distinct from everything else. See wow-viewer/docs/architecture/pm4-chunk-semantics.md.</summary>
-    internal static readonly Vector3 Pm4ColorMscn = new(0.10f, 0.95f, 1.00f);
-
-    /// <summary>Saturated — MSPV path-vertex position. One cube per MSPI index reached from an MSLK link's path-vertex chain. Only present when surfaces are connected via MSLK. Bright magenta, distinct from MSCN and from pastel mesh. See wow-viewer/docs/architecture/pm4-chunk-semantics.md.</summary>
-    internal static readonly Vector3 Pm4ColorMspv = new(1.00f, 0.20f, 0.80f);
-
-    /// <summary>Medium pastel — MPRL position reference pin.</summary>
-    internal static readonly Vector3 Pm4ColorMprl = new(0.40f, 0.80f, 0.85f);
-
-    // Saturated signals (NOT in the pastel family — reserved for interactive signals)
-
-    /// <summary>Saturated — search/highlight match (eyecatching on pastel mesh).</summary>
-    internal static readonly Vector3 Pm4ColorHighlight = new(0.20f, 1.00f, 0.95f);
-
-    /// <summary>Saturated — group selection (THE selection signal — must be unmistakable).</summary>
-    internal static readonly Vector3 Pm4ColorSelection = new(1.00f, 0.95f, 0.20f);
 
     /// <summary>
     /// Per-surface-class visibility, keyed by <c>MSUR._0x00</c>.

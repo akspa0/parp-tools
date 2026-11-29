@@ -57,6 +57,11 @@ public class AssetCatalogView
     /// </summary>
     public Action<string, bool, AssetCatalogEntry>? OnLoadModelRequested { get; set; }
 
+    /// <summary>Currently selected client-catalog entry, available to placement workbenches.</summary>
+    public AssetCatalogEntry? SelectedEntry => _selectedIndex >= 0 && _selectedIndex < _filteredEntries.Count
+        ? _filteredEntries[_selectedIndex]
+        : null;
+
     public AssetCatalogView(GL gl)
     {
         _gl = gl;
@@ -131,8 +136,8 @@ public class AssetCatalogView
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(16f, 14f));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 2f);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 4f);
-        ImGui.PushStyleColor(ImGuiCol.WindowBg, new Vector4(0.04f, 0.05f, 0.09f, 0.985f));
-        ImGui.PushStyleColor(ImGuiCol.Border, new Vector4(0.95f, 0.79f, 0.28f, 0.98f));
+        ImGui.PushStyleColor(ImGuiCol.WindowBg, UiTokens.Surface1);
+        ImGui.PushStyleColor(ImGuiCol.Border, UiTokens.Brass);
 
         ImGuiWindowFlags flags = ImGuiWindowFlags.NoDecoration
             | ImGuiWindowFlags.AlwaysAutoResize
@@ -227,7 +232,7 @@ public class AssetCatalogView
 
     private void DrawEntryList()
     {
-        float listHeight = ImGui.GetContentRegionAvail().Y * 0.45f;
+        float listHeight = 240f * MathF.Max(1f, ImGui.GetIO().FontGlobalScale);
         if (ImGui.BeginChild("EntryList", new Vector2(0, listHeight), true))
         {
             // Simple loop — ImGui handles scrolling via BeginChild

@@ -463,6 +463,19 @@ internal sealed partial class TerrainControlsPanelService
         DrawTerrainControlsAdjustmentContent();
 
         ImGui.Separator();
+        if (ImGui.CollapsingHeader("Burgundy MCCV Minimap Holes", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            ImGui.TextWrapped("Detects solid burgundy-red underside fog vertex colors (from minimaps/MCCV) and derives chunk hole flags for contiguous clusters of >= 2 chunks.");
+            if (SharedUiWidgets.ActionButton("Derive Holes from Burgundy MCCV", small: true))
+            {
+                if (_terrainManager != null)
+                    _host.MccvHoleDetection.DeriveBurgundyHoles(_terrainManager);
+            }
+            if (_host.MccvHoleDetection.LastStatusMessage != null)
+                ImGui.TextWrapped(_host.MccvHoleDetection.LastStatusMessage);
+        }
+
+        ImGui.Separator();
         ImGui.TextDisabled("Open Terrain Tools, Chunk Clipboard, Terrain Analysis, and MCNK Explorer from the Tools menu.");
     }
 
@@ -504,17 +517,6 @@ internal sealed partial class TerrainControlsPanelService
         }
     }
 
-    internal void DrawWeakSignalWindow()
-    {
-        // 069 Phase 16: wrapper keeps legacy floating-window behavior.
-        // Workbench sub-tab uses DrawWeakSignalContent directly.
-        ImGui.SetNextWindowSize(new Vector2(400f, 480f), ImGuiCond.FirstUseEver);
-        if (ImGui.Begin("Weak Signal Amplifier", ref _showWeakSignalWindow))
-        {
-            DrawWeakSignalContent();
-        }
-        ImGui.End();
-    }
 
     private void DrawWeakSignalContent()
     {
@@ -616,7 +618,7 @@ internal sealed partial class TerrainControlsPanelService
             int anchorModeIndex = (int)_stratigraphyAnchorMode;
             string[] anchorModeLabels = ["Lowest Z (Floor)", "Highest Z (Ceiling / Inverted)", "Mean Z", "Neighbor Edge", "WDL Lattice", "Custom Datum"];
             if (anchorModeIndex >= anchorModeLabels.Length) anchorModeIndex = 0;
-            ImGui.SetNextItemWidth(220f);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(220f);
             if (ImGui.Combo("Anchor Datum", ref anchorModeIndex, anchorModeLabels, anchorModeLabels.Length))
             {
                 _stratigraphyAnchorMode = (WowViewer.Core.Runtime.World.Terrain.Stratigraphy.StratigraphyAnchorMode)anchorModeIndex;
@@ -647,7 +649,7 @@ internal sealed partial class TerrainControlsPanelService
             if (_stratigraphyUseWdlMagnetization)
             {
                 float strength = _stratigraphyWdlMagnetizationStrength;
-                ImGui.SetNextItemWidth(180f);
+                WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(180f);
                 if (ImGui.SliderFloat("WDL Magnet Strength", ref strength, 0f, 1f, "%.2f"))
                 {
                     _stratigraphyWdlMagnetizationStrength = strength;
@@ -691,7 +693,7 @@ internal sealed partial class TerrainControlsPanelService
 
         // 1. Direct High-Precision Numeric Input
         float factor = _terrainWeakSignalRestoreManualFactor;
-        ImGui.SetNextItemWidth(140f);
+        WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(140f);
         if (ImGui.InputFloat("##StratigraphyFactorInput", ref factor, 0.1f, 1.0f, "%.4fx"))
         {
             SetStratigraphyFactor(factor);
@@ -715,7 +717,7 @@ internal sealed partial class TerrainControlsPanelService
 
         // 2. Wide Logarithmic Slider (1x to 512x)
         factor = _terrainWeakSignalRestoreManualFactor;
-        ImGui.SetNextItemWidth(-1f);
+        WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(-1f);
         if (ImGui.SliderFloat("##StratigraphyFactorSlider", ref factor, 1f, 512f, "Slider: %.3fx", ImGuiSliderFlags.Logarithmic))
         {
             SetStratigraphyFactor(factor);
@@ -759,25 +761,35 @@ internal sealed partial class TerrainControlsPanelService
     internal void DrawTerrainLabSubTab()
     {
         TerrainRenderer? renderer = _terrainManager?.Renderer ?? _vlmTerrainManager?.Renderer;
-        if (renderer == null && !HasTerrainOrWorldLoaded())
-        {
-            ImGui.TextDisabled("Load a terrain-backed world to use Terrain Lab.");
-            return;
-        }
-
-        ImGui.TextDisabled("Tile targeting and MCNK/chunk clipboard operations share this experimental surface.");
-        ImGui.Separator();
         if (renderer == null)
         {
-            ImGui.TextDisabled("Terrain renderer is not available for the clipboard or selection map.");
+            SharedUiWidgets.DrawEmptyState(
+                "No terrain loaded",
+                "Load a terrain-backed world map to use the Chunk Clipboard and tile/chunk selection grid.");
             return;
         }
 
-        DrawTerrainWorkbenchSelectionContent(renderer);
-        ImGui.Separator();
-        DrawSharedChunkClipboardSection(renderer, withHeader: true, headerTitle: "Chunk Clipboard + Save");
-        ImGui.Separator();
-        DrawTerrainControlsAdjustmentContent();
+        if (SharedUiWidgets.SectionHeader("Burgundy MCCV Minimap Holes", defaultOpen: true, id: "EditorTerrainBurgundyHoles"))
+        {
+            ImGui.TextWrapped("Detects solid burgundy-red underside fog vertex colors (from minimaps/MCCV) and derives chunk hole flags for contiguous clusters of >= 2 chunks.");
+            if (SharedUiWidgets.ActionButton("Derive Holes from Burgundy MCCV", small: true))
+            {
+                if (_terrainManager != null)
+                    _host.MccvHoleDetection.DeriveBurgundyHoles(_terrainManager);
+            }
+            if (_host.MccvHoleDetection.LastStatusMessage != null)
+                ImGui.TextWrapped(_host.MccvHoleDetection.LastStatusMessage);
+        }
+
+        if (SharedUiWidgets.SectionHeader("Chunk Clipboard", defaultOpen: true, id: "EditorTerrainChunkClipboard"))
+        {
+            _chunkEdit.DrawChunkClipboardContent(renderer);
+        }
+
+        if (SharedUiWidgets.SectionHeader("Tile & Chunk Selection", defaultOpen: true, id: "EditorTerrainSelectionMap"))
+        {
+            DrawTerrainWorkbenchSelectionContent(renderer);
+        }
     }
 
     private bool HasTerrainOrWorldLoaded() => _terrainManager != null || _vlmTerrainManager != null || _worldScene != null;

@@ -231,7 +231,7 @@ internal static class Pm4OverlayGeometry
             groups.Add(new Pm4OverlaySeedGroup(
                 ck24Group.Key,
                 (byte)(ck24Group.Key >> 16),
-                requiresConnectivitySeedSplit: false,
+                requiresConnectivitySeedSplit: true,
                 ck24Group.ToList()));
         }
 
@@ -395,7 +395,7 @@ internal static class Pm4OverlayGeometry
 
                 foreach (List<MsurEntry> anchorGroup in anchorGroups)
                 {
-                    List<List<MsurEntry>> components = splitCk24ByConnectivity && allowNestedSeedSplits
+                    List<List<MsurEntry>> components = (splitCk24ByConnectivity || seedGroup.RequiresConnectivitySeedSplit)
                         ? SplitSurfaceGroupByConnectivity(pm4, anchorGroup)
                         : new List<List<MsurEntry>> { anchorGroup };
 
@@ -462,6 +462,17 @@ internal static class Pm4OverlayGeometry
                         float averageSurfaceHeight = component.Count > 0 ? component.Average(static surface => surface.Height) : 0f;
                         int totalIndexCount = component.Sum(static surface => surface.IndexCount);
 
+                        Vector3 componentPlacementAnchor = ComputeSurfaceRendererCentroid(
+                            pm4,
+                            component,
+                            tileX,
+                            tileY,
+                            linkedUseTileLocalCoordinates,
+                            ck24AxisConvention,
+                            linkedPlanarTransform,
+                            linkedWorldPivot,
+                            linkedWorldYawCorrection);
+
                         objects.Add(new Pm4OverlayObject(
                             sourcePath,
                             mshdGrouping.Field00,
@@ -481,7 +492,7 @@ internal static class Pm4OverlayGeometry
                             dominantAttributeMask,
                             dominantMscnRefIndex,
                             averageSurfaceHeight,
-                            linkedPlacementAnchor,
+                            componentPlacementAnchor,
                             linkedRendererFrameRotationRadians,
                             linkedPlanarTransform,
                             linkedConnectorKeys));
@@ -572,7 +583,7 @@ internal static class Pm4OverlayGeometry
         }
 
         foreach (List<Pm4IndexedSurface> component in linkedComponents.OrderBy(component => component.Min(entry => entry.SurfaceIndex)))
-            groups.Add(component);
+            groups.AddRange(SplitIndexedSurfaceGroupByConnectivity(pm4, component));
 
         if (unlinked.Count > 0)
             groups.Add(unlinked);
@@ -590,7 +601,7 @@ internal static class Pm4OverlayGeometry
 
         var groups = new List<List<Pm4IndexedSurface>>();
         foreach (List<Pm4IndexedSurface> component in linkedComponents.OrderBy(component => component.Min(entry => entry.SurfaceIndex)))
-            groups.Add(component);
+            groups.AddRange(SplitIndexedSurfaceGroupByConnectivity(pm4, component));
 
         if (unlinked.Count > 0)
             groups.AddRange(SplitIndexedSurfaceGroupByConnectivity(pm4, unlinked));
@@ -720,10 +731,12 @@ internal static class Pm4OverlayGeometry
 
         var surfaceVertices = new List<List<int>>(surfaces.Count);
         var vertexToSurfaceIndices = new Dictionary<int, List<int>>();
+        var msviFirstToSurfaceIndex = new Dictionary<uint, int>(surfaces.Count);
 
         for (int s = 0; s < surfaces.Count; s++)
         {
             MsurEntry surface = surfaces[s].Surface;
+            msviFirstToSurfaceIndex[surface.MsviFirstIndex] = s;
             int firstIndex = (int)surface.MsviFirstIndex;
             int endExclusive = Math.Min(firstIndex + surface.IndexCount, meshIndices.Count);
             var vertices = new List<int>();
@@ -784,6 +797,28 @@ internal static class Pm4OverlayGeometry
 
                         visited[neighborSurface] = true;
                         queue.Enqueue(neighborSurface);
+                    }
+                }
+
+                // Also traverse MSLK adjacency links belonging to this surface (indexed)
+                MsurEntry curSurface = surfaces[current].Surface;
+                int firstMslk = (int)curSurface.MscnRefIndex; // MSUR._0x18 = mslk_first_index
+                int mslkCount = curSurface.AttributeMask;     // MSUR._0x02 = mslk_count
+                if (firstMslk >= 0 && firstMslk + mslkCount <= pm4.KnownChunks.Mslk.Count)
+                {
+                    for (int l = 0; l < mslkCount; l++)
+                    {
+                        MslkEntry link = pm4.KnownChunks.Mslk[firstMslk + l];
+                        int refIdx = link.RefIndex;
+                        if (refIdx >= 0 && refIdx < pm4.KnownChunks.Msur.Count)
+                        {
+                            MsurEntry targetMsur = pm4.KnownChunks.Msur[refIdx];
+                            if (msviFirstToSurfaceIndex.TryGetValue(targetMsur.MsviFirstIndex, out int neighborSurface) && !visited[neighborSurface])
+                            {
+                                visited[neighborSurface] = true;
+                                queue.Enqueue(neighborSurface);
+                            }
+                        }
                     }
                 }
             }
@@ -1286,10 +1321,12 @@ internal static class Pm4OverlayGeometry
 
         var surfaceVertices = new List<List<int>>(surfaces.Count);
         var vertexToSurfaceIndices = new Dictionary<int, List<int>>();
+        var msviFirstToSurfaceIndex = new Dictionary<uint, int>(surfaces.Count);
 
         for (int s = 0; s < surfaces.Count; s++)
         {
             MsurEntry surface = surfaces[s];
+            msviFirstToSurfaceIndex[surface.MsviFirstIndex] = s;
             int firstIndex = (int)surface.MsviFirstIndex;
             int endExclusive = Math.Min(firstIndex + surface.IndexCount, meshIndices.Count);
             var vertices = new List<int>();
@@ -1349,6 +1386,28 @@ internal static class Pm4OverlayGeometry
 
                         visited[neighborSurface] = true;
                         queue.Enqueue(neighborSurface);
+                    }
+                }
+
+                // Also traverse MSLK adjacency links belonging to this surface (bare)
+                MsurEntry curSurface = surfaces[current];
+                int firstMslk = (int)curSurface.MscnRefIndex; // MSUR._0x18 = mslk_first_index
+                int mslkCount = curSurface.AttributeMask;     // MSUR._0x02 = mslk_count
+                if (firstMslk >= 0 && firstMslk + mslkCount <= pm4.KnownChunks.Mslk.Count)
+                {
+                    for (int l = 0; l < mslkCount; l++)
+                    {
+                        MslkEntry link = pm4.KnownChunks.Mslk[firstMslk + l];
+                        int refIdx = link.RefIndex;
+                        if (refIdx >= 0 && refIdx < pm4.KnownChunks.Msur.Count)
+                        {
+                            MsurEntry targetMsur = pm4.KnownChunks.Msur[refIdx];
+                            if (msviFirstToSurfaceIndex.TryGetValue(targetMsur.MsviFirstIndex, out int neighborSurface) && !visited[neighborSurface])
+                            {
+                                visited[neighborSurface] = true;
+                                queue.Enqueue(neighborSurface);
+                            }
+                        }
                     }
                 }
             }

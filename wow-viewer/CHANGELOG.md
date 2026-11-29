@@ -1,7 +1,22 @@
-# Changelog — parp-tools WoW Viewer
+# Changelog — parp-tools WoWViewer
 
 Release notes for each tagged version live in [`docs/releases/`](docs/releases/) and are what the
 GitHub Release publishes. This file is the index and the short version.
+
+## v0.7.0 — 2026-11-27
+
+Major feature & UI overhaul release: **scene-first `ViewerUiManager` dual-dock shell (`LeftDock`/`RightDock`), anchored pictogram action rails, adaptive per-liquid-family bottom toolbar, top-middle contextual selection header with shared category colors, compound 3D PM4 whole-object assembly & cross-tile MSCN/MSPV stitching, visual PM4 shape library & async map-wide rule propagation, multi-version NPC/GameObject population streaming (`PopulationExtractor`), UniqueId stratigraphy, fast local CASC reads, and build-enforced 194-control UI reference.** Four platform viewer ZIPs + four 10-tool CLI ZIPs.
+
+Full notes: [`docs/releases/v0.7.0.md`](docs/releases/v0.7.0.md)
+
+## v0.6.0.1 — 2026-10-14
+
+Corrective release: all nine compiled CLI tools now ship in separate platform tool archives with common
+libraries, DBDs and listfiles emitted once. Ground-effect MCCV/MCSH tint propagation was deferred after
+the first tint change caused the viewer to fail to load content; the previous rendering path is restored.
+Also includes the 1.60.1 taxi mount FileDataID and legacy-path resolution fixes.
+
+Full notes: [`docs/releases/v0.6.0.1.md`](docs/releases/v0.6.0.1.md)
 
 ## v0.6.0 — 2026-10-11
 

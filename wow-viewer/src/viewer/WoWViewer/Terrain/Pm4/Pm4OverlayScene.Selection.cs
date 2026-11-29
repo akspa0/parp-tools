@@ -118,11 +118,24 @@ public sealed partial class Pm4OverlayScene
         {
             _selectedPm4ObjectKey = bestKey;
             _selectedPm4ObjectGroupKey = bestGroupKey;
+            if (bestKey.HasValue && _pm4HullToCompoundLookup.TryGetValue(bestKey.Value, out var comp))
+            {
+                _selectedCompoundObject = comp;
+            }
+            else
+            {
+                _selectedCompoundObject = null;
+            }
+            InvalidateSelectedPm4RegionCache();
+            InvalidateSelectedPm4ResearchCache();
             return true;
         }
 
         _selectedPm4ObjectKey = null;
         _selectedPm4ObjectGroupKey = null;
+        _selectedCompoundObject = null;
+        InvalidateSelectedPm4RegionCache();
+        InvalidateSelectedPm4ResearchCache();
         return false;
     }
 
@@ -152,10 +165,22 @@ public sealed partial class Pm4OverlayScene
         Vector3 padding = new(2f, 2f, 2f);
         float bestT = float.MaxValue;
 
-        // Single pass: test every object's AABB directly (simple and reliable)
+        // Two-stage pick: the AABB is only a cheap reject. The winner is the nearest actual
+        // triangle under the ray, so a large object's box can no longer steal a click from the
+        // surface the operator is pointing at.
         foreach (var (tileKey, objects) in _pm4TileObjects)
         {
             if (!ShouldRenderPm4Tile(tileKey.tileX, tileKey.tileY))
+                continue;
+
+            // Cheap tile AABB rejection to avoid transforming every object in non-intersecting tiles
+            float tileMinX = 17066.666f - (tileKey.tileX + 1) * 533.3333f;
+            float tileMaxX = 17066.666f - tileKey.tileX * 533.3333f;
+            float tileMinY = 17066.666f - (tileKey.tileY + 1) * 533.3333f;
+            float tileMaxY = 17066.666f - tileKey.tileY * 533.3333f;
+            Vector3 tileBMin = new(tileMinX - 10f, tileMinY - 10f, _pm4MinObjectZ - 100f);
+            Vector3 tileBMax = new(tileMaxX + 10f, tileMaxY + 10f, _pm4MaxObjectZ + 100f);
+            if (RayAABBIntersect(rayOrigin, rayDir, tileBMin, tileBMax) < 0f)
                 continue;
 
             foreach (Pm4OverlayObject obj in objects)
@@ -166,16 +191,22 @@ public sealed partial class Pm4OverlayScene
                 var candidateKey = (tileKey.tileX, tileKey.tileY, obj.Ck24, obj.ObjectPartId);
                 Matrix4x4 objectTransform = BuildPm4ObjectTransform(candidateKey, applyPm4Transform, pm4Transform, out bool applyObjTransform);
 
-                Vector3 bmin = obj.BoundsMin, bmax = obj.BoundsMax;
-                if (applyObjTransform)
-                    TransformBounds(bmin, bmax, objectTransform, out bmin, out bmax);
+                // The stored bounds are localized; the ray is in world space. Use the same full
+                // geometry transform as the renderer, or the pick tests a local AABB and misses.
+                Matrix4x4 geometryTransform = BuildPm4GeometryTransform(obj, objectTransform, applyObjTransform);
+                TransformBounds(obj.BoundsMin, obj.BoundsMax, geometryTransform, out Vector3 bmin, out Vector3 bmax);
 
                 float t = RayAABBIntersect(rayOrigin, rayDir, bmin - padding, bmax + padding);
-                if (t >= 0f)
-                    aabbHits++;
-                if (t >= 0f && t < bestT && IsHoverPickDistanceAllowed(t))
+                if (t < 0f)
+                    continue;
+                aabbHits++;
+
+                float triangleT = RayTrianglesIntersect(rayOrigin, rayDir, obj.Triangles, geometryTransform);
+                if (triangleT < 0f)
+                    continue;
+                if (triangleT < bestT && IsHoverPickDistanceAllowed(triangleT))
                 {
-                    bestT = t;
+                    bestT = triangleT;
                     objectKey = candidateKey;
                     objectGroupKey = ResolvePm4ObjectGroupKey(candidateKey);
                 }
@@ -209,6 +240,9 @@ public sealed partial class Pm4OverlayScene
     {
         _selectedPm4ObjectKey = null;
         _selectedPm4ObjectGroupKey = null;
+        _selectedCompoundObject = null;
+        InvalidateSelectedPm4RegionCache();
+        InvalidateSelectedPm4ResearchCache();
     }
 
     public bool SelectPm4ObjectGroupKey(uint regionId, ushort ck24ObjectId)
@@ -221,6 +255,9 @@ public sealed partial class Pm4OverlayScene
                 var key = (tx, ty, ck24, part);
                 _selectedPm4ObjectKey = key;
                 _selectedPm4ObjectGroupKey = ResolvePm4ObjectGroupKey(key);
+                _pm4HullToCompoundLookup.TryGetValue(key, out _selectedCompoundObject);
+                InvalidateSelectedPm4RegionCache();
+                InvalidateSelectedPm4ResearchCache();
                 return true;
             }
         }
@@ -234,6 +271,9 @@ public sealed partial class Pm4OverlayScene
 
         _selectedPm4ObjectKey = objectKey;
         _selectedPm4ObjectGroupKey = ResolvePm4ObjectGroupKey(objectKey);
+        _pm4HullToCompoundLookup.TryGetValue(objectKey, out _selectedCompoundObject);
+        InvalidateSelectedPm4RegionCache();
+        InvalidateSelectedPm4ResearchCache();
         return true;
     }
 
@@ -326,16 +366,42 @@ public sealed partial class Pm4OverlayScene
         return TryGetPm4ObjectDebugInfo(_selectedPm4ObjectKey.Value, out info);
     }
 
+    private (int tileX, int tileY, uint ck24, int objectPart)? _cachedSelectedResearchInfoKey;
+    private Pm4SelectedObjectResearchInfo _cachedSelectedResearchInfo;
+    private bool _cachedSelectedResearchInfoValid;
+
+    public void InvalidateSelectedPm4ResearchCache()
+    {
+        _cachedSelectedResearchInfoKey = null;
+    }
+
     public bool TryGetSelectedPm4ObjectResearchInfo(out Pm4SelectedObjectResearchInfo info)
     {
-        info = default;
         if (!_selectedPm4ObjectKey.HasValue)
+        {
+            info = default;
             return false;
+        }
 
+        if (_cachedSelectedResearchInfoKey.HasValue && _cachedSelectedResearchInfoKey.Value == _selectedPm4ObjectKey.Value)
+        {
+            info = _cachedSelectedResearchInfo;
+            return _cachedSelectedResearchInfoValid;
+        }
+
+        bool ok = ComputeSelectedPm4ObjectResearchInfo(_selectedPm4ObjectKey.Value, out info);
+        _cachedSelectedResearchInfoKey = _selectedPm4ObjectKey;
+        _cachedSelectedResearchInfo = info;
+        _cachedSelectedResearchInfoValid = ok;
+        return ok;
+    }
+
+    private bool ComputeSelectedPm4ObjectResearchInfo((int tileX, int tileY, uint ck24, int objectPart) objectKey, out Pm4SelectedObjectResearchInfo info)
+    {
+        info = default;
         bool profile = Pm4Profiling.Enabled;
         long researchStartTicks = profile ? s_pm4ResearchSw.ElapsedTicks : 0;
 
-        var objectKey = _selectedPm4ObjectKey.Value;
         if (!_pm4ObjectLookup.TryGetValue(objectKey, out Pm4OverlayObject? obj))
             return false;
 
@@ -345,36 +411,7 @@ public sealed partial class Pm4OverlayScene
         if (!TryGetPm4ResearchContext(obj.SourcePath, out Pm4ResearchContext? context) || context == null)
             return false;
 
-        List<Pm4ResearchHypothesisMatch> allMatches = context.HypothesisReport.Objects
-            .Where(hypothesis => hypothesis.Ck24 == obj.Ck24)
-            .Select(hypothesis => new Pm4ResearchHypothesisMatch(
-                hypothesis.Family,
-                hypothesis.FamilyObjectIndex,
-                hypothesis.SurfaceCount,
-                hypothesis.TotalIndexCount,
-                hypothesis.MscnRefIndices.Count,
-                hypothesis.GroupKeys.Count,
-                hypothesis.MslkGroupObjectIds.Count,
-                hypothesis.DominantLinkGroupObjectId,
-                hypothesis.MprlFootprint.LinkedRefCount,
-                hypothesis.MprlFootprint.LinkedInBoundsCount,
-                hypothesis.PlacementComparison.CoordinateMode,
-                hypothesis.PlacementComparison.PlanarTransform,
-                hypothesis.PlacementComparison.FrameYawDegrees,
-                hypothesis.PlacementComparison.MprlHeadingMeanDegrees,
-                hypothesis.PlacementComparison.HeadingDeltaDegrees,
-                ComputePm4ResearchMatchScore(obj, hypothesis)))
-            .OrderBy(match => match.SimilarityScore)
-            .ThenBy(match => match.Family)
-            .ThenBy(match => match.FamilyObjectIndex)
-            .ToList();
-
-        int invalidRefIndexCount = context.DecodeAudit.ReferenceAudits
-            .Where(static audit => audit.Name == "MSLK.RefIndex->MSUR")
-            .Select(static audit => audit.InvalidCount)
-            .FirstOrDefault();
-
-        // Extract raw MSHD header fields
+        // Extract raw MSHD header fields and MSLK entries directly from the decoded document without triggering expensive hierarchy analysis
         string? mshdRawFields = null;
         IReadOnlyList<string>? mslkRawEntries = null;
         if (context.RawDocument != null)
@@ -401,17 +438,17 @@ public sealed partial class Pm4OverlayScene
 
         info = new Pm4SelectedObjectResearchInfo(
             obj.SourcePath,
-            context.Snapshot.Version,
-            context.Snapshot.MslkCount,
-            context.Snapshot.MsurCount,
-            context.Snapshot.MscnCount,
-            context.Snapshot.MprlCount,
-            invalidRefIndexCount,
-            context.HypothesisReport.TotalHypothesisCount,
-            allMatches.Count,
-            context.Snapshot.Diagnostics.Count,
-            context.Snapshot.Diagnostics.Take(3).ToList(),
-            allMatches.Take(8).ToList(),
+            context.RawDocument?.Version ?? 0,
+            context.RawDocument?.KnownChunks.Mslk.Count ?? 0,
+            context.RawDocument?.KnownChunks.Msur.Count ?? 0,
+            context.RawDocument?.KnownChunks.Mscn.Count ?? 0,
+            context.RawDocument?.KnownChunks.Mprl.Count ?? 0,
+            invalidRefIndexCount: 0,
+            totalHypothesisCount: 0,
+            matchingCk24HypothesisCount: 0,
+            diagnosticCount: context.RawDocument?.Diagnostics.Count ?? 0,
+            diagnostics: context.RawDocument?.Diagnostics ?? Array.Empty<string>(),
+            topMatches: Array.Empty<Pm4ResearchHypothesisMatch>(),
             mshdRawFields,
             mslkRawEntries);
 
@@ -424,11 +461,10 @@ public sealed partial class Pm4OverlayScene
             if (elapsedMs > s_pm4ResearchMaxMs) s_pm4ResearchMaxMs = elapsedMs;
             s_pm4ResearchReportCount++;
             int mslkLines = mslkRawEntries?.Count ?? 0;
-            int matchesCount = allMatches.Count;
             if (elapsedMs >= 50.0 || s_pm4ResearchReportCount >= 200)
             {
                 ViewerLog.Info(ViewerLog.Category.Terrain,
-                    $"[PM4-PROFILE] TryGetSelectedPm4ObjectResearchInfo: call={s_pm4ResearchCallCount} last={elapsedMs:0.0}ms max={s_pm4ResearchMaxMs:0.0}ms avg={s_pm4ResearchTotalMs / s_pm4ResearchCallCount:0.0}ms matches={matchesCount} mslkLines={mslkLines} mslkTotal={context.RawDocument?.KnownChunks.Mslk.Count ?? 0}");
+                    $"[PM4-PROFILE] TryGetSelectedPm4ObjectResearchInfo: call={s_pm4ResearchCallCount} last={elapsedMs:0.0}ms max={s_pm4ResearchMaxMs:0.0}ms avg={s_pm4ResearchTotalMs / s_pm4ResearchCallCount:0.0}ms mslkLines={mslkLines} mslkTotal={context.RawDocument?.KnownChunks.Mslk.Count ?? 0}");
                 s_pm4ResearchReportCount = 0;
             }
         }
@@ -544,9 +580,9 @@ public sealed partial class Pm4OverlayScene
             Pm4File researchFile = CorePm4DocumentReader.Read(bytes, sourcePath);
             context = new Pm4ResearchContext(
                 sourcePath,
-                CorePm4ResearchSnapshotBuilder.CreateSnapshot(researchFile),
-                CorePm4ResearchAuditAnalyzer.Analyze(researchFile),
-                CorePm4ResearchHierarchyAnalyzer.Analyze(researchFile),
+                () => CorePm4ResearchSnapshotBuilder.CreateSnapshot(researchFile),
+                () => CorePm4ResearchAuditAnalyzer.Analyze(researchFile),
+                () => CorePm4ResearchHierarchyAnalyzer.Analyze(researchFile),
                 researchFile);
             _pm4ResearchBySourcePath[sourcePath] = context;
             return true;
@@ -562,71 +598,98 @@ public sealed partial class Pm4OverlayScene
 
     private byte[]? ReadPm4FileForTile((int tileX, int tileY) tileKey)
     {
-        if (_dataSource == null)
-            return null;
-
-        // Collect unique source paths for objects on this tile
-        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (objectKey, obj) in _pm4ObjectLookup)
+        if (_pm4TileObjects.TryGetValue(tileKey, out var objects) && objects.Count > 0)
         {
-            if (objectKey.tileX == tileKey.tileX && objectKey.tileY == tileKey.tileY
-                && !string.IsNullOrWhiteSpace(obj.SourcePath)
-                && seenPaths.Add(obj.SourcePath))
+            for (int i = 0; i < objects.Count; i++)
             {
-                byte[]? bytes = _dataSource.ReadFile(obj.SourcePath);
-                if (bytes != null && bytes.Length > 0)
-                    return bytes;
+                string? path = objects[i].SourcePath;
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    if (_dataSource != null)
+                    {
+                        byte[]? bytes = _dataSource.ReadFile(path);
+                        if (bytes != null && bytes.Length > 0)
+                            return bytes;
+                    }
+
+                    if (System.IO.File.Exists(path))
+                    {
+                        byte[] bytes = System.IO.File.ReadAllBytes(path);
+                        if (bytes.Length > 0)
+                            return bytes;
+                    }
+                }
             }
         }
 
         return null;
     }
 
+    private volatile bool _pm4NodesLoading;
+
+    internal void TriggerBackgroundNodeLoad()
+    {
+        if (_pm4NodesLoading || _pm4TileObjects.Count == 0) return;
+        _pm4NodesLoading = true;
+        Task.Run(() =>
+        {
+            try
+            {
+                EnsurePm4NodeData(loadMscn: _showPm4MscnNodes, loadMspv: _showPm4MspvNodes);
+            }
+            finally
+            {
+                _pm4NodesLoading = false;
+            }
+        });
+    }
+
+    internal void EnsurePm4NodeData(bool loadMscn, bool loadMspv)
+    {
+        if (_pm4TileObjects.Count == 0)
+            return;
+
+        foreach (var tileKey in _pm4TileObjects.Keys.ToList())
+        {
+            bool needMscn = loadMscn && !_pm4TileMscnPoints.ContainsKey(tileKey);
+            bool needMspv = loadMspv && !_pm4TileMspvPoints.ContainsKey(tileKey);
+            if (!needMscn && !needMspv)
+                continue;
+
+            var bytes = ReadPm4FileForTile(tileKey);
+            if (bytes == null || bytes.Length == 0) continue;
+            var pm4 = CorePm4DocumentReader.Read(bytes, $"tile_{tileKey.tileX}_{tileKey.tileY}.pm4");
+            if (pm4 == null) continue;
+
+            if (needMscn && pm4.KnownChunks.Mscn.Count > 0)
+            {
+                var pts = new List<Vector3>(pm4.KnownChunks.Mscn.Count);
+                foreach (var p in pm4.KnownChunks.Mscn)
+                    pts.Add(ConvertPm4VertexToRenderer(p, tileKey.tileX, tileKey.tileY, false, Pm4AxisConvention.XYPlaneZUp, CanonicalCoordinateModeResolution.PlanarTransform));
+                _pm4TileMscnPoints[tileKey] = pts;
+            }
+
+            if (needMspv && pm4.KnownChunks.Mspv.Count > 0)
+            {
+                var pts = new List<Vector3>(pm4.KnownChunks.Mspv.Count);
+                foreach (var p in pm4.KnownChunks.Mspv)
+                    pts.Add(ConvertPm4VertexToRenderer(p, tileKey.tileX, tileKey.tileY, false, Pm4AxisConvention.XYPlaneZUp, CanonicalCoordinateModeResolution.PlanarTransform));
+                _pm4TileMspvPoints[tileKey] = pts;
+            }
+        }
+    }
+
     /// <summary>
     /// Lazily populate <see cref="_pm4TileMscnPoints"/> from the staged PM4 files.
     /// MSCN = scene-graph connector anchors. One Vector3 per MSUR surface (placed via MSUR.MscnRefIndex).
     /// </summary>
-    internal void EnsurePm4MscnData()
-    {
-        if (_pm4TileObjects.Count == 0)
-            return;
-        foreach (var tileKey in _pm4TileObjects.Keys.ToList())
-        {
-            if (_pm4TileMscnPoints.ContainsKey(tileKey))
-                continue;
-            var bytes = ReadPm4FileForTile(tileKey);
-            if (bytes == null) continue;
-            var pm4 = CorePm4DocumentReader.Read(bytes, $"tile_{tileKey.tileX}_{tileKey.tileY}.pm4");
-            if (pm4.KnownChunks.Mscn.Count == 0) continue;
-            var pts = new List<Vector3>(pm4.KnownChunks.Mscn.Count);
-            foreach (var p in pm4.KnownChunks.Mscn)
-                pts.Add(new Vector3(WoWConstants.MapOrigin - p.X, WoWConstants.MapOrigin - p.Y, p.Z));
-            _pm4TileMscnPoints[tileKey] = pts;
-        }
-    }
+    internal void EnsurePm4MscnData() => EnsurePm4NodeData(loadMscn: true, loadMspv: false);
 
     /// <summary>
     /// Lazily populate <see cref="_pm4TileMspvPoints"/> from the staged PM4 files.
     /// MSPV = path-vertex positions reached via MSPI from MSLK link records. Only present when surfaces are connected.
     /// </summary>
-    internal void EnsurePm4MspvData()
-    {
-        if (_pm4TileObjects.Count == 0)
-            return;
-        foreach (var tileKey in _pm4TileObjects.Keys.ToList())
-        {
-            if (_pm4TileMspvPoints.ContainsKey(tileKey))
-                continue;
-            var bytes = ReadPm4FileForTile(tileKey);
-            if (bytes == null) continue;
-            var pm4 = CorePm4DocumentReader.Read(bytes, $"tile_{tileKey.tileX}_{tileKey.tileY}.pm4");
-            if (pm4.KnownChunks.Mspv.Count == 0) continue;
-            var pts = new List<Vector3>(pm4.KnownChunks.Mspv.Count);
-            foreach (var p in pm4.KnownChunks.Mspv)
-                pts.Add(new Vector3(WoWConstants.MapOrigin - p.X, WoWConstants.MapOrigin - p.Y, p.Z));
-            _pm4TileMspvPoints[tileKey] = pts;
-        }
-    }
+    internal void EnsurePm4MspvData() => EnsurePm4NodeData(loadMscn: false, loadMspv: true);
 
     private static float ComputePm4ResearchMatchScore(Pm4OverlayObject obj, CorePm4ObjectHypothesis hypothesis)
     {
@@ -728,7 +791,37 @@ public sealed partial class Pm4OverlayScene
         // formatting, so keep them short and symbol-free.
         string title;
         string detail;
-        if (obj.Ck24 == 0)
+        if (_pm4HullToCompoundLookup.TryGetValue(objectKey, out var comp) && comp != null)
+        {
+            if (comp.IsCrossTile)
+            {
+                string tileScope = string.Join(" + ", comp.SpanningTiles.OrderBy(t => t.TileX).ThenBy(t => t.TileY).Select(t => $"{t.TileX:D2}_{t.TileY:D2}"));
+                if (resolved)
+                {
+                    title = $"{System.IO.Path.GetFileName(assetName)}  #{uniqueId}";
+                    detail = $"[{tileScope}]  Cross-Tile Obj #{comp.CompoundId} ({comp.ConstituentHulls.Count} hulls across {comp.SpanningTiles.Count} tiles)   {comp.Dimensions.X:F1}x{comp.Dimensions.Y:F1}x{comp.Dimensions.Z:F1} yd";
+                }
+                else
+                {
+                    title = $"PM4 Cross-Tile Whole Object #{comp.CompoundId}";
+                    detail = $"[{tileScope}]  {comp.ConstituentHulls.Count} hulls across {comp.SpanningTiles.Count} tiles   {comp.Dimensions.X:F1}x{comp.Dimensions.Y:F1}x{comp.Dimensions.Z:F1} yd";
+                }
+            }
+            else
+            {
+                if (resolved)
+                {
+                    title = $"{System.IO.Path.GetFileName(assetName)}  #{uniqueId}";
+                    detail = $"tile ({objectKey.tileX}, {objectKey.tileY})   Whole Obj #{comp.CompoundId} ({comp.ConstituentHulls.Count} hulls, {comp.TotalSurfaces} surfs)   {comp.Dimensions.X:F1}x{comp.Dimensions.Y:F1}x{comp.Dimensions.Z:F1} yd";
+                }
+                else
+                {
+                    title = $"PM4 Whole Object #{comp.CompoundId}";
+                    detail = $"tile ({objectKey.tileX}, {objectKey.tileY})   {comp.ConstituentHulls.Count} hulls, {comp.TotalSurfaces} surfs   {comp.Dimensions.X:F1}x{comp.Dimensions.Y:F1}x{comp.Dimensions.Z:F1} yd";
+                }
+            }
+        }
+        else if (obj.Ck24 == 0)
         {
             title = "PM4 doodad collision";
             detail = $"tile ({objectKey.tileX}, {objectKey.tileY})   {obj.SurfaceCount} surfaces";
@@ -823,25 +916,6 @@ public sealed partial class Pm4OverlayScene
             return false;
 
         info = bestInfo.Value;
-        return true;
-    }
-
-    internal bool TryBuildPm4ObjectMatch((int tileX, int tileY, uint ck24, int objectPart) objectKey, int maxMatchesPerObject, out Pm4ObjectMatchObject objectMatch)
-    {
-        objectMatch = null!;
-
-        EnsurePm4OverlayMatchesCameraWindow(GetPm4LoadAnchorCameraPosition());
-
-        if (_instancesDirty)
-            RebuildInstanceLists();
-
-        if (!_pm4ObjectLookup.TryGetValue(objectKey, out Pm4OverlayObject? obj))
-            return false;
-
-        Pm4ObjectMatchState pm4Object = BuildPm4ObjectMatchState(objectKey.tileX, objectKey.tileY, objectKey, obj);
-        List<Pm4PlacementMatchState> placements = BuildPm4PlacementMatchStates();
-        List<Pm4AssetProfileState> assetProfiles = BuildPm4AssetProfileStates(placements);
-        objectMatch = BuildPm4ObjectMatchObject(pm4Object, placements, assetProfiles, Math.Max(1, maxMatchesPerObject));
         return true;
     }
 
@@ -950,15 +1024,19 @@ public sealed partial class Pm4OverlayScene
         in Vector3 cameraPos,
         out Vector3 transformedCenter)
     {
-        Vector3 boundsMin = obj.BoundsMin;
-        Vector3 boundsMax = obj.BoundsMax;
-        transformedCenter = obj.Center;
+        // The stored bounds are localized around the object's placement anchor. Culling must use
+        // the full geometry transform (base transform + optional user transform), otherwise a
+        // local AABB is tested against the world frustum and the object vanishes when the camera
+        // is close to it.
+        Matrix4x4 geometryTransform = BuildPm4GeometryTransform(obj, objectTransform, applyObjectTransform);
+        TransformBounds(obj.BoundsMin, obj.BoundsMax, geometryTransform, out Vector3 boundsMin, out Vector3 boundsMax);
+        transformedCenter = ApplyPm4OverlayTransform(obj.Center, geometryTransform);
 
-        if (applyObjectTransform)
-        {
-            TransformBounds(boundsMin, boundsMax, objectTransform, out boundsMin, out boundsMax);
-            transformedCenter = ApplyPm4OverlayTransform(obj.Center, objectTransform);
-        }
+        // Far cull: distance from the camera to the nearest point of the world AABB, so large
+        // objects are kept while any part of them is inside the PM4 render distance.
+        Vector3 nearest = Vector3.Clamp(cameraPos, boundsMin, boundsMax);
+        if (!IsWithinPm4RenderDistance(cameraPos, nearest))
+            return false;
 
         float distSq = Vector3.DistanceSquared(cameraPos, transformedCenter);
         if (distSq > NoCullRadiusSq && !_frustumCuller.TestAABB(boundsMin, boundsMax))
@@ -1240,5 +1318,52 @@ public sealed partial class Pm4OverlayScene
         }
 
         return transform;
+    }
+
+    private void RebuildPm4MergedObjectGroups()
+    {
+        _pm4MergedObjectGroupKeys.Clear();
+
+        var groups = new List<CorePm4ConnectorMergeCandidate>();
+        foreach (var tileEntry in _pm4TileObjects)
+        {
+            foreach (IGrouping<(int tileX, int tileY, uint ck24), Pm4OverlayObject> objectGroup in tileEntry.Value.GroupBy(obj => BuildPm4BaseObjectGroupKey((tileEntry.Key.tileX, tileEntry.Key.tileY, obj.Ck24, obj.ObjectPartId))))
+            {
+                var baseGroupKey = objectGroup.Key;
+                Vector3 boundsMin = new(float.MaxValue, float.MaxValue, float.MaxValue);
+                Vector3 boundsMax = new(float.MinValue, float.MinValue, float.MinValue);
+                bool hasBounds = false;
+                var connectorKeys = new HashSet<CorePm4ConnectorKey>();
+
+                foreach (Pm4OverlayObject obj in objectGroup)
+                {
+                    IncludePointInBounds(obj.BoundsMin, ref boundsMin, ref boundsMax, ref hasBounds);
+                    IncludePointInBounds(obj.BoundsMax, ref boundsMin, ref boundsMax, ref hasBounds);
+
+                    for (int i = 0; i < obj.ConnectorKeys.Count; i++)
+                        connectorKeys.Add(ToCorePm4ConnectorKey(obj.ConnectorKeys[i]));
+                }
+
+                if (!hasBounds)
+                {
+                    boundsMin = Vector3.Zero;
+                    boundsMax = Vector3.Zero;
+                }
+
+                Vector3 center = (boundsMin + boundsMax) * 0.5f;
+                groups.Add(new CorePm4ConnectorMergeCandidate(
+                    new CorePm4ObjectGroupKey(baseGroupKey.tileX, baseGroupKey.tileY, baseGroupKey.ck24),
+                    boundsMin,
+                    boundsMax,
+                    center,
+                    connectorKeys));
+
+                _pm4MergedObjectGroupKeys[baseGroupKey] = baseGroupKey;
+            }
+        }
+
+        IReadOnlyDictionary<CorePm4ObjectGroupKey, CorePm4ObjectGroupKey> mergedGroupMap = CorePm4PlacementMath.BuildMergedGroupMap(groups);
+        foreach ((CorePm4ObjectGroupKey sourceKey, CorePm4ObjectGroupKey mergedKey) in mergedGroupMap)
+            _pm4MergedObjectGroupKeys[(sourceKey.TileX, sourceKey.TileY, sourceKey.Ck24)] = (mergedKey.TileX, mergedKey.TileY, mergedKey.Ck24);
     }
 }

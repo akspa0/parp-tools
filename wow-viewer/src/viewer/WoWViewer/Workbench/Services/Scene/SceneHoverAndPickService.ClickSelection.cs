@@ -102,9 +102,10 @@ internal sealed partial class SceneHoverAndPickService
         if (hoveredInfo is { HasSceneObject: true } hoveredSceneObj)
             AddHoveredSceneObjectClickSelectionCandidate(addedKeys, hoveredSceneObj);
 
-        // If PM4 overlay is on and we hit a PM4 object, skip scene object picking
-        // (PM4 objects are behind scene WMO/M2 visually, so the ray hits both)
-        if (!pm4Hit || !_worldScene.Pm4Overlay.ShowPm4Overlay)
+        // If PM4 overlay is on and we hit a PM4 object, skip scene object picking unless
+        // Ctrl or Alt is held, or a PM4 hull is already selected (so clicking selects the scene model to pair).
+        bool pm4AlreadySelected = _worldScene.Pm4Overlay.SelectedPm4ObjectKey.HasValue;
+        if (!pm4Hit || !_worldScene.Pm4Overlay.ShowPm4Overlay || ImGui.GetIO().KeyCtrl || ImGui.GetIO().KeyAlt || pm4AlreadySelected)
         {
             if (_worldScene.HoverPick.TryPickSceneObjectsByRay(rayOrigin, rayDir, _sceneClickSelectionHits, clickedChunkKey, clickedWorldPoint))
             {
@@ -119,26 +120,41 @@ internal sealed partial class SceneHoverAndPickService
                     validHits.Add(hit);
                 }
 
-                // 2. WMO Container Fall-Through:
+                // 2. Concrete Object Preference:
+                // If real concrete objects (NPCs, doodads, structures) were hit along with collision walls,
+                // boundary walls, or facades, prefer the real concrete objects so invisible/boundary walls
+                // and facades never block selection of objects behind/inside them.
+                bool hasConcreteHits = validHits.Any(h =>
+                    !h.ModelName.Contains("collision", StringComparison.OrdinalIgnoreCase)
+                    && !h.ModelPath.Contains("collision", StringComparison.OrdinalIgnoreCase)
+                    && !h.ModelPath.Contains("invis", StringComparison.OrdinalIgnoreCase)
+                    && !h.ModelName.Contains("facade", StringComparison.OrdinalIgnoreCase)
+                    && !h.ModelPath.Contains("facade", StringComparison.OrdinalIgnoreCase));
+
+                if (hasConcreteHits)
+                {
+                    var filteredConcrete = validHits.Where(h =>
+                        !h.ModelName.Contains("collision", StringComparison.OrdinalIgnoreCase)
+                        && !h.ModelPath.Contains("collision", StringComparison.OrdinalIgnoreCase)
+                        && !h.ModelPath.Contains("invis", StringComparison.OrdinalIgnoreCase)
+                        && !h.ModelName.Contains("facade", StringComparison.OrdinalIgnoreCase)
+                        && !h.ModelPath.Contains("facade", StringComparison.OrdinalIgnoreCase)).ToList();
+
+                    if (filteredConcrete.Count > 0)
+                        validHits = filteredConcrete;
+                }
+
+                // 3. WMO Container Fall-Through:
                 // When clicking within the confines of a WMO's bounding box, clicks must fall through
                 // to interior MDX/M2 objects, WMO doodads, or nested smaller WMOs.
                 // If an interior object is hit along the ray inside a WMO's bounding box,
                 // the enclosing WMO must not occlude or capture the click.
                 var containerWmoIndices = new HashSet<int>();
-                bool isCameraInsideWmo(in SceneObjectPickHit hit) =>
-                    WmoContainerFallThroughFilter.IsPointInsideAabb(rayOrigin, hit.BoundsMin, hit.BoundsMax);
 
                 foreach (var hit in validHits)
                 {
                     if (hit.ObjectType != ObjectType.Wmo)
                         continue;
-
-                    // Do not treat collision walls or invisible boundary WMOs as room containers
-                    if (hit.ModelName.Contains("collision", StringComparison.OrdinalIgnoreCase)
-                        || hit.ModelPath.Contains("collision", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
 
                     // If the user explicitly hovered over this WMO, do not treat it as an occluding container to drop
                     if (hoveredInfo is { HasSceneObject: true } h
@@ -148,15 +164,9 @@ internal sealed partial class SceneHoverAndPickService
                         continue;
                     }
 
-                    bool cameraInside = isCameraInsideWmo(hit);
                     bool hasInteriorHit = validHits.Any(other =>
                     {
                         if (other.ObjectType == ObjectType.Wmo && other.ObjectIndex == hit.ObjectIndex)
-                            return false;
-
-                        // When camera is outside the WMO and the ray hits the WMO before the interior object,
-                        // the WMO is the front-facing exterior surface and must NOT be dropped.
-                        if (!cameraInside && other.Distance >= hit.Distance)
                             return false;
 
                         return other.SelectionPoint.X >= hit.BoundsMin.X - 0.5f && other.SelectionPoint.X <= hit.BoundsMax.X + 0.5f
@@ -179,28 +189,35 @@ internal sealed partial class SceneHoverAndPickService
                 {
                     // Sort candidate hits strictly by ray distance to camera
                     validHits.Sort(static (a, b) => a.Distance.CompareTo(b.Distance));
-                    float minHitDist = validHits[0].Distance;
 
-                    // Spatial proximity threshold: only cluster objects if literally on top of each other (<= 2.0 yards)
-                    const float clusterThreshold = 2.0f;
-                    var clusteredHits = new List<SceneObjectPickHit>();
-                    for (int i = 0; i < validHits.Count; i++)
+                    // Prioritize the currently hovered object to the front if present
+                    if (hoveredInfo is { HasSceneObject: true } hoveredObj)
                     {
-                        if (validHits[i].Distance <= minHitDist + clusterThreshold)
-                            clusteredHits.Add(validHits[i]);
+                        int hoveredIndex = validHits.FindIndex(h =>
+                            h.ObjectType == hoveredObj.SceneObjectType
+                            && h.ObjectIndex == hoveredObj.SceneObjectIndex
+                            && (hoveredObj.SceneObjectType != ObjectType.WmoDoodad || h.ParentWmoIndex == hoveredObj.ParentWmoIndex));
+
+                        if (hoveredIndex > 0)
+                        {
+                            var hItem = validHits[hoveredIndex];
+                            validHits.RemoveAt(hoveredIndex);
+                            validHits.Insert(0, hItem);
+                        }
                     }
 
-                    int sceneHitCount = Math.Min(clusteredHits.Count, MaxSceneClickSelectionHits);
-                    _clickSelectionSceneHitOverflowCount = Math.Max(0, clusteredHits.Count - sceneHitCount);
+                    int sceneHitCount = Math.Min(validHits.Count, MaxSceneClickSelectionHits);
+                    _clickSelectionSceneHitOverflowCount = Math.Max(0, validHits.Count - sceneHitCount);
 
                     for (int i = 0; i < sceneHitCount; i++)
-                        AddSceneObjectClickSelectionCandidate(addedKeys, clusteredHits[i]);
+                        AddSceneObjectClickSelectionCandidate(addedKeys, validHits[i]);
                 }
             }
         }
 
         // Global cluster proximity filter:
-        // If multiple candidates were added, cull any candidate that is far behind the closest candidate
+        // If multiple candidates were added, cull candidates that are excessively distant along the ray (> 50 yards),
+        // but preserve objects within the interaction volume so the user can select objects inside/behind large bounding boxes
         if (_clickSelectionCandidates.Count > 1)
         {
             float minDistance = float.MaxValue;
@@ -212,7 +229,7 @@ internal sealed partial class SceneHoverAndPickService
 
             if (minDistance < float.MaxValue)
             {
-                const float globalClusterThreshold = 2.0f;
+                const float globalClusterThreshold = 50.0f;
                 string? hoveredDedupKey = hoveredInfo is { HasSceneObject: true } hObj
                     ? (hObj.SceneObjectType == ObjectType.WmoDoodad
                         ? $"scene:{hObj.SceneObjectType}:{hObj.ParentWmoIndex}:{hObj.SceneObjectIndex}"
@@ -223,6 +240,26 @@ internal sealed partial class SceneHoverAndPickService
                     c.DedupKey != hoveredDedupKey
                     && c.Distance.HasValue
                     && c.Distance.Value > minDistance + globalClusterThreshold);
+            }
+        }
+
+        if (_worldScene.Pm4Overlay.ShowPm4Overlay)
+        {
+            bool hasPm4Cand = _clickSelectionCandidates.Any(c => c.DedupKey.StartsWith("pm4:", StringComparison.OrdinalIgnoreCase));
+            bool hasSceneCand = _clickSelectionCandidates.Any(c => c.DedupKey.StartsWith("scene:", StringComparison.OrdinalIgnoreCase));
+
+            if (hasPm4Cand && hasSceneCand)
+            {
+                // If a PM4 object is already selected, clicking selects the scene model to pair with it.
+                if (_worldScene.Pm4Overlay.SelectedPm4ObjectKey.HasValue)
+                {
+                    _clickSelectionCandidates.RemoveAll(c => c.DedupKey.StartsWith("pm4:", StringComparison.OrdinalIgnoreCase));
+                }
+                // If a scene object is already selected, clicking selects the PM4 hull to pair with it.
+                else if (_worldScene.Selection.SelectedInstance.HasValue)
+                {
+                    _clickSelectionCandidates.RemoveAll(c => c.DedupKey.StartsWith("scene:", StringComparison.OrdinalIgnoreCase));
+                }
             }
         }
 
@@ -415,11 +452,12 @@ internal sealed partial class SceneHoverAndPickService
         float? distance,
         string source)
     {
+        float z = objectKey.ck24 != 0 ? BitConverter.UInt32BitsToSingle(objectKey.ck24 << 8) : 0f;
         TryAddClickSelectionCandidate(
             addedKeys,
             new ClickSelectionCandidate(
                 $"pm4:{objectKey.tileX}:{objectKey.tileY}:{objectKey.ck24}:{objectKey.objectPart}",
-                $"PM4 0x{objectKey.ck24:X6} part {objectKey.objectPart}",
+                $"[{objectKey.tileX}_{objectKey.tileY}] Obj #{objectKey.objectPart} (Z={z:F1}yd)",
                 $"Tile: ({objectKey.tileY}, {objectKey.tileX})",
                 source,
                 distance,
@@ -430,7 +468,8 @@ internal sealed partial class SceneHoverAndPickService
 
                     ClearSelectedWlLiquidBody(clearListIsolation: true);
                     _worldScene.TaxiActors.ClearTaxiSelection();
-                    _worldScene.Selection.ClearSelection();
+                    if (!ImGui.GetIO().KeyCtrl && !ImGui.GetIO().KeyAlt && !_worldScene.Pm4Overlay.ShowPm4Overlay)
+                        _worldScene.Selection.ClearSelection();
                     _taxiAndAreaPoi.ClearSelectedAreaPoiInfo();
                     UpdateSelectedPm4ObjectInfo(objectKey);
                 }));
@@ -444,15 +483,33 @@ internal sealed partial class SceneHoverAndPickService
         // WMO doodads have no uniqueId to report (MODD carries none), so the position is the whole
         // identity here. Printing "UniqueId: 0" would read as a real id.
         string position = $"Pos: ({hit.PlacementPosition.X:F1}, {hit.PlacementPosition.Y:F1}, {hit.PlacementPosition.Z:F1})";
-        string detail = hit.ObjectType == ObjectType.WmoDoodad
-            ? $"in WMO [{hit.ParentWmoIndex}]  {position}"
-            : $"UniqueId: {hit.UniqueId}  {position}";
+        string detail;
+        if (hit.ObjectType == ObjectType.WmoDoodad)
+        {
+            detail = $"in WMO [{hit.ParentWmoIndex}]  {position}";
+        }
+        else if (hit.SpawnId.HasValue)
+        {
+            detail = hit.DisplayId.HasValue && hit.DisplayId.Value > 0
+                ? $"Spawn GUID: {hit.SpawnId.Value}  DisplayID: {hit.DisplayId.Value}  {position}"
+                : $"Spawn GUID: {hit.SpawnId.Value}  {position}";
+        }
+        else
+        {
+            detail = hit.UniqueId > 0
+                ? $"UniqueId: {hit.UniqueId}  {position}"
+                : position;
+        }
+
+        string title = !string.IsNullOrEmpty(hit.DisplayName)
+            ? $"{hit.DisplayName}{(string.IsNullOrEmpty(hit.Subname) ? "" : $" <{hit.Subname}>")} ({hit.KindLabel})"
+            : $"{hit.KindLabel} {hit.ModelName}";
 
         TryAddClickSelectionCandidate(
             addedKeys,
             new ClickSelectionCandidate(
                 dedupKey,
-                $"{hit.KindLabel} {hit.ModelName}",
+                title,
                 detail,
                 hit.ModelPath,
                 hit.Distance,
@@ -476,7 +533,8 @@ internal sealed partial class SceneHoverAndPickService
 
                     ClearSelectedWlLiquidBody(clearListIsolation: true);
                     _worldScene.TaxiActors.ClearTaxiSelection();
-                    _worldScene.Pm4Overlay.ClearPm4ObjectSelection();
+                    if (!ImGui.GetIO().KeyCtrl && !ImGui.GetIO().KeyAlt && !_worldScene.Pm4Overlay.ShowPm4Overlay)
+                        _worldScene.Pm4Overlay.ClearPm4ObjectSelection();
                     _taxiAndAreaPoi.ClearSelectedAreaPoiInfo();
                     RefreshSelectedWorldObjectInfo();
                 }));
@@ -520,7 +578,8 @@ internal sealed partial class SceneHoverAndPickService
 
                     ClearSelectedWlLiquidBody(clearListIsolation: true);
                     _worldScene.TaxiActors.ClearTaxiSelection();
-                    _worldScene.Pm4Overlay.ClearPm4ObjectSelection();
+                    if (!ImGui.GetIO().KeyCtrl && !ImGui.GetIO().KeyAlt && !_worldScene.Pm4Overlay.ShowPm4Overlay)
+                        _worldScene.Pm4Overlay.ClearPm4ObjectSelection();
                     _taxiAndAreaPoi.ClearSelectedAreaPoiInfo();
                     RefreshSelectedWorldObjectInfo();
                 }));

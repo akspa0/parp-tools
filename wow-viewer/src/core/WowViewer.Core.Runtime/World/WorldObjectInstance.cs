@@ -27,6 +27,13 @@ public struct WorldObjectInstance
     public Vector3 PlacementRotation;
     public float PlacementScale;
     public string ModelPath;
+    public string? DisplayName;
+    public string? Subname;
+    public int? SpawnEntryId;
+    public int? SpawnId;
+    public int? DisplayId;
+    public uint? FileDataId;
+    public string[]? CustomTextures;
     public int UniqueId;
     public int PlacementEntryIndex;
     public int TileX;

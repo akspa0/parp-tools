@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
@@ -110,7 +111,67 @@ public sealed class SceneAtmosphere
     private bool _clientStarsProbeComplete;
     private string? _clientStarsFallbackModelPath;
     private string? _activeLightSkyboxSourcePath;
+    public string? ActiveLightSkyboxSourcePath => _activeLightSkyboxSourcePath;
+    public bool HasActiveLightSkybox => !string.IsNullOrWhiteSpace(_activeLightSkyboxSourcePath);
     private string? _activeLightSkyboxModelKey;
+    private string? _manualSkyboxModelPath;
+
+    /// <summary>Operator-selected skybox model; null means follow the Light DBC / stars fallback.</summary>
+    public string? ManualSkyboxModelPath => _manualSkyboxModelPath;
+
+    /// <summary>Skybox model names available in the exact-build LightSkybox table.</summary>
+    public IReadOnlyList<string> SkyboxNames => _lightService?.SkyboxNames ?? Array.Empty<string>();
+
+    private IReadOnlyList<string>? _availableSkyboxModels;
+
+    /// <summary>
+    /// Every skybox model the active client actually ships: the LightSkybox DBC names plus
+    /// loose/archived models under World\Skybox. The DBC alone omits models that exist in the
+    /// client but are not referenced by the current zone, which is why the selector looked empty.
+    /// </summary>
+    public IReadOnlyList<string> AvailableSkyboxModels
+    {
+        get
+        {
+            if (_availableSkyboxModels is not null)
+                return _availableSkyboxModels;
+
+            var models = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string name in SkyboxNames)
+            {
+                if (!string.IsNullOrWhiteSpace(name))
+                    models.Add(name);
+            }
+
+            if (_dataSource is not null)
+            {
+                foreach (string extension in new[] { ".mdx", ".m2" })
+                {
+                    foreach (string path in _dataSource.GetFileList(extension))
+                    {
+                        if (path.Contains("\\skybox\\", StringComparison.OrdinalIgnoreCase)
+                            || path.Contains("/skybox/", StringComparison.OrdinalIgnoreCase))
+                        {
+                            models.Add(path);
+                        }
+                    }
+                }
+            }
+
+            _availableSkyboxModels = models.ToList();
+            return _availableSkyboxModels;
+        }
+    }
+
+    /// <summary>Forces a specific skybox model (or null to return to automatic selection).</summary>
+    internal void SetManualSkyboxModel(string? modelPath)
+    {
+        _manualSkyboxModelPath = string.IsNullOrWhiteSpace(modelPath) ? null : modelPath.Trim();
+        // Force re-evaluation even when the resolved path is unchanged.
+        _activeLightSkyboxSourcePath = null;
+        _activeLightSkyboxModelKey = null;
+        UpdateActiveSkyboxModel();
+    }
 
     // DBC Lighting
     internal LightService? _lightService;
@@ -354,12 +415,15 @@ public sealed class SceneAtmosphere
         }
     }
 
+    public bool ShowStars { get; set; } = true;
+    public bool ShowClouds { get; set; } = true;
+
     internal void RenderSkyboxBackdrop(Matrix4x4 view, Matrix4x4 proj, Vector3 cameraPos,
         Vector3 fogColor, float fogStart, float fogEnd, TerrainLighting lighting)
     {
         bool renderedActiveClientSky = false;
-        if (_skyDome.NightVisibility > 0.001f
-            && TryGetQueuedMdx(_activeLightSkyboxModelKey ?? string.Empty) is { } lightSkyboxRenderer)
+        // Render client skybox model throughout the full day cycle (Spec 287 Phase 4)
+        if (TryGetQueuedMdx(_activeLightSkyboxModelKey ?? string.Empty) is { } lightSkyboxRenderer)
         {
             lightSkyboxRenderer.UpdateAnimation();
             lightSkyboxRenderer.RenderBackdrop(Matrix4x4.CreateTranslation(cameraPos), view, proj,
@@ -418,10 +482,19 @@ public sealed class SceneAtmosphere
 
     internal void UpdateActiveSkyboxModel()
     {
-        string? sourcePath = _lightService?.ActiveSkyboxModelPath;
-        sourcePath = ResolveClientSkyboxPath(sourcePath);
-        if (string.IsNullOrWhiteSpace(sourcePath))
-            sourcePath = ResolveClientStarsFallback();
+        string? sourcePath;
+        if (!string.IsNullOrWhiteSpace(_manualSkyboxModelPath))
+        {
+            // Operator override wins; do not silently fall back to stars when it fails to resolve.
+            sourcePath = ResolveClientSkyboxPath(_manualSkyboxModelPath);
+        }
+        else
+        {
+            sourcePath = _lightService?.ActiveSkyboxModelPath;
+            sourcePath = ResolveClientSkyboxPath(sourcePath);
+            if (string.IsNullOrWhiteSpace(sourcePath))
+                sourcePath = ResolveClientStarsFallback();
+        }
 
         if (string.Equals(sourcePath, _activeLightSkyboxSourcePath, StringComparison.OrdinalIgnoreCase))
             return;

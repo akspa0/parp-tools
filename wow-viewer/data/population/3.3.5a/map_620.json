@@ -1,0 +1,60 @@
+{
+  "mapId": 620,
+  "mapName": "Transport: Moa\u0027ki to Unu\u0027pe",
+  "clientVersion": "3.3.5a",
+  "exportedUtc": "2026-10-24T23:00:01.2369182Z",
+  "spawns": [
+    {
+      "spawnId": 62739,
+      "entryId": 31807,
+      "mapId": 620,
+      "spawnType": 0,
+      "name": "Aumanil",
+      "subname": "Walker of Waves",
+      "modelPath": "Character\\Tuskarr\\Male\\TuskarrMale.m2",
+      "displayId": 27731,
+      "fileDataId": null,
+      "scale": 1,
+      "displayScale": 1,
+      "effectiveScale": 1,
+      "position": {
+        "x": -19.8763,
+        "y": -0.049722,
+        "z": 17.6106
+      },
+      "orientation": 2.86234,
+      "rotation": null,
+      "faction": 1950,
+      "flags": 0,
+      "gameObjectType": 0,
+      "isTransposed": false,
+      "sourceNote": null
+    },
+    {
+      "spawnId": 62740,
+      "entryId": 31805,
+      "mapId": 620,
+      "spawnType": 0,
+      "name": "Nagojut",
+      "subname": "Walker of Waves",
+      "modelPath": null,
+      "displayId": 1,
+      "fileDataId": null,
+      "scale": 1,
+      "displayScale": 1,
+      "effectiveScale": 1,
+      "position": {
+        "x": 8.10938,
+        "y": -1.96228,
+        "z": 15.8348
+      },
+      "orientation": 3.22434,
+      "rotation": null,
+      "faction": 1950,
+      "flags": 4736,
+      "gameObjectType": 0,
+      "isTransposed": false,
+      "sourceNote": null
+    }
+  ]
+}

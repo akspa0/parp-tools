@@ -108,16 +108,40 @@ public sealed class ExternalSpawnLayer
     private static void TransformBounds(Vector3 boundsMin, Vector3 boundsMax, in Matrix4x4 transform, out Vector3 transformedMin, out Vector3 transformedMax) => WorldScene.TransformBounds(boundsMin, boundsMax, in transform, out transformedMin, out transformedMax);
     private static void TransformBounds(Vector3 min, Vector3 max, Matrix4x4 m, out Vector3 outMin, out Vector3 outMax) => WorldScene.TransformBounds(min, max, m, out outMin, out outMax);
 
+    private static bool IsMapRootWmo(in ObjectInstance inst) =>
+        !inst.SpawnEntryId.HasValue && string.IsNullOrEmpty(inst.AssetKind);
+
     public int ExternalSpawnMdxCount => _externalMdxInstances.Count;
-    public int ExternalSpawnWmoCount => _externalWmoInstances.Count;
+    public int ExternalSpawnWmoCount => _externalWmoInstances.Count(static inst => !IsMapRootWmo(in inst));
     public int ExternalSpawnInstanceCount => ExternalSpawnMdxCount + ExternalSpawnWmoCount;
     public float SqlGameObjectMdxScaleMultiplier { get; set; } = 1.0f;
+
+    /// <summary>Toggle whether NPC and GameObject bounding boxes render in distinct colors instead of standard MDDF/MODF pastel colors.</summary>
+    public bool ColorSpawnBoundingBoxes { get; set; } = true;
+
+    /// <summary>Toggle whether to show bounding boxes exclusively for NPC and GameObject spawns, suppressing general world doodad boxes.</summary>
+    public bool ShowSpawnBoundingBoxesOnly { get; set; } = false;
+
+    /// <summary>Vibrant lime green for NPC spawn bounding boxes.</summary>
+    public static readonly Vector3 ColorNpcSpawnBounds = new(0.25f, 0.95f, 0.35f);
+
+    /// <summary>Vibrant warm amber for GameObject spawn bounding boxes.</summary>
+    public static readonly Vector3 ColorGameObjectSpawnBounds = new(1.00f, 0.65f, 0.15f);
+
+    public static bool IsNpcSpawn(in ObjectInstance inst) =>
+        string.Equals(inst.AssetKind, "NPC Spawn", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsGameObjectSpawn(in ObjectInstance inst) =>
+        string.Equals(inst.AssetKind, "GameObject Spawn", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsSpawn(in ObjectInstance inst) =>
+        inst.SpawnEntryId.HasValue || inst.SpawnId != 0 || IsNpcSpawn(in inst) || IsGameObjectSpawn(in inst);
 
     public void ClearExternalSpawns()
     {
         _externalMdxInstances.Clear();
         _externalSkyboxInstances.Clear();
-        _externalWmoInstances.Clear();
+        _externalWmoInstances.RemoveAll(static inst => !IsMapRootWmo(in inst));
         _instancesDirty = true;
     }
 
@@ -125,20 +149,29 @@ public sealed class ExternalSpawnLayer
     {
         _externalMdxInstances.Clear();
         _externalSkyboxInstances.Clear();
-        _externalWmoInstances.Clear();
+        _externalWmoInstances.RemoveAll(static inst => !IsMapRootWmo(in inst));
 
         foreach (var spawn in spawns)
         {
             if (string.IsNullOrWhiteSpace(spawn.ModelPath))
                 continue;
 
-            string modelPath = spawn.ModelPath.Replace('/', '\\');
-            bool isWmo = modelPath.EndsWith(".wmo", StringComparison.OrdinalIgnoreCase);
+            string rawModelPath = spawn.ModelPath.Replace('/', '\\');
+            bool isWmo = rawModelPath.EndsWith(".wmo", StringComparison.OrdinalIgnoreCase);
 
-            string key = WorldAssetManager.NormalizeKey(modelPath);
-            float orientationRadians = spawn.OrientationWowRadians;
-            float yawOffsetRadians = spawn.SpawnType == WorldSpawnType.Creature ? MathF.PI : 0f;
-            float finalYawRadians = orientationRadians + yawOffsetRadians;
+            string modelPath = isWmo ? rawModelPath : _assets.ResolveCanonicalModelPath(rawModelPath);
+            string baseKey = WorldAssetManager.NormalizeKey(modelPath);
+            string key = (spawn.CustomTextures != null && spawn.CustomTextures.Length > 0)
+                ? $"{baseKey}#tex:{string.Join(";", spawn.CustomTextures)}"
+                : baseKey;
+            string[]? resolvedSkinPaths = ResolveFullSkinPaths(modelPath, spawn.CustomTextures);
+            string? cleanSubname = string.IsNullOrWhiteSpace(spawn.Subname)
+                || string.Equals(spawn.Subname.Trim(), "NULL", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(spawn.Subname.Trim(), "<NULL>", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : spawn.Subname.Trim();
+
+            float finalYawRadians = spawn.OrientationWowRadians;
             float finalYawDegrees = finalYawRadians * (180f / MathF.PI);
             float baseScale = spawn.EffectiveScale > 0 ? spawn.EffectiveScale : 1.0f;
             float mdxScale = baseScale;
@@ -148,13 +181,23 @@ public sealed class ExternalSpawnLayer
             var pos = SqlSpawnCoordinateConverter.ToRendererPosition(spawn.PositionWow);
             var (tileX, tileY) = ComputeTileCoordinates(pos);
 
+            Matrix4x4 rotationMatrix = spawn.Rotation.HasValue && spawn.Rotation.Value != Quaternion.Identity
+                ? Matrix4x4.CreateFromQuaternion(spawn.Rotation.Value)
+                : Matrix4x4.CreateRotationZ(finalYawRadians);
+
             if (isWmo)
             {
-                var transform = Matrix4x4.CreateRotationZ(finalYawRadians)
+                var transform = rotationMatrix
                     * Matrix4x4.CreateTranslation(pos);
 
                 Vector3 localMin, localMax, worldMin, worldMax;
-                if (_assets.TryGetWmoPlacementBounds(key, out localMin, out localMax))
+                if (_assets.TryGetCachedWmoMeshSummary(key, out var summary))
+                {
+                    localMin = summary.BoundsMin;
+                    localMax = summary.BoundsMax;
+                    TransformBounds(localMin, localMax, transform, out worldMin, out worldMax);
+                }
+                else if (_assets.TryGetWmoBounds(key, out localMin, out localMax))
                 {
                     TransformBounds(localMin, localMax, transform, out worldMin, out worldMax);
                 }
@@ -165,6 +208,7 @@ public sealed class ExternalSpawnLayer
                     worldMax = pos + new Vector3(2f);
                 }
 
+                bool wmoResolved = localMin != Vector3.Zero || localMax != Vector3.Zero;
                 _externalWmoInstances.Add(new ObjectInstance
                 {
                     ModelKey = key,
@@ -173,13 +217,24 @@ public sealed class ExternalSpawnLayer
                     BoundsMax = worldMax,
                     LocalBoundsMin = localMin,
                     LocalBoundsMax = localMax,
-                    BoundsResolved = localMin != Vector3.Zero || localMax != Vector3.Zero,
+                    BoundsResolved = wmoResolved,
+                    SelectionLocalBoundsMin = localMin,
+                    SelectionLocalBoundsMax = localMax,
+                    SelectionBoundsResolved = wmoResolved,
                     ModelName = Path.GetFileName(modelPath),
                     ModelPath = modelPath,
+                    DisplayName = spawn.Name,
+                    Subname = cleanSubname,
+                    SpawnEntryId = spawn.EntryId,
+                    SpawnId = spawn.SpawnId,
+                    DisplayId = spawn.DisplayId,
+                    FileDataId = spawn.FileDataId,
+                    CustomTextures = resolvedSkinPaths,
+                    AssetKind = spawn.SpawnType == WorldSpawnType.Creature ? "NPC Spawn" : "GameObject Spawn",
                     PlacementPosition = pos,
                     PlacementRotation = new Vector3(0f, 0f, finalYawDegrees),
                     PlacementScale = 1.0f,
-                    UniqueId = spawn.SpawnId,
+                    UniqueId = 0,
                     PlacementEntryIndex = -1,
                     TileX = tileX,
                     TileY = tileY,
@@ -189,7 +244,7 @@ public sealed class ExternalSpawnLayer
             else
             {
                 var transform = Matrix4x4.CreateScale(mdxScale)
-                    * Matrix4x4.CreateRotationZ(finalYawRadians)
+                    * rotationMatrix
                     * Matrix4x4.CreateTranslation(pos);
 
                 Vector3 bbMin, bbMax;
@@ -209,6 +264,20 @@ public sealed class ExternalSpawnLayer
                     bbMax = pos + new Vector3(2f);
                 }
 
+                Vector3 selMin = localMin;
+                Vector3 selMax = localMax;
+                bool selResolved = false;
+                if (_assets.TryGetMdxSelectionBounds(key, out var sMin, out var sMax))
+                {
+                    selMin = sMin;
+                    selMax = sMax;
+                    selResolved = true;
+                }
+                else if (boundsResolved)
+                {
+                    selResolved = true;
+                }
+
                 var instance = new ObjectInstance
                 {
                     ModelKey = key,
@@ -218,12 +287,23 @@ public sealed class ExternalSpawnLayer
                     LocalBoundsMin = localMin,
                     LocalBoundsMax = localMax,
                     BoundsResolved = boundsResolved,
+                    SelectionLocalBoundsMin = selMin,
+                    SelectionLocalBoundsMax = selMax,
+                    SelectionBoundsResolved = selResolved,
                     ModelName = Path.GetFileName(modelPath),
                     ModelPath = modelPath,
+                    DisplayName = spawn.Name,
+                    Subname = cleanSubname,
+                    SpawnEntryId = spawn.EntryId,
+                    SpawnId = spawn.SpawnId,
+                    DisplayId = spawn.DisplayId,
+                    FileDataId = spawn.FileDataId,
+                    CustomTextures = resolvedSkinPaths,
+                    AssetKind = spawn.SpawnType == WorldSpawnType.Creature ? "NPC Spawn" : "GameObject Spawn",
                     PlacementPosition = pos,
                     PlacementRotation = new Vector3(0f, 0f, finalYawDegrees),
                     PlacementScale = mdxScale,
-                    UniqueId = spawn.SpawnId,
+                    UniqueId = 0,
                     PlacementEntryIndex = -1,
                     TileX = tileX,
                     TileY = tileY,
@@ -241,6 +321,30 @@ public sealed class ExternalSpawnLayer
             $"SQL spawns injected: {_externalMdxInstances.Count} MDX, {_externalSkyboxInstances.Count} skybox, {_externalWmoInstances.Count} WMO");
 
         _instancesDirty = true;
+    }
+
+    private static string[]? ResolveFullSkinPaths(string modelPath, string[]? customTextures)
+    {
+        if (customTextures == null || customTextures.Length == 0)
+            return null;
+
+        string modelDir = Path.GetDirectoryName(modelPath)?.Replace('/', '\\') ?? string.Empty;
+        var resolved = new List<string>(customTextures.Length);
+        foreach (string raw in customTextures)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+
+            string tex = raw.Trim().Replace('/', '\\');
+            if (!tex.Contains('\\') && !string.IsNullOrEmpty(modelDir))
+                tex = $"{modelDir}\\{tex}";
+            if (!tex.EndsWith(".blp", StringComparison.OrdinalIgnoreCase))
+                tex += ".blp";
+
+            resolved.Add(tex);
+        }
+
+        return resolved.Count > 0 ? resolved.ToArray() : null;
     }
 
     private static (int tileX, int tileY) ComputeTileCoordinates(Vector3 rendererPosition)

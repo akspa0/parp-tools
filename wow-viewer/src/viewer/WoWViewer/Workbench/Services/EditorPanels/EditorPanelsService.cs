@@ -248,6 +248,10 @@ internal sealed partial class EditorPanelsService
                     selected.PlacementEntryIndex,
                     selected.UniqueId));
         }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Choose Save Path"))
+            _placementEditing.ChooseSelectedPlacementSavePath();
     }
 
     private AdtPlacementKind AuthoringPlacementKind()
@@ -514,7 +518,7 @@ internal sealed partial class EditorPanelsService
 
             ImGui.Checkbox("Include Doodads & WMOs", ref _chunkManipulatorIncludePlacements);
             ImGui.SameLine();
-            ImGui.SetNextItemWidth(120f);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(120f);
             string[] rotLabels = ["0°", "90°", "180°", "270°"];
             ImGui.Combo("Rotation", ref _chunkManipulatorRotationIdx, rotLabels, rotLabels.Length);
 
@@ -664,57 +668,26 @@ internal sealed partial class EditorPanelsService
 
     internal void DrawArchaeologyEditorTasksSubTab()
     {
-        ImGui.Text("Editor Tasks & Inspector");
-        ImGui.TextDisabled("Select an active editor task to display its specialized inspector.");
+        EnsureEditorHost();
 
         ImGui.TextDisabled($"Target: {_workspaces.GetWorkspaceTargetSummary()}");
         ImGui.TextDisabled($"Save: {_workspaces.GetWorkspaceSaveStatusSummary()}");
 
-        ImGui.Separator();
-
-        // Task selector buttons
-        foreach (EditorWorkspaceTask task in Enum.GetValues<EditorWorkspaceTask>())
+        if (_editorSession != null)
         {
-            bool isAvailable = _workspaces.IsEditorTaskAvailable(task);
-            if (!isAvailable)
-                ImGui.BeginDisabled();
-
-            bool isSelected = task == _editorWorkspaceTask;
-            if (isSelected)
-                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.26f, 0.59f, 0.98f, 0.8f));
-
-            if (ImGui.Button(WorkspacesService.GetEditorWorkspaceTaskLabel(task)))
-                _workspaces.SetEditorWorkspaceTask(task);
-
-            if (isSelected)
-                ImGui.PopStyleColor();
-
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            {
-                ImGui.BeginTooltip();
-                ImGui.TextDisabled(WorkspacesService.GetEditorWorkspaceTooltip(task));
-                ImGui.EndTooltip();
-            }
-
-            if (!isAvailable)
-                ImGui.EndDisabled();
-
+            if (ImGui.Button("Undo") && _editorSession.CanUndo)
+                _editorSession.Undo();
             ImGui.SameLine();
+            if (ImGui.Button("Redo") && _editorSession.CanRedo)
+                _editorSession.Redo();
+            ImGui.SameLine();
+            if (ImGui.Button("Save All") && _editorSession.HasUnsavedChanges)
+                _editorSession.SaveAll();
         }
-        ImGui.NewLine();
 
         ImGui.Separator();
-
-        // Active task inspector
-        _workspaces.DrawEditorWorkspaceInspector();
-
-        ImGui.Separator();
-
-        // Collapsible Plugin Host & Placement Authoring
-        if (ImGui.CollapsingHeader("Plugin Host & Placement Authoring"))
-        {
-            DrawEditorContent();
-        }
+        DrawPlacementAuthoringPanel();
+        _host.WorkbenchPanels.DrawSelectedObjectInspectorSection(defaultOpen: false);
     }
 
     // =========================================================================
@@ -884,7 +857,7 @@ internal sealed partial class EditorPanelsService
             if (k > 0) ImGui.SameLine();
             bool isFilterActive = _rosettaKindFilter == k;
             if (isFilterActive)
-                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.2f, 0.6f, 0.9f, 0.8f));
+                ImGui.PushStyleColor(ImGuiCol.Button, UiTokens.BrassDim);
             if (ImGui.Button(kindFilters[k]))
             {
                 _rosettaKindFilter = k;
@@ -896,7 +869,7 @@ internal sealed partial class EditorPanelsService
 
         ImGui.SameLine();
         string[] sortOptions = ["Name", "Volume \u2193", "Footprint \u2193"];
-        ImGui.SetNextItemWidth(120);
+        WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(120);
         if (ImGui.Combo("Sort##rosetta_sort", ref _rosettaSizeSort, sortOptions, sortOptions.Length))
         {
             _rosettaListPage = 0;
@@ -1058,220 +1031,9 @@ internal sealed partial class EditorPanelsService
     // Editor Sub-Tab 3: First-Class Imports & Exports Dashboard
     // =========================================================================
 
+    [Obsolete("Parent: remove the legacy Data I/O host bridge; destination pages own these actions.")]
     internal void DrawArchaeologyEditorImportsSubTab()
     {
-        bool hasTerrain = _terrainManager != null || _vlmTerrainManager != null;
-        bool hasWorld = _worldScene != null;
-
-        ImGui.Text("Imports & Exports Dashboard");
-        ImGui.TextDisabled("First-class terrain layer data, synthesized minimap generation, and 3D GLB export.");
-        ImGui.Separator();
-
-        // Status banner
-        string mapSummary = hasTerrain
-            ? $"Active Map: '{_terrainManager?.MapName ?? "Unknown"}' ({_terrainManager?.LoadedTileCount ?? 0} tiles loaded)"
-            : "No terrain-backed map currently loaded.";
-        ImGui.TextColored(hasTerrain ? new Vector4(0.4f, 0.9f, 0.4f, 1f) : new Vector4(0.8f, 0.8f, 0.8f, 1f), mapSummary);
-
-        if (!string.IsNullOrEmpty(_statusMessage))
-        {
-            ImGui.TextDisabled($"Status: {_statusMessage}");
-        }
-
-        ImGui.Separator();
-
-        // 1. Synthesized Terrain Minimap
-        if (ImGui.CollapsingHeader("Synthesized Terrain Minimap", ImGuiTreeNodeFlags.None))
-        {
-            ImGui.TextDisabled("Generate authentic orthographic terrain minimaps from terrain geometry, lighting, and doodad footprints.");
-
-            if (!hasTerrain)
-                ImGui.BeginDisabled();
-
-            if (ImGui.Button("Configure & Generate Synthesized Minimap..."))
-            {
-                _synthesizedMinimapExport.PrepareSynthesizedMinimapExportDialogInputs();
-                _showSynthesizedMinimapExportDialog = true;
-            }
-
-            if (!hasTerrain)
-            {
-                ImGui.EndDisabled();
-                ImGui.TextDisabled("Load a terrain-backed world or map to synthesize minimaps.");
-            }
-        }
-
-        // 2. 3D Scene & Geometry Export (GLB)
-        if (ImGui.CollapsingHeader("3D Geometry & GLB Export", ImGuiTreeNodeFlags.None))
-        {
-            ImGui.TextDisabled("Export 3D scene meshes, collision boundaries, and terrain tiles as portable GLB models.");
-
-            bool canExportGlb = _renderer != null;
-            if (!canExportGlb)
-                ImGui.BeginDisabled();
-
-            if (ImGui.Button("Export GLB Scene (Current Viewport)"))
-                _wantExportGlb = true;
-
-            ImGui.SameLine();
-            if (ImGui.Button("Export GLB Collision Mesh"))
-                _wantExportGlbCollision = true;
-
-            if (!canExportGlb)
-            {
-                ImGui.EndDisabled();
-                ImGui.TextDisabled("Renderer required for GLB export.");
-            }
-
-            ImGui.Separator();
-
-            bool canExportMapGlb = _terrainManager != null && _dataSource != null;
-            if (!canExportMapGlb)
-                ImGui.BeginDisabled();
-
-            ImGui.Text("Map Tiles GLB Export:");
-
-            int currentScopeIdx = (int)_mapGlbScope;
-            string[] scopeLabels = ["Current Tile", "Loaded Tiles Folder", "Whole Map Folder"];
-            for (int s = 0; s < scopeLabels.Length; s++)
-            {
-                if (s > 0) ImGui.SameLine();
-                bool isSelected = currentScopeIdx == s;
-                if (isSelected)
-                    ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.2f, 0.6f, 0.9f, 0.8f));
-                if (ImGui.Button(scopeLabels[s]))
-                {
-                    _mapGlbScope = (TerrainTileScope)s;
-                }
-                if (isSelected)
-                    ImGui.PopStyleColor();
-            }
-
-            ImGui.SameLine();
-            if (ImGui.Button("Export Map Tiles GLB Now"))
-            {
-                _wantExportMapGlbTiles = true;
-            }
-
-            if (!canExportMapGlb)
-            {
-                ImGui.EndDisabled();
-                ImGui.TextDisabled("Terrain and active data source required for map GLB export.");
-            }
-        }
-
-        // 3. Terrain Data Export
-        if (ImGui.CollapsingHeader("Terrain Layer Export", ImGuiTreeNodeFlags.None))
-        {
-            ImGui.TextDisabled("Export terrain alpha masks, heightmaps, and vertex colors (MCCV) across current, loaded, or whole map scopes.");
-
-            if (!hasTerrain)
-                ImGui.BeginDisabled();
-
-            // Alpha Masks
-            ImGui.Text("Alpha Blending Masks:");
-            if (ImGui.Button("Tile Atlas PNG##alpha"))
-            {
-                _terrainExportKind = TerrainExportKind.AlphaCurrentTileAtlas;
-                _wantTerrainExport = true;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("Chunks Folder##alpha"))
-            {
-                _terrainExportKind = TerrainExportKind.AlphaCurrentTileChunksFolder;
-                _wantTerrainExport = true;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("Loaded Tiles Folder##alpha"))
-            {
-                _terrainExportKind = TerrainExportKind.AlphaLoadedTilesFolder;
-                _wantTerrainExport = true;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("Whole Map Folder##alpha"))
-            {
-                _terrainExportKind = TerrainExportKind.AlphaWholeMapFolder;
-                _wantTerrainExport = true;
-            }
-
-            // Heightmaps
-            ImGui.Text("Heightmaps (257x257 L16 PNG + JSON):");
-            if (ImGui.Button("Current Tile##height"))
-            {
-                _terrainExportKind = TerrainExportKind.Heightmap257CurrentTilePerTile;
-                _wantTerrainExport = true;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("Loaded Tiles Folder##height"))
-            {
-                _terrainExportKind = TerrainExportKind.Heightmap257LoadedTilesFolderPerTile;
-                _wantTerrainExport = true;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("Whole Map Folder##height"))
-            {
-                _terrainExportKind = TerrainExportKind.Heightmap257WholeMapFolderPerMap;
-                _wantTerrainExport = true;
-            }
-
-            // MCCV
-            ImGui.Text("MCCV Vertex Colors:");
-            if (ImGui.Button("Current Tile PNG##mccv"))
-            {
-                _terrainExportKind = TerrainExportKind.MccvCurrentTilePng;
-                _wantTerrainExport = true;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("Loaded Tiles Folder##mccv"))
-            {
-                _terrainExportKind = TerrainExportKind.MccvLoadedTilesFolder;
-                _wantTerrainExport = true;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("Whole Map Folder##mccv"))
-            {
-                _terrainExportKind = TerrainExportKind.MccvWholeMapFolder;
-                _wantTerrainExport = true;
-            }
-
-            if (!hasTerrain)
-            {
-                ImGui.EndDisabled();
-                ImGui.TextDisabled("Load a terrain-backed world or map to export terrain.");
-            }
-        }
-
-        // 4. Terrain Data Import
-        if (ImGui.CollapsingHeader("Terrain Layer Import", ImGuiTreeNodeFlags.None))
-        {
-            ImGui.TextDisabled("Import authored or restored terrain layers back into the active map.");
-
-            if (!hasTerrain)
-                ImGui.BeginDisabled();
-
-            if (ImGui.Button("Import Alpha Masks Folder..."))
-            {
-                _wantTerrainImport = true;
-                _terrainImportKind = TerrainImportKind.AlphaFolder;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("Import Heightmaps Folder..."))
-            {
-                _wantTerrainImport = true;
-                _terrainImportKind = TerrainImportKind.Heightmap257Folder;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("Import MCCV Folder..."))
-            {
-                _wantTerrainImport = true;
-                _terrainImportKind = TerrainImportKind.MccvFolder;
-            }
-
-            if (!hasTerrain)
-            {
-                ImGui.EndDisabled();
-                ImGui.TextDisabled("Load a terrain-backed world or map to import terrain layers.");
-            }
-        }
+        ImGui.TextWrapped("Terrain file operations are in Editor > Terrain Tools. Model and world exports belong to Viewer; synthesized minimaps belong to Archaeology > Cartography.");
     }
 }

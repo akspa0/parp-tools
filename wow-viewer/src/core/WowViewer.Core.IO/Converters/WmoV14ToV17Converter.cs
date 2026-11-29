@@ -105,10 +105,20 @@ public class WmoV14ToV17Converter
         var data = AlphaArchiveReader.ReadWithMpqFallback(inputPath);
         if (data == null)
             throw new FileNotFoundException($"WMO not found (checked direct and MPQ): {inputPath}");
-        
-        using var ms = new MemoryStream(data);
+
+        return ParseWmoV14(data);
+    }
+
+    /// <summary>
+    /// Parse WMO v14/v16 bytes directly in memory without temporary disk files (Spec 275 Phase 1).
+    /// </summary>
+    public WmoV14Data ParseWmoV14(byte[] wmoData)
+    {
+        ArgumentNullException.ThrowIfNull(wmoData);
+
+        using var ms = new MemoryStream(wmoData, writable: false);
         using var reader = new BinaryReader(ms);
-        var wmoData = ParseWmoV14Internal(reader);
+        var wmoDataModel = ParseWmoV14Internal(reader);
 
         // ParseMogp already resolved each group's name from that group's OWN embedded
         // NameOffset (the correct, unambiguous source). MOGI's per-group info table is not
@@ -116,16 +126,16 @@ public class WmoV14ToV17Converter
         // so matching it to Groups by array position here previously overwrote correct
         // per-group names with whichever other group's name MOGI happened to list at that
         // index -- only fall back to MOGI when a group genuinely has no name yet.
-        for (int i = 0; i < wmoData.Groups.Count; i++)
+        for (int i = 0; i < wmoDataModel.Groups.Count; i++)
         {
-            if (!string.IsNullOrEmpty(wmoData.Groups[i].Name))
+            if (!string.IsNullOrEmpty(wmoDataModel.Groups[i].Name))
                 continue;
 
-            var nameOfs = i < wmoData.GroupInfos.Count ? wmoData.GroupInfos[i].NameOffset : -1;
-            wmoData.Groups[i].Name = GetGroupName(wmoData.GroupNamesRaw, nameOfs) ?? $"group_{i}";
+            var nameOfs = i < wmoDataModel.GroupInfos.Count ? wmoDataModel.GroupInfos[i].NameOffset : -1;
+            wmoDataModel.Groups[i].Name = GetGroupName(wmoDataModel.GroupNamesRaw, nameOfs) ?? $"group_{i}";
         }
 
-        return wmoData;
+        return wmoDataModel;
     }
     
     /// <summary>
@@ -437,14 +447,29 @@ public class WmoV14ToV17Converter
         // 0x1 = has_bsp_tree (MOBN/MOBR) - We always generate BSP
         fixedFlags |= 0x1u; 
         
-        // INTERIOR heuristic: If NOT pure Exterior (0x8), then set Interior (0x2000)
-        // v14 often lacks 0x2000/0x8 explicitly set for what we consider "interior"
         bool isExterior = (fixedFlags & 0x8) != 0;
-        bool isInterior = !isExterior;
-        
-        if (isInterior)
+
+        bool isAntiportal = (fixedFlags & 0x4000000) != 0
+            || (!string.IsNullOrEmpty(group.Name) && (
+                group.Name.Contains("antiportal", StringComparison.OrdinalIgnoreCase) ||
+                group.Name.Contains("anti_portal", StringComparison.OrdinalIgnoreCase)));
+
+        if (isAntiportal)
         {
-            fixedFlags |= 0x2000u; // Set Interior flag
+            // Native 4.3.4 MapObjRead.cpp: antiportal groups receive 0x4000080 and are occluders, NOT interior rooms
+            fixedFlags |= 0x4000080u;
+            fixedFlags &= ~0x2000u;
+        }
+        else
+        {
+            // INTERIOR heuristic: If NOT pure Exterior (0x8), then set Interior (0x2000)
+            // v14 often lacks 0x2000/0x8 explicitly set for what we consider "interior"
+            bool isInterior = !isExterior;
+            
+            if (isInterior)
+            {
+                fixedFlags |= 0x2000u; // Set Interior flag
+            }
         }
         
         // MOCV - Set for ALL groups that have vertex colors

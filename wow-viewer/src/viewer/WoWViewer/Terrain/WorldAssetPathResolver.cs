@@ -1,36 +1,45 @@
+using System.Collections.Concurrent;
+using WowViewer.Core.IO.Files;
 using WoWViewer.DataSources;
 
 namespace WoWViewer.Terrain;
 
 /// <summary>
 /// Handles path probing, candidate expansion, canonical path resolution, and raw path caching
-/// for client assets across MPQ and CASC data sources.
+/// for client assets across MPQ and CASC data sources. Thread-safe for off-thread asset decode workers.
 /// </summary>
 internal sealed class WorldAssetPathResolver
 {
     private readonly IDataSource? _dataSource;
-    private readonly Dictionary<string, string> _resolvedReadPathCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> _resolvedReadPathCache = new(StringComparer.OrdinalIgnoreCase);
 
     private long _resolvedPathCacheHits;
     private long _pathProbeAttempts;
     private long _pathProbeResolutions;
     private long _pathProbeMisses;
 
-    public long ResolvedPathCacheHits => _resolvedPathCacheHits;
-    public long PathProbeAttempts => _pathProbeAttempts;
-    public long PathProbeResolutions => _pathProbeResolutions;
-    public long PathProbeMisses => _pathProbeMisses;
+    public long ResolvedPathCacheHits => Interlocked.Read(ref _resolvedPathCacheHits);
+    public long PathProbeAttempts => Interlocked.Read(ref _pathProbeAttempts);
+    public long PathProbeResolutions => Interlocked.Read(ref _pathProbeResolutions);
+    public long PathProbeMisses => Interlocked.Read(ref _pathProbeMisses);
     public int ResolvedPathCacheCount => _resolvedReadPathCache.Count;
+    public bool IsFileDataIdDataSource => _dataSource is CascDataSource;
 
     public WorldAssetPathResolver(IDataSource? dataSource)
     {
         _dataSource = dataSource;
     }
 
-    public static string NormalizeKey(string path) => path.Replace('/', '\\').ToLowerInvariant();
+    public static string NormalizeKey(string? path) => string.IsNullOrWhiteSpace(path) ? string.Empty : path.Replace('/', '\\').ToLowerInvariant();
 
     public bool TryGetCachedResolvedPath(string key, out string? cachedResolvedPath)
-        => _resolvedReadPathCache.TryGetValue(key, out cachedResolvedPath);
+    {
+        if (_resolvedReadPathCache.TryGetValue(key, out cachedResolvedPath))
+            return !string.IsNullOrEmpty(cachedResolvedPath);
+
+        cachedResolvedPath = null;
+        return false;
+    }
 
     public byte[]? ResolveAndReadFile(string key, out string? resolvedPath)
     {
@@ -39,7 +48,13 @@ internal sealed class WorldAssetPathResolver
 
         if (_resolvedReadPathCache.TryGetValue(key, out string? cachedResolvedPath))
         {
-            _resolvedPathCacheHits++;
+            Interlocked.Increment(ref _resolvedPathCacheHits);
+            if (string.IsNullOrEmpty(cachedResolvedPath))
+            {
+                // Previously probed and verified to not exist
+                return null;
+            }
+
             data = TryReadCandidate(cachedResolvedPath, out resolvedPath);
         }
 
@@ -57,15 +72,37 @@ internal sealed class WorldAssetPathResolver
         }
 
         if (data != null && !string.IsNullOrWhiteSpace(resolvedPath))
+        {
             _resolvedReadPathCache[key] = NormalizeKey(resolvedPath);
+        }
         else if (data == null)
-            _pathProbeMisses++;
+        {
+            _resolvedReadPathCache[key] = string.Empty;
+            Interlocked.Increment(ref _pathProbeMisses);
+        }
 
         return data;
     }
 
     public string ResolveCanonicalModelPath(string normalizedKey)
     {
+        if (FileDataIdPaths.TryParse(normalizedKey, out _))
+            return normalizedKey;
+
+        if (IsFileDataIdDataSource && _dataSource != null)
+        {
+            if (_dataSource.FileExists(normalizedKey))
+                return normalizedKey;
+
+            foreach (string alternatePath in GetAlternateModelPaths(normalizedKey))
+            {
+                if (_dataSource.FileExists(alternatePath))
+                    return NormalizeKey(alternatePath);
+            }
+
+            return normalizedKey;
+        }
+
         string? resolved = TryResolveFromFileSet(normalizedKey);
         if (!string.IsNullOrWhiteSpace(resolved))
             return NormalizeKey(resolved);
@@ -96,6 +133,10 @@ internal sealed class WorldAssetPathResolver
     {
         resolvedPath = normalizedKey;
         data = null;
+
+        // CASC / FileDataID installs never store classic .mdx/.mdl overrides ahead of .m2.
+        if (IsFileDataIdDataSource || FileDataIdPaths.TryParse(normalizedKey, out _))
+            return false;
 
         if (!IsClassicModelRequest(normalizedKey))
             return false;
@@ -154,7 +195,8 @@ internal sealed class WorldAssetPathResolver
     {
         string extension = Path.GetExtension(path);
         return extension.Equals(".mdx", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".mdl", StringComparison.OrdinalIgnoreCase);
+            || extension.Equals(".mdl", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".m2", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsModelRequest(string path)
@@ -167,6 +209,14 @@ internal sealed class WorldAssetPathResolver
 
     private static IEnumerable<string> EnumeratePreferredClassicModelPaths(string normalizedPath)
     {
+        if (normalizedPath.EndsWith(".m2", StringComparison.OrdinalIgnoreCase))
+        {
+            yield return normalizedPath[..^3] + ".mdx";
+            yield return normalizedPath[..^3] + ".mdl";
+            yield return normalizedPath;
+            yield break;
+        }
+
         yield return normalizedPath;
 
         foreach (string alt in GetAlternateModelPathsStatic(normalizedPath))
@@ -274,12 +324,12 @@ internal sealed class WorldAssetPathResolver
     private byte[]? TryReadCandidate(string candidate, out string? resolvedPath)
     {
         resolvedPath = candidate;
-        _pathProbeAttempts++;
+        Interlocked.Increment(ref _pathProbeAttempts);
 
         byte[]? data = _dataSource?.ReadFile(candidate);
         if (data != null)
         {
-            _pathProbeResolutions++;
+            Interlocked.Increment(ref _pathProbeResolutions);
             return data;
         }
 
@@ -290,12 +340,12 @@ internal sealed class WorldAssetPathResolver
     private byte[]? TryReadExactCandidate(string candidate, out string? resolvedPath)
     {
         resolvedPath = NormalizeKey(candidate);
-        _pathProbeAttempts++;
+        Interlocked.Increment(ref _pathProbeAttempts);
 
         byte[]? data = _dataSource?.ReadFile(resolvedPath);
         if (data != null)
         {
-            _pathProbeResolutions++;
+            Interlocked.Increment(ref _pathProbeResolutions);
             return data;
         }
 
@@ -311,7 +361,7 @@ internal sealed class WorldAssetPathResolver
                 if (data != null)
                 {
                     resolvedPath = normalizedFound;
-                    _pathProbeResolutions++;
+                    Interlocked.Increment(ref _pathProbeResolutions);
                     return data;
                 }
             }

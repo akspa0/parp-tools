@@ -1,103 +1,24 @@
 # Active Context — wow-viewer
 
-Last updated: 2026-10-11 · **v0.6.0 released from `main`** (tag `v0.6.0`); active branch `v0.6.1-dev`
+**Updated:** 2026-11-27. Registry: [`specs/STATUS.md`](../specs/STATUS.md); release notes: [`docs/releases/v0.7.0.md`](../docs/releases/v0.7.0.md).
 
-**Next on `v0.6.1-dev` (fresh chat start here):**
-1. Spec 271 Phase B — integrated Help + image guide (operator captures screenshots; agent prepares shot list and `HelpGuideService`).
-2. Spec 270 open gap — objects on tiles adjacent to PM4-covered tiles that exist in museum data are still missing from restored tiles (operator report 2026-10-11).
-3. Separate spec needed: `LkAdtReader` adds 8 bytes to MCAL/MCSH offsets (restore tool repairs locally in `RepairAlphaAndShadow`).
-4. Operator smoke owed on regenerated `output/restored_development` (alpha masks, no orange tint, 63_5 huts flush).
+## Current handoff (`v0.7.0` Release Ready)
 
-## Fresh-chat route
+- **`v0.7.0` UI Refactor Completion & Release Preparation (Specs 283, 286, 291, 292):** complete in source and verified.
+  - **Shell & Navigation (`ViewerUiManager` v7):** restored direct action-rail icons and `View > Workspaces` routes for `Editor`, `Archaeology`, and `Options` (previously orphaned when the 2026-11-05 bottom-toolbar amendment replaced mode buttons with scene toggles); fixed `ToggleRightDock` cross-destination state bug; fixed `Esc` modal popup dismissal and `I`/`P`/`[`/`]` shortcuts; made `UiOscilloscope` opt-in (`PARP_UI_OSCILLOSCOPE=1`) so release runs do not write diagnostic logs by default.
+  - **Contextual Selection & Category Policy (Spec 286 U3/U4):** implemented `SelectionPresentation`, `SelectionContextLayout`, `SelectionContextPresenter`, `SelectionCategoryPolicy`, and `SelectionBoundsOverlayAdapter` — top-middle viewport selection header with honest fallback identifiers and one shared deterministic category palette (`Tree`, `WMO`, `WMO Doodad`, `NPC`, `GameObject`, `PM4 Surface`, `Liquid`, `Navigation`, explicit `Unknown` fallback) across selection headers, hover tooltips, and enabled bounding boxes, with zero new `ViewerApp` or `WorldScene` members.
+  - **NPC Gossip, Quest Flavor & Chat Integration Restored (Specs 278 & 286):** added `DialogueSpawnPolicy` and restored full NPC/GameObject gossip across selection, chat, Inspector (`Dialogue & Gossip` + `Quests Offered` sections and actions), and `ViewerPanel.Gossip` — fixing canonical `.mdx`/`.m2`/`.mdl` extension mismatch during spawn lookup, Creature vs GameObject `SpawnId` collisions, selection-trigger decoupling from the legacy Inspector draw path, collapsed-chat auto-expansion on spoken dialogue, `$B`/`$N`/`$G` token formatting, and portable ancestor-walk discovery of `dialogue_flavor.json` (`9/9` `DialogueSpawnPolicyTests` passing).
+  - **CASC Continent Streaming & Off-Thread Object Pipeline (Spec 275 Phases 1, 3, 4, 5 + CASC-2):** resolved continent-scale CASC sluggishness by adding two-lane priority prefetch, in-flight read coalescing, write-through `ReadFile` caching, and eviction re-prefetch in `CascDataSource`; O(1) `MAID`-first continent WDT tile resolution in `StandardTerrainAdapter` (eliminating synchronous 1.4M-entry listfile scans); in-memory `WmoV14ToV17Converter.ParseWmoV14(byte[])`; off-thread M2/WMO decoding (`WorldAssetDecodeWorker`) paired with camera-distance + frustum priority queuing (`WorldAssetPriorityQueue`); off-thread shared DXT WMO material streaming (`WmoMaterialTextureStreamer` + `M2TextureCache`, removing per-draw RGBA stalls from `WmoRenderer`); and `SFID`-first skin resolution across `WorldAssetManager` and `WmoDoodadController`. Receipt: [`receipt-spec275-casc2-continent-streaming.md`](../specs/275-asset-streaming-mpq-casc/evidence/receipt-spec275-casc2-continent-streaming.md).
+  - **Version, CI & Docs (`v0.7.0`):** bumped `eng/Version.props` to `0.7.0` (no `-dev` suffix), updated `About` and `.csproj` metadata, registered `WowViewer.Tool.PopulationExtractor` in `WowViewer.slnx`, updated `.github/workflows/wowviewer-build.yml` (`tool_count -eq 10`, `v0.7.0-dev` branch + `wow-viewer/eng/**` triggers), fixed POSIX path separators in `eng/ui/*.ps1` and `Directory.Build.props`, updated `ui-controls.json` + `UI-REFERENCE.md` (`194/194` controls, `0` errors/`0` warnings), rewrote `USERGUIDE.md` and `README`s for `v0.7.0`, and authored [`docs/releases/v0.7.0.md`](../docs/releases/v0.7.0.md) + `CHANGELOG.md`. Receipt: [`u3-u4-u5-v070-receipt.md`](../specs/286-view-controls-userguide/evidence/u3-u4-u5-v070-receipt.md).
+- **PM4 Suite (Specs 295–303):** complete in source and unit-tested (`Pm4CompoundObject` whole-object assembly, cross-tile `MSCN` + `MSPV`/`MSLK` boundary stitching, `MSUR.0x08` semantic palettes, visual shape library with `-X` calibration, one-click pairing harvester, async all-tile propagation with LK v18 ADT export, and multi-object GLB export). Note: uncommitted Spec 303 worktree files remain preserved in place for operator staging/commit.
+- **Operator-owned gates owed (§6 / §9.2):**
+  1. Launch `ParpToolsWoWViewer` (`v0.7.0`) against a staged client (`H:\CLIENTS`) to visually smoke-test the action rails (`Editor`, `Archaeology`, `Options`, `Inspector`, `PM4`), top-middle contextual selection header & category bounds colors (Spec 286 `T008/T016/T024/T032/T040/T057`), bottom toolbar liquid/alpha persistence (Spec 292), and PM4 cross-tile compound selection/propagation (Specs 295–303).
+  2. Commit, merge to `main`, and push tag `v0.7.0` to trigger `.github/workflows/wowviewer-release.yml` (publishes 4 platform viewer ZIPs + 4 ten-tool CLI ZIPs with `docs/releases/v0.7.0.md`).
+  3. Capture genuine reviewed screenshots for the illustrated guide (`Spec 286 T043/T047`).
 
-1. [Spec status](../specs/STATUS.md) — 7 active epics (248–254), all **triage pending**.
-2. This compact handoff.
-3. [TRIAGE.md](../specs/TRIAGE.md) — the operator's Want / Drop / Later decisions.
-4. Only then one epic's `spec.md` → `plan.md` → `tasks.md`, and only the archived design documents
-   its `plan.md` adopts for the selected item.
+## Constraints
 
-[Progress ledger](progress.md), [memory archive](archive/README.md) and `specs/archived/` are
-on-demand history, never default reading.
-
-## Current lanes — operator P1s (both marked Want 2026-09-23)
-
-| Lane | Code | Owed (operator) | Next agent step |
-|---|---|---|---|
-| **R-10** modern-data lighting perf (Epic 249) | T002, T005, T006 landed 2026-09-23; **T004's per-placement WMO gate reverted 2026-09-27** (operator saw <1 FPS; T009) | check FPS after the revert on `wow_classic_beta` 1.60.1 `Azeroth` (0 WMO placements batched while lights exist); T003/T007 captures | redesign WMO instancing only after a before/after capture |
-| **R-39** CASC minimap streaming cost (Epic 249) | code landed and **reverted** 2026-09-27 (operator: performance worse); code = `c2e9517` | say whether to add per-tile read/decode/upload timing + GC counts, then capture on a CASC client | no minimap change before measurement |
-| **Spec 256** modern-data streaming & M2 submission | P0 `77f6f02`, minimap `b15e553`, P1 `4f1e6b4`; capture showed ≈ 57 ms/M2 in texture work → P2a shared textures `c9cf7b6`, P2b off-thread decode `6a326d3`, P2c compressed DXT + authored mips `bad4884`; P2b fallback fix `328866d`; missing textures → error texture, no search `983c8ac`; D WMO doodad loads + shared cache `b09654b`; P3 native M2 instancing `2c609f3`; Perf panel out of PM4 service `93d7461`; A animation: cached key frames + GPU skinning `e437673`; T060/T092 file splits landed (`WorldAssetManager.cs` 1,576 lines, `WmoRenderer.cs` 1,937 lines) | T102 capture (MdxAnimation, entering animated areas) + T042 visual A/B (Utilities > Perf > Frame history > Submission efficiency) | operator captures (T015, T022, T042, T081, T102) |
-| **Spec 257** unified video recording & automation | **Complete 2026-10-02**: fixed taxi node stop-crash (null deref), unified `RecordingCoordinatorService` in `Recording/`, CLI video recording automation (`--record-taxi-route`, `--record-camera-path`, `--record-feature-tour`), camera path & feature tour integration | Operator smoke test of manual and automated recording | None (code & spec complete; receipt in `evidence/receipt-spec257.md`) |
-| **Spec 258** taxi playlists & marketing showreel tour | **Complete 2026-10-02**: multi-route taxi playlists, continuous multi-segment recording, dynamic showreel telemetry HUD, large centered cinematic zone transition banners, landmark callouts; strict tour-mode viewport gating | Operator smoke test of playlist playback and showreel overlays | None (code & spec complete; receipt in `evidence/receipt-spec258.md`) |
-| **Spec 259** ground effects & WMO detail doodads | **Complete 2026-10-02**: dynamic grass/foliage on terrain and WMO surfaces (`MDDL`), client slope ($Z \ge 0.4$) & MCCV rules from recent wowdev.wiki disclosures, 1.60 CASC support, and instanced GPU rendering; UI controls in RenderQuality; receipt in `evidence/receipt-spec259.md` | Operator visual smoke on terrain maps and WMO surfaces | None (code & spec complete) |
-| **Spec 260** engine diagnostics & hitch telemetry HUD | **Complete 2026-10-02**: real-time engine pipeline metrics (M2 instancing %, flora count, WMO batches, ADT chunks, RAM & draw calls), rolling hitch detection with dominant stage attribution, flashing crimson/amber alert badge, multi-stage expanded timing panel, UI toggles, and CLI flags; receipt in `evidence/receipt-spec260.md` | Operator smoke test during recording and live viewport preview | None (code & spec complete) |
-| **Spec 261** WoW Forever terrain hole fidelity | **Complete 2026-10-04**: verified ADT v18 format conformance, 64-bit high-res hole decoding at MCNK offset 0x14 with Little-Endian mapping (`cellY * 8 + cellX`), 100% seam boundary continuity, real CASC test cases for WoW Forever 1.60.1 / 11.2.7 (Deathknell church crypt and graves); receipt in `evidence/receipt-spec261.md` | Operator visual smoke on WoW Forever (1.60.1) Deathknell/caves/crypts | None (code & spec complete) |
-| **Spec 262** minimap residual model & 3D fractal brush reconstruction | **Complete 2026-10-07**: Photometric Blinn-Phong specular solver, Rosetta catalog vision indexer, ComfyUI SAM 3.1 sieve & inpainting, closed-loop shadow difference $\Delta S$, discrete 3D fractal brush discovery & matching pursuit, and $\ge 75\%$ terrain reconstruction benchmark; operator smoke verified live on RTX 4070 Ti SUPER (`cuda:0`, 12.6 GB VRAM free, 2,201 segmented pixels, 97.37% geometric fidelity); receipt in `evidence/receipt-spec262.md` | Operator smoke test passed | None (code & spec complete; 28/28 Python + 218/218 C# tests green) |
-| **Spec 263** 1.60 MCCV terrain shadow validation & synthesis | **Complete 2026-10-07**: empirical cross-validation between 1.12 bare minimap residual shadows and 1.60 MCCV vertex data (145 vertices BGRA: 580 bytes), geographic sampling stratification (Westfall/Elwynn/STV as Tier 1 baselines vs composite cities/Wetlands/Badlands as Tier 2 excluded), bidirectional ADT synthesis & injection bridge (`MccvTerrainShadowService.cs`, `mccv_shadow_comparator.py`, `v60_compare_mccv_residuals.py`); road-safe sieve preserving 2D alpha texture splats, labeled 4-panel diagnostic sheets with headers/legends, and 3D Wavefront OBJ + binary glTF 2.0 (`.glb`) mesh exports for side-by-side surface comparison in Windows 3D Viewer/Blender; verified NCC 0.9252 (Westfall) / 0.8778 (STV) and 100% / 87.5% ridge coincidence; receipt in `evidence/receipt-spec263.md` | Operator smoke verified | None (code & spec complete; all 6 C# + 11 Python tests green) |
-| **Spec 264** authentic development shadow-to-height & Rosetta object placement | **In Progress (Active Dead End on Poisson SFS)**: Shape-from-shading / Poisson integration hits a mathematical dead end: land-only Pearson $r = 0.3345$, land MAE $= 31.74$ yds, max error $= 179.30$ yds (prior $0.94$ metric was skewed by flat $Z=0$ water plane). Pure shading integration cannot resolve macro-elevation or texture-albedo confusion. Next step: train an end-to-end multi-scale elevation network directly mapping authentic minimap RGB $\to$ absolute Z yards on the 198 development tiles without relying on test-time ground truth. | Operator review | Build deep elevation network on 198 authentic development tiles |
-| **Spec 265** two-stage residual elevation refinement & scale calibration | **Active 2026-10-08**: Cascaded Stage 2 residual refiner predicting $\Delta Z = Z_{\text{gt}} - Z_{\text{initial}}$ to uncompress squashed mountain spans (39 yds $\to >200$ yds on `development_16_33`) and correct systematic texture/altitude offsets. Spec Kit authored (`specs/265-residual-elevation-refinement-and-scale-calibration/`); Phase 1 residual dataset extraction underway. | Operator review | Implement Phase 1 residual dataset caching |
-| **Spec 266** WDL trestle elevation reconstruction & lineage synthesis | **Complete 2026-10-08**: Modern lean successor to Feb 2026 v7 WDL trestle model (4.7M params vs 100M+); synthesizes missing development WDL lattices from Northrend 3.0.1.8303 prototype matches (2,035 tiles transferred); restores authentic $>250$ yd mountain relief (measured 424.8 yds on `development_16_33`); 100% upward CCW mesh normals (+Z OBJ, +Y GLB); validation MAE 2.87 yds, $r=0.9943$. Fixed oversized sieve: replaced AABB bounding boxes with tight oriented OBB footprinting ($31\times$ reduction on doodads, 0 painted text masked, PM4 collision extraction disabled). Batch generated all 2,252 development LK ADTs with full multi-band SfS Poisson meso-relief, 220° solar normals, and ridge crest spines in 134.7s (16.7 tiles/sec) in `output/development_reconstructed_lk/` with updated `development.wdt`. Receipts in `specs/266-wdl-trestle-elevation-reconstruction/tasks.md`. | Operator smoke test | None (code & spec complete; 6/6 tests green) |
-| **Spec 267** Trellis.2 / Pixel3D ComfyUI ADT refinement | **Active / Phases 1-3 Complete 2026-10-08**: Discovered running ComfyUI models (Trellis.2 / Pixel3D on RTX 4070 Ti SUPER, 2,933 nodes cataloged); created `comfyui_parp_nodes` package with `WoW_AdtLoader`, `WoW_ObjectSieveConditioner`, `WoW_HardZCalibrator`, `WoW_MeshExporter` (5/5 tests green). **Complete Chunk & Data Transfer**: Monolithic 3.3.5 ADT preservation for all 2,252 tiles — keeps 100% of authentic chunks (`MTEX`, `MCLY`, `MCAL`, `MMDX`, `MWMO`, `MDDF`, `MODF`, `MCRF`, `MCSE`, `MCSH`, `MCLQ`/`MH2O`, `MFBO`, `MCCV`). Cleaned 447 stray `_obj0`/`_tex0` companion files from output root, enforcing `AdtProfile_335` so WoWViewer loads all textures and objects. **Tileset Texture Stripping & De-Bumping**: Decomposed minimap luminance into structural illumination ($\sigma=4.5$) vs tileset texture noise ($T = I - S$); gated ridge detection to genuine macro relief ($|\nabla Z| \ge 0.08$); smoothed meso SfS relief ($\sigma=2.0$, $1.0$ yd amplitude) and wrote smooth surface normals into `MCNR`. Batch generated all 2,252 monolithic ADTs in 791.0s with updated `development.wdt`. | Operator reload & visual smoke test in WoWViewer | Complete Phase 4 end-to-end ComfyUI workflow JSON |
-| **Spec 268** quilt canvas terrain reconstruction & MCAL deciphering | **Phases 1-5 Complete 2026-10-09**: Continuous multi-tile quilt canvas stitching, 1px shared tie-edge boundary solver (C0/C1, $\Delta Z = 0.0000$ yds, normal alignment $0.9995$), minimap albedo de-mixing & dynamic MCAL layer stacking ($\le 4$ per chunk), authentic WDL global macro-trestle lattice interpolation, 36x inches-scale 3D fractal refiner (8 brush stamps + scars), monolithic LK ADT materialization, and textured 3D OBJ/GLB mesh exports; verified on alpine massif `(16, 32)`/`(16, 33)`, 2x2 cluster, and unauthored minimap-only tiles `(17, 13)`/`(17, 14)` via pure V7 foundation; all post-V7 models purged; receipt in `evidence/receipt-spec268.md`. | Operator smoke passed | Complete (2026-10-09) |
-| [**Spec 269** v60 classic terrain Zarr ingestion & Felwood clean elevation training](../specs/269-v60-classic-terrain-ingestion-and-elevation-dataset/spec.md) | **Complete 2026-10-10**: Ingest Wrath 3.0.1.8303 terrain (37 maps, 4,448 tiles) via C# harvest engine into `output/datasets/v60/`, train `TrestleElevationUNet` on authentic Felwood canyons/indentations (120 epochs, MAE 4.62 yds, $r=0.8842$), and carve $-96.13$ yd canyon into unauthored quilt tile `(17, 14)`. Receipt in `evidence/receipt-spec269.md`. | Operator harvest & training runs | Complete (2026-10-10) |
-| [**Spec 270** PM4 object association ledger & placement pipeline](../specs/270-pm4-object-association-ledger-and-placement/spec.md) | **Complete 2026-10-11**: Harvested 1,929 ground-truth objects into Rosetta Ledger (`pm4_object_association_ledger.json`). **Phase 4 & 5 Monolithic LK Pipeline**: Strict barrier preserving 255 hand-authored Blizzard tiles; 2D PCA Yaw; repaired Schlumpf index defect; restored unauthored PM4 tiles. **Phase 5 Multi-Source Placement Convergence & Magnetic Collision Fix**: Fixed model pivot origin vs bounding centroid Z offset in Strategy 0 and vertical attraction; preserved authentic authored rotations over synthetic PCA; deduplicated stacked instances with proximity gating (20 yds WMO, 5 yds M2); sampled 256x256 minimap PNGs into 256 145-vertex MCCV chunks via `AdtMccvImageSampler` (195 untextured tiles colored, 0 black tiles). Full map batch executed: 616 tiles processed, 1,654 WMOs, 64,301 M2s, 616 PASS / 0 FAIL round-trip. | Operator review & visual smoke in WoWViewer | Complete (2026-10-11) |
-| **U-01** god-class decomposition (Epic 251) | **E1 + E3 + ViewerApp campaign landed 2026-09-25**: PM4 overlay → `Terrain/Pm4/` (`WorldScene.cs` 17,175 → 8,326); `ViewerApp` class 42,973 lines / 29 files → 2,512 / 6 (51 services + 3 static helpers under `Workbench/Services/`) | U01-T003 E1 smoke; U01-T007 / T013 smoke of every moved ViewerApp surface; U01-T009 E4 hover/click smoke; **Spec 255 T018** smoke of W0–W7 | E4 landed 2026-09-26; **Spec 255 W0–W7 landed 2026-09-27** (`WorldScene.cs` 8,275 → 4,922; 7 scene services + PM4 helpers). W8/W9 and E2 `Render()` split wait for R-10's after-capture |
-
-Receipts: [E1](../specs/251-epic-viewer-ux-and-code-health/evidence/u01-e1-pm4-extraction-2026-09-25.md) ·
-[ViewerApp campaign](../specs/251-epic-viewer-ux-and-code-health/evidence/u01-viewerapp-extraction-2026-09-25.md) ·
-[Spec 255 W0–W7](../specs/255-worldscene-decomposition/evidence/w0-w7-extraction-2026-09-27.md) ·
-[E4 selection](../specs/251-epic-viewer-ux-and-code-health/evidence/u01-e4-selection-2026-09-26.md).
-**Where code lives now:** viewer features are owned services under `src/viewer/WoWViewer/Workbench/Services/<Feature>/`
-(namespace `WoWViewer`); they reach app state only through `IViewerAppHost` (implemented in
-`ViewerApp_Host.cs`). `ViewerApp.cs` is the shell: fields, composition root, window lifecycle. New behaviour
-goes into the owning service; if it needs more app state, add one `IViewerAppHost` member + its one-line
-implementation. PM4 overlay code lives in `Terrain/Pm4/` (`WorldScene.Pm4Overlay.X`). World-scene features live in
-`Terrain/Scene/<Feature>/` services (`WorldScene.HoverPick`, `.TaxiActors`, `.ObjectFilters`, `.Selection`, `.Atmosphere`,
-`.ExternalSpawns`, `.TerrainQueries`); they read scene state only through `IWorldSceneHost` (explicit impls in `WorldScene.cs`).
-
-All other epic items remain untriaged in [TRIAGE.md](../specs/TRIAGE.md); nothing else is scheduled.
-Receipt for the 2026-09-23 reconciliation:
-[reconciliation README](../specs/archived/reconciliation-2026-09-23/README.md).
-
-**Linux build note (agent sessions):** the viewer builds and tests on Linux with
-`-p:EnableWindowsTargeting=true` after `git submodule update --init` of the six `wow-viewer/libs/*`
-submodules. 26 tests fail on `HEAD` there for environmental reasons (missing `test_data/`,
-Windows-path expectations) — compare against that set, not zero. One Curation test rewrites
-`data-harvester/tests/fixtures/spec122_curation_manifest/.../curation_run.json` with the local path;
-revert it before staging.
-
-## Release state
-
-`eng/Version.props` = `0.6.0` / `InformationalVersion 0.6.0-alpha4`, release 2026-10-01 (tag
-`v0.6.0-alpha4`, all four self-contained binaries). Notes: `docs/releases/v0.6.0-alpha4.md`.
-
-**Shipped unverified in alpha2** (operator verification, tracked as V-tasks in the epics): the M2
-texture-wrap fix (every M2 era); `LkAdtWriter` chunk-completeness fixes (17 call sites); no exported
-map loaded in a client or Noggit; no DAT Cartography layer composed on screen; new export menu and
-sidebar buttons never clicked.
-
-## Measured gaps worth knowing before any work (details: TRIAGE §1)
-
-- No map save pipeline exists (`MapSaveService` absent; `EditorSession.SaveAll()` writes nothing).
-- Editor undo reverses only 2 of 5+ operation kinds.
-- Zone music is disabled by policy and still reads `ZoneMusic` as a SoundEntries id.
-- Modern data: the scene-light gate disables WMO instancing (~5.5 FPS, 16,431 WMO draws pre-R-10); R-10's per-placement gate made it worse (<1 FPS, operator) and was reverted 2026-09-27.
-- v22 DAT blends layer 0 only; `AMAP` codec unidentified.
-- `WorldScene.cs` 4,922 lines (after Spec 255 W0–W7, 2026-09-27), `ViewerApp` class 2,512 lines in 6 files — no new members (AGENTS.md §10).
-
-## Non-negotiable constraints
-
-- Preserve MPQ/ADT/WMO/M2/MDX readers and `AlphaWdtWriter`; no feature scope rides on a refactor.
-- Runtime visual, input, FPS, audio, video and client-data proof are operator-owned.
-- Training, harvests, GPU and cloud runs are operator-run; hand over PowerShell-ready commands.
-- Preserve unrelated dirty work (`imgui.ini`); stage named files only.
-- New scope needs operator-approved wording (AGENTS.md §9.1); receipts per §9.2.
-
-## Handoff
-
-**Immediate:** operator runs R10-T003/T007 captures and the U-01 smoke passes (U01-T003 PM4 overlay;
-U01-T007/T013 every moved ViewerApp surface — checklist in the campaign receipt). U01-T009 E4 hover/click smoke and
-[Spec 255](../specs/255-worldscene-decomposition/spec.md) T018 (W0–W7 smoke — checklist in its
-[receipt](../specs/255-worldscene-decomposition/evidence/w0-w7-extraction-2026-09-27.md)) are owed too.
-Next agent-owned U-01 work: Spec 255 W8/W9 and E2, after R-10's after-capture (R10-T007). Do not start any other epic
-item before it is marked Want. Superseded dashboard:
-[archive/2026-09-23-pre-reconciliation-active-context.md](archive/2026-09-23-pre-reconciliation-active-context.md).
+- Preserve working format readers and `AlphaWdtWriter`; keep core libraries UI-free and Alpha/Standard terrain adapters separate.
+- No new members in `WorldScene` or `ViewerApp`; no source file above ~2,000 lines.
+- Operator owns runtime/visual/FPS/audio/client proof, heavy harvests, GPU training, and release tag pushes.
+- `[x]` requires a full §9.2 receipt (changed files, exact commands + exits, criterion → real-output evidence).

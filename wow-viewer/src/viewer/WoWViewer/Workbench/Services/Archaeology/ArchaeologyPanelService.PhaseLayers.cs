@@ -4,6 +4,7 @@ using System.Text.Json;
 using ImGuiNET;
 using WoWViewer.Logging;
 using WoWViewer.Terrain;
+using WoWViewer.UI;
 using WowViewer.Core.IO.Dbc;
 using WowViewer.Core.Maps;
 using static WoWViewer.ViewerApp;
@@ -336,21 +337,68 @@ internal sealed partial class ArchaeologyPanelService
 
             if (layer.TilePlacements.Count > 0)
             {
-                ImGui.TextUnformatted("Placed target locks");
+                ImGui.TextUnformatted("Placed tiles");
                 for (int placementIndex = 0; placementIndex < layer.TilePlacements.Count; placementIndex++)
                 {
                     PhaseTilePlacement placement = layer.TilePlacements[placementIndex];
-                    bool placementLocked = placement.Locked;
+                    ImGui.PushID(placementIndex);
+
+                    // Spec 293: include/exclude this placed tile without deleting the mapping.
+                    bool included = placement.Included;
                     // Labels print in ADT-name order (xx_yy = column_row) to match the status bar.
-                    if (ImGui.Checkbox($"Lock target {placement.TargetTileY:D2}_{placement.TargetTileX:D2}##placedLock{placementIndex}", ref placementLocked))
+                    if (ImGui.Checkbox($"Include target {placement.TargetTileY:D2}_{placement.TargetTileX:D2}", ref included))
+                    {
+                        layer.TilePlacements[placementIndex] = placement with { Included = included };
+                        dirty = true;
+                    }
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Target tile XX_YY on the base map — this is where the donor tile is placed over. Uncheck to exclude it from the layer; the mapping is kept so it can be re-included later.");
+
+                    ImGui.SameLine();
+                    bool placementLocked = placement.Locked;
+                    if (ImGui.Checkbox("Lock", ref placementLocked))
                     {
                         layer.TilePlacements[placementIndex] = placement with { Locked = placementLocked };
                         dirty = true;
                     }
                     if (ImGui.IsItemHovered())
                         ImGui.SetTooltip("When locked, later layers cannot replace this target tile. The lock is saved in the layer project and marked L on the minimap.");
+
                     ImGui.SameLine();
-                    ImGui.TextDisabled($"donor {placement.DonorTileY:D2}_{placement.DonorTileX:D2}");
+                    ImGui.TextDisabled($"donor {placement.DonorTileY:D2}_{placement.DonorTileX:D2} → placed over target {placement.TargetTileY:D2}_{placement.TargetTileX:D2}");
+
+                    // Spec 293: per-tile Z adjustment on top of the layer's.
+                    if (ImGui.TreeNode($"Per-tile settings##placedSettings{placementIndex}"))
+                    {
+                        float tileZOffset = placement.ZOffset;
+                        SharedUiWidgets.SetNextItemWidth(120f);
+                        if (ImGui.InputFloat("Z offset##placedZOffset", ref tileZOffset, 0.1f, 1f, "%.2f"))
+                        {
+                            layer.TilePlacements[placementIndex] = placement with { ZOffset = tileZOffset };
+                            dirty = true;
+                        }
+                        if (ImGui.IsItemHovered())
+                            ImGui.SetTooltip("Vertical offset for this tile only, applied on top of the layer's Z offset.");
+
+                        float tileZScale = placement.ZScale;
+                        SharedUiWidgets.SetNextItemWidth(120f);
+                        if (ImGui.InputFloat("Z scale##placedZScale", ref tileZScale, 0.01f, 0.1f, "%.3f"))
+                        {
+                            layer.TilePlacements[placementIndex] = placement with { ZScale = tileZScale };
+                            dirty = true;
+                        }
+                        if (ImGui.IsItemHovered())
+                            ImGui.SetTooltip("Vertical scale for this tile only, multiplied with the layer's Z scale.");
+
+                        if (ImGui.SmallButton("Reset##placedZReset"))
+                        {
+                            layer.TilePlacements[placementIndex] = placement with { ZOffset = 0f, ZScale = 1f };
+                            dirty = true;
+                        }
+                        ImGui.TreePop();
+                    }
+
+                    ImGui.PopID();
                 }
             }
 
@@ -406,7 +454,7 @@ internal sealed partial class ArchaeologyPanelService
                 ImGui.GetFontSize() * 4f);
 
             ImGui.TextUnformatted("Tile offset X (row, N-S)");
-            ImGui.SetNextItemWidth(inputWidth);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(inputWidth);
             if (ImGui.InputInt("##tileOffsetX", ref offsetX, 1))
             {
                 layer.TileOffsetX = Math.Clamp(offsetX, -63, 63);
@@ -416,7 +464,7 @@ internal sealed partial class ArchaeologyPanelService
                 ImGui.SetTooltip("Row offset (North-South, engine tileX). Positive moves the layer's content toward higher tile X.");
 
             ImGui.TextUnformatted("Tile offset Y (column, W-E)");
-            ImGui.SetNextItemWidth(inputWidth);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(inputWidth);
             if (ImGui.InputInt("##tileOffsetY", ref offsetY, 1))
             {
                 layer.TileOffsetY = Math.Clamp(offsetY, -63, 63);
@@ -441,7 +489,7 @@ internal sealed partial class ArchaeologyPanelService
             // offset/rotation.
             ImGui.TextUnformatted("Cell fine-tune (1 cell = 1/16 tile)");
             int cellOffsetX = layer.CellOffsetX;
-            ImGui.SetNextItemWidth(inputWidth);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(inputWidth);
             if (ImGui.InputInt("##cellOffsetX", ref cellOffsetX, 1))
             {
                 layer.CellOffsetX = Math.Clamp(cellOffsetX, -15, 15);
@@ -451,7 +499,7 @@ internal sealed partial class ArchaeologyPanelService
                 ImGui.SetTooltip("Fine nudge along the north-south axis, in terrain cells. Moves the composed content without changing which donor tile the bulk of the tile comes from.");
             ImGui.SameLine();
             int cellOffsetY = layer.CellOffsetY;
-            ImGui.SetNextItemWidth(inputWidth);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(inputWidth);
             if (ImGui.InputInt("##cellOffsetY", ref cellOffsetY, 1))
             {
                 layer.CellOffsetY = Math.Clamp(cellOffsetY, -15, 15);
@@ -474,7 +522,7 @@ internal sealed partial class ArchaeologyPanelService
             // a cut tile so it meets the terrain it lands beside (e.g. Teldrassil on Kalimdor).
             ImGui.TextUnformatted("Z offset / scale");
             float zOffset = layer.ZOffset;
-            ImGui.SetNextItemWidth(inputWidth);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(inputWidth);
             if (ImGui.InputFloat("##layerZOffset", ref zOffset, 1f, 10f, "%.1f"))
             {
                 layer.ZOffset = zOffset;
@@ -484,7 +532,7 @@ internal sealed partial class ArchaeologyPanelService
                 ImGui.SetTooltip("World-Z translation (yards) applied to this layer's terrain, liquids, and object heights. Positive raises the tile.");
             ImGui.SameLine();
             float zScale = layer.ZScale;
-            ImGui.SetNextItemWidth(inputWidth);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(inputWidth);
             if (ImGui.InputFloat("##layerZScale", ref zScale, 0.01f, 0.1f, "%.3f"))
             {
                 layer.ZScale = Math.Clamp(zScale, 0.01f, 100f);
@@ -505,7 +553,7 @@ internal sealed partial class ArchaeologyPanelService
             // Z nudge.
             ImGui.TextUnformatted("WDL edge-snap (magnetic)");
             float edgeBlend = layer.EdgeBlendWdl;
-            ImGui.SetNextItemWidth(inputWidth);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(inputWidth);
             if (ImGui.SliderFloat("##layerEdgeBlend", ref edgeBlend, 0f, 1f, "%.2f"))
             {
                 layer.EdgeBlendWdl = edgeBlend;
@@ -629,6 +677,9 @@ internal sealed partial class ArchaeologyPanelService
                 }
             }
 
+            if (layer.TilePlacements.Count > 0)
+                dirty |= _donorGroupTransformWorkbench.DrawControls(layer);
+
             ImGui.TextDisabled(ObjectOwnershipNote);
 
             if (layer.Locked)
@@ -692,7 +743,7 @@ internal sealed partial class ArchaeologyPanelService
                 break;
 
             case PhaseLayerResolution.Unresolved:
-                ImGui.PushStyleColor(ImGuiCol.Text, 0xFF1A8CFF); // orange
+                ImGui.PushStyleColor(ImGuiCol.Text, UiTokens.Brass);
                 ImGui.TextUnformatted("map not found — the layer contributes nothing");
                 ImGui.PopStyleColor();
                 break;
@@ -739,7 +790,7 @@ internal sealed partial class ArchaeologyPanelService
                 }
                 else
                 {
-                    ImGui.PushStyleColor(ImGuiCol.Text, 0xFF1A8CFF); // orange
+                    ImGui.PushStyleColor(ImGuiCol.Text, UiTokens.Brass);
                     ImGui.TextUnformatted(
                         $"{donor.Count} tiles — none overlap the base map; set an offset, rotate, or align to see anything");
                     ImGui.PopStyleColor();
@@ -778,7 +829,6 @@ internal sealed partial class ArchaeologyPanelService
 
     // ── Cartography destination under Archaeology (Spec 223 / Spec 222) ───────
 
-    private int _cartographySubTab = 0;
     private string _cartographyDonorMap = string.Empty;
     private int _cartographyDonorTileX = 32;
     private int _cartographyDonorTileY = 32;
@@ -799,129 +849,127 @@ internal sealed partial class ArchaeologyPanelService
             return;
         }
 
-        string[] subTabs = ["Layers", "Synthesized Minimap", "Save Merged Output"];
-        for (int i = 0; i < subTabs.Length; i++)
-        {
-            if (i > 0)
-                ImGui.SameLine();
+        DrawCartographyLayersContent(terrain);
 
-            bool isSelected = _cartographySubTab == i;
-            if (isSelected)
-                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.26f, 0.59f, 0.98f, 0.8f));
+        if (SharedUiWidgets.SectionHeader("Synthesized Minimap", defaultOpen: false, id: "CartographyMinimap"))
+            DrawSynthesizedMinimapExportContent(showCloseButton: false);
 
-            if (ImGui.Button(subTabs[i]))
-                _cartographySubTab = i;
-
-            if (isSelected)
-                ImGui.PopStyleColor();
-        }
-
-        ImGui.Separator();
-
-        switch (_cartographySubTab)
-        {
-            case 0:
-                DrawCartographyLayersSubTab(terrain);
-                break;
-            case 1:
-                DrawSynthesizedMinimapExportContent(showCloseButton: false);
-                break;
-            case 2:
-                DrawCartographySaveMergedSubTab(terrain);
-                break;
-        }
+        if (SharedUiWidgets.SectionHeader("Save Merged Output", defaultOpen: false, id: "CartographySaveMerged"))
+            DrawCartographySaveMergedSubTab(terrain);
     }
 
-    private void DrawCartographyLayersSubTab(TerrainManager terrain)
+    /// <summary>Reconstruction Workbench entry point for the map-layer stack.</summary>
+    internal void DrawMapLayersContent(TerrainManager terrain) => DrawCartographyLayersContent(terrain);
+
+    private void DrawCartographyLayersContent(TerrainManager terrain)
     {
         ImGui.TextWrapped(
             "Stack phase maps and donor tiles over the base map. Layers apply in order from top to bottom; later layers win on shared channels.");
 
+        bool chunkEdit = DonorChunkEdit.Enabled;
+        if (ImGui.Checkbox("Viewport chunk edit##cartoChunkEdit", ref chunkEdit))
+            DonorChunkEdit.Enabled = chunkEdit;
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("When enabled, click a terrain chunk in the 3D view to include or exclude the donor chunk that supplied it.");
+        if (DonorChunkEdit.Enabled && !string.IsNullOrWhiteSpace(DonorChunkEdit.StatusMessage))
+            ImGui.TextDisabled(DonorChunkEdit.StatusMessage);
+
         IList<PhaseLayerSettings> layers = terrain.PhaseLayers;
         bool dirty = false;
 
-        // 1. Layer Stack (Spec 222-T109)
-        if (layers.Count > 0)
+        if (SharedUiWidgets.SectionHeader("Layer Stack", defaultOpen: true, id: "CartographyLayerStack"))
         {
-            dirty |= DrawPhaseLayerStack(terrain, layers);
-            if (ImGui.Button("Clear all layers"))
+            // 1. Layer Stack (Spec 222-T109)
+            if (layers.Count > 0)
             {
-                // Spec 232 FR-15: locked layers are protected from deletion — clear everything
-                // else and tell the operator what was kept.
-                int removed = 0;
-                for (int i = layers.Count - 1; i >= 0; i--)
+                dirty |= DrawPhaseLayerStack(terrain, layers);
+                if (ImGui.Button("Clear all layers"))
                 {
-                    if (layers[i].Locked)
-                        continue;
-                    layers.RemoveAt(i);
-                    removed++;
+                    // Spec 232 FR-15: locked layers are protected from deletion — clear everything
+                    // else and tell the operator what was kept.
+                    int removed = 0;
+                    for (int i = layers.Count - 1; i >= 0; i--)
+                    {
+                        if (layers[i].Locked)
+                            continue;
+                        layers.RemoveAt(i);
+                        removed++;
+                    }
+                    dirty |= removed > 0;
+                    if (removed > 0)
+                        _statusMessage = $"Cleared {removed} unlocked layer(s); locked layer(s) were kept — unlock them to remove.";
                 }
-                dirty |= removed > 0;
-                if (removed > 0)
-                    _statusMessage = $"Cleared {removed} unlocked layer(s); locked layer(s) were kept — unlock them to remove.";
+
+                // Spec 232 FR-7: tiles do not always load everything after a placement or alignment
+                // change — this forces every tile to evict and re-stream under the current stack.
+                ImGui.SameLine();
+                if (ImGui.Button("Force reload tiles"))
+                {
+                    terrain.RefreshPhaseLayers();
+                    dirty = true;
+                }
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Evicts and re-streams every tile under the current layer stack. Use when terrain, objects, or textures did not load after a change.");
+
+                ImGui.Separator();
             }
 
-            // Spec 232 FR-7: tiles do not always load everything after a placement or alignment
-            // change — this forces every tile to evict and re-stream under the current stack.
-            ImGui.SameLine();
-            if (ImGui.Button("Force reload tiles"))
+            // Spec 232 Phase 2 (FR-2/FR-8): layer-project persistence — Save writes this map's stack
+            // (auto-loaded on launch), Load replaces the live stack with the saved one.
+            ImGui.TextUnformatted("Layer project");
+            if (ImGui.Button("Save project"))
             {
-                terrain.RefreshPhaseLayers();
-                dirty = true;
+                try
+                {
+                    terrain.SaveLayerProject();
+                    _statusMessage = $"Layer project saved for '{terrain.MapName}'. It reloads automatically on launch.";
+                }
+                catch (Exception ex)
+                {
+                    _statusMessage = $"Layer project save failed: {ex.Message}";
+                }
             }
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Evicts and re-streams every tile under the current layer stack. Use when terrain, objects, or textures did not load after a change.");
-
+                ImGui.SetTooltip("Writes the current layer stack (offsets, rotation, mirrors, channels, locks) as this map's layer project. Auto-loads on every launch.");
+            ImGui.SameLine();
+            if (ImGui.Button("Load project"))
+            {
+                try
+                {
+                    bool loaded = terrain.LoadLayerProject();
+                    _statusMessage = loaded
+                        ? $"Layer project loaded for '{terrain.MapName}'."
+                        : $"No saved layer project exists for '{terrain.MapName}'.";
+                    _selectedPhaseLayerIndex = -1;
+                    if (_worldScene != null)
+                        _worldScene.SelectedPhaseLayerIndex = -1;
+                }
+                catch (Exception ex)
+                {
+                    _statusMessage = $"Layer project load failed: {ex.Message}";
+                }
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Replaces the live layer stack with this map's saved project.");
             ImGui.Separator();
         }
 
-        // Spec 232 Phase 2 (FR-2/FR-8): layer-project persistence — Save writes this map's stack
-        // (auto-loaded on launch), Load replaces the live stack with the saved one.
-        ImGui.TextUnformatted("Layer project");
-        if (ImGui.Button("Save project"))
-        {
-            try
-            {
-                terrain.SaveLayerProject();
-                _statusMessage = $"Layer project saved for '{terrain.MapName}'. It reloads automatically on launch.";
-            }
-            catch (Exception ex)
-            {
-                _statusMessage = $"Layer project save failed: {ex.Message}";
-            }
-        }
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Writes the current layer stack (offsets, rotation, mirrors, channels, locks) as this map's layer project. Auto-loads on every launch.");
-        ImGui.SameLine();
-        if (ImGui.Button("Load project"))
-        {
-            try
-            {
-                bool loaded = terrain.LoadLayerProject();
-                _statusMessage = loaded
-                    ? $"Layer project loaded for '{terrain.MapName}'."
-                    : $"No saved layer project exists for '{terrain.MapName}'.";
-                _selectedPhaseLayerIndex = -1;
-                if (_worldScene != null)
-                    _worldScene.SelectedPhaseLayerIndex = -1;
-            }
-            catch (Exception ex)
-            {
-                _statusMessage = $"Layer project load failed: {ex.Message}";
-            }
-        }
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Replaces the live layer stack with this map's saved project.");
-        ImGui.Separator();
-
         // 2. DBC Phase Discovery (Child maps from Map.dbc) - Spec 222-T110
-        dirty |= DrawDbcPhaseDiscovery(terrain, layers);
+        if (SharedUiWidgets.SectionHeader("DBC Phase Discovery", defaultOpen: false, id: "CartographyDbcPhases"))
+        {
+            if (_dbcProvider == null || string.IsNullOrWhiteSpace(_dbdDir) || string.IsNullOrWhiteSpace(_dbcBuild))
+                ImGui.TextDisabled("Load DBC data and a build definition to discover phase maps.");
+            else
+                dirty |= DrawDbcPhaseDiscovery(terrain, layers);
+        }
 
         // 3. Add Phase Map Controls
-        dirty |= DrawPhaseLayerAddControls(terrain, layers);
+        if (SharedUiWidgets.SectionHeader("Add Phase Map", defaultOpen: false, id: "CartographyAddPhase"))
+            dirty |= DrawPhaseLayerAddControls(terrain, layers);
 
         // 4. Donor Tile-Grid Picker (Single-Tile Placement) - Spec 222-T108
-        dirty |= DrawDonorTileGridPicker(terrain, layers);
+        if (SharedUiWidgets.SectionHeader("Donor Tile Grid Picker", defaultOpen: false, id: "CartographyDonorGrid"))
+            dirty |= DrawDonorTileGridPicker(terrain, layers);
 
         if (dirty)
             terrain.RefreshPhaseLayers();
@@ -929,9 +977,6 @@ internal sealed partial class ArchaeologyPanelService
 
     private bool DrawDonorTileGridPicker(TerrainManager terrain, IList<PhaseLayerSettings> layers)
     {
-        if (!ImGui.CollapsingHeader("Donor Tile Grid Picker (Single-Tile Placement)"))
-            return false;
-
         ImGui.TextWrapped("Browse a donor map's 64x64 grid and place a specific tile at a chosen target position (Spec 222-T108).");
 
         bool dirty = false;
@@ -953,6 +998,13 @@ internal sealed partial class ArchaeologyPanelService
 
         if (!string.IsNullOrWhiteSpace(_cartographyDonorMap))
         {
+            if (ImGui.Button("Pick Tiles on Map Preview...##btnPickDonorTiles"))
+            {
+                DonorTilePicker.Open(_cartographyDonorMap, terrain.MapName);
+            }
+            ImGui.SameLine();
+            ImGui.TextDisabled("Visual multi-tile picker");
+
             // Coordinate order (2026-09-09 operator report: "it doesn't put the tile at the target
             // xx_yy location"): the operator enters tiles in ADT-NAME order (xx = column W-E, first
             // number of e.g. "Azeroth_28_50"; yy = row N-S). The composition grid is (tileX = row,
@@ -960,19 +1012,19 @@ internal sealed partial class ArchaeologyPanelService
             // swapped used to land the tile on the diagonal mirror of the requested location.
             ImGui.TextWrapped("Tiles are named xx_yy (xx = column W-E, yy = row N-S), matching the status bar.");
             ImGui.Text("Donor Tile:");
-            ImGui.SetNextItemWidth(100);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(100);
             ImGui.InputInt("xx (col)##donorX", ref _cartographyDonorTileX);
             ImGui.SameLine();
-            ImGui.SetNextItemWidth(100);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(100);
             ImGui.InputInt("yy (row)##donorY", ref _cartographyDonorTileY);
             _cartographyDonorTileX = Math.Clamp(_cartographyDonorTileX, 0, 63);
             _cartographyDonorTileY = Math.Clamp(_cartographyDonorTileY, 0, 63);
 
             ImGui.Text("Target Tile:");
-            ImGui.SetNextItemWidth(100);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(100);
             ImGui.InputInt("xx (col)##targetX", ref _cartographyTargetTileX);
             ImGui.SameLine();
-            ImGui.SetNextItemWidth(100);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(100);
             ImGui.InputInt("yy (row)##targetY", ref _cartographyTargetTileY);
             _cartographyTargetTileX = Math.Clamp(_cartographyTargetTileX, 0, 63);
             _cartographyTargetTileY = Math.Clamp(_cartographyTargetTileY, 0, 63);
@@ -985,9 +1037,8 @@ internal sealed partial class ArchaeologyPanelService
                 var layer = new PhaseLayerSettings
                 {
                     MapName = _cartographyDonorMap,
-                    // Internal offsets follow the (tileX = row, tileY = column) grid.
-                    TileOffsetX = _cartographyTargetTileY - _cartographyDonorTileY,
-                    TileOffsetY = _cartographyTargetTileX - _cartographyDonorTileX,
+                    TileOffsetX = 0,
+                    TileOffsetY = 0,
                     UsePlacedTilesOnly = true,
                     Channels = PhaseDataChannel.All,
                     OnlyTakeWhatThePhaseCarries = true,
@@ -1034,6 +1085,7 @@ internal sealed partial class ArchaeologyPanelService
             try
             {
                 string dir = _projectOutput.EnsureEditorProjectOutputDirectory();
+                Directory.CreateDirectory(dir);
                 string manifestPath = Path.Combine(dir, "cartography-manifest.json");
                 var manifestData = new
                 {

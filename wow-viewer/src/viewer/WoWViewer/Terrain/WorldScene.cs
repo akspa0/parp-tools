@@ -530,7 +530,8 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
             {
                 IReadOnlyList<(int TileX, int TileY)> placedTargets = layer.TilePlacements
                     .Where(static placement => placement.IsValid)
-                    .Select(static placement => (placement.TargetTileX, placement.TargetTileY))
+                    .Select(placement => (placement.TargetTileX + layer.TileOffsetX, placement.TargetTileY + layer.TileOffsetY))
+                    .Where(static t => t.Item1 >= 0 && t.Item1 <= 63 && t.Item2 >= 0 && t.Item2 <= 63)
                     .Distinct()
                     .ToList();
                 result.Add((layer, placedTargets));
@@ -639,7 +640,7 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
     private int _mapId = -1;
     private WorldAudioRuntime? _audioRuntime;
     private AreaLookupResult? _currentAreaLookup;
-    private bool _audioMuted;
+    private bool _audioMuted = true;
     private bool _showAudioEmitterMarkers;
     public string AudioStatus => _audioRuntime?.Status ?? "Audio runtime not configured.";
     public string AudioLastDiagnostic => _audioRuntime?.LastDiagnostic ?? "Audio runtime not configured.";
@@ -1214,6 +1215,7 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                 SelectionLocalBoundsMax = selectionMax,
                 SelectionBoundsResolved = selectionResolved,
                 ModelName = Path.GetFileName(modelPath), ModelPath = modelPath,
+                AssetKind = Path.GetExtension(modelPath).Equals(".m2", StringComparison.OrdinalIgnoreCase) ? "M2" : "MDX",
                 PlacementPosition = p.Position, PlacementRotation = p.Rotation, PlacementScale = scale,
                 UniqueId = p.UniqueId,
                 PlacementEntryIndex = tileMddfEntryIndex,
@@ -1273,6 +1275,7 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                 LocalBoundsMax = localMax,
                 BoundsResolved = localMin != Vector3.Zero || localMax != Vector3.Zero,
                 ModelName = Path.GetFileName(wmoPath), ModelPath = wmoPath,
+                AssetKind = "WMO",
                 PlacementPosition = p.Position, PlacementRotation = p.Rotation, PlacementScale = 1.0f,
                 UniqueId = p.UniqueId,
                 PlacementEntryIndex = tileModfEntryIndex,
@@ -1772,6 +1775,10 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
         if (cameraTileX < 0 || cameraTileY < 0)
             return;
 
+        Vector3 refPos = _hasLastRenderedCameraPosition
+            ? _lastRenderedCameraPosition
+            : _terrainManager.GetInitialCameraPosition();
+
         IReadOnlyList<(int tileX, int tileY)> retainedTiles = _terrainManager.LastRetainedTiles;
         for (int tileIndex = 0; tileIndex < retainedTiles.Count; tileIndex++)
         {
@@ -1783,7 +1790,11 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                 continue;
 
             for (int instanceIndex = 0; instanceIndex < wmoInstances.Count; instanceIndex++)
-                _assets.PrioritizeWmoLoad(wmoInstances[instanceIndex].ModelKey);
+            {
+                ObjectInstance inst = wmoInstances[instanceIndex];
+                float distSq = DistanceSquaredPointToAabb(refPos, inst.BoundsMin, inst.BoundsMax);
+                _assets.PrioritizeWmoLoad(inst.ModelKey, distSq, inFrustum: false);
+            }
         }
     }
 
@@ -1839,10 +1850,18 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
             Math.Max(0, _assetLoadPolicy.MaxPriorityLoadBacklog - _assets.PriorityMdxLoadCount));
 
         int queued = 0;
-        for (int i = 0; i < _pendingVisibleMdxLoadScratch.Count && queued < budget; i++)
+        for (int i = 0; i < _pendingVisibleMdxLoadScratch.Count; i++)
         {
-            _assets.PrioritizeMdxLoad(_pendingVisibleMdxLoadScratch[i].Key);
-            queued++;
+            var entry = _pendingVisibleMdxLoadScratch[i];
+            if (queued < budget || _assets.PriorityMdxLoadCount < _assetLoadPolicy.MaxPriorityLoadBacklog * 4)
+            {
+                _assets.PrioritizeMdxLoad(entry.Key, entry.Value, inFrustum: true);
+                queued++;
+            }
+            else
+            {
+                break;
+            }
         }
     }
 
@@ -1860,18 +1879,40 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
             Math.Max(0, _assetLoadPolicy.MaxPriorityLoadBacklog - _assets.PriorityWmoLoadCount));
 
         int queued = 0;
-        for (int i = 0; i < _pendingVisibleWmoLoadScratch.Count && queued < budget; i++)
+        for (int i = 0; i < _pendingVisibleWmoLoadScratch.Count; i++)
         {
-            _assets.PrioritizeWmoLoad(_pendingVisibleWmoLoadScratch[i].Key);
-            queued++;
+            var entry = _pendingVisibleWmoLoadScratch[i];
+            if (queued < budget || _assets.PriorityWmoLoadCount < _assetLoadPolicy.MaxPriorityLoadBacklog * 2)
+            {
+                _assets.PrioritizeWmoLoad(entry.Key, entry.Value, inFrustum: true);
+                queued++;
+            }
+            else
+            {
+                break;
+            }
         }
     }
 
     private void ProcessDeferredAssetLoads()
     {
         int pendingLoadCount = _assets.PendingAssetLoadCount;
+        int readyPackageCount = _assets.ReadyDecodedPackageCount;
         int maxLoads = _assetLoadPolicy.MaxDeferredLoadsPerFrame;
         double maxBudgetMs = _assetLoadPolicy.MaxDeferredLoadBudgetMs;
+
+        // Spec 275 Phase 3: CPU decoding runs off-thread in WorldAssetDecodeWorker, so ProcessPendingLoads
+        // only performs fast GPU buffer uploads (~0.2–0.5 ms each). Drain ready packages briskly.
+        if (readyPackageCount >= 8)
+        {
+            maxLoads = Math.Max(maxLoads, 16);
+            maxBudgetMs = Math.Max(maxBudgetMs, 5.0);
+        }
+        else if (readyPackageCount > 0)
+        {
+            maxLoads = Math.Max(maxLoads, 8);
+            maxBudgetMs = Math.Max(maxBudgetMs, 4.0);
+        }
 
         double previousFrameCpuMs = LastRenderFrameStats.TotalCpuMs;
         if (previousFrameCpuMs >= 33.0)
@@ -2097,28 +2138,34 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
         for (int i = 0; i < instances.Count; i++)
         {
             var inst = instances[i];
-            if (inst.BoundsResolved)
+            if (inst.BoundsResolved && inst.SelectionBoundsResolved)
                 continue;
 
-            if (!_assets.TryGetMdxBounds(inst.ModelKey, out var localMin, out var localMax))
-                continue;
+            if (!inst.BoundsResolved)
+            {
+                if (!_assets.TryGetMdxBounds(inst.ModelKey, out var localMin, out var localMax))
+                    continue;
 
-            TransformBounds(localMin, localMax, inst.Transform, out var worldMin, out var worldMax);
-            inst.LocalBoundsMin = localMin;
-            inst.LocalBoundsMax = localMax;
-            inst.BoundsMin = worldMin;
-            inst.BoundsMax = worldMax;
-            inst.BoundsResolved = true;
+                TransformBounds(localMin, localMax, inst.Transform, out var worldMin, out var worldMax);
+                inst.LocalBoundsMin = localMin;
+                inst.LocalBoundsMax = localMax;
+                inst.BoundsMin = worldMin;
+                inst.BoundsMax = worldMax;
+                inst.BoundsResolved = true;
+            }
 
-            // Selection and picking use the tight geometry bounds; culling above keeps the
-            // conservative ones. For M2 the two differ substantially because the declared header
-            // extent is an animation/collision volume, not the mesh.
-            ResolveMdxSelectionBounds(
-                inst.ModelKey, localMin, localMax, fallbackResolved: true,
-                out Vector3 selectionMin, out Vector3 selectionMax, out bool selectionResolved);
-            inst.SelectionLocalBoundsMin = selectionMin;
-            inst.SelectionLocalBoundsMax = selectionMax;
-            inst.SelectionBoundsResolved = selectionResolved;
+            if (!inst.SelectionBoundsResolved)
+            {
+                // Selection and picking use the tight geometry bounds; culling above keeps the
+                // conservative ones. For M2 the two differ substantially because the declared header
+                // extent is an animation/collision volume, not the mesh.
+                ResolveMdxSelectionBounds(
+                    inst.ModelKey, inst.LocalBoundsMin, inst.LocalBoundsMax, fallbackResolved: inst.BoundsResolved,
+                    out Vector3 selectionMin, out Vector3 selectionMax, out bool selectionResolved);
+                inst.SelectionLocalBoundsMin = selectionMin;
+                inst.SelectionLocalBoundsMax = selectionMax;
+                inst.SelectionBoundsResolved = selectionResolved;
+            }
 
             instances[i] = inst;
             UpdateSceneGraphPlacementBounds(tileKey, WorldSceneNodeKind.M2Placement, i, inst, isSkybox, isExternal);
@@ -2139,25 +2186,31 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
         for (int i = 0; i < instances.Count; i++)
         {
             var inst = instances[i];
-            if (inst.BoundsResolved)
+            if (inst.BoundsResolved && inst.SelectionBoundsResolved)
                 continue;
 
-            if (!_assets.TryGetWmoPlacementBounds(inst.ModelKey, out var localMin, out var localMax))
-                continue;
+            if (!inst.BoundsResolved)
+            {
+                if (!_assets.TryGetWmoPlacementBounds(inst.ModelKey, out var localMin, out var localMax))
+                    continue;
 
-            TransformBounds(localMin, localMax, inst.Transform, out var worldMin, out var worldMax);
-            inst.LocalBoundsMin = localMin;
-            inst.LocalBoundsMax = localMax;
-            inst.BoundsMin = worldMin;
-            inst.BoundsMax = worldMax;
-            inst.BoundsResolved = true;
+                TransformBounds(localMin, localMax, inst.Transform, out var worldMin, out var worldMax);
+                inst.LocalBoundsMin = localMin;
+                inst.LocalBoundsMax = localMax;
+                inst.BoundsMin = worldMin;
+                inst.BoundsMax = worldMax;
+                inst.BoundsResolved = true;
+            }
 
-            // A WMO's placement bounds already describe the building itself, so there is no tighter
-            // source to switch to. It still benefits from being drawn oriented rather than re-fitted
-            // to the world axes.
-            inst.SelectionLocalBoundsMin = localMin;
-            inst.SelectionLocalBoundsMax = localMax;
-            inst.SelectionBoundsResolved = true;
+            if (!inst.SelectionBoundsResolved && inst.BoundsResolved)
+            {
+                // A WMO's placement bounds already describe the building itself, so there is no tighter
+                // source to switch to. It still benefits from being drawn oriented rather than re-fitted
+                // to the world axes.
+                inst.SelectionLocalBoundsMin = inst.LocalBoundsMin;
+                inst.SelectionLocalBoundsMax = inst.LocalBoundsMax;
+                inst.SelectionBoundsResolved = true;
+            }
 
             instances[i] = inst;
             UpdateSceneGraphPlacementBounds(tileKey, WorldSceneNodeKind.WmoPlacement, i, inst, isSkybox, isExternal);
@@ -2296,7 +2349,7 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
         return _hideTerrainOccludedMdx && _terrainQueries.IsMdxFullyOccludedByTerrain(inst);
     }
 
-    private void RebuildSceneLights(WorldRenderFrame frame)
+    private void RebuildSceneLights(WorldRenderFrame frame, Vector3 cameraPos, float fogEnd)
     {
         _sceneLightManager.Clear();
         _sceneLightCollectScratch.Clear();
@@ -2313,17 +2366,70 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
             renderer?.CollectSceneLights(visible.Instance.Transform, _sceneLightCollectScratch, visible.Instance.ModelKey);
         }
 
-        for (int i = 0; i < _mdxInstances.Count; i++)
+        float maxLightDistance = fogEnd + SceneLightManager.FrustumCullMargin;
+        float maxLightDistanceSq = maxLightDistance * maxLightDistance;
+
+        if (_tileMdxInstances.Count > 0)
         {
-            ObjectInstance instance = _mdxInstances[i];
-            if (ShouldHideVisibleMdxInstance(instance))
-                continue;
+            foreach (var pair in _tileMdxInstances)
+            {
+                if (!IsActiveObjectTile(pair.Key))
+                    continue;
 
-            IModelRenderer? renderer = ResolveVisibleMdxRenderer(frame, instance.ModelKey);
-            if (renderer is not ISceneLightEmitter emitter)
-                continue;
+                List<ObjectInstance> tileInstances = pair.Value;
+                for (int i = 0; i < tileInstances.Count; i++)
+                {
+                    ObjectInstance instance = tileInstances[i];
+                    if (ShouldHideVisibleMdxInstance(instance))
+                        continue;
 
-            emitter.CollectSceneLights(instance.Transform, _sceneLightCollectScratch, instance.ModelKey);
+                    Vector3 instPos = instance.Transform.Translation;
+                    if (Vector3.DistanceSquared(instPos, cameraPos) > maxLightDistanceSq)
+                        continue;
+
+                    IModelRenderer? renderer = ResolveVisibleMdxRenderer(frame, instance.ModelKey);
+                    if (renderer is not ISceneLightEmitter emitter)
+                        continue;
+
+                    emitter.CollectSceneLights(instance.Transform, _sceneLightCollectScratch, instance.ModelKey);
+                }
+            }
+
+            for (int i = 0; i < _externalMdxInstances.Count; i++)
+            {
+                ObjectInstance instance = _externalMdxInstances[i];
+                if (ShouldHideVisibleMdxInstance(instance))
+                    continue;
+
+                Vector3 instPos = instance.Transform.Translation;
+                if (Vector3.DistanceSquared(instPos, cameraPos) > maxLightDistanceSq)
+                    continue;
+
+                IModelRenderer? renderer = ResolveVisibleMdxRenderer(frame, instance.ModelKey);
+                if (renderer is not ISceneLightEmitter emitter)
+                    continue;
+
+                emitter.CollectSceneLights(instance.Transform, _sceneLightCollectScratch, instance.ModelKey);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < _mdxInstances.Count; i++)
+            {
+                ObjectInstance instance = _mdxInstances[i];
+                if (ShouldHideVisibleMdxInstance(instance))
+                    continue;
+
+                Vector3 instPos = instance.Transform.Translation;
+                if (Vector3.DistanceSquared(instPos, cameraPos) > maxLightDistanceSq)
+                    continue;
+
+                IModelRenderer? renderer = ResolveVisibleMdxRenderer(frame, instance.ModelKey);
+                if (renderer is not ISceneLightEmitter emitter)
+                    continue;
+
+                emitter.CollectSceneLights(instance.Transform, _sceneLightCollectScratch, instance.ModelKey);
+            }
         }
 
         // Epic 249 R-10c: a light whose sphere lies wholly outside the view (side + near planes)
@@ -2996,7 +3102,8 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                         }
 
                         _atmosphere.ResolveActiveFogRange(lighting, fogRecommendationSource);
-                        _skyDome.UpdateFromLighting(lighting.GameTime, lighting.LightDirection);
+                        // Authored DBC/LIT zenith and horizon colors are preserved (Spec 287 Phase 4);
+                        // base solar directions and daytime curves were already initialized above.
                         fogColor = lighting.FogColor;
                         fogStart = lighting.FogStart;
                         fogEnd = lighting.FogEnd;
@@ -3144,7 +3251,7 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                 {
                     frame.WmoVisibilityMs = MeasureDurationMs(() => CollectVisibleWmoInstances(frame, cameraPos, cameraForward, fogEnd, verticalFieldOfViewRadians));
                     FlushPendingVisibleWmoLoads();
-                    RebuildSceneLights(frame);
+                    RebuildSceneLights(frame, cameraPos, fogEnd);
 
                     // State is constant for this pass; set once to reduce per-instance churn and
                     // keep WMO submission running through one explicit visible-instance bucket.
@@ -3168,16 +3275,14 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                                 _worldFrameWmoRenderers.Add(renderer);
 
                             // Local scene lights are selected against each placement's world bounds.
-                            // Keep WMO shell instancing disabled while any scene light is active rather
-                            // than uploading one approximated light set for every placement in a batch.
-                            // Epic 249 R-10 amendment 2026-09-27: the per-placement gate (R-10b) was
-                            // reverted after the operator reported modern-data FPS below 1; the
-                            // instanced shell skips group culling and draws every doodad in range, so
-                            // it is not a win for unlit placements. reachedByLight stays false.
-                            bool canBatch = _sceneLightManager.Count == 0
-                                && renderer is IGpuInstancedWmoRenderer gpuRenderer
+                            // Placements reached by a local scene light fall back to individual unbatched
+                            // draws so they receive their unique local point lights. Placements not touched
+                            // by any scene light are GPU instanced as long as the renderer supports it.
+                            bool canBatch = renderer is IGpuInstancedWmoRenderer gpuRenderer
                                 && gpuRenderer.SupportsGpuInstancedOpaque;
-                            bool reachedByLight = false;
+                            bool reachedByLight = canBatch && _sceneLightManager.IntersectsBounds(
+                                visible.Instance.BoundsMin,
+                                visible.Instance.BoundsMax);
 
                             wmoBatchCandidates.Add(new(
                                 visible.Instance.ModelKey,
@@ -3485,6 +3590,17 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                             // Recorded next to the instanced count so the gap between them is
                             // readable without a second flight.
                             frame.OpaqueModelSubmission.DistinctModelCount = frame.OpaqueSubmittedModelKeyScratch.Count;
+
+                            _gl.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
+                            _gl.Disable(EnableCap.Blend);
+                            _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+                            _gl.DepthMask(true);
+                            _gl.Enable(EnableCap.DepthTest);
+                            _gl.DepthFunc(DepthFunction.Lequal);
+                            _gl.Enable(EnableCap.CullFace);
+                            _gl.BindVertexArray(0);
+                            _gl.ActiveTexture(TextureUnit.Texture0);
+                            _gl.BindTexture(TextureTarget.Texture2D, 0);
                         }
                     });
 
@@ -3592,6 +3708,17 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                         foreach (WmoRenderer renderer in _worldFrameWmoRenderers)
                             renderer.EndWorldFrame();
                         _worldFrameWmoRenderers.Clear();
+
+                        _gl.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
+                        _gl.Disable(EnableCap.Blend);
+                        _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+                        _gl.DepthMask(true);
+                        _gl.Enable(EnableCap.DepthTest);
+                        _gl.DepthFunc(DepthFunction.Lequal);
+                        _gl.Enable(EnableCap.CullFace);
+                        _gl.BindVertexArray(0);
+                        _gl.ActiveTexture(TextureUnit.Texture0);
+                        _gl.BindTexture(TextureTarget.Texture2D, 0);
                     });
                     if (!_renderDiagPrinted) _renderDiagPrinted = true;
                 },
@@ -3633,7 +3760,7 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                         // never produce a box. On full-map scenes that scan was the dominant
                         // overlay cost. Keep selected bounds independent, but consume the
                         // visibility frame for the global debug boxes.
-                        if ((_showSelectedObjectBounds || _showBoundingBoxes || _pm4Overlay._showPm4ObjectBounds) && _bbRenderer != null)
+                        if ((_showSelectedObjectBounds || _showBoundingBoxes || _pm4Overlay._showPm4ObjectBounds || _pm4Overlay._selectedPm4ObjectKey.HasValue) && _bbRenderer != null)
                         {
                 // Depth test ON so boxes behind terrain/objects are hidden,
                 // depth write OFF so box lines don't occlude models
@@ -3658,9 +3785,15 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                             // box as "centroid marker", never as the object's extent.
                             bool doodadPlaceholderBounds = selectedInstance.AssetKind == "WMO Doodad"
                                 && !selectedInstance.BoundsResolved;
+                            string selectedDefaultKind = _selection.SelectedObjectType switch
+                            {
+                                ObjectType.Wmo => "WMO",
+                                ObjectType.WmoDoodad => "WMO Doodad",
+                                _ => "M2/MDX",
+                            };
                             Vector3 selectedBoundsAccentBResolved = doodadPlaceholderBounds
                                 ? new Vector3(1.0f, 0.55f, 0.10f)   // orange = placeholder, not real extent
-                                : Pm4ColorHighlight;
+                                : SelectionBoundsOverlayAdapter.ResolveSelectedCategoryColor(in selectedInstance, selectedDefaultKind);
                             // Guard against a degenerate (zero-volume) box only. This floor used to
                             // be 0.75 yd, which made the box stop describing the object: a scroll a
                             // third of a yard across was drawn inside 1.5 yd of wireframe, and the
@@ -3741,29 +3874,26 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                                 }
                             }
 
-                            if (!drewSelectionWireframe)
+                            if (useOrientedBox)
                             {
-                                if (useOrientedBox)
-                                {
-                                    _bbRenderer.BatchHighlightedBoxOriented(
-                                        bbMin,
-                                        bbMax,
-                                        selectedInstance.Transform,
-                                        selectedBoundsTime,
-                                        selectedBoundsInnerColor,
-                                        selectedBoundsAccentA,
-                                        selectedBoundsAccentBResolved);
-                                }
-                                else
-                                {
-                                    _bbRenderer.BatchHighlightedBoxMinMax(
-                                        bbMin,
-                                        bbMax,
-                                        selectedBoundsTime,
-                                        selectedBoundsInnerColor,
-                                        selectedBoundsAccentA,
-                                        selectedBoundsAccentBResolved);
-                                }
+                                _bbRenderer.BatchHighlightedBoxOriented(
+                                    bbMin,
+                                    bbMax,
+                                    selectedInstance.Transform,
+                                    selectedBoundsTime,
+                                    selectedBoundsInnerColor,
+                                    selectedBoundsAccentA,
+                                    selectedBoundsAccentBResolved);
+                            }
+                            else
+                            {
+                                _bbRenderer.BatchHighlightedBoxMinMax(
+                                    bbMin,
+                                    bbMax,
+                                    selectedBoundsTime,
+                                    selectedBoundsInnerColor,
+                                    selectedBoundsAccentA,
+                                    selectedBoundsAccentBResolved);
                             }
 
                             // 3D selection aids for WMO doodads: an origin jewel + gold position
@@ -3799,8 +3929,19 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                             selectionBoundsPreparedCount++;
                         }
 
-                        if (_pm4Overlay._showPm4Overlay
-                            && _pm4Overlay._selectedPm4ObjectKey.HasValue
+                        if (_pm4Overlay.SelectedCompoundObject != null)
+                        {
+                            var comp = _pm4Overlay.SelectedCompoundObject;
+                            _bbRenderer.BatchHighlightedBoxMinMax(
+                                comp.WorldBoundsMin,
+                                comp.WorldBoundsMax,
+                                selectedBoundsTime,
+                                selectedBoundsInnerColor,
+                                selectedBoundsAccentA,
+                                selectedBoundsAccentB);
+                            selectionBoundsPreparedCount++;
+                        }
+                        else if (_pm4Overlay._selectedPm4ObjectKey.HasValue
                             && _pm4Overlay._pm4ObjectLookup.TryGetValue(_pm4Overlay._selectedPm4ObjectKey.Value, out Pm4OverlayObject? selectedPm4Object))
                         {
                             Matrix4x4 pm4Transform = _pm4Overlay.BuildPm4OverlayTransformMatrix();
@@ -3808,10 +3949,8 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                                 || _pm4Overlay._pm4OverlayRotationDegrees.LengthSquared() > 0.0001f
                                 || _pm4Overlay._pm4OverlayScale != Vector3.One;
                             Matrix4x4 objectTransform = _pm4Overlay.BuildPm4ObjectTransform(_pm4Overlay._selectedPm4ObjectKey.Value, applyPm4Transform, pm4Transform, out bool applyObjectTransform);
-                            Vector3 boundsMin = selectedPm4Object.BoundsMin;
-                            Vector3 boundsMax = selectedPm4Object.BoundsMax;
-                            if (applyObjectTransform)
-                                TransformBounds(boundsMin, boundsMax, objectTransform, out boundsMin, out boundsMax);
+                            Matrix4x4 geomTransform = Pm4OverlayScene.BuildPm4GeometryTransform(selectedPm4Object, objectTransform, applyObjectTransform);
+                            TransformBounds(selectedPm4Object.BoundsMin, selectedPm4Object.BoundsMax, geomTransform, out Vector3 boundsMin, out Vector3 boundsMax);
 
                             _bbRenderer.BatchHighlightedBoxMinMax(
                                 boundsMin,
@@ -3830,491 +3969,73 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                         if (!_renderDiagPrinted)
                             ViewerLog.Debug(ViewerLog.Category.Terrain, $"BB render: {adapter.MddfPlacements.Count} MDDF + {adapter.ModfPlacements.Count} MODF markers");
 
-                        // MDDF bounding boxes (light pastel magenta)
+                        bool spawnOnly = _externalSpawns.ShowSpawnBoundingBoxesOnly;
+                        bool colorSpawns = _externalSpawns.ColorSpawnBoundingBoxes;
+
+                        // MDDF bounding boxes
                         foreach (VisibleMdxInstance visible in frame.Visibility.VisibleMdx)
                         {
                             ObjectInstance inst = visible.Instance;
-                            _bbRenderer.BatchBoxMinMax(inst.BoundsMin, inst.BoundsMax, Pm4ColorMddfBounds);
+                            bool isSpawn = ExternalSpawnLayer.IsSpawn(in inst);
+                            if (spawnOnly && !isSpawn)
+                                continue;
+
+                            Vector3 color = SelectionBoundsOverlayAdapter.ResolveEnabledBoundsColor(in inst, "M2/MDX", colorSpawns);
+
+                            if (isSpawn && inst.SelectionBoundsResolved)
+                            {
+                                TransformBounds(inst.SelectionLocalBoundsMin, inst.SelectionLocalBoundsMax, inst.Transform, out Vector3 tightMin, out Vector3 tightMax);
+                                _bbRenderer.BatchBoxMinMax(tightMin, tightMax, color);
+                            }
+                            else
+                            {
+                                _bbRenderer.BatchBoxMinMax(inst.BoundsMin, inst.BoundsMax, color);
+                            }
                             selectionBoundsPreparedCount++;
                         }
-                        // MODF bounding boxes (light pastel cyan)
+                        // MODF bounding boxes
                         foreach (VisibleWmoInstance visible in frame.Visibility.VisibleWmos)
                         {
                             ObjectInstance inst = visible.Instance;
-                            _bbRenderer.BatchBoxMinMax(inst.BoundsMin, inst.BoundsMax, Pm4ColorModfBounds);
+                            bool isSpawn = ExternalSpawnLayer.IsSpawn(in inst);
+                            if (spawnOnly && !isSpawn)
+                                continue;
+
+                            Vector3 color = SelectionBoundsOverlayAdapter.ResolveEnabledBoundsColor(in inst, "WMO", colorSpawns);
+
+                            if (isSpawn && inst.SelectionBoundsResolved)
+                            {
+                                TransformBounds(inst.SelectionLocalBoundsMin, inst.SelectionLocalBoundsMax, inst.Transform, out Vector3 tightMin, out Vector3 tightMax);
+                                _bbRenderer.BatchBoxMinMax(tightMin, tightMax, color);
+                            }
+                            else
+                            {
+                                _bbRenderer.BatchBoxMinMax(inst.BoundsMin, inst.BoundsMax, color);
+                            }
                             selectionBoundsPreparedCount++;
                         }
                     }
                 });
 
-                if (_pm4Overlay._showPm4ObjectBounds && _pm4Overlay._showPm4Overlay && _pm4Overlay._pm4TileObjects.Count > 0)
+                if (_pm4Overlay._showPm4Overlay && _pm4Overlay._pm4TileObjects.Count > 0 && _bbRenderer != null)
                 {
-                    pm4BoundsMs += MeasureDurationMs(() =>
-                    {
-                    Matrix4x4 pm4Transform = _pm4Overlay.BuildPm4OverlayTransformMatrix();
-                    bool applyPm4Transform = _pm4Overlay._pm4OverlayTranslation != Vector3.Zero
-                        || _pm4Overlay._pm4OverlayRotationDegrees.LengthSquared() > 0.0001f
-                        || _pm4Overlay._pm4OverlayScale != Vector3.One;
+                    _pm4Overlay.MeshRenderer.Render(
+                        _gl,
+                        _bbRenderer,
+                        _pm4Overlay,
+                        view,
+                        proj,
+                        cameraPos,
+                        out var pm4Stats);
 
-                    foreach (var (tileKey, objects) in _pm4Overlay._pm4TileObjects)
-                    {
-                        if (!_pm4Overlay.ShouldRenderPm4Tile(tileKey.tileX, tileKey.tileY))
-                            continue;
-
-                        foreach (Pm4OverlayObject obj in objects)
-                        {
-                            if (!_pm4Overlay.ShouldRenderPm4Object(obj))
-                                continue;
-
-                            var objectKey = (tileKey.tileX, tileKey.tileY, obj.Ck24, obj.ObjectPartId);
-                            Matrix4x4 objectTransform = _pm4Overlay.BuildPm4ObjectTransform(objectKey, applyPm4Transform, pm4Transform, out bool applyObjectTransform);
-                            if (!_pm4Overlay.ShouldRenderPm4Object(obj, objectTransform, applyObjectTransform, cameraPos, out _))
-                                continue;
-
-                            Vector3 boundsMin = obj.BoundsMin;
-                            Vector3 boundsMax = obj.BoundsMax;
-                            if (applyObjectTransform)
-                                TransformBounds(boundsMin, boundsMax, objectTransform, out boundsMin, out boundsMax);
-
-                            Vector3 boxColor = Pm4ColorObjectBounds;  // light pastel — container
-                            if (_pm4Overlay._highlightedPm4ObjectKeys.Contains(objectKey))
-                                boxColor = Pm4ColorHighlight;        // saturated — search hit
-                            if (_pm4Overlay._selectedPm4ObjectGroupKey.HasValue
-                                && _pm4Overlay.IsPm4ObjectInGroup(_pm4Overlay._selectedPm4ObjectGroupKey.Value, objectKey))
-                                boxColor = Pm4ColorSelection;        // saturated — selection
-
-                            _bbRenderer.BatchBoxMinMax(boundsMin, boundsMax, boxColor);
-                            pm4BoundsPreparedCount++;
-                        }
-                    }
-                    });
-                }
-
-                // Placement-Z markers: a flat slab at Z = MSUR._0x1C-as-float under each object.
-                if (_pm4Overlay._showPm4PlacementZPlane && _pm4Overlay._showPm4Overlay && _bbRenderer != null && _pm4Overlay._pm4TileObjects.Count > 0)
-                {
-                    pm4BoundsMs += MeasureDurationMs(() =>
-                    {
-                        Matrix4x4 markerTransform = _pm4Overlay.BuildPm4OverlayTransformMatrix();
-                        bool applyMarkerTransform = _pm4Overlay._pm4OverlayTranslation != Vector3.Zero
-                            || _pm4Overlay._pm4OverlayRotationDegrees.LengthSquared() > 0.0001f
-                            || _pm4Overlay._pm4OverlayScale != Vector3.One;
-
-                        foreach (var tileEntry in _pm4Overlay._pm4TileObjects)
-                        {
-                            foreach (Pm4OverlayObject obj in tileEntry.Value)
-                            {
-                                if (!_pm4Overlay.ShouldRenderPm4Object(obj))
-                                    continue;
-
-                                // No recorded height means there is nothing to mark; those objects
-                                // would all stack at world Z=0 and say nothing.
-                                if (obj.Ck24 == 0)
-                                    continue;
-
-                                // Follow the selection unless explicitly asked for all of them. The
-                                // marker answers a question about ONE object, and a thousand cubes
-                                // at once answers none of them while hiding the geometry.
-                                var thisKey = (tileEntry.Key.tileX, tileEntry.Key.tileY, obj.Ck24, obj.ObjectPartId);
-                                if (!_pm4Overlay._showPm4PlacementZForAllObjects)
-                                {
-                                    if (!_pm4Overlay._selectedPm4ObjectGroupKey.HasValue
-                                        || !_pm4Overlay.IsPm4ObjectInGroup(_pm4Overlay._selectedPm4ObjectGroupKey.Value, thisKey))
-                                    {
-                                        continue;
-                                    }
-                                }
-
-                                var markerKey = (tileEntry.Key.tileX, tileEntry.Key.tileY, obj.Ck24, obj.ObjectPartId);
-                                Matrix4x4 objTransform = _pm4Overlay.BuildPm4ObjectTransform(markerKey, applyMarkerTransform, markerTransform, out bool applyObj);
-
-                                Vector3 bMin = obj.BoundsMin;
-                                Vector3 bMax = obj.BoundsMax;
-                                if (applyObj)
-                                    TransformBounds(bMin, bMax, objTransform, out bMin, out bMax);
-
-                                // A SMALL marker at the object's centre, deliberately not the size of
-                                // the object. An earlier version spanned the object's XY footprint,
-                                // which made every marker look like the object's bounding box and
-                                // invited reading _0x1C as encoded bounds. Only the HEIGHT here comes
-                                // from the data; any width would come from geometry we already have,
-                                // so the marker carries no width worth showing.
-                                float z = BitConverter.UInt32BitsToSingle(obj.Ck24 << 8);
-                                Vector3 centre = (bMin + bMax) * 0.5f;
-                                const float MarkerHalfWidth = 1.25f;
-                                Vector3 min = new(centre.X - MarkerHalfWidth, centre.Y - MarkerHalfWidth, z - 0.1f);
-                                Vector3 max = new(centre.X + MarkerHalfWidth, centre.Y + MarkerHalfWidth, z + 0.1f);
-                                _bbRenderer.BatchBoxMinMax(min, max, new Vector3(0.35f, 0.95f, 0.45f));
-                                pm4BoundsPreparedCount++;
-                            }
-                        }
-                    });
-                }
-
-                // CK24-level bounding boxes: one merged box per CK24 object across all sub-objects.
-                if (_pm4Overlay._showPm4Ck24Bounds && _pm4Overlay._showPm4Overlay && _pm4Overlay._pm4TileObjects.Count > 0)
-                {
-                    pm4BoundsMs += MeasureDurationMs(() =>
-                    {
-                    Matrix4x4 pm4Transform = _pm4Overlay.BuildPm4OverlayTransformMatrix();
-                    bool applyPm4Transform = _pm4Overlay._pm4OverlayTranslation != Vector3.Zero
-                        || _pm4Overlay._pm4OverlayRotationDegrees.LengthSquared() > 0.0001f
-                        || _pm4Overlay._pm4OverlayScale != Vector3.One;
-
-                    // Group objects by (tileX, tileY, Ck24) to merge sub-objects into one box per CK24.
-                    var ck24Groups = new Dictionary<(int tileX, int tileY, uint ck24), (Vector3 min, Vector3 max, byte ck24Type, int count)>();
-
-                    foreach (var (tileKey, objects) in _pm4Overlay._pm4TileObjects)
-                    {
-                        if (!_pm4Overlay.ShouldRenderPm4Tile(tileKey.tileX, tileKey.tileY))
-                            continue;
-
-                        foreach (Pm4OverlayObject obj in objects)
-                        {
-                            if (!_pm4Overlay.ShouldRenderPm4ObjectType(obj.Ck24Type))
-                                continue;
-
-                            var ck24Key = (tileKey.tileX, tileKey.tileY, obj.Ck24);
-                            var objectKey = (tileKey.tileX, tileKey.tileY, obj.Ck24, obj.ObjectPartId);
-                            Matrix4x4 objectTransform = _pm4Overlay.BuildPm4ObjectTransform(objectKey, applyPm4Transform, pm4Transform, out bool applyObjectTransform);
-                            if (!_pm4Overlay.ShouldRenderPm4Object(obj, objectTransform, applyObjectTransform, cameraPos, out _))
-                                continue;
-
-                            Vector3 boundsMin = obj.BoundsMin;
-                            Vector3 boundsMax = obj.BoundsMax;
-                            if (applyObjectTransform)
-                                TransformBounds(boundsMin, boundsMax, objectTransform, out boundsMin, out boundsMax);
-
-                            if (ck24Groups.TryGetValue(ck24Key, out var existing))
-                            {
-                                ck24Groups[ck24Key] = (
-                                    Vector3.Min(existing.min, boundsMin),
-                                    Vector3.Max(existing.max, boundsMax),
-                                    existing.ck24Type,
-                                    existing.count + 1);
-                            }
-                            else
-                            {
-                                ck24Groups[ck24Key] = (boundsMin, boundsMax, obj.Ck24Type, 1);
-                            }
-                        }
-                    }
-
-                    // Render one box per CK24 object.
-                    foreach (var ((tileX, tileY, ck24), (boundsMin, boundsMax, ck24Type, count)) in ck24Groups)
-                    {
-                        // Light pastel — CK24 container color, varied by ck24Type for at-a-glance discrimination
-                        Vector3 boxColor = ck24Type switch
-                        {
-                            0x00 => new Vector3(0.65f, 0.65f, 0.75f),  // nav mesh: light pastel blue-gray
-                            0x40 or 0x41 => new Vector3(1.00f, 0.95f, 0.65f),  // M2: light pastel yellow
-                            0x42 or 0x43 => new Vector3(0.65f, 0.95f, 0.95f),  // WMO: light pastel cyan
-                            0xC0 or 0xC1 or 0xC2 or 0xC3 => new Vector3(1.00f, 0.75f, 0.60f),  // M2 exterior: light pastel orange
-                            _ => new Vector3(0.80f, 0.80f, 0.80f)  // unknown: light pastel gray
-                        };
-
-                        // Highlight the selected object's CK24 group.
-                        if (_pm4Overlay._selectedPm4ObjectKey.HasValue
-                            && _pm4Overlay._selectedPm4ObjectKey.Value.tileX == tileX
-                            && _pm4Overlay._selectedPm4ObjectKey.Value.tileY == tileY
-                            && _pm4Overlay._selectedPm4ObjectKey.Value.ck24 == ck24)
-                        {
-                            boxColor = Pm4ColorSelectedBounds;  // light pastel white — clear container
-                        }
-
-                        _bbRenderer.BatchBoxMinMax(boundsMin, boundsMax, boxColor);
-                        pm4BoundsPreparedCount++;
-                    }
-                    });
-                }
-
-                if (_pm4Overlay._showPm4GeneratedPlacements)
-                {
-                    foreach (Pm4GeneratedPlacements.RecoveredBox box in Pm4GeneratedPlacements.Boxes)
-                    {
-                        if (_pm4Overlay._pm4GeneratedPlacementsTerrainlessOnly && !box.OnTileWithoutTerrain)
-                            continue;
-
-                        // Never box an object that is already there. This overlay exists to show what
-                        // is MISSING; drawing a cage around a WMO the scene has already placed and
-                        // named adds nothing and buries the geometry underneath it.
-                        if (HasRealPlacementInside(box.Min, box.Max))
-                            continue;
-
-                        // Green where the shape match is tight, amber where it is loose. A recovered
-                        // name is a guess and the colour has to say so without a label being read.
-                        Vector3 color = box.Score <= 0.05 ? new Vector3(0.35f, 0.95f, 0.45f)
-                            : box.Score <= 0.15 ? new Vector3(0.75f, 0.95f, 0.40f)
-                            : new Vector3(0.98f, 0.75f, 0.30f);
-
-                        _bbRenderer.BatchBoxMinMax(box.Min, box.Max, color);
-                        pm4BoundsPreparedCount++;
-                    }
-                }
-
-                _bbRenderer.FlushBatch(view, proj);
-
-                _gl.DepthMask(true);
-            }
-
-            // 5+6. Batched overlay rendering (POI pins + taxi paths) — single draw call
-            if (_bbRenderer != null)
-            {
-                _bbRenderer.BeginBatch();
-                _bbRenderer.BeginSolidBatch();
-
-                _pm4Overlay._pm4VisibleObjectCount = 0;
-                _pm4Overlay._pm4VisibleLineCount = 0;
-                _pm4Overlay._pm4VisibleTriangleCount = 0;
-                _pm4Overlay._pm4VisiblePositionRefCount = 0;
-
-                pm4GeometryPrepareMs = MeasureDurationMs(() =>
-                {
-                if (_pm4Overlay._showPm4Overlay && _pm4Overlay._pm4TileObjects.Count > 0)
-                {
-                    Matrix4x4 pm4Transform = _pm4Overlay.BuildPm4OverlayTransformMatrix();
-                    bool applyPm4Transform = _pm4Overlay._pm4OverlayTranslation != Vector3.Zero
-                        || _pm4Overlay._pm4OverlayRotationDegrees.LengthSquared() > 0.0001f
-                        || _pm4Overlay._pm4OverlayScale != Vector3.One;
-
-                    foreach (var (tileKey, objects) in _pm4Overlay._pm4TileObjects)
-                    {
-                        if (!_pm4Overlay.ShouldRenderPm4Tile(tileKey.tileX, tileKey.tileY))
-                            continue;
-
-                        if (_pm4Overlay._showPm4PositionRefs
-                            && _pm4Overlay._pm4TilePositionRefs.TryGetValue(tileKey, out List<Vector3>? positionRefs)
-                            && positionRefs.Count > 0)
-                        {
-                            for (int i = 0; i < positionRefs.Count; i++)
-                            {
-                                Vector3 marker = applyPm4Transform ? ApplyPm4OverlayTransform(positionRefs[i], pm4Transform) : positionRefs[i];
-                                _bbRenderer.BatchPin(marker, 16f, 3f, Pm4ColorMprl);
-                            }
-
-                            _pm4Overlay._pm4VisiblePositionRefCount += positionRefs.Count;
-                        }
-
-                        foreach (Pm4OverlayObject obj in objects)
-                        {
-                            if (!_pm4Overlay.ShouldRenderPm4ObjectType(obj.Ck24Type))
-                                continue;
-
-                            var objectKey = (tileKey.tileX, tileKey.tileY, obj.Ck24, obj.ObjectPartId);
-                            Matrix4x4 objectTransform = _pm4Overlay.BuildPm4ObjectTransform(objectKey, applyPm4Transform, pm4Transform, out bool applyObjectTransform);
-                            Matrix4x4 geometryTransform = BuildPm4GeometryTransform(obj, objectTransform, applyObjectTransform);
-
-                            if (!_pm4Overlay.ShouldRenderPm4Object(obj, objectTransform, applyObjectTransform, cameraPos, out Vector3 transformedCenter))
-                                continue;
-
-                            _pm4Overlay._pm4VisibleObjectCount++;
-                            Vector3 pm4Color = _pm4Overlay.GetPm4ObjectColor(tileKey, obj);
-                            if (_pm4Overlay._highlightedPm4ObjectKeys.Contains(objectKey))
-                                pm4Color = Pm4ColorHighlight;  // saturated teal — search hit
-                            if (_pm4Overlay._selectedPm4ObjectGroupKey.HasValue
-                                && _pm4Overlay.IsPm4ObjectInGroup(_pm4Overlay._selectedPm4ObjectGroupKey.Value, objectKey))
-                                pm4Color = Pm4ColorSelection;  // saturated yellow — selection
-
-                            if (_pm4Overlay._showPm4SolidOverlay && obj.Triangles.Count > 0)
-                            {
-                                for (int i = 0; i < obj.Triangles.Count; i++)
-                                {
-                                    Pm4Triangle tri = obj.Triangles[i];
-                                    Vector3 a = ApplyPm4OverlayTransform(tri.A, geometryTransform);
-                                    Vector3 b = ApplyPm4OverlayTransform(tri.B, geometryTransform);
-                                    Vector3 c = ApplyPm4OverlayTransform(tri.C, geometryTransform);
-                                    _bbRenderer.BatchTriangle(a, b, c, pm4Color, 0.20f);
-                                }
-                                _pm4Overlay._pm4VisibleTriangleCount += obj.Triangles.Count;
-                            }
-
-                            for (int i = 0; i < obj.Lines.Count; i++)
-                            {
-                                Pm4LineSegment line = obj.Lines[i];
-                                Vector3 from = ApplyPm4OverlayTransform(line.From, geometryTransform);
-                                Vector3 to = ApplyPm4OverlayTransform(line.To, geometryTransform);
-                                _bbRenderer.BatchLine(from, to, pm4Color);
-                            }
-
-                            _pm4Overlay._pm4VisibleLineCount += obj.Lines.Count;
-
-                            if (_pm4Overlay._showPm4ObjectCentroids)
-                            {
-                                // Centroid is a per-object marker, not mesh — use dedicated dark pastel
-                                _bbRenderer.BatchPin(transformedCenter, 22f, 4f, Pm4ColorCentroid);
-                            }
-                        }
-                    }
-                }
-                });
-                pm4GeometryPreparedCount = _pm4Overlay._pm4VisibleLineCount + _pm4Overlay._pm4VisibleTriangleCount;
-                pm4GeometrySubmittedCount = pm4GeometryPreparedCount;
-
-                if (_pm4Overlay._showPm4Overlay)
-                {
-                    bool pm4IgnoreDepth = _pm4Overlay._pm4OverlayIgnoreDepth;
-
-                    if (_pm4Overlay._showPm4SolidOverlay && _pm4Overlay._pm4VisibleTriangleCount > 0)
-                    {
-                        _gl.Enable(EnableCap.Blend);
-                        _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
-                        if (pm4IgnoreDepth)
-                        {
-                            _gl.Disable(EnableCap.DepthTest);
-                        }
-                        else
-                        {
-                            _gl.Enable(EnableCap.DepthTest);
-                            _gl.DepthFunc(DepthFunction.Lequal);
-                        }
-
-                        _gl.DepthMask(false);
-                        _gl.Disable(EnableCap.CullFace);
-                        pm4GeometrySubmitMs += MeasureDurationMs(() => _bbRenderer.FlushSolidBatch(view, proj));
-                        _gl.Enable(EnableCap.CullFace);
-                        _gl.Disable(EnableCap.Blend);
-                    }
-
-                    // MSCN/MSPV node markers — solid filled cubes. Bright saturated colors
-                    // (cyan/magenta) so they pop against the pastel mesh.
-                    pm4NodesMs += MeasureDurationMs(() =>
-                    {
-                    if (_pm4Overlay._pm4RenderNodesAsCubes && (_pm4Overlay._showPm4MscnNodes || _pm4Overlay._showPm4MspvNodes))
-                    {
-                        if (_pm4Overlay._showPm4MscnNodes)
-                            _pm4Overlay.EnsurePm4MscnData();
-                        if (_pm4Overlay._showPm4MspvNodes)
-                            _pm4Overlay.EnsurePm4MspvData();
-
-                        if (_pm4Overlay._showPm4SolidOverlay || _pm4Overlay._pm4VisibleTriangleCount == 0)
-                        {
-                            _gl.Enable(EnableCap.Blend);
-                            _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
-                            if (pm4IgnoreDepth)
-                                _gl.Disable(EnableCap.DepthTest);
-                            else
-                            {
-                                _gl.Enable(EnableCap.DepthTest);
-                                _gl.DepthFunc(DepthFunction.Lequal);
-                            }
-                            _gl.DepthMask(false);
-                            _gl.Disable(EnableCap.CullFace);
-
-                            int mscnDrawn = 0;
-                            if (_pm4Overlay._showPm4MscnNodes && _pm4Overlay._pm4TileMscnPoints.Count > 0)
-                            {
-                                int limit = 15000;
-                                foreach (var kv in _pm4Overlay._pm4TileMscnPoints)
-                                {
-                                    var pts = kv.Value;
-                                    if (pts == null) continue;
-                                    for (int i = 0; i < pts.Count && mscnDrawn < limit; i++)
-                                    {
-                                        _bbRenderer.BatchSolidCube(pts[i], _pm4Overlay._pm4MscnCubeSize, Pm4ColorMscn, _pm4Overlay._pm4MscnCubeAlpha);
-                                        mscnDrawn++;
-                                    }
-                                }
-                            }
-
-                            int mspvDrawn = 0;
-                            if (_pm4Overlay._showPm4MspvNodes && _pm4Overlay._pm4TileMspvPoints.Count > 0)
-                            {
-                                int limit = 8000;
-                                foreach (var kv in _pm4Overlay._pm4TileMspvPoints)
-                                {
-                                    var pts = kv.Value;
-                                    if (pts == null) continue;
-                                    for (int i = 0; i < pts.Count && mspvDrawn < limit; i++)
-                                    {
-                                        _bbRenderer.BatchSolidCube(pts[i], _pm4Overlay._pm4MspvCubeSize, Pm4ColorMspv, _pm4Overlay._pm4MspvCubeAlpha);
-                                        mspvDrawn++;
-                                    }
-                                }
-                            }
-
-                            if (mscnDrawn > 0 || mspvDrawn > 0)
-                            {
-                                _bbRenderer.FlushSolidBatch(view, proj);
-                                _pm4Overlay._pm4VisiblePositionRefCount += mscnDrawn + mspvDrawn;
-                                pm4NodesPreparedCount += mscnDrawn + mspvDrawn;
-                            }
-                            _gl.Enable(EnableCap.CullFace);
-                            _gl.Disable(EnableCap.Blend);
-                        }
-                    }
-                    });
-
-                    bool hasPm4LineGeometry = _pm4Overlay._pm4VisibleLineCount > 0
-                        || _pm4Overlay._pm4VisiblePositionRefCount > 0
-                        || (_pm4Overlay._showPm4ObjectCentroids && _pm4Overlay._pm4VisibleObjectCount > 0);
-                    if (hasPm4LineGeometry)
-                    {
-                        _gl.LineWidth(_pm4Overlay._pm4WireframeLineWidth);
-                        if (pm4IgnoreDepth)
-                        {
-                            _gl.Disable(EnableCap.DepthTest);
-                        }
-                        else
-                        {
-                            _gl.Enable(EnableCap.DepthTest);
-                            _gl.DepthFunc(DepthFunction.Lequal);
-                        }
-
-                        // MSCN node overlay (legacy wireframe pin mode)
-                        if (!_pm4Overlay._pm4RenderNodesAsCubes && _pm4Overlay._showPm4MscnNodes && _pm4Overlay._pm4TileMscnPoints.Count > 0)
-                        {
-                            pm4NodesMs += MeasureDurationMs(() =>
-                            {
-                                _pm4Overlay.EnsurePm4MscnData();
-                                int limit = 15000, drawn = 0;
-                                foreach (var kv in _pm4Overlay._pm4TileMscnPoints)
-                                {
-                                    var pts = kv.Value;
-                                    if (pts == null) continue;
-                                    for (int i = 0; i < pts.Count && drawn < limit; i++)
-                                    {
-                                        _bbRenderer.BatchPin(pts[i], _pm4Overlay._pm4MscnCubeSize * 2.0f, _pm4Overlay._pm4MscnCubeSize * 0.5f, Pm4ColorMscn);
-                                        drawn++;
-                                    }
-                                }
-                                _pm4Overlay._pm4VisiblePositionRefCount += drawn;
-                                pm4NodesPreparedCount += drawn;
-                            });
-                        }
-                        if (!_pm4Overlay._pm4RenderNodesAsCubes && _pm4Overlay._showPm4MspvNodes && _pm4Overlay._pm4TileMspvPoints.Count > 0)
-                        {
-                            pm4NodesMs += MeasureDurationMs(() =>
-                            {
-                                _pm4Overlay.EnsurePm4MspvData();
-                                int limit = 8000, drawn = 0;
-                                foreach (var kv in _pm4Overlay._pm4TileMspvPoints)
-                                {
-                                    var pts = kv.Value;
-                                    if (pts == null) continue;
-                                    for (int i = 0; i < pts.Count && drawn < limit; i++)
-                                    {
-                                        _bbRenderer.BatchPin(pts[i], _pm4Overlay._pm4MspvCubeSize * 2.0f, _pm4Overlay._pm4MspvCubeSize * 0.5f, Pm4ColorMspv);
-                                        drawn++;
-                                    }
-                                }
-                                _pm4Overlay._pm4VisiblePositionRefCount += drawn;
-                                pm4NodesPreparedCount += drawn;
-                            });
-                        }
-
-                        _gl.DepthMask(false);
-                        pm4GeometrySubmitMs += MeasureDurationMs(() => _bbRenderer.FlushBatch(view, proj));
-                        _gl.LineWidth(1.0f);
-                    }
-
-                    // Reset default state and clear PM4 primitives so other overlays use their normal pass.
-                    _gl.Enable(EnableCap.DepthTest);
-                    _gl.DepthFunc(DepthFunction.Lequal);
-                    _gl.DepthMask(true);
-                    _gl.Disable(EnableCap.Blend);
-
-                    _bbRenderer.BeginBatch();
-                    _bbRenderer.BeginSolidBatch();
+                    pm4BoundsMs += pm4Stats.BoundsMs;
+                    pm4BoundsPreparedCount += pm4Stats.BoundsPreparedCount;
+                    pm4GeometryPrepareMs += pm4Stats.GeometryPrepareMs;
+                    pm4GeometrySubmitMs += pm4Stats.GeometrySubmitMs;
+                    pm4GeometryPreparedCount += pm4Stats.GeometryPreparedCount;
+                    pm4GeometrySubmittedCount += pm4Stats.GeometrySubmittedCount;
+                    pm4NodesMs += pm4Stats.NodesMs;
+                    pm4NodesPreparedCount += pm4Stats.NodesPreparedCount;
                 }
 
                 poiTaxiMs = MeasureDurationMs(() =>
@@ -4571,10 +4292,10 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                     frame.SetOverlayOwner(
                         WorldOverlayOwners.Pm4Bounds,
                         pm4BoundsMs,
-                        _bbRenderer != null && _pm4Overlay._showPm4Overlay && (_pm4Overlay._showPm4ObjectBounds || _pm4Overlay._showPm4Ck24Bounds || _pm4Overlay._showPm4PlacementZPlane),
+                        _bbRenderer != null && _pm4Overlay._showPm4Overlay && (_pm4Overlay._showPm4ObjectBounds || _pm4Overlay._showPm4Ck24Bounds || _pm4Overlay._showPm4PlacementZPlane || _pm4Overlay._showPm4ExtrudedWalls),
                         pm4BoundsPreparedCount,
                         pm4BoundsPreparedCount,
-                        _bbRenderer != null && _pm4Overlay._showPm4Overlay && (_pm4Overlay._showPm4ObjectBounds || _pm4Overlay._showPm4Ck24Bounds || _pm4Overlay._showPm4PlacementZPlane) ? "not_cached" : "disabled");
+                        _bbRenderer != null && _pm4Overlay._showPm4Overlay && (_pm4Overlay._showPm4ObjectBounds || _pm4Overlay._showPm4Ck24Bounds || _pm4Overlay._showPm4PlacementZPlane || _pm4Overlay._showPm4ExtrudedWalls) ? "not_cached" : "disabled");
                     frame.SetOverlayOwner(
                         WorldOverlayOwners.Pm4GeometryPrepare,
                         pm4GeometryPrepareMs,
@@ -4630,6 +4351,18 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
 
         // Boundary probe: the coordinator has returned, so anything after this is epilogue.
         double postCoordinatorMs = frameTimer.Elapsed.TotalMilliseconds;
+
+        _gl.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
+        _gl.Disable(EnableCap.Blend);
+        _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+        _gl.DepthMask(true);
+        _gl.Enable(EnableCap.DepthTest);
+        _gl.DepthFunc(DepthFunction.Lequal);
+        _gl.Enable(EnableCap.CullFace);
+        _gl.UseProgram(0);
+        _gl.BindVertexArray(0);
+        _gl.ActiveTexture(TextureUnit.Texture0);
+        _gl.BindTexture(TextureTarget.Texture2D, 0);
 
         if (!continuedPastTerrain)
         {
@@ -4823,8 +4556,11 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
         Matrix4x4.Invert(proj, out var invProj);
         Matrix4x4.Invert(view, out var invView);
 
-        // Near point in clip space → world
-        var nearClip = new Vector4(ndcX, ndcY, -1f, 1f);
+        // Near point in clip space → world.
+        // System.Numerics Matrix4x4.CreatePerspectiveFieldOfView uses DirectX clip space conventions
+        // where near plane is Z = 0 and far plane is Z = 1. Using Z = -1 caused the ray origin to be
+        // computed ~1000 units behind the camera, reversing depth order and picking objects behind the viewer.
+        var nearClip = new Vector4(ndcX, ndcY, 0f, 1f);
         var nearView = Vector4.Transform(nearClip, invProj);
         nearView /= nearView.W;
         var nearWorld = Vector4.Transform(nearView, invView);
@@ -4898,6 +4634,7 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
     public void Dispose()
     {
         _pm4Overlay.ReleasePm4LoadCancellation(cancelPendingLoad: true);
+        _pm4Overlay.MeshRenderer.Dispose();
         _audioRuntime?.Dispose();
         _audioRuntime = null;
         _terrainManager.OnTileLoaded -= OnTileLoaded;

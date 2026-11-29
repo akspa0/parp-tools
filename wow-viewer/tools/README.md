@@ -19,6 +19,16 @@ For tool-specific syntax, run:
 dotnet run --project I:/parp/parp-tools/wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- --help
 ```
 
+## Release Archives
+
+Each platform has a separate self-contained viewer ZIP and CLI-tools ZIP. The CLI-tools ZIP contains
+all ten apphosts, project DLLs, dependency manifests, runtime configuration files, this README, and
+helper scripts at its root (scripts are in `scripts/`). Shared DBDs, listfiles, runtime libraries, and
+project dependencies are published once into the common tools output directory; there are no per-tool
+copies of those files. The viewer is not in the CLI-tools ZIP. No .NET runtime is required. From the
+extracted CLI-tools ZIP, run `WowViewer.Tool.Inspect.exe --help` on Windows or
+`./WowViewer.Tool.Inspect --help` on Linux/macOS.
+
 Client roots are runtime inputs. `H:\CLIENTS` is a known-good local library path in this workspace,
 but portable scripts and tests should take client roots as parameters.
 
@@ -32,6 +42,7 @@ but portable scripts and tests should take client roots as parameters.
 | `capture/` | `WowViewer.Tool.Capture` | Headless terrain tile render via `render`. |
 | `validation-capture/` | `WowViewer.Tool.ValidationCapture` | Production scene capture, batch capture, and render profiling via `capture`, `capture-batch`, and `profile-render`. |
 | `mask-validate/` | `WowViewer.Tool.MaskValidate` | ADT texture/mask validation for loose ADTs or MPQ-backed archive paths. |
+| `population/` | `WowViewer.Tool.PopulationExtractor` | TrinityCore (3.3.5a) and Alpha-Core (0.5.3) SQL world spawn, creature, gameobject, and gossip dataset extractor. |
 | `wdl-read/` | `WowViewer.Tool.WdlRead` | WDL MARE read and synthetic WDL lattice generation via `read` and `synth`. |
 | `wmo-minimap/` | `WowViewer.Tool.WmoMinimap` | Minimap archive probes and WMO minimap DBC-chain investigation. |
 | `enrich/` | `WowViewer.Tool.V22Enrich` | V18 store asset enrichment stream generation for M2, WMO, and BLP references. |
@@ -85,6 +96,13 @@ Current Alpha Rosetta boundary:
   MD5Translate behavior, pin placement, and YY_XX versus XX_YY capture assumptions before reopening map bytes.
 - Do not change the base map renderer, terrain adapter, scene loader, culling policy, or protected writer
   to fix a generated minimap artifact.
+
+### Restore the Development Map
+
+For the PM4-backed `development` map workflow, use the
+[Development Map Restoration guide](../docs/WoWViewer/development-map-restoration.md). It documents the
+required local corpora and ledger, safe output isolation, a one-tile smoke run, full-batch validation,
+and loading the output as a loose overlay.
 
 ### Convert Formats
 

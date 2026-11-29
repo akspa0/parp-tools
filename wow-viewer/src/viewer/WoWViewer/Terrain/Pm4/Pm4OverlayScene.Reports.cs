@@ -86,6 +86,48 @@ namespace WoWViewer.Terrain;
 public sealed partial class Pm4OverlayScene
 {
 
+    /// <summary>
+    /// Builds the per-tile MPRL object-group catalog for one PM4 source path. The groups are keyed
+    /// by <c>MPRL.Unk04</c> (= <c>MSLK.GroupObjectId</c>) and carry the nearest authored model and a
+    /// class-consistency flag. Read-only; returns an empty list when the source is unavailable.
+    /// </summary>
+    public IReadOnlyList<WowViewer.Core.PM4.Research.Pm4ObjectGroupEntry> BuildPm4ObjectGroups(string sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath)
+            || !TryGetPm4ResearchContext(sourcePath, out Pm4ResearchContext? context)
+            || context?.RawDocument is null)
+        {
+            return [];
+        }
+
+        WowViewer.Core.Maps.AdtPlacementCatalog? catalog = null;
+        string? adtPath = WowViewer.Core.PM4.Services.Pm4CoordinateService.TryGetObj0PathForPm4(sourcePath);
+        if (adtPath is not null && File.Exists(adtPath))
+        {
+            try
+            {
+                catalog = WowViewer.Core.IO.Maps.AdtPlacementReader.Read(adtPath);
+            }
+            catch (InvalidDataException)
+            {
+                catalog = null;
+            }
+        }
+
+        return WowViewer.Core.PM4.Research.Pm4ObjectGroupCatalog.Build(context.RawDocument, catalog);
+    }
+
+    /// <summary>Returns the source path of the currently selected PM4 object, if any.</summary>
+    public string? GetSelectedPm4SourcePath()
+    {
+        if (!_selectedPm4ObjectKey.HasValue
+            || !_pm4ObjectLookup.TryGetValue(_selectedPm4ObjectKey.Value, out Pm4OverlayObject? selected))
+        {
+            return null;
+        }
+        return selected.SourcePath;
+    }
+
     public string BuildPm4OverlayInterchangeJson(bool includeGeometry = true)
     {
         static float[] VectorToArray(Vector3 v) => new[] { v.X, v.Y, v.Z };
@@ -370,7 +412,7 @@ public sealed partial class Pm4OverlayScene
                 if (objects.Count == 0)
                     zeroObjectFiles++;
 
-                if (exportedTiles.TryGetValue((effectiveTileX, effectiveTileY), out List<Pm4OverlayObject>? existingObjects))
+                if (exportedTiles.TryGetValue((fileTileX, fileTileY), out List<Pm4OverlayObject>? existingObjects))
                 {
                     int objectPartOffset = existingObjects.Count;
                     objects = RebasePm4ObjectParts(objects, objectPartOffset);
@@ -378,7 +420,7 @@ public sealed partial class Pm4OverlayScene
                 }
                 else
                 {
-                    exportedTiles[(effectiveTileX, effectiveTileY)] = objects;
+                    exportedTiles[(fileTileX, fileTileY)] = objects;
                 }
 
                 exportedObjectCount += objects.Count;
@@ -441,11 +483,38 @@ public sealed partial class Pm4OverlayScene
             string tileObjPath = Path.Combine(tileDirectory, $"tile_{tileX:D2}_{tileY:D2}.obj");
             File.WriteAllText(tileObjPath, BuildPm4ObjText(objects, tileX, tileY), Encoding.UTF8);
 
+            // Group objects into discrete buckets (combined doodads or unified WMO objects by Ck24)
+            // instead of spamming fragmented individual parts.
+            var doodadParts = new List<Pm4OverlayObject>();
+            var ck24Buckets = new Dictionary<uint, List<Pm4OverlayObject>>();
             foreach (Pm4OverlayObject obj in objects)
             {
-                string fileName = $"ck24_{obj.Ck24:X6}_part_{obj.ObjectPartId:D4}_type_{obj.Ck24Type:X2}_obj_{obj.Ck24ObjectId:D5}.obj";
-                string objectPath = Path.Combine(tileDirectory, fileName);
-                File.WriteAllText(objectPath, BuildPm4ObjText(new[] { obj }, tileX, tileY), Encoding.UTF8);
+                if (obj.Ck24 == 0)
+                {
+                    doodadParts.Add(obj);
+                }
+                else
+                {
+                    if (!ck24Buckets.TryGetValue(obj.Ck24, out var bucketList))
+                    {
+                        bucketList = new List<Pm4OverlayObject>();
+                        ck24Buckets[obj.Ck24] = bucketList;
+                    }
+                    bucketList.Add(obj);
+                }
+            }
+
+            if (doodadParts.Count > 0)
+            {
+                string doodadsPath = Path.Combine(tileDirectory, "doodads.obj");
+                File.WriteAllText(doodadsPath, BuildPm4ObjText(doodadParts, tileX, tileY), Encoding.UTF8);
+            }
+
+            foreach (var (ck24, bucketObjects) in ck24Buckets.OrderBy(static b => b.Key))
+            {
+                byte sampleType = bucketObjects[0].Ck24Type;
+                string objectPath = Path.Combine(tileDirectory, $"object_ck24_{ck24:X6}_type_{sampleType:X2}.obj");
+                File.WriteAllText(objectPath, BuildPm4ObjText(bucketObjects, tileX, tileY), Encoding.UTF8);
             }
 
             tileSummaries.Add(new
@@ -800,71 +869,6 @@ public sealed partial class Pm4OverlayScene
                 && Math.Abs(candidate.tileY - center.Value.tileY) <= Pm4MatchCameraTileRadius);
     }
 
-    internal Pm4ObjectMatchReport BuildPm4ObjectMatchReport(int maxMatchesPerObject = 8)
-    {
-        EnsurePm4OverlayMatchesCameraWindow(GetPm4LoadAnchorCameraPosition());
-
-        if (_instancesDirty)
-            RebuildInstanceLists();
-
-        int resolvedMaxMatches = Math.Max(1, maxMatchesPerObject);
-        List<Pm4ObjectMatchState> pm4Objects = BuildPm4ObjectMatchStates();
-        List<Pm4PlacementMatchState> placements = BuildPm4PlacementMatchStates();
-        List<Pm4AssetProfileState> assetProfiles = BuildPm4AssetProfileStates(placements);
-
-        int objectsWithCandidates = 0;
-        int objectsWithNearCandidates = 0;
-        List<Pm4ObjectMatchObject> reports = new(pm4Objects.Count);
-
-        foreach (Pm4ObjectMatchState pm4Object in pm4Objects)
-        {
-            Pm4ObjectMatchObject report = BuildPm4ObjectMatchObject(pm4Object, placements, assetProfiles, resolvedMaxMatches);
-            if (report.CandidateCount > 0)
-                objectsWithCandidates++;
-
-            if (report.NearCandidateCount > 0)
-                objectsWithNearCandidates++;
-
-            reports.Add(report);
-        }
-
-        return new Pm4ObjectMatchReport(
-            DateTime.UtcNow,
-            _terrainManager.MapName,
-            _pm4Status,
-            new Pm4ObjectMatchSummary(
-                pm4Objects.Count,
-                placements.Count(static placement => placement.Kind == "wmo"),
-                placements.Count(static placement => placement.Kind == "m2"),
-                objectsWithCandidates,
-                objectsWithNearCandidates,
-                resolvedMaxMatches),
-            reports);
-    }
-
-    internal bool TryBuildSelectedPm4ObjectMatch(int maxMatchesPerObject, out Pm4ObjectMatchObject objectMatch)
-    {
-        objectMatch = null!;
-
-        EnsurePm4OverlayMatchesCameraWindow(GetPm4LoadAnchorCameraPosition());
-
-        if (_instancesDirty)
-            RebuildInstanceLists();
-
-        if (!_selectedPm4ObjectKey.HasValue)
-            return false;
-
-        var objectKey = _selectedPm4ObjectKey.Value;
-        if (!_pm4ObjectLookup.TryGetValue(objectKey, out Pm4OverlayObject? obj))
-            return false;
-
-        Pm4ObjectMatchState pm4Object = BuildPm4ObjectMatchState(objectKey.tileX, objectKey.tileY, objectKey, obj);
-        List<Pm4PlacementMatchState> placements = BuildPm4PlacementMatchStates();
-        List<Pm4AssetProfileState> assetProfiles = BuildPm4AssetProfileStates(placements);
-        objectMatch = BuildPm4ObjectMatchObject(pm4Object, placements, assetProfiles, Math.Max(1, maxMatchesPerObject));
-        return true;
-    }
-
     private List<Pm4ObjectMatchState> BuildPm4ObjectMatchStates()
     {
         List<Pm4ObjectMatchState> states = new(_pm4ObjectLookup.Count);
@@ -1137,6 +1141,10 @@ public sealed partial class Pm4OverlayScene
     {
         return _pm4ColorMode switch
         {
+            Pm4OverlayColorMode.InstanceCluster => Pm4ColorCodingService.Instance.GetInstanceColor(obj, tileKey),
+            Pm4OverlayColorMode.SemanticCategory => Pm4ColorCodingService.Instance.GetSemanticCategoryColor(obj.Ck24Type, obj.DominantGroupKey),
+            Pm4OverlayColorMode.ElevationRamp => Pm4ColorCodingService.Instance.GetElevationColor(obj.PlacementAnchor.Z + obj.Center.Z, _pm4MinObjectZ, _pm4MaxObjectZ),
+            Pm4OverlayColorMode.MatchStatus => Pm4ColorCodingService.Instance.GetMatchStatusColor(false, false, obj.Ck24Type),
             Pm4OverlayColorMode.PlacementZ => ColorFromSeed(obj.Ck24),
             Pm4OverlayColorMode.Population => obj.Ck24 == 0
                 ? new Vector3(0.95f, 0.55f, 0.20f)
@@ -1287,6 +1295,38 @@ public sealed partial class Pm4OverlayScene
             {
                 maxEntries = Math.Max(1, maxEntries);
 
+                if (_pm4ColorMode == Pm4OverlayColorMode.InstanceCluster ||
+                    _pm4ColorMode == Pm4OverlayColorMode.SemanticCategory ||
+                    _pm4ColorMode == Pm4OverlayColorMode.ElevationRamp ||
+                    _pm4ColorMode == Pm4OverlayColorMode.MatchStatus)
+                {
+                    Pm4ColorPalette palette = _pm4ColorMode switch
+                    {
+                        Pm4OverlayColorMode.InstanceCluster => Pm4ColorPalette.InstanceCluster,
+                        Pm4OverlayColorMode.SemanticCategory => Pm4ColorPalette.SemanticCategory,
+                        Pm4OverlayColorMode.ElevationRamp => Pm4ColorPalette.ElevationRamp,
+                        _ => Pm4ColorPalette.MatchStatus
+                    };
+
+                    float minZ = float.IsFinite(_pm4MinObjectZ) ? _pm4MinObjectZ : 0f;
+                    float maxZ = float.IsFinite(_pm4MaxObjectZ) ? _pm4MaxObjectZ : (minZ + 100f);
+                    var visibleObjects = EnumerateVisiblePm4OverlayObjects().Select(static t => t.obj);
+                    var svcEntries = Pm4ColorCodingService.Instance.GetLegendEntries(palette, visibleObjects, minZ, maxZ);
+                    var entries = new List<Pm4ColorLegendEntry>(svcEntries.Count);
+                    foreach (var e in svcEntries)
+                    {
+                        entries.Add(new Pm4ColorLegendEntry(e.Label, e.Color, e.Count, false));
+                    }
+                    string desc = _pm4ColorMode switch
+                    {
+                        Pm4OverlayColorMode.InstanceCluster => "Unique contrasting hues per instance/cluster derived from spatial hash.",
+                        Pm4OverlayColorMode.SemanticCategory => "Semantic role classification (doodads, floors, walls, connectors).",
+                        Pm4OverlayColorMode.ElevationRamp => "Continuous 4-stop perceptual gradient by world elevation Z.",
+                        _ => "Curation match status between ADT placements and PM4 collision hulls."
+                    };
+                    return new Pm4ColorLegendInfo(_pm4ColorMode, _pm4ColorMode == Pm4OverlayColorMode.ElevationRamp, desc, entries.Count, entries);
+                }
+
                 if (_pm4ColorMode == Pm4OverlayColorMode.Height)
                 {
                     float minZ = float.IsFinite(_pm4MinObjectZ) ? _pm4MinObjectZ : 0f;
@@ -1434,6 +1474,7 @@ public sealed partial class Pm4OverlayScene
 
                 _selectedPm4ObjectKey = key;
                 _selectedPm4ObjectGroupKey = ResolvePm4ObjectGroupKey(key);
+                _pm4HullToCompoundLookup.TryGetValue(key, out _selectedCompoundObject);
                 return true;
             }
 
@@ -1522,15 +1563,33 @@ public sealed partial class Pm4OverlayScene
                     regions);
             }
 
+            private (int tileX, int tileY, uint ck24, int objectPart)? _cachedSelectedRegionInfoKey;
+            private Pm4SelectedObjectRegionInfo _cachedSelectedRegionInfo;
+
+            public void InvalidateSelectedPm4RegionCache()
+            {
+                _cachedSelectedRegionInfoKey = null;
+            }
+
             public bool TryGetSelectedPm4RegionInfo(out Pm4SelectedObjectRegionInfo info, int maxPeers = 18, int maxTypeBuckets = 4)
             {
+                if (!_selectedPm4ObjectKey.HasValue)
+                {
+                    info = default;
+                    return false;
+                }
+
+                if (_cachedSelectedRegionInfoKey.HasValue && _cachedSelectedRegionInfoKey.Value == _selectedPm4ObjectKey.Value)
+                {
+                    info = _cachedSelectedRegionInfo;
+                    return true;
+                }
+
                 info = default;
                 maxPeers = Math.Max(1, maxPeers);
                 maxTypeBuckets = Math.Max(1, maxTypeBuckets);
 
-                if (!_selectedPm4ObjectKey.HasValue
-                    || !_pm4ObjectLookup.TryGetValue(_selectedPm4ObjectKey.Value, out Pm4OverlayObject? selectedObject)
-                    || !TryGetPm4ObjectDebugInfo(_selectedPm4ObjectKey.Value, out Pm4ObjectDebugInfo selectedDebug))
+                if (!_pm4ObjectLookup.TryGetValue(_selectedPm4ObjectKey.Value, out Pm4OverlayObject? selectedObject))
                 {
                     return false;
                 }
@@ -1548,44 +1607,55 @@ public sealed partial class Pm4OverlayScene
                 int totalSurfaceCount = 0;
                 float totalHeight = 0f;
 
-                foreach (((int tileX, int tileY, uint ck24, int objectPart) key, _, Pm4ObjectDebugInfo debug) in EnumerateVisiblePm4OverlayDebugObjects())
+                int selX = _selectedPm4ObjectKey.Value.tileX;
+                int selY = _selectedPm4ObjectKey.Value.tileY;
+
+                // Restrict peer search to the 3x3 tile neighborhood around the selected object via spatial index
+                foreach ((int nX, int nY) in Pm4SpatialIndex.Instance.Get3x3Neighborhood(selX, selY))
                 {
-                    if (debug.MshdRegionId != regionId)
+                    var tileKey = (nX, nY);
+                    if (!_pm4TileObjects.TryGetValue(tileKey, out var objects))
                         continue;
 
-                    uniqueTiles.Add((key.tileX, key.tileY));
-                    uniqueCk24.Add(debug.Ck24);
-                    uniqueLinkGroups.Add(debug.LinkGroupObjectId);
-                    uniqueMscnRefs.Add(debug.DominantMscnRefIndex);
-                    totalSurfaceCount += debug.SurfaceCount;
-                    totalHeight += debug.Center.Z;
-                    if (typeCounts.TryGetValue(debug.Ck24Type, out int existingTypeCount))
-                        typeCounts[debug.Ck24Type] = existingTypeCount + 1;
-                    else
-                        typeCounts[debug.Ck24Type] = 1;
+                        for (int i = 0; i < objects.Count; i++)
+                        {
+                            Pm4OverlayObject obj = objects[i];
+                            if (obj.MshdRegionId != regionId)
+                                continue;
 
-                    bool sameCk24 = debug.Ck24 == selectedDebug.Ck24;
-                    bool sameLinkGroup = debug.LinkGroupObjectId == selectedDebug.LinkGroupObjectId;
-                    bool sameMscnRefIndex = debug.DominantMscnRefIndex == selectedDebug.DominantMscnRefIndex;
-                    if (sameCk24)
-                        sameCk24Count++;
-                    if (sameLinkGroup)
-                        sameLinkGroupCount++;
-                    if (sameMscnRefIndex)
-                        sameMscnRefCount++;
+                            var key = (tileKey.Item1, tileKey.Item2, obj.Ck24, obj.ObjectPartId);
+                            uniqueTiles.Add((key.Item1, key.Item2));
+                            uniqueCk24.Add(obj.Ck24);
+                            uniqueLinkGroups.Add(obj.LinkGroupObjectId);
+                            uniqueMscnRefs.Add(obj.DominantMscnRefIndex);
+                            totalSurfaceCount += obj.SurfaceCount;
+                            totalHeight += obj.Center.Z;
 
-                    peers.Add(new Pm4RegionPeerSummary(
-                        key,
-                        debug.Ck24Type,
-                        debug.Ck24ObjectId,
-                        debug.SurfaceCount,
-                        debug.LinkGroupObjectId,
-                        debug.DominantMscnRefIndex,
-                        debug.Center,
-                        key == _selectedPm4ObjectKey.Value,
-                        sameCk24,
-                        sameLinkGroup,
-                        sameMscnRefIndex));
+                            if (typeCounts.TryGetValue(obj.Ck24Type, out int existingTypeCount))
+                                typeCounts[obj.Ck24Type] = existingTypeCount + 1;
+                            else
+                                typeCounts[obj.Ck24Type] = 1;
+
+                            bool sameCk24 = obj.Ck24 == selectedObject.Ck24;
+                            bool sameLinkGroup = obj.LinkGroupObjectId == selectedObject.LinkGroupObjectId;
+                            bool sameMscnRefIndex = obj.DominantMscnRefIndex == selectedObject.DominantMscnRefIndex;
+                            if (sameCk24) sameCk24Count++;
+                            if (sameLinkGroup) sameLinkGroupCount++;
+                            if (sameMscnRefIndex) sameMscnRefCount++;
+
+                            peers.Add(new Pm4RegionPeerSummary(
+                                key,
+                                obj.Ck24Type,
+                                obj.Ck24ObjectId,
+                                obj.SurfaceCount,
+                                obj.LinkGroupObjectId,
+                                obj.DominantMscnRefIndex,
+                                obj.Center,
+                                key == _selectedPm4ObjectKey.Value,
+                                sameCk24,
+                                sameLinkGroup,
+                                sameMscnRefIndex));
+                        }
                 }
 
                 if (peers.Count == 0)
@@ -1616,6 +1686,9 @@ public sealed partial class Pm4OverlayScene
                     totalHeight / peers.Count,
                     BuildPm4VisibleTypeBuckets(typeCounts, maxTypeBuckets),
                     peerList);
+
+                _cachedSelectedRegionInfoKey = _selectedPm4ObjectKey;
+                _cachedSelectedRegionInfo = info;
                 return true;
             }
 
@@ -1623,6 +1696,9 @@ public sealed partial class Pm4OverlayScene
             {
                 foreach (KeyValuePair<(int tileX, int tileY), List<Pm4OverlayObject>> tileEntry in _pm4TileObjects)
                 {
+                    if (!ShouldRenderPm4Tile(tileEntry.Key.tileX, tileEntry.Key.tileY))
+                        continue;
+
                     List<Pm4OverlayObject> objects = tileEntry.Value;
                     for (int i = 0; i < objects.Count; i++)
                     {
@@ -1777,6 +1853,23 @@ public sealed partial class Pm4OverlayScene
     {
         return mode switch
         {
+            Pm4OverlayColorMode.InstanceCluster => $"instance #{value} (spatial hash)",
+            Pm4OverlayColorMode.SemanticCategory => ((byte)value) switch
+            {
+                0x03 => "0x03 — doodad mesh",
+                0x10 => "0x10 — lowest floor",
+                0x11 => "0x11 — standard floor",
+                0x13 => "0x13 — upper floor",
+                0x14 => "0x14 — angled/roof",
+                _ => $"0x{value:X2} — surface",
+            },
+            Pm4OverlayColorMode.ElevationRamp => $"elevation Z {BitConverter.UInt32BitsToSingle(value):F1} yd",
+            Pm4OverlayColorMode.MatchStatus => value switch
+            {
+                1 => "matched ADT placement",
+                2 => "live duplicated model",
+                _ => "unmatched candidate hull",
+            },
             Pm4OverlayColorMode.PlacementZ     => value == 0
                 ? "no placement height (doodad collision)"
                 : $"placement Z {BitConverter.UInt32BitsToSingle(value << 8):F2}",
@@ -1799,6 +1892,10 @@ public sealed partial class Pm4OverlayScene
     {
         return mode switch
         {
+            Pm4OverlayColorMode.InstanceCluster => ColorFromSeed(value),
+            Pm4OverlayColorMode.SemanticCategory => Pm4ColorCodingService.Instance.GetSemanticCategoryColor((byte)value, (byte)value),
+            Pm4OverlayColorMode.ElevationRamp => Pm4ColorCodingService.Instance.GetElevationColor(BitConverter.UInt32BitsToSingle(value), _pm4MinObjectZ, _pm4MaxObjectZ),
+            Pm4OverlayColorMode.MatchStatus => value == 1 ? new Vector3(0.22f, 0.88f, 0.38f) : (value == 2 ? new Vector3(1.0f, 0.82f, 0.10f) : new Vector3(0.95f, 0.38f, 0.28f)),
             Pm4OverlayColorMode.PlacementZ    => ColorFromSeed(value),
             Pm4OverlayColorMode.Population    => value == 0
                 ? new Vector3(0.95f, 0.55f, 0.20f)

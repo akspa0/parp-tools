@@ -1,0 +1,225 @@
+{
+  "version": "0.5.3",
+  "generatedUtc": "2026-10-24T23:28:42.8317019Z",
+  "totalCreatures": 57073,
+  "totalGameObjects": 35182,
+  "maps": [
+    {
+      "mapId": 0,
+      "mapName": "Azeroth",
+      "creatureCount": 23205,
+      "gameObjectCount": 17986,
+      "relativeFilePath": "map_0.json"
+    },
+    {
+      "mapId": 1,
+      "mapName": "Kalimdor",
+      "creatureCount": 26986,
+      "gameObjectCount": 14769,
+      "relativeFilePath": "map_1.json"
+    },
+    {
+      "mapId": 13,
+      "mapName": "test",
+      "creatureCount": 0,
+      "gameObjectCount": 2,
+      "relativeFilePath": "map_13.json"
+    },
+    {
+      "mapId": 30,
+      "mapName": "PVPZone01",
+      "creatureCount": 6,
+      "gameObjectCount": 0,
+      "relativeFilePath": "map_30.json"
+    },
+    {
+      "mapId": 33,
+      "mapName": "Shadowfang",
+      "creatureCount": 147,
+      "gameObjectCount": 41,
+      "relativeFilePath": "map_33.json"
+    },
+    {
+      "mapId": 34,
+      "mapName": "StormwindJail",
+      "creatureCount": 93,
+      "gameObjectCount": 2,
+      "relativeFilePath": "map_34.json"
+    },
+    {
+      "mapId": 36,
+      "mapName": "DeadminesInstance",
+      "creatureCount": 205,
+      "gameObjectCount": 52,
+      "relativeFilePath": "map_36.json"
+    },
+    {
+      "mapId": 37,
+      "mapName": "PVPZone02",
+      "creatureCount": 2,
+      "gameObjectCount": 0,
+      "relativeFilePath": "map_37.json"
+    },
+    {
+      "mapId": 43,
+      "mapName": "WailingCaverns",
+      "creatureCount": 319,
+      "gameObjectCount": 136,
+      "relativeFilePath": "map_43.json"
+    },
+    {
+      "mapId": 44,
+      "mapName": "Monastery",
+      "creatureCount": 131,
+      "gameObjectCount": 9,
+      "relativeFilePath": "map_44.json"
+    },
+    {
+      "mapId": 47,
+      "mapName": "RazorfenKraulInstance",
+      "creatureCount": 186,
+      "gameObjectCount": 156,
+      "relativeFilePath": "map_47.json"
+    },
+    {
+      "mapId": 48,
+      "mapName": "Blackfathom",
+      "creatureCount": 211,
+      "gameObjectCount": 43,
+      "relativeFilePath": "map_48.json"
+    },
+    {
+      "mapId": 70,
+      "mapName": "Uldaman",
+      "creatureCount": 327,
+      "gameObjectCount": 239,
+      "relativeFilePath": "map_70.json"
+    },
+    {
+      "mapId": 90,
+      "mapName": "GnomeragonInstance",
+      "creatureCount": 403,
+      "gameObjectCount": 90,
+      "relativeFilePath": "map_90.json"
+    },
+    {
+      "mapId": 109,
+      "mapName": "SunkenTemple",
+      "creatureCount": 315,
+      "gameObjectCount": 77,
+      "relativeFilePath": "map_109.json"
+    },
+    {
+      "mapId": 129,
+      "mapName": "RazorfenDowns",
+      "creatureCount": 262,
+      "gameObjectCount": 71,
+      "relativeFilePath": "map_129.json"
+    },
+    {
+      "mapId": 189,
+      "mapName": "Scarlet Monastery",
+      "creatureCount": 354,
+      "gameObjectCount": 95,
+      "relativeFilePath": "map_189.json"
+    },
+    {
+      "mapId": 209,
+      "mapName": "Zul\u0027Farrak",
+      "creatureCount": 274,
+      "gameObjectCount": 87,
+      "relativeFilePath": "map_209.json"
+    },
+    {
+      "mapId": 229,
+      "mapName": "Blackrock Spire",
+      "creatureCount": 594,
+      "gameObjectCount": 195,
+      "relativeFilePath": "map_229.json"
+    },
+    {
+      "mapId": 230,
+      "mapName": "Blackrock Depths",
+      "creatureCount": 1096,
+      "gameObjectCount": 460,
+      "relativeFilePath": "map_230.json"
+    },
+    {
+      "mapId": 249,
+      "mapName": "Onyxia\u0027s Lair",
+      "creatureCount": 6,
+      "gameObjectCount": 147,
+      "relativeFilePath": "map_249.json"
+    },
+    {
+      "mapId": 269,
+      "mapName": "Opening of the Dark Portal",
+      "creatureCount": 68,
+      "gameObjectCount": 0,
+      "relativeFilePath": "map_269.json"
+    },
+    {
+      "mapId": 289,
+      "mapName": "Scholomance",
+      "creatureCount": 403,
+      "gameObjectCount": 68,
+      "relativeFilePath": "map_289.json"
+    },
+    {
+      "mapId": 329,
+      "mapName": "Stratholme",
+      "creatureCount": 462,
+      "gameObjectCount": 228,
+      "relativeFilePath": "map_329.json"
+    },
+    {
+      "mapId": 349,
+      "mapName": "Maraudon",
+      "creatureCount": 624,
+      "gameObjectCount": 39,
+      "relativeFilePath": "map_349.json"
+    },
+    {
+      "mapId": 369,
+      "mapName": "Deeprun Tram",
+      "creatureCount": 22,
+      "gameObjectCount": 104,
+      "relativeFilePath": "map_369.json"
+    },
+    {
+      "mapId": 389,
+      "mapName": "Ragefire Chasm",
+      "creatureCount": 132,
+      "gameObjectCount": 13,
+      "relativeFilePath": "map_389.json"
+    },
+    {
+      "mapId": 409,
+      "mapName": "Molten Core",
+      "creatureCount": 232,
+      "gameObjectCount": 57,
+      "relativeFilePath": "map_409.json"
+    },
+    {
+      "mapId": 449,
+      "mapName": "Alliance PVP Barracks",
+      "creatureCount": 0,
+      "gameObjectCount": 14,
+      "relativeFilePath": "map_449.json"
+    },
+    {
+      "mapId": 450,
+      "mapName": "Horde PVP Barracks",
+      "creatureCount": 0,
+      "gameObjectCount": 2,
+      "relativeFilePath": "map_450.json"
+    },
+    {
+      "mapId": 451,
+      "mapName": "development",
+      "creatureCount": 8,
+      "gameObjectCount": 0,
+      "relativeFilePath": "map_451.json"
+    }
+  ]
+}

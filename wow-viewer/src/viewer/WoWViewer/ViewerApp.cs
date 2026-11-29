@@ -1,3 +1,5 @@
+using WoWViewer.Workbench.Services.TerrainControls;
+using WoWViewer.Workbench.Services.TerrainAnalysis;
 using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
@@ -56,7 +58,6 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
     {
         Overlay,
         Selection,
-        Correlation,
     }
 
     internal enum WorkspaceMode
@@ -66,28 +67,7 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         Archaeology,
     }
 
-    [Obsolete("Shell panel system deprecated in 069. Use tab system (View > Tab System). Will be removed in 070.")]
-    internal enum ShellPanelId
-    {
-        Navigator,
-        Inspector,
-        Pm4Workbench,
-        TerrainControls,
-        RuntimeStats,
-        WorldObjects,
-        ModelInfo,
-        Minimap,
-        WorkspaceBars,
-        Pm4Info,
-        Pm4SceneGraph,
-    }
 
-    internal enum ShellPanelLane
-    {
-        Left,
-        Right,
-        Floating,
-    }
 
     internal enum EditorWorkspaceTask
     {
@@ -98,34 +78,10 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         Publish,
     }
 
-    internal enum FixedBottomDrawerTab
-    {
-        Workspace,
-        Terrain,
-        Pm4,
-        World,
-        Diagnostics,
-    }
 
-    internal readonly record struct ShellPanelDefinition(
-        ShellPanelId Id,
-        string WindowName,
-        ShellPanelLane Lane,
-        float DefaultWidth,
-        float MinWidth,
-        float CompactMinWidth,
-        float MaxWidth);
 
-    internal sealed class SavedShellPanelLayout
-    {
-        public int PanelId { get; set; }
-        public float NormalizedX { get; set; }
-        public float NormalizedY { get; set; }
-        public float NormalizedWidth { get; set; }
-        public float NormalizedHeight { get; set; }
-    }
 
-    private const string ViewerProductTitle = "WoWViewer";
+    private const string ViewerProductTitle = "parp-tools WoWViewer";
     internal static readonly string ViewerDisplayVersion = GetViewerDisplayVersion();
     internal static string ViewerProductName => $"{ViewerProductTitle} v{ViewerDisplayVersion}";
 
@@ -231,28 +187,20 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
     private float _pendingSceneMouseWheelDelta;
 
     // UI state
-    private bool _showFileBrowser = true;
     private bool _showModelInfo = true;
-    private bool _showWorkspaceBarsPanel = true;
     private bool _hideUiChrome;
     private bool _showLogViewer = false;
     private bool _showMinimapWindow = false;
     private bool _showPerfWindow = false;
     private WorkspaceMode _workspaceMode = WorkspaceMode.Viewer;
     private EditorWorkspaceTask _editorWorkspaceTask = EditorWorkspaceTask.Terrain;
-    private FixedBottomDrawerTab _activeBottomDrawerTab = FixedBottomDrawerTab.Workspace;
-    private FixedBottomDrawerTab? _pendingRightSidebarSection;
-    private bool _useDockspaceUi = true;
 
     // 069 Phase 1: tab system state. On by default; can toggle off via View > Legacy Sidebar UI.
-    private bool _useTabUi = true;
-    private WorkbenchTab _activeTopTab = WorkbenchTab.Quick;
+    private WorkbenchTab _activeTopTab = WorkbenchTab.Viewer;
     private int _activeBottomTabIndex = 0;
-    private int _activeUtilitiesTabIndex = 0;
     private int _activePm4TabIndex = 0;
 
     // Workbench popout (069 Phase 14: single resizable panel, no window sprawl)
-    private bool _workbenchOpen = true;
 
     // 069 Phase 6: sticky archeology settings (persist across viewer restarts).
     private int _archeologyMinUniqueId = -1; // -1 = unset (use first detected value)
@@ -268,8 +216,6 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
     private bool _archeologyApplyToNextCapture = false;
     private bool _archeologyApplyToVideoRecording = false;
     private bool _autoOpenWorldMapsPanel;
-    private Vector2 _dockspaceHostPosition;
-    private Vector2 _dockspaceHostSize;
     private AssetCatalogView? _catalogView;
     private bool _wantOpenFile = false;
     private bool _wantExportGlb = false;
@@ -280,23 +226,6 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
     private string? _selectedPlacementSaveTargetPath;
     private string _selectedPlacementSaveStatus = "Select a tile-backed world object to stage a translation-only save.";
 
-    internal static readonly ShellPanelDefinition[] ShellPanelDefinitions =
-    {
-        new(ShellPanelId.Navigator, "Navigator", ShellPanelLane.Left, DefaultSidebarWidth, SidebarMinWidth, SidebarCompactMinWidth, SidebarMaxWidth),
-        new(ShellPanelId.Inspector, "Selection", ShellPanelLane.Right, DefaultSidebarWidth, SidebarMinWidth, SidebarCompactMinWidth, SidebarMaxWidth),
-        new(ShellPanelId.Pm4Workbench, "PM4 Workbench", ShellPanelLane.Right, 420f, 300f, 220f, SidebarMaxWidth),
-        new(ShellPanelId.TerrainControls, "Terrain Controls", ShellPanelLane.Right, DefaultSidebarWidth, SidebarMinWidth, SidebarCompactMinWidth, SidebarMaxWidth),
-        new(ShellPanelId.RuntimeStats, "Runtime Stats", ShellPanelLane.Right, DefaultSidebarWidth, SidebarMinWidth, SidebarCompactMinWidth, SidebarMaxWidth),
-        new(ShellPanelId.WorldObjects, "World Objects", ShellPanelLane.Right, 420f, 300f, 220f, SidebarMaxWidth),
-        new(ShellPanelId.ModelInfo, "Model Info", ShellPanelLane.Right, DefaultSidebarWidth, SidebarMinWidth, SidebarCompactMinWidth, SidebarMaxWidth),
-        new(ShellPanelId.Minimap, "Minimap", ShellPanelLane.Floating, 360f, 300f, 260f, 520f),
-        new(ShellPanelId.WorkspaceBars, "Workspace Bars", ShellPanelLane.Left, 360f, 280f, 240f, 520f),
-        new(ShellPanelId.Pm4Info, "PM4 Info", ShellPanelLane.Right, 400f, 280f, 200f, SidebarMaxWidth),
-        new(ShellPanelId.Pm4SceneGraph, "PM4 Scene Graph", ShellPanelLane.Right, 420f, 300f, 220f, SidebarMaxWidth),
-    };
-    private readonly Dictionary<ShellPanelId, SavedShellPanelLayout> _savedShellPanelLayouts = new();
-    private readonly HashSet<ShellPanelId> _pendingShellPanelLayoutRestore = new();
-    private bool _forceApplyShellPanelLayout;
 
     internal enum TerrainTileScope
     {
@@ -464,7 +393,7 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
 
     private float GetTopChromeHeight()
     {
-        return MenuBarHeight + GetActiveToolbarHeight();
+        return _hideUiChrome ? 0f : 28f;
     }
 
     private bool IsBottomDrawerVisible()
@@ -505,18 +434,12 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
     private Vector3 _pm4SavedOverlayTranslation = Vector3.Zero;
     private Vector3 _pm4SavedOverlayRotationDegrees = Vector3.Zero;
     private Vector3 _pm4SavedOverlayScale = Vector3.One;
-    private ShellPanelId? _pendingFocusedShellPanel;
     private Pm4ObjectMatchObject? _hoveredPm4ObjectMatch;
     private (int tileX, int tileY, uint ck24, int objectPart)? _hoveredPm4ObjectMatchKey;
     private int _hoveredPm4ObjectMatchCacheMaxMatches = -1;
     private int _pm4ObjectMatchMaxMatchesPerObject = 5;
-    private readonly Dictionary<string, SavedPm4ObjectMatchSelection> _savedPm4ObjectMatches = new(StringComparer.OrdinalIgnoreCase);
     private Pm4WmoMatchStore? _pm4WmoMatchStore;
     private Dictionary<string, Pm4WmoMatchEntry> _pm4WmoMatchEntries = new(StringComparer.OrdinalIgnoreCase);
-    private bool _showCaptureAutomationWindow = false;
-    private bool _showCameraPathWindow;
-    private bool _showUniqueIdArchaeologyWindow;
-    private bool _showWeakSignalWindow;
 
     // Camera speed (adjustable via UI)
     private float _cameraSpeed = 50f;
@@ -566,7 +489,7 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
     private string _wmoConvertSourcePath = "";
 
     // Terrain-derived minimap export state. This is intentionally separate from the retired
-    // VLM/MK dataset workflow: it invokes the direct client terrain synthesis command.
+    // offline dataset workflow: it invokes the direct client terrain synthesis command.
     private bool _showSynthesizedMinimapExportDialog;
 
     // ML Dataset build state
@@ -598,7 +521,7 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
     private readonly SqlSpawnStreamingService _sqlSpawnStreaming;
     private readonly TaxiAndAreaPoiSelectionService _taxiAndAreaPoi;
     private readonly SceneHoverAndPickService _sceneHoverPick;
-    private readonly ShellLayoutService _shellLayout;
+    private readonly ViewerUiManager _uiManager;
     private readonly WdlPreviewService _wdlPreview;
     private readonly AreaContextService _areaContext;
     private readonly StandaloneModelLoaderService _modelLoader;
@@ -613,6 +536,11 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
     private readonly ClientDialogsService _clientDialogs;
     private readonly MainMenuBarService _mainMenuBar;
     private readonly Pm4WorkbenchService _pm4Workbench;
+    private readonly ExportWorkbenchService _exportWorkbench;
+    private readonly Pm4DoodadDuplicationService _pm4DoodadDuplication;
+    private readonly Pm4MapWidePropagationService _pm4MapWidePropagation;
+    private readonly TerrainLayersPanelService _terrainLayersPanel;
+    private readonly MccvHoleDetectionService _mccvHoleDetection;
     private readonly PerfPanelService _perfPanel;
     private readonly TaxiPanelService _taxiPanel;
     private readonly TaxiPlaylistService _taxiPlaylist;
@@ -657,7 +585,7 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         _sqlSpawnStreaming = new SqlSpawnStreamingService(this);
         _taxiAndAreaPoi = new TaxiAndAreaPoiSelectionService(this);
         _sceneHoverPick = new SceneHoverAndPickService(this);
-        _shellLayout = new ShellLayoutService(this);
+        _uiManager = new ViewerUiManager(this);
         _wdlPreview = new WdlPreviewService(this);
         _areaContext = new AreaContextService(this);
         _modelLoader = new StandaloneModelLoaderService(this);
@@ -673,6 +601,11 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         _clientDialogs = new ClientDialogsService(this);
         _mainMenuBar = new MainMenuBarService(this);
         _pm4Workbench = new Pm4WorkbenchService(this);
+        _exportWorkbench = new ExportWorkbenchService(this);
+        _pm4DoodadDuplication = new Pm4DoodadDuplicationService(this);
+        _pm4MapWidePropagation = new Pm4MapWidePropagationService(this);
+        _terrainLayersPanel = new TerrainLayersPanelService(this);
+        _mccvHoleDetection = new MccvHoleDetectionService();
         _perfPanel = new PerfPanelService(this);
         _taxiPanel = new TaxiPanelService(this);
         _taxiPlaylist = new TaxiPlaylistService(this);
@@ -712,7 +645,9 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         opts.Size = new Vector2D<int>(1600, 900);
         opts.Title = ViewerProductName;
         opts.API = new GraphicsAPI(ContextAPI.OpenGL, ContextProfile.Core, ContextFlags.ForwardCompatible, new APIVersion(3, 3));
-        opts.VSync = false; // Disable VSync — let the GPU run uncapped for profiling
+        opts.VSync = true;
+        opts.FramesPerSecond = 60.0;
+        opts.UpdatesPerSecond = 60.0;
 
         _window = Window.Create(opts);
         _window.Load += () => OnLoad(initialArgs);
@@ -728,10 +663,19 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
     private void OnLoad(string[]? initialArgs)
     {
         _gl = _window.CreateOpenGL();
+        _window.VSync = true;
+        // 1 ms system timer resolution so the OnRender cadence wait sleeps in ~1 ms steps
+        // instead of the ~15.6 ms default granularity. The OS reverts this at process exit.
+        if (OperatingSystem.IsWindows())
+            timeBeginPeriod(1);
+        // Opt-in UI frame/layout diagnostic: logs per-frame shell state, layout rects and
+        // ImGui draw-data sizes to output/settings/ui-oscilloscope.log only when PARP_UI_OSCILLOSCOPE=1.
+        if (Environment.GetEnvironmentVariable("PARP_UI_OSCILLOSCOPE") == "1")
+            _uiOscilloscope = new UiOscilloscope();
         _input = _window.CreateInput();
         _imGui = new ImGuiController(_gl, _window, _input);
-        _shellLayout.SyncImGuiWindowMetrics(_window.Size, _window.FramebufferSize);
-        ImGui.GetIO().ConfigFlags |= ImGuiConfigFlags.DockingEnable;
+        _uiManager.SyncImGuiWindowMetrics(_window.Size, _window.FramebufferSize);
+        ImGui.GetIO().ConfigFlags &= ~ImGuiConfigFlags.DockingEnable;
 
         _gl.Enable(EnableCap.DepthTest);
         _gl.DepthFunc(DepthFunction.Lequal);
@@ -744,6 +688,7 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
 
         _sqlSpawnStreaming.TryAutoPopulateAlphaCoreRoot();
         _settings.LoadViewerSettings();
+        _uiManager.LoadLayout(_window.Size.X);
         _themes.ApplyActiveUiTheme();
         _captureAutomation.LoadCameraShotPoints();
         _renderQuality.DetectRenderQualityCapabilities();
@@ -754,15 +699,16 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         {
             mouse.MouseDown += (_, btn) =>
             {
-                _shellLayout.QueueImGuiMouseButtonEvent(btn, down: true);
+                _uiManager.QueueImGuiMouseButtonEvent(btn, down: true);
 
-                if (btn == MouseButton.Right && _shellLayout.CanSceneConsumeMouse(_lastMouseX, _lastMouseY))
+                if (btn == MouseButton.Right && _uiManager.CanSceneConsumeMouse(_lastMouseX, _lastMouseY))
                     _mouseDown = true;
-                if (btn == MouseButton.Left && _shellLayout.CanSceneConsumeMouse(_lastMouseX, _lastMouseY))
+                if (btn == MouseButton.Left && _uiManager.CanSceneConsumeMouse(_lastMouseX, _lastMouseY))
                 {
                     bool shift = ImGui.GetIO().KeyShift;
                     var terrainRenderer = _terrainManager?.Renderer ?? _vlmTerrainManager?.Renderer;
-                    if (terrainRenderer != null && _chunkToolEnabled)
+                    bool chunkToolActive = _uiManager.Destination == WorkbenchTab.Editor && _chunkToolEnabled;
+                    if (terrainRenderer != null && chunkToolActive)
                     {
                         bool ctrl = ImGui.GetIO().KeyCtrl;
 
@@ -780,14 +726,19 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
 
                     if (_worldScene != null)
                         _sceneHoverPick.PickObjectAtMouse(_lastMouseX, _lastMouseY, addPm4ToCollection: shift);
-                    else if (terrainRenderer != null && !shift && !_chunkToolEnabled
+                    else if (terrainRenderer != null && !shift && !chunkToolActive
                         && _terrainQuery.TryPickTerrainChunkUnderMouse(terrainRenderer, out var terrainChunk))
+                    {
+                        if (_archaeologyPanel.DonorChunkEdit.Enabled
+                            && _archaeologyPanel.DonorChunkEdit.TryToggleAt(terrainChunk))
+                            return;
                         _terrainInspection.SelectTerrainChunkFromClick(terrainChunk);
+                    }
                 }
             };
             mouse.MouseUp += (_, btn) =>
             {
-                _shellLayout.QueueImGuiMouseButtonEvent(btn, down: false);
+                _uiManager.QueueImGuiMouseButtonEvent(btn, down: false);
 
                 if (btn == MouseButton.Right) _mouseDown = false;
             };
@@ -798,7 +749,7 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
                 _lastMouseX = pos.X;
                 _lastMouseY = pos.Y;
 
-                if (_mouseDown && !_shellLayout.IsSceneMouseCaptureBlocked(_lastMouseX, _lastMouseY))
+                if (_mouseDown && !_uiManager.IsSceneMouseCaptureBlocked(_lastMouseX, _lastMouseY))
                 {
                     if (_captureAutomation._taxiRideCameraEnabled)
                     {
@@ -823,10 +774,18 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
 
     private void OnUpdate(double dt)
     {
-        _shellLayout.SyncImGuiWindowMetrics(_window.Size, _window.FramebufferSize);
-        _imGui.Update((float)dt);
-        _shellLayout.FlushPendingImGuiMouseButtonEvents();
+        _uiManager.SyncImGuiWindowMetrics(_window.Size, _window.FramebufferSize);
+        // The cursor renderer is constructed before any client is opened, so it starts with a null
+        // data source. Re-point it every frame; SetDataSource early-outs when the reference is
+        // unchanged, and a real change drops the cached cursor model so it re-resolves from the
+        // newly opened client instead of staying on the procedural fallback forever.
+        _sceneCursorRenderer?.SetDataSource(_dataSource, _texResolver);
+        _uiManager.FlushPendingImGuiMouseButtonEvents();
+        // ImGui NewFrame moved to OnRender, paired with _imGui.Render there — see the note in
+        // OnRender. Running it on the update schedule desynced the ImGui frame from rendering.
         HandleSceneMouseWheelInput();
+        // Chrome shortcuts are handled in HandleKeyboardInput from the Silk keyboard; the
+        // viewer does not feed key events to ImGui, so the ImGui-based path is not used.
         HandleKeyboardInput((float)dt);
         _cameraPaths.UpdateCameraPathPlayback(dt);
         _cameraPaths.UpdateCameraPathPreload();
@@ -840,8 +799,9 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         _minimapRenderer?.ProcessPendingLoads(
             maxLoads: (_fullscreenMinimap || _showMinimapWindow) ? 32 : 16,
             maxBudgetMs: (_fullscreenMinimap || _showMinimapWindow) ? 6.0 : 2.0);
-        // Spec 256 P2b: upload native M2 textures decoded off-thread (budgeted; at least one per frame).
+        // Spec 256 P2b / Spec 275 Phase 5: upload M2 and WMO textures decoded off-thread (budgeted).
         Rendering.M2TextureStreamer.ProcessCompleted(budgetMs: 4.0);
+        Rendering.WmoMaterialTextureStreamer.ProcessCompleted(budgetMs: 3.0);
         _sqlSpawnStreaming.UpdateSqlSpawnStreaming();
         _terrainWeakSignalRestore.UpdateTerrainWeakSignalRestoreForCamera();
     }
@@ -854,6 +814,9 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
     }
 
     private bool _mKeyWasPressed = false;
+    private bool _leftBracketWasPressed = false;
+    private bool _rightBracketWasPressed = false;
+    private bool _f1WasPressed = false;
     private bool _pKeyWasPressed = false;
     private bool _iKeyWasPressed = false;
     private bool _tabKeyWasPressed = false;
@@ -870,7 +833,7 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         float scrollDelta = _pendingSceneMouseWheelDelta;
         _pendingSceneMouseWheelDelta = 0f;
 
-        if (!_shellLayout.CanSceneConsumeMouse(_lastMouseX, _lastMouseY))
+        if (!_uiManager.CanSceneConsumeMouse(_lastMouseX, _lastMouseY))
             return;
 
         _camera.Move(5f * scrollDelta, 0f, 0f, 1f);
@@ -884,7 +847,7 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
     private bool IsSceneKeyboardCaptureBlocked()
     {
         ImGuiIOPtr io = ImGui.GetIO();
-        return io.WantCaptureKeyboard || io.WantTextInput;
+        return _uiManager.IsSceneKeyboardCaptureBlocked();
     }
 
     private void HandleKeyboardInput(float dt)
@@ -900,7 +863,7 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         bool ctrlVDown = ctrlDown && vDown;
         bool cameraPathKeyboardAction = _cameraPaths.HandleCameraPathKeyboardInput(kb, ctrlDown, shiftDown: kb.IsKeyPressed(Key.ShiftLeft) || kb.IsKeyPressed(Key.ShiftRight));
 
-        if (_chunkToolEnabled && canSceneConsumeKeyboard)
+        if (_uiManager.Destination == WorkbenchTab.Editor && _chunkToolEnabled && canSceneConsumeKeyboard)
         {
             var terrainRenderer = _terrainManager?.Renderer ?? _vlmTerrainManager?.Renderer;
             if (terrainRenderer != null)
@@ -918,28 +881,54 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
 
         bool tabPressed = kb.IsKeyPressed(Key.Tab);
         if (canSceneConsumeKeyboard && tabPressed && !_tabKeyWasPressed)
-            _hideUiChrome = !_hideUiChrome;
+            _uiManager.ToggleChrome();
         _tabKeyWasPressed = tabPressed;
 
-        bool escPressed = kb.IsKeyPressed(Key.Escape);
-        if (canSceneConsumeKeyboard && escPressed && !_escKeyWasPressed)
+        // Chrome shortcuts are read from the Silk keyboard: the viewer does not feed key
+        // events to ImGui, so ImGui.IsKeyPressed never fires for them.
+        if (canSceneConsumeKeyboard)
         {
-            if (_sceneClusterSelector3D != null && _sceneClusterSelector3D.IsActive)
+            if (kb.IsKeyPressed(Key.LeftBracket) && !_leftBracketWasPressed) _uiManager.ToggleLeftSidebar();
+            if (kb.IsKeyPressed(Key.RightBracket) && !_rightBracketWasPressed) _uiManager.ToggleRightSidebar();
+            if (kb.IsKeyPressed(Key.M) && !_mKeyWasPressed)
+                _minimapAndStatus.ToggleFullscreenMinimap();
+            if (kb.IsKeyPressed(Key.F1) && !_f1WasPressed) _uiManager.RequestKeyboardShortcuts();
+        }
+        _leftBracketWasPressed = kb.IsKeyPressed(Key.LeftBracket);
+        _rightBracketWasPressed = kb.IsKeyPressed(Key.RightBracket);
+        _mKeyWasPressed = kb.IsKeyPressed(Key.M);
+        _f1WasPressed = kb.IsKeyPressed(Key.F1);
+
+        bool escPressed = kb.IsKeyPressed(Key.Escape);
+        if (escPressed && !_escKeyWasPressed && !ImGui.GetIO().WantTextInput)
+        {
+            if (_uiManager.Popups.IsOpen)
             {
-                _sceneClusterSelector3D.Close();
-                _sceneHoverPick.ClearPendingClickSelection();
+                _uiManager.CloseTopmostPopup();
             }
-            else if (_worldScene != null)
+            else if (canSceneConsumeKeyboard)
             {
-                _sceneHoverPick.ClearPendingClickSelection();
-                _investigation.ClearSelectedWlLiquidBody(clearListIsolation: true);
-                _worldScene.Selection.ClearSelection();
-                _worldScene.TaxiActors.ClearTaxiSelection();
-                _worldScene.Pm4Overlay.ClearPm4ObjectSelection();
-                _taxiAndAreaPoi.ClearSelectedAreaPoiInfo();
-                _selectedObjectIndex = -1;
-                _selectedObjectType = "";
-                _selectedObjectInfo = "";
+                if (_fullscreenMinimap)
+                {
+                    _minimapAndStatus.ToggleFullscreenMinimap();
+                }
+                else if (_sceneClusterSelector3D != null && _sceneClusterSelector3D.IsActive)
+                {
+                    _sceneClusterSelector3D.Close();
+                    _sceneHoverPick.ClearPendingClickSelection();
+                }
+                else if (_worldScene != null)
+                {
+                    _sceneHoverPick.ClearPendingClickSelection();
+                    _investigation.ClearSelectedWlLiquidBody(clearListIsolation: true);
+                    _worldScene.Selection.ClearSelection();
+                    _worldScene.TaxiActors.ClearTaxiSelection();
+                    _worldScene.Pm4Overlay.ClearPm4ObjectSelection();
+                    _taxiAndAreaPoi.ClearSelectedAreaPoiInfo();
+                    _selectedObjectIndex = -1;
+                    _selectedObjectType = "";
+                    _selectedObjectInfo = "";
+                }
             }
         }
         _escKeyWasPressed = escPressed;
@@ -947,27 +936,16 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         bool pPressed = kb.IsKeyPressed(Key.P);
         if (canSceneConsumeKeyboard && pPressed && !_pKeyWasPressed)
         {
-            _showRightSidebar = true;
-            _activeBottomDrawerTab = FixedBottomDrawerTab.Pm4;
-            if (_workspaceMode == WorkspaceMode.Editor)
-                _workspaces.SetEditorWorkspaceTask(EditorWorkspaceTask.Pm4Evidence);
+            _uiManager.ToggleRightDock(ViewerPanel.PM4);
         }
         _pKeyWasPressed = pPressed;
 
         bool iPressed = kb.IsKeyPressed(Key.I);
         if (canSceneConsumeKeyboard && iPressed && !_iKeyWasPressed)
         {
-            _showRightSidebar = !_showRightSidebar;
-            if (_showRightSidebar)
-                _shellLayout.FocusShellPanel(ShellPanelId.Inspector);
+            _uiManager.ToggleRightDock(ViewerPanel.Inspector);
         }
         _iKeyWasPressed = iPressed;
-
-        // M key toggles fullscreen minimap (only when terrain is loaded)
-        bool mPressed = kb.IsKeyPressed(Key.M);
-        if (canSceneConsumeKeyboard && mPressed && !_mKeyWasPressed && (_terrainManager != null || _vlmTerrainManager != null))
-            _minimapAndStatus.ToggleFullscreenMinimap();
-        _mKeyWasPressed = mPressed;
 
         // Arrow keys and spacebar for MDX animation control
         if (!cameraPathKeyboardAction && _renderer is IModelRenderer modelRenderer && modelRenderer.Animator != null && modelRenderer.Animator.Sequences.Count > 0)
@@ -1032,8 +1010,70 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         }
     }
 
+    // Presentation cadence (see OnRender): paces frame starts to an even interval regardless
+    // of VSync state, because an uncapped OpenGL swap stream races DWM composition on Windows.
+    private readonly System.Diagnostics.Stopwatch _presentClock = System.Diagnostics.Stopwatch.StartNew();
+    private long _nextPresentTargetTicks;
+
+    [System.Runtime.InteropServices.DllImport("winmm.dll")]
+    private static extern void timeBeginPeriod(uint msPeriod);
+
+    // TEMPORARY DIAGNOSTIC (UI flicker hunt): PARP_UI_OSCILLOSCOPE=1 enables per-frame state
+    // logging; remove together with UiOscilloscope once the flicker root cause is fixed.
+    private UiOscilloscope? _uiOscilloscope;
+
     private unsafe void OnRender(double dt)
     {
+        if (_window.WindowState == WindowState.Minimized)
+        {
+            System.Threading.Thread.Sleep(50);
+            return;
+        }
+
+        if (_window.Size.X <= 0 || _window.Size.Y <= 0 || _window.FramebufferSize.X <= 0 || _window.FramebufferSize.Y <= 0)
+        {
+            System.Threading.Thread.Sleep(16);
+            return;
+        }
+
+        _uiOscilloscope?.SampleState(
+            _hideUiChrome, _showLeftSidebar, _showRightSidebar,
+            _uiManager.LeftDockOpen, _uiManager.RightDockOpen,
+            (int)_uiManager.ActiveLeftPanel, (int)_uiManager.ViewerPanel, (int)_uiManager.Destination, _activeBottomTabIndex,
+            _loadingScreen?.IsActive ?? false, _fullscreenMinimap, _sqlSpawnStreaming.ChatVisible,
+            _uiManager.TryGetSceneViewportRect(out float oscSceneX, out float oscSceneY, out float oscSceneW, out float oscSceneH),
+            oscSceneX, oscSceneY, oscSceneW, oscSceneH,
+            _uiManager.GetRegionRect(UiRegion.LeftDock), _uiManager.GetRegionRect(UiRegion.RightDock),
+            (float)_currentFps, (float)(dt * 1000.0));
+
+        // Presentation cadence safeguard: pace frame starts to an even ~60 FPS interval
+        // regardless of VSync state. An uncapped OpenGL swap stream races DWM composition on
+        // Windows and can present just-cleared or half-drawn buffers between composition
+        // cycles, which reads as whole-window flicker; an even cadence keeps swaps clear of
+        // that race. When VSync is working, SwapBuffers already blocks to vblank and this
+        // wait adds nothing. The previous dt-gated version flapped: after any throttled frame
+        // dt exceeded the gate, the limiter disengaged and reset, producing alternating
+        // throttled and unthrottled presents — itself an irregular, flicker-amplifying pattern.
+        {
+            const double minPresentIntervalSeconds = 1.0 / 60.0;
+            long frequency = System.Diagnostics.Stopwatch.Frequency;
+            long minIntervalTicks = (long)(minPresentIntervalSeconds * frequency);
+            long nowTicks = _presentClock.ElapsedTicks;
+            if (_nextPresentTargetTicks == 0)
+                _nextPresentTargetTicks = nowTicks;
+            while (_presentClock.ElapsedTicks < _nextPresentTargetTicks)
+            {
+                double remainingMs = (_nextPresentTargetTicks - _presentClock.ElapsedTicks) * 1000.0 / frequency;
+                if (remainingMs > 2.5)
+                    System.Threading.Thread.Sleep(1);
+                else
+                    System.Threading.Thread.SpinWait(32);
+            }
+            // Never catch up: after a slow frame the next target starts from now, so a burst
+            // of immediate frames cannot follow a late one.
+            _nextPresentTargetTicks = Math.Max(_nextPresentTargetTicks + minIntervalTicks,
+                _presentClock.ElapsedTicks + minIntervalTicks);
+        }
         _datasetExportDialogs.PromotePendingMlFinalizeAfterExport();
         _captureAutomation.PromotePendingMkHarvestViewerValidationCapturePlan();
         _captureAutomation.PromotePendingRoofCaptureBatch();
@@ -1082,17 +1122,17 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
 
         // Render 3D scene first (always set up viewport and 3D scene cursor even on startup when _renderer is null)
         var size = _window.Size;
-        bool hasSceneViewportRect = _shellLayout.TryGetSceneViewportRect(out float sceneViewportX, out float sceneViewportY, out float sceneViewportWidth, out float sceneViewportHeight);
+        bool hasSceneViewportRect = _uiManager.TryGetSceneViewportRect(out float sceneViewportX, out float sceneViewportY, out float sceneViewportWidth, out float sceneViewportHeight);
         int sceneFramebufferX = 0;
         int sceneFramebufferY = 0;
         uint sceneFramebufferWidth = 0;
         uint sceneFramebufferHeight = 0;
         bool hasSceneViewport = hasSceneViewportRect
-            && _shellLayout.TryGetSceneFramebufferViewport(out sceneFramebufferX, out sceneFramebufferY, out sceneFramebufferWidth, out sceneFramebufferHeight);
+            && _uiManager.TryGetSceneFramebufferViewport(out sceneFramebufferX, out sceneFramebufferY, out sceneFramebufferWidth, out sceneFramebufferHeight);
         if (hasSceneViewport)
             _gl.Viewport(sceneFramebufferX, sceneFramebufferY, sceneFramebufferWidth, sceneFramebufferHeight);
         else
-            _gl.Viewport(_window.FramebufferSize);
+            _gl.Viewport(0, 0, (uint)Math.Max(1, _window.FramebufferSize.X), (uint)Math.Max(1, _window.FramebufferSize.Y));
 
         float aspect = hasSceneViewport
             ? sceneViewportWidth / Math.Max(sceneViewportHeight, 1f)
@@ -1114,10 +1154,14 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
             else if (_vlmTerrainManager != null)
                 _vlmTerrainManager.UpdateAOI(_camera.Position);
 
-            if (_worldScene != null)
+            // Hover picking only runs while the pointer is over the viewport. Running it while
+            // the pointer is over a sidebar made the Inspector content collapse to "nothing
+            // selected", which moved the controls under the cursor and lost the hover every frame.
+            bool pointerOverScene = _uiManager.CanSceneConsumeMouse(_lastMouseX, _lastMouseY);
+            if (_worldScene != null && pointerOverScene)
                 _sceneHoverPick.UpdateWorldSceneWireframeReveal(view, proj);
 
-            if (_worldScene != null)
+            if (_worldScene != null && pointerOverScene)
                 _sceneHoverPick.UpdateWorldSceneHoveredAssetInfo(view, proj);
 
             // Update native-style ZoneText/SubzoneText from the resident chunk metadata under the
@@ -1211,7 +1255,7 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         }
 
         if (hasSceneViewport)
-            _gl.Viewport(_window.FramebufferSize);
+            _gl.Viewport(0, 0, (uint)Math.Max(1, _window.FramebufferSize.X), (uint)Math.Max(1, _window.FramebufferSize.Y));
 
         _recordingCoordinator.CaptureVideoFrameIfNeeded(includeUi: false, dt);
         _captureAutomation.CompleteCaptureIfReady(includeUi: false);
@@ -1219,11 +1263,11 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
         // Render ImGui overlay when the native ImGui context is live. Startup capture and
         // teardown can briefly produce frames where the controller still exists but the
         // underlying context is not available.
-        if (ShellLayoutService.HasImGuiContext())
+        if (ViewerUiManager.HasImGuiContext())
         {
             bool hideHardwareCursor = _sceneCursorRenderer != null
                 && _sceneCursorRenderer.Style != CursorStyle.ClassicOSArrow
-                && _shellLayout.CanSceneConsumeMouse(_lastMouseX, _lastMouseY);
+                && _uiManager.CanSceneConsumeMouse(_lastMouseX, _lastMouseY);
 
             if (hideHardwareCursor)
             {
@@ -1242,11 +1286,26 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
                 }
             }
 
-            DrawUI();
-            // The in-app path picker is a global modal: drive it every frame so it works from any
-            // surface, independent of which panel opened it.
-            ImGuiPathPicker.Instance.Draw();
-            _imGui.Render();
+            // The ImGui frame is bound to THIS callback: NewFrame here, EndFrame in Render below,
+            // always paired inside OnRender. It previously lived in OnUpdate, and Silk.NET's
+            // independent update/render schedules (the 60/60 caps) invoke the two callbacks on
+            // different cycles — widget code then ran outside a begun frame, corrupting the
+            // ImGui stack. That corruption was the UI flicker, and it crashed in igEndMenu /
+            // igBeginPopupModal (Windows Event Log, 2026-11-04 01:03 and 01:31).
+            _imGui.Update((float)dt);
+            try
+            {
+                DrawUI();
+                // The in-app path picker is a global modal: drive it every frame so it works from
+                // any surface, independent of which panel opened it.
+                ImGuiPathPicker.Instance.Draw();
+            }
+            finally
+            {
+                // Close the frame even if a widget threw: one recovered frame beats process
+                // termination, and the next frame starts from a clean stack.
+                _imGui.Render();
+            }
         }
 
         _recordingCoordinator.CaptureVideoFrameIfNeeded(includeUi: true, dt);
@@ -1270,7 +1329,13 @@ public partial class ViewerApp : IDisposable, Workbench.Pages.IEditorPageHost, I
             _sceneHoverPick.RenderSceneCursor(view, proj, sceneViewportX, sceneViewportY, sceneViewportWidth, sceneViewportHeight);
 
             if (hasSceneViewport)
-                _gl.Viewport(_window.FramebufferSize);
+                _gl.Viewport(0, 0, (uint)Math.Max(1, _window.FramebufferSize.X), (uint)Math.Max(1, _window.FramebufferSize.Y));
+        }
+
+        if (ViewerUiManager.HasImGuiContext())
+        {
+            ImDrawDataPtr oscDrawData = ImGui.GetDrawData();
+            _uiOscilloscope?.SampleDrawData(oscDrawData.TotalVtxCount, oscDrawData.TotalIdxCount, oscDrawData.CmdListsCount);
         }
     }
 
@@ -1310,15 +1375,43 @@ void main() {
             uint vs = _gl.CreateShader(ShaderType.VertexShader);
             _gl.ShaderSource(vs, vertSrc);
             _gl.CompileShader(vs);
+            _gl.GetShader(vs, ShaderParameterName.CompileStatus, out int vsStatus);
+            if (vsStatus == 0)
+            {
+                string log = _gl.GetShaderInfoLog(vs);
+                _gl.DeleteShader(vs);
+                Logging.ViewerLog.Error(Logging.ViewerLog.Category.General, $"[SkyGradient] Vertex shader compile failed: {log}");
+                return;
+            }
+
             uint fs = _gl.CreateShader(ShaderType.FragmentShader);
             _gl.ShaderSource(fs, fragSrc);
             _gl.CompileShader(fs);
+            _gl.GetShader(fs, ShaderParameterName.CompileStatus, out int fsStatus);
+            if (fsStatus == 0)
+            {
+                string log = _gl.GetShaderInfoLog(fs);
+                _gl.DeleteShader(vs);
+                _gl.DeleteShader(fs);
+                Logging.ViewerLog.Error(Logging.ViewerLog.Category.General, $"[SkyGradient] Fragment shader compile failed: {log}");
+                return;
+            }
+
             _skyShader = _gl.CreateProgram();
             _gl.AttachShader(_skyShader, vs);
             _gl.AttachShader(_skyShader, fs);
             _gl.LinkProgram(_skyShader);
+            _gl.GetProgram(_skyShader, ProgramPropertyARB.LinkStatus, out int linkStatus);
             _gl.DeleteShader(vs);
             _gl.DeleteShader(fs);
+            if (linkStatus == 0)
+            {
+                string log = _gl.GetProgramInfoLog(_skyShader);
+                _gl.DeleteProgram(_skyShader);
+                _skyShader = 0;
+                Logging.ViewerLog.Error(Logging.ViewerLog.Category.General, $"[SkyGradient] Shader link failed: {log}");
+                return;
+            }
 
             _skyVao = _gl.GenVertexArray();
             _skyVbo = _gl.GenBuffer();
@@ -1355,118 +1448,16 @@ void main() {
 
     private void DrawUI()
     {
-        if (!ShellLayoutService.HasImGuiContext())
+        if (!ViewerUiManager.HasImGuiContext())
             return;
 
-        _shellLayout.UpdateShellLayout(ImGui.GetIO().DisplaySize);
-
-        _shellLayout.ResetDockPanelStates();
-
-        // Clear the host rect whenever DrawDockspaceHost will not run this frame - which includes
-        // tab UI mode, not just the chrome/dockspace toggles. A stale non-zero rect makes
-        // ShouldBypassDockspaceMouseCapture claim the mouse for the scene across the whole viewport
-        // rect, defeating ImGui's own capture for any floating window drawn over it: clicks meant
-        // for that window also fire scene picking, and the hardware cursor is hidden over it.
-        if (_hideUiChrome || !_useDockspaceUi || _useTabUi)
-        {
-            _dockspaceHostPosition = Vector2.Zero;
-            _dockspaceHostSize = Vector2.Zero;
-        }
-
-        if (!_hideUiChrome)
-        {
-            _mainMenuBar.DrawMenuBar();
-
-            // 069 Phase 1: tab system. Off by default; old sidebars still active.
-            // When enabled, replaces DrawDockspaceHost + DrawLeftSidebar + DrawRightSidebar
-            // with top tab bar + bottom tab bar + central content area.
-            if (_useTabUi)
-            {
-                // 071: left sidebar + right workbench squeeze the 3D viewport.
-                _navigatorPanel.DrawLeftSidebar();
-                _workbenchPanels.DrawRightSidebar();
-            }
-            else if (_useDockspaceUi)
-            {
-                DrawDockspaceHost();
-            }
-
-            if (!_useTabUi)
-            {
-                if (_shellLayout.HasAnyShellPanelsInLane(ShellPanelLane.Left))
-                    _navigatorPanel.DrawLegacyLeftSidebar();
-                if (_shellLayout.HasAnyShellPanelsInLane(ShellPanelLane.Right))
-                    _workbenchPanels.DrawLegacyRightSidebar();
-            }
-
-            _viewerChrome.DrawFixedSidebarSplitters();
-
-            // Toolbar is drawn after sidebars so it stays on top of any edge overlap.
-            _viewerChrome.DrawToolbar();
-
-            _viewerChrome.DrawBottomBar();
-
-            _minimapAndStatus.DrawStatusBar();
-
-            // Floating windows: when tab system is active, only the tools that
-            // aren't yet routed into a sub-tab render as floating windows.
-            // Phase 2 routes Scene + Utilities; later phases route the rest.
-            if (_useTabUi)
-            {
-                if (_showWdlPreview)
-                    _wdlPreview.DrawWdlPreviewDialog();
-                // All other tools are routed into tab sub-tabs. The
-                // _show*Window flags still exist for users who want the
-                // legacy window, but tab system renders its own sub-tab body.
-            }
-            else
-            {
-                // Asset Catalog (floating window)
-                _catalogView?.Draw();
-
-                // Log Viewer (floating window) - legacy mode only; tabbed mode uses Utilities > Log
-                if (_showLogViewer && !_useTabUi)
-                    _logViewer.DrawLogViewer();
-
-                // WDL Preview (floating window)
-                if (_showWdlPreview)
-                    _wdlPreview.DrawWdlPreviewDialog();
-
-                // Minimap panel
-                if (_shellLayout.IsShellPanelActive(ShellPanelId.Minimap) && !_fullscreenMinimap)
-                    _minimapAndStatus.DrawMinimapWindow();
-
-                // Perf (floating window) - legacy mode only; tabbed mode uses Utilities > Perf
-                if (_showPerfWindow && !_useTabUi)
-                    _perfPanel.DrawPerfWindow();
-
-                if (_showCaptureAutomationWindow)
-                    _captureAutomation.DrawCaptureAutomationWindow();
-
-                if (_showCameraPathWindow)
-                    _cameraPaths.DrawCameraPathWindow();
-
-                // Tool windows extracted from right sidebar
-                if (_showUniqueIdArchaeologyWindow && _worldScene != null)
-                    _archaeologyPanel.DrawUniqueIdArchaeologyWindow();
-
-            }
-
-            // Settings (global configuration window) - must render in BOTH tabbed and legacy modes
-            if (_settingsWindow._showSettingsWindow)
-                _settingsWindow.DrawSettingsWindow();
-
-            if (!_useTabUi && _showWeakSignalWindow && (_terrainManager != null || _vlmTerrainManager != null))
-                _terrainControlsPanel.DrawWeakSignalWindow();
-
-        }
+        _uiManager.Draw();
 
         if (_recordingCoordinator.ActiveTourPresentation is FeatureTourPresentation presentation)
             PromoTourOverlayRenderer.Draw(presentation);
 
         _showreelOverlay.Draw();
 
-        _forceApplyShellPanelLayout = false;
 
         // Fullscreen minimap overlay (M key toggle)
         if (_fullscreenMinimap && (_worldScene != null || _vlmTerrainManager != null))
@@ -1504,44 +1495,11 @@ void main() {
 
         _sceneHoverPick.DrawSceneHoverAssetOverlay();
         _sceneHoverPick.DrawClickSelectionOverlay();
+        _sceneHoverPick.DrawSelectedEntityNameplate();
 
         _autoOpenWorldMapsPanel = false;
     }
 
-    private void DrawDockspaceHost()
-    {
-        var io = ImGui.GetIO();
-        float topOffset = GetTopChromeHeight();
-        float dockHeight = io.DisplaySize.Y - topOffset - StatusBarHeight;
-        if (dockHeight <= 10f)
-            return;
-
-        _dockspaceHostPosition = new Vector2(0f, topOffset);
-        _dockspaceHostSize = new Vector2(io.DisplaySize.X, dockHeight);
-
-        ImGui.SetNextWindowPos(_dockspaceHostPosition, ImGuiCond.Always);
-        ImGui.SetNextWindowSize(_dockspaceHostSize, ImGuiCond.Always);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
-
-        ImGuiWindowFlags flags = ImGuiWindowFlags.NoTitleBar
-            | ImGuiWindowFlags.NoCollapse
-            | ImGuiWindowFlags.NoResize
-            | ImGuiWindowFlags.NoMove
-            | ImGuiWindowFlags.NoBringToFrontOnFocus
-            | ImGuiWindowFlags.NoNavFocus
-            | ImGuiWindowFlags.NoBackground;
-
-        if (ImGui.Begin("##MainDockspaceHost", flags))
-        {
-            uint dockspaceId = ImGui.GetID("MainDockspace");
-            ImGui.DockSpace(dockspaceId, Vector2.Zero, ImGuiDockNodeFlags.PassthruCentralNode);
-        }
-
-        ImGui.End();
-        ImGui.PopStyleVar(3);
-    }
 
     private void RefreshSelectedWorldObjectInfo()
     {
@@ -1574,18 +1532,33 @@ void main() {
         _selectedObjectType = type;
         _selectedObjectIndex = idx;
 
-        if (_useTabUi && _worldScene.Selection.SelectedObjectType is Terrain.ObjectType.Mdx or Terrain.ObjectType.Wmo or Terrain.ObjectType.WmoDoodad)
-            _workbenchPanels.OpenWorkbenchTab(ModelBottomTab.Info);
-
         // WMO doodads come from MODD, which has no uniqueId — uniqueId identifies an MDDF/MODF
         // placement in an ADT. Showing the MODD table index under a "UniqueId" label asserts a
         // relationship that does not exist. Label it for what it is.
         string identityLine = _worldScene.Selection.SelectedObjectType == Terrain.ObjectType.WmoDoodad
             ? $"Doodad def: {inst.PlacementEntryIndex} (MODD index, WMO-local; MODD has no uniqueId)\n"
-            : $"UniqueId: {inst.UniqueId}\n";
+            : (inst.SpawnId.HasValue
+                ? (inst.DisplayId.HasValue
+                    ? $"Spawn GUID: {inst.SpawnId.Value}  DisplayID: {inst.DisplayId.Value}\n"
+                    : $"Spawn GUID: {inst.SpawnId.Value}\n")
+                : (inst.UniqueId > 0 ? $"UniqueId: {inst.UniqueId}\n" : ""));
 
-        _selectedObjectInfo = $"{type} [{idx}] {inst.ModelName}\n" +
+        string entityHeader = "";
+        if (!string.IsNullOrEmpty(inst.DisplayName))
+        {
+            string sub = !string.IsNullOrEmpty(inst.Subname) ? $" <{inst.Subname}>" : "";
+            string entry = inst.SpawnEntryId.HasValue ? $" [Entry {inst.SpawnEntryId.Value}]" : "";
+            entityHeader = $"Entity: {inst.DisplayName}{sub}{entry}\n";
+        }
+
+        string skinLine = inst.CustomTextures is { Length: > 0 }
+            ? $"Skin: {string.Join(", ", inst.CustomTextures)}\n"
+            : "";
+
+        _selectedObjectInfo = entityHeader +
+            $"{type} [{idx}] {inst.ModelName}\n" +
             $"Path: {inst.ModelPath}\n" +
+            skinLine +
             identityLine +
             $"Local: ({inst.PlacementPosition.X:F1}, {inst.PlacementPosition.Y:F1}, {inst.PlacementPosition.Z:F1})\n" +
             $"WoW:   ({wowX:F1}, {wowY:F1}, {wowZ:F1})\n" +
@@ -1607,13 +1580,19 @@ void main() {
 
     private void OnWindowResize(Vector2D<int> size)
     {
-        _shellLayout.SyncImGuiWindowMetrics(size, _window.FramebufferSize);
+        if (size.X <= 0 || size.Y <= 0)
+            return;
+
+        _uiManager.SyncImGuiWindowMetrics(size, _window.FramebufferSize);
     }
 
     private void OnResize(Vector2D<int> size)
     {
-        _gl.Viewport(size);
-        _shellLayout.SyncImGuiWindowMetrics(_window.Size, size);
+        if (size.X <= 0 || size.Y <= 0)
+            return;
+
+        _gl.Viewport(0, 0, (uint)size.X, (uint)size.Y);
+        _uiManager.SyncImGuiWindowMetrics(_window.Size, size);
     }
 
     private bool _disposed;
@@ -1672,6 +1651,7 @@ void main() {
         VlmTerrainManager? vlmTerrainManager = _vlmTerrainManager;
 
         _settings.SaveViewerSettings();
+        _uiManager.SaveLayout();
 
         _loadingScreen?.Dispose();
         _sceneCursorRenderer?.Dispose();
@@ -1716,21 +1696,6 @@ void main() {
         _gl?.Dispose();
     }
 
-    internal sealed class SavedPm4ObjectMatchSelection
-    {
-        public string MapName { get; set; } = "";
-        public int TileX { get; set; }
-        public int TileY { get; set; }
-        public uint Ck24 { get; set; }
-        public int ObjectPartId { get; set; }
-        public string PlacementKind { get; set; } = "";
-        public int PlacementUniqueId { get; set; }
-        public int PlacementTileX { get; set; }
-        public int PlacementTileY { get; set; }
-        public string ModelName { get; set; } = "";
-        public string ModelPath { get; set; } = "";
-        public string EvidenceSource { get; set; } = "";
-    }
 
     internal sealed class SavedObjectPathFilterMap
     {

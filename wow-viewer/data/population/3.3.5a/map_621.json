@@ -1,0 +1,60 @@
+{
+  "mapId": 621,
+  "mapName": "Transport: Moa\u0027ki to Kamagua",
+  "clientVersion": "3.3.5a",
+  "exportedUtc": "2026-10-24T23:00:01.2375394Z",
+  "spawns": [
+    {
+      "spawnId": 62741,
+      "entryId": 31804,
+      "mapId": 621,
+      "spawnType": 0,
+      "name": "Qatiichii",
+      "subname": "Green Island",
+      "modelPath": null,
+      "displayId": 1,
+      "fileDataId": null,
+      "scale": 1,
+      "displayScale": 1,
+      "effectiveScale": 1,
+      "position": {
+        "x": 14.0833,
+        "y": 1.95972,
+        "z": 18.8097
+      },
+      "orientation": 3.735,
+      "rotation": null,
+      "faction": 1950,
+      "flags": 4736,
+      "gameObjectType": 0,
+      "isTransposed": false,
+      "sourceNote": null
+    },
+    {
+      "spawnId": 120543,
+      "entryId": 31806,
+      "mapId": 621,
+      "spawnType": 0,
+      "name": "Oomailiq",
+      "subname": "Green Island",
+      "modelPath": "Character\\Tuskarr\\Male\\TuskarrMale.m2",
+      "displayId": 27730,
+      "fileDataId": null,
+      "scale": 1,
+      "displayScale": 1,
+      "effectiveScale": 1,
+      "position": {
+        "x": -19.2136,
+        "y": -0.001574,
+        "z": 17.5273
+      },
+      "orientation": 3.19088,
+      "rotation": null,
+      "faction": 1950,
+      "flags": 0,
+      "gameObjectType": 0,
+      "isTransposed": false,
+      "sourceNote": null
+    }
+  ]
+}

@@ -55,7 +55,7 @@ carry per-placement lights (Epic 249 R-10/R-11).
 
 Two layers for PM4 overlay data:
 1. **In-memory** (`Pm4PerFileCache`, cap 256, LRU-soft): mirrors per-file decoded payloads for the session
-2. **On-disk** (`Pm4PerFileCacheService`, magic PM4F, **version 9**): one gzip blob per PM4 file at
+2. **On-disk** (`Pm4PerFileCacheService`, magic PM4F, **version 10**): one gzip blob per PM4 file at
    `output/cache/pm4-overlay/{segment}/{map}/files/`, rooted at the app base directory
 
 Read order: in-memory → on-disk → fresh decode. Cam window signatures still use per-window SHA-256 as fast path.

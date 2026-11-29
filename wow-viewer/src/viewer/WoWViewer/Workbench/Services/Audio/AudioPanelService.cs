@@ -56,7 +56,11 @@ internal sealed partial class AudioPanelService
 
         if (!scene.AreaMusicPlaybackEnabled)
             ImGui.TextDisabled("Zone/WMO music playback is paused/muted; check box or click 'Play Now' to start.");
-        ImGui.Text(scene.AudioMuted ? "Output: MUTED" : "Output: ON");
+        bool isMuted = scene.AudioMuted;
+        if (ImGui.Checkbox("Mute Audio Output", ref isMuted))
+            scene.SetAudioMuted(isMuted);
+        ImGui.SameLine();
+        ImGui.Text(scene.AudioMuted ? "(MUTED)" : "(ON)");
         ImGui.Text($"Resident emitters: {scene.ResidentAudioEmitterCount}  |  Active: {scene.ActiveAudioEmitterCount}");
         ImGui.Text($"SoundEntries rows: {scene.ResolvedAudioSoundEntryCount}  |  SoundWaterType rows: {scene.ResolvedAudioSoundWaterTypeCount}");
 
@@ -155,7 +159,7 @@ internal sealed partial class AudioPanelService
         int[] residentIds = scene.ResidentAudioSoundEntryIds.ToArray();
         if (residentIds.Length > 0)
         {
-            ImGui.SetNextItemWidth(-1f);
+            WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(-1f);
             if (ImGui.BeginCombo("Resident emitter", $"SoundEntries {_audioPreviewSoundEntryId}"))
             {
                 foreach (int id in residentIds)
@@ -171,7 +175,7 @@ internal sealed partial class AudioPanelService
             }
         }
 
-        ImGui.SetNextItemWidth(-1f);
+        WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(-1f);
         ImGui.InputInt("SoundEntries ID", ref _audioPreviewSoundEntryId);
         _audioPreviewSoundEntryId = Math.Max(0, _audioPreviewSoundEntryId);
         ImGui.Checkbox("Loop preview", ref _audioPreviewLoop);

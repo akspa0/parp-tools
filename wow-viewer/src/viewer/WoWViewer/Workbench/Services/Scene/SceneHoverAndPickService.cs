@@ -53,10 +53,12 @@ namespace WoWViewer;
 internal sealed partial class SceneHoverAndPickService
 {
     private readonly IViewerAppHost _host;
+    private readonly SelectionContextPresenter _selectionContextPresenter;
 
     internal SceneHoverAndPickService(IViewerAppHost host)
     {
         _host = host;
+        _selectionContextPresenter = new SelectionContextPresenter(host);
     }
 
     // Host bridge (same names as the former ViewerApp members).
@@ -198,6 +200,23 @@ internal sealed partial class SceneHoverAndPickService
 
         _selectedObjectType = "PM4";
 
+        if (_worldScene.Pm4Overlay.SelectedCompoundObject != null)
+        {
+            var comp = _worldScene.Pm4Overlay.SelectedCompoundObject;
+            string tileScope = comp.IsCrossTile
+                ? string.Join(" + ", comp.SpanningTiles.OrderBy(t => t.TileX).ThenBy(t => t.TileY).Select(t => $"{t.TileX:D2}_{t.TileY:D2}"))
+                : $"({comp.TileX}, {comp.TileY})";
+            _selectedObjectInfo =
+                $"{(comp.IsCrossTile ? "PM4 Cross-Tile Whole Object" : "PM4 Whole Object")} #{comp.CompoundId}\n" +
+                $"Tile(s): {tileScope}\n" +
+                $"Constituent Hulls: {comp.ConstituentHulls.Count}{(comp.IsCrossTile ? $" across {comp.SpanningTiles.Count} tiles" : "")}  Surfaces: {comp.TotalSurfaces}  Tris: {comp.TotalTriangles}\n" +
+                $"Dimensions: {comp.Dimensions.X:F1} x {comp.Dimensions.Y:F1} x {comp.Dimensions.Z:F1} yd\n" +
+                $"Centroid: ({comp.WorldCentroid.X:F1}, {comp.WorldCentroid.Y:F1}, {comp.WorldCentroid.Z:F1})\n" +
+                $"Placement Z: {comp.PlacementZ:F2} yd\n" +
+                $"World Bounds: ({comp.WorldBoundsMin.X:F1}, {comp.WorldBoundsMin.Y:F1}, {comp.WorldBoundsMin.Z:F1}) .. ({comp.WorldBoundsMax.X:F1}, {comp.WorldBoundsMax.Y:F1}, {comp.WorldBoundsMax.Z:F1})";
+            return;
+        }
+
         if (_worldScene.Pm4Overlay.TryGetSelectedPm4ObjectDebugInfo(out Pm4ObjectDebugInfo debugInfo))
         {
             string nearestRef = float.IsNaN(debugInfo.NearestPositionRefDistance)
@@ -213,7 +232,7 @@ internal sealed partial class SceneHoverAndPickService
 
             _selectedObjectInfo =
                 $"PM4 Object\n" +
-                $"Identity: {(debugInfo.Ck24 == 0 ? "NO PLACEMENT HEIGHT - unattributed; population is mostly M2 doodad collision" : $"placement Z {selectedPlacementZ:F3}")} on tile ({debugInfo.TileX}, {debugInfo.TileY})\n" +
+                $"Identity: {(debugInfo.Ck24 == 0 ? "NO PLACEMENT HEIGHT - unattributed; population is mostly M2 doodad collision" : $"Object Z {selectedPlacementZ:F3}")} on tile ({debugInfo.TileX}, {debugInfo.TileY})\n" +
                 $"Region: {debugInfo.MshdRegionId}\n" +
                 $"Raw MSUR._0x1C slice: 0x{debugInfo.Ck24:X6}  (exponent band 0x{debugInfo.Ck24Type:X2}, NOT a type)\n" +
                 $"Viewer Part: {debugInfo.ObjectPartId} - assigned during the current overlay build after viewer-side splitting; not a raw PM4 field\n" +
@@ -232,11 +251,11 @@ internal sealed partial class SceneHoverAndPickService
             return;
 
         var selectedPm4 = pm4ObjectKey.Value;
+        float z = selectedPm4.ck24 != 0 ? BitConverter.UInt32BitsToSingle(selectedPm4.ck24 << 8) : 0f;
         _selectedObjectInfo =
             $"PM4 Object\n" +
             $"Tile: ({selectedPm4.tileX}, {selectedPm4.tileY})\n" +
-            $"CK24: 0x{selectedPm4.ck24:X6} (viewerPart={selectedPm4.objectPart})\n" +
-            $"Viewer Part: assigned during the current overlay build; not a raw PM4 field\n" +
+            $"Obj #{selectedPm4.objectPart} (Placement Z={z:F2} yd)\n" +
             $"Offset: ({_worldScene.Pm4Overlay.SelectedPm4ObjectTranslation.X:F2}, {_worldScene.Pm4Overlay.SelectedPm4ObjectTranslation.Y:F2}, {_worldScene.Pm4Overlay.SelectedPm4ObjectTranslation.Z:F2})";
     }
 
@@ -464,10 +483,11 @@ internal sealed partial class SceneHoverAndPickService
             return;
         }
 
+        SelectionCategoryStyle hoverStyle = SelectionContextPresenter.ResolveHoverStyle(in info);
         ImGui.SetWindowFontScale(1.22f);
-        TextColoredUnformatted(GetHoveredAssetTitleColor(info), info.DisplayName);
+        TextColoredUnformatted(hoverStyle.HeaderColor, info.DisplayName);
         ImGui.SetWindowFontScale(1.0f);
-        TextColoredUnformatted(new Vector4(1.0f, 0.91f, 0.56f, 1.0f), info.AssetKind);
+        TextColoredUnformatted(new Vector4(1.0f, 0.91f, 0.56f, 1.0f), $"{info.AssetKind}  ·  {hoverStyle.Label}");
 
         if (!string.IsNullOrWhiteSpace(info.SourcePath))
         {
@@ -490,9 +510,6 @@ internal sealed partial class SceneHoverAndPickService
 
         ImGui.TextColored(new Vector4(0.72f, 0.78f, 0.90f, 1.0f), $"World: ({info.WorldPosition.X:F1}, {info.WorldPosition.Y:F1}, {info.WorldPosition.Z:F1})");
 
-        if (info.Pm4ObjectKey.HasValue && ShouldShowHoveredPm4MatchCandidates())
-            DrawHoveredPm4MatchCandidates(info.Pm4ObjectKey.Value);
-
         ImGui.Separator();
         ImGui.TextColored(new Vector4(1.0f, 0.85f, 0.38f, 1.0f), "Left-click to view in Inspector");
 
@@ -508,76 +525,11 @@ internal sealed partial class SceneHoverAndPickService
         ImGui.PopStyleVar(3);
     }
 
-    private static Vector4 GetHoveredAssetTitleColor(HoveredAssetInfo info)
+    internal void DrawSelectedEntityNameplate()
     {
-        return info.AssetKind switch
-        {
-            "PM4" => new Vector4(1.0f, 0.82f, 0.32f, 1.0f),
-            "WMO" => new Vector4(0.78f, 0.92f, 1.0f, 1.0f),
-            "WMO Doodad" => new Vector4(0.96f, 0.84f, 0.58f, 1.0f),
-            "WL liquid" => new Vector4(0.60f, 0.88f, 1.0f, 1.0f),
-            _ => new Vector4(0.92f, 0.96f, 1.0f, 1.0f)
-        };
-    }
-
-    private bool TryGetHoveredPm4ObjectMatch((int tileX, int tileY, uint ck24, int objectPart) objectKey, out Pm4ObjectMatchObject objectMatch)
-    {
-        objectMatch = null!;
-
-        int maxMatches = Math.Max(3, Math.Min(5, _pm4ObjectMatchMaxMatchesPerObject));
-        if (_hoveredPm4ObjectMatch != null
-            && _hoveredPm4ObjectMatchKey.HasValue
-            && _hoveredPm4ObjectMatchKey.Value == objectKey
-            && _hoveredPm4ObjectMatchCacheMaxMatches == maxMatches)
-        {
-            objectMatch = _hoveredPm4ObjectMatch;
-            return true;
-        }
-
-        if (_worldScene == null || !_worldScene.Pm4Overlay.TryBuildPm4ObjectMatch(objectKey, maxMatches, out Pm4ObjectMatchObject hoveredMatch))
-            return false;
-
-        _hoveredPm4ObjectMatch = hoveredMatch;
-        _hoveredPm4ObjectMatchKey = objectKey;
-        _hoveredPm4ObjectMatchCacheMaxMatches = maxMatches;
-        objectMatch = hoveredMatch;
-        return true;
-    }
-
-    private void DrawHoveredPm4MatchCandidates((int tileX, int tileY, uint ck24, int objectPart) objectKey)
-    {
-        ImGui.Separator();
-        ImGui.TextColored(new Vector4(1.0f, 0.90f, 0.52f, 1.0f), "Likely matches");
-
-        if (!TryGetHoveredPm4ObjectMatch(objectKey, out Pm4ObjectMatchObject objectMatch))
-        {
-            ImGui.TextColored(new Vector4(0.74f, 0.78f, 0.86f, 1.0f), "No PM4 match preview available for this hovered part.");
-            return;
-        }
-
-        if (objectMatch.Candidates.Count == 0)
-        {
-            ImGui.TextColored(new Vector4(0.74f, 0.78f, 0.86f, 1.0f), "No nearby WMO or M2 placement candidates were found.");
-            return;
-        }
-
-        int shownCount = Math.Min(3, objectMatch.Candidates.Count);
-        for (int i = 0; i < shownCount; i++)
-        {
-            Pm4ObjectMatchCandidate candidate = objectMatch.Candidates[i];
-            ImGui.PushID($"HoverPm4Candidate_{i}");
-            ImGui.TextColored(new Vector4(0.80f, 0.96f, 0.82f, 1.0f), $"{i + 1}. {candidate.Kind}  gap={candidate.PlanarGap:F1}");
-
-            if (!string.IsNullOrWhiteSpace(candidate.ModelName))
-                ImGui.TextColored(new Vector4(0.92f, 0.94f, 0.98f, 1.0f), candidate.ModelName);
-
-            ImGui.TextColored(
-                new Vector4(0.72f, 0.78f, 0.90f, 1.0f),
-                $"{candidate.EvidenceSource}  vertical={candidate.VerticalGap:F1}  overlap={candidate.PlanarOverlapRatio:P0}");
-            ImGui.PopID();
-        }
-
-        if (objectMatch.Candidates.Count > shownCount)
-            ImGui.TextColored(new Vector4(0.78f, 0.73f, 0.57f, 1.0f), $"+{objectMatch.Candidates.Count - shownCount} more in the inspector");
+        // Spec 286 U3/U4 (FR-016..FR-018): contextual top-middle viewport selection header
+        // replaces the former floating projected nameplate so there is one authoritative
+        // selected-identity surface sharing SelectionCategoryPolicy with hover and bounds.
+        _selectionContextPresenter.DrawViewportSelectionHeader();
     }
 }

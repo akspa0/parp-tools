@@ -16,7 +16,6 @@
     <Project Path="src/tools-shared/WowViewer.Tools.Shared/WowViewer.Tools.Shared.csproj" />
   </Folder>
   <Folder Name="/src/viewer/">
-    
     <Project Path="src/viewer/WoWViewer/WoWViewer.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -39,16 +38,25 @@
   <Folder Name="/tools/harvest/">
     <Project Path="tools/harvest/WowViewer.Tool.Harvest/WowViewer.Tool.Harvest.csproj" />
   </Folder>
+  <Folder Name="/tools/enrich/">
+    <Project Path="tools/enrich/WowViewer.Tool.V22Enrich/WowViewer.Tool.V22Enrich.csproj" />
+  </Folder>
   <Folder Name="/tools/validation-capture/">
     <Project Path="tools/validation-capture/WowViewer.Tool.ValidationCapture/WowViewer.Tool.ValidationCapture.csproj" />
   </Folder>
-<Folder Name="/tools/capture/">
+  <Folder Name="/tools/capture/">
     <Project Path="tools/capture/WowViewer.Tool.Capture/WowViewer.Tool.Capture.csproj" />
   </Folder>
   <Folder Name="/tools/mask-validate/">
     <Project Path="tools/mask-validate/WowViewer.Tool.MaskValidate/WowViewer.Tool.MaskValidate.csproj" />
   </Folder>
+  <Folder Name="/tools/population/">
+    <Project Path="tools/population/WowViewer.Tool.PopulationExtractor/WowViewer.Tool.PopulationExtractor.csproj" />
+  </Folder>
   <Folder Name="/tools/wdl-read/">
     <Project Path="tools/wdl-read/WowViewer.Tool.WdlRead/WowViewer.Tool.WdlRead.csproj" />
+  </Folder>
+  <Folder Name="/tools/wmo-minimap/">
+    <Project Path="tools/wmo-minimap/WowViewer.Tool.WmoMinimap/WowViewer.Tool.WmoMinimap.csproj" />
   </Folder>
 </Solution>

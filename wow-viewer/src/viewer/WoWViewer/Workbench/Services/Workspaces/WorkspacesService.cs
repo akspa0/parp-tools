@@ -49,43 +49,12 @@ internal sealed partial class WorkspacesService
 
     internal void SetWorkspaceMode(WorkspaceMode mode)
     {
-        // Quick is the cross-profile high-frequency surface. Retain it when
-        // the operator switches workspace profiles so Fog and camera controls
-        // do not disappear just because the profile owner changed.
-        bool retainQuickTab = _useTabUi && _activeTopTab == WorkbenchTab.Quick;
-        _workspaceMode = mode;
-        _showLeftSidebar = true;
-        _showRightSidebar = true;
-        _workbenchOpen = true;
-
-        if (_useTabUi)
+        _host.UiManager.Navigate(mode switch
         {
-            switch (mode)
-            {
-                case WorkspaceMode.Editor:
-                    _workspaceMode = WorkspaceMode.Editor;
-                    EnsureEditorHost();
-                    break;
-                case WorkspaceMode.Archaeology:
-                    break;
-                case WorkspaceMode.Viewer:
-                default:
-                    break;
-            }
-
-            _workbenchPanels.OpenWorkbenchTab(retainQuickTab
-                ? WorkbenchTab.Quick
-                : mode switch
-                {
-                    WorkspaceMode.Editor => WorkbenchTab.Editor,
-                    WorkspaceMode.Archaeology => WorkbenchTab.Archaeology,
-                    _ => WorkbenchTab.Quick,
-                });
-        }
-        else if (mode == WorkspaceMode.Editor && !HasWorldEditingContext())
-        {
-            _editorWorkspaceTask = EditorWorkspaceTask.Inspect;
-        }
+            WorkspaceMode.Editor => WorkbenchTab.Editor,
+            WorkspaceMode.Archaeology => WorkbenchTab.Archaeology,
+            _ => WorkbenchTab.Viewer,
+        });
     }
 
     internal void SetEditorWorkspaceTask(EditorWorkspaceTask task)
@@ -94,16 +63,14 @@ internal sealed partial class WorkspacesService
             SetWorkspaceMode(WorkspaceMode.Editor);
 
         _editorWorkspaceTask = task;
-        _activeBottomDrawerTab = task switch
+        _host.UiManager.Navigate(WorkbenchTab.Editor, task switch
         {
-            EditorWorkspaceTask.Terrain => FixedBottomDrawerTab.Terrain,
-            EditorWorkspaceTask.Objects => FixedBottomDrawerTab.World,
-            EditorWorkspaceTask.Pm4Evidence => FixedBottomDrawerTab.Pm4,
-            EditorWorkspaceTask.Inspect => FixedBottomDrawerTab.Workspace,
-            EditorWorkspaceTask.Publish => FixedBottomDrawerTab.Diagnostics,
-            _ => _activeBottomDrawerTab,
-        };
-        _pendingRightSidebarSection = _activeBottomDrawerTab;
+            EditorWorkspaceTask.Terrain => 1,
+            EditorWorkspaceTask.Objects => 0,
+            EditorWorkspaceTask.Pm4Evidence => 0,
+            EditorWorkspaceTask.Publish => 2,
+            _ => 0,
+        });
     }
 
     private bool HasWorldEditingContext()
@@ -161,40 +128,7 @@ internal sealed partial class WorkspacesService
             return;
         }
 
-        ImGui.TextWrapped("Terrain actions are live-scene only in the current viewer. Use this workspace to make target and save status explicit.");
-
-        _terrainControlsPanel.DrawSharedChunkClipboardSection(renderer, withHeader: true, headerTitle: "Chunk Clipboard");
-
-        ImGui.Separator();
-        ImGui.Text("Terrain Import / Export");
-        if (ImGui.Button("Export Alpha Atlas"))
-        {
-            _terrainExportKind = TerrainExportKind.AlphaCurrentTileAtlas;
-            _wantTerrainExport = true;
-        }
-
-        ImGui.SameLine();
-        if (ImGui.Button("Export Heightmap"))
-        {
-            _terrainExportKind = TerrainExportKind.Heightmap257CurrentTilePerTile;
-            _wantTerrainExport = true;
-        }
-
-        if (ImGui.Button("Import Alpha Folder"))
-        {
-            _terrainImportKind = TerrainImportKind.AlphaFolder;
-            _wantTerrainImport = true;
-        }
-
-        ImGui.SameLine();
-        if (ImGui.Button("Import Heightmaps"))
-        {
-            _terrainImportKind = TerrainImportKind.Heightmap257Folder;
-            _wantTerrainImport = true;
-        }
-
-        ImGui.Separator();
-        _terrainControlsPanel.DrawTerrainControlsContent();
+        ImGui.TextDisabled("Chunk Clipboard and tile selection live in Editor > Terrain Tools; terrain imports and exports live in Editor > Data I/O.");
     }
 
     private void DrawEditorObjectsWorkspace()
@@ -217,9 +151,10 @@ internal sealed partial class WorkspacesService
             return;
         }
 
-        ImGui.TextWrapped("PM4 stays evidence-first here. This workspace groups overlay tuning, selected-object inspection, graph, and correlation without implying save ownership.");
+        ImGui.TextWrapped("PM4 stays evidence-first here. The single PM4 surface is the PM4 Workbench sidebar.");
         ImGui.Separator();
-        _pm4Workbench.DrawPm4WorkbenchInspector();
+        if (ImGui.Button("Open PM4 Workbench"))
+            _pm4Workbench.OpenPm4Workbench(Pm4WorkbenchTab.Selection);
     }
 
     private void DrawEditorInspectWorkspace()
@@ -264,22 +199,10 @@ internal sealed partial class WorkspacesService
             _showMinimapWindow = !_showMinimapWindow;
 
         ImGui.SameLine();
-        if (_useTabUi)
-        {
-            if (ImGui.Button("Log Viewer"))
-                _workbenchPanels.OpenWorkbenchTab(UtilitiesBottomTab.Log);
-
-            if (ImGui.Button("Perf"))
-                _workbenchPanels.OpenWorkbenchTab(UtilitiesBottomTab.Perf);
-        }
-        else
-        {
-            if (ImGui.Button(_showLogViewer ? "Hide Log Viewer" : "Show Log Viewer"))
-                _showLogViewer = !_showLogViewer;
-
-            if (ImGui.Button(_showPerfWindow ? "Hide Perf" : "Show Perf"))
-                _showPerfWindow = !_showPerfWindow;
-        }
+        if (ImGui.Button("Log Viewer"))
+            _host.ShowLogViewer = true;
+        if (ImGui.Button("Perf"))
+            _host.ShowPerfWindow = true;
 
         ImGui.SameLine();
         if (ImGui.Button("Settings..."))
@@ -293,7 +216,7 @@ internal sealed partial class WorkspacesService
         ImGui.Separator();
         ImGui.Text("Project Output");
         ImGui.TextDisabled("Editor saves and map conversions write into timestamped project folders under this root.");
-        ImGui.SetNextItemWidth(-80);
+        WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(-80);
         if (ImGui.InputText("##projectOutputRoot", ref _projectOutputRootDir, 512))
             _projectOutput.HandleProjectOutputRootChanged();
         ImGui.SameLine();
@@ -375,7 +298,8 @@ internal sealed partial class WorkspacesService
         if (_worldScene?.Pm4Overlay.HasSelectedPm4Object == true && _worldScene.Pm4Overlay.SelectedPm4ObjectKey.HasValue)
         {
             var selectedPm4 = _worldScene.Pm4Overlay.SelectedPm4ObjectKey.Value;
-            return $"PM4 CK24 0x{selectedPm4.ck24:X6} part {selectedPm4.objectPart}";
+            float z = selectedPm4.ck24 != 0 ? BitConverter.UInt32BitsToSingle(selectedPm4.ck24 << 8) : 0f;
+            return $"[{selectedPm4.tileX}_{selectedPm4.tileY}] Obj #{selectedPm4.objectPart} (Z={z:F1}yd)";
         }
 
         if (!string.IsNullOrEmpty(_selectedObjectType) && _selectedObjectIndex >= 0)

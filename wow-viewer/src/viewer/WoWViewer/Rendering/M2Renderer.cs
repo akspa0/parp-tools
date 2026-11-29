@@ -30,6 +30,7 @@ public sealed partial class M2Renderer : IModelRenderer, IGpuInstancedModelRende
 
     // Spec 256 P2b: world-streamed models read/decode textures off the render thread (M2TextureStreamer).
     private readonly bool _deferTextureLoads;
+    private readonly IReadOnlyList<string>? _explicitTextureVariations;
     private int _textureGeneration;
     private bool _disposed;
     private readonly string _modelDir = string.Empty;
@@ -77,16 +78,17 @@ public sealed partial class M2Renderer : IModelRenderer, IGpuInstancedModelRende
     private static bool _shaderInitialized;
     private static int _shaderRefCount;
 
-    public M2Renderer(MdxRenderer innerRenderer, string sourceModelPath)
+    public M2Renderer(MdxRenderer innerRenderer, string sourceModelPath, IReadOnlyList<string>? explicitTextureVariations = null)
     {
         ArgumentNullException.ThrowIfNull(innerRenderer);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceModelPath);
 
         _legacyRenderer = innerRenderer;
+        _explicitTextureVariations = explicitTextureVariations;
         SourceModelPath = sourceModelPath.Replace('/', '\\');
     }
 
-    public M2Renderer(MdxRenderer innerRenderer, M2StaticRenderModel runtimeModel, string sourceModelPath)
+    public M2Renderer(MdxRenderer innerRenderer, M2StaticRenderModel runtimeModel, string sourceModelPath, IReadOnlyList<string>? explicitTextureVariations = null)
     {
         ArgumentNullException.ThrowIfNull(innerRenderer);
         ArgumentNullException.ThrowIfNull(runtimeModel);
@@ -94,6 +96,7 @@ public sealed partial class M2Renderer : IModelRenderer, IGpuInstancedModelRende
 
         _legacyRenderer = innerRenderer;
         _runtimeModel = runtimeModel;
+        _explicitTextureVariations = explicitTextureVariations;
         SourceModelPath = sourceModelPath.Replace('/', '\\');
 
         for (int index = 0; index < runtimeModel.Sections.Count; index++)
@@ -105,9 +108,10 @@ public sealed partial class M2Renderer : IModelRenderer, IGpuInstancedModelRende
     }
 
     public M2Renderer(GL gl, M2StaticRenderModel runtimeModel, string sourceModelPath, IDataSource? dataSource = null, ReplaceableTextureResolver? texResolver = null,
-        bool deferTextureLoads = false)
+        bool deferTextureLoads = false, IReadOnlyList<string>? explicitTextureVariations = null)
     {
         _deferTextureLoads = deferTextureLoads;
+        _explicitTextureVariations = explicitTextureVariations;
         ArgumentNullException.ThrowIfNull(gl);
         ArgumentNullException.ThrowIfNull(runtimeModel);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceModelPath);
@@ -163,6 +167,12 @@ public sealed partial class M2Renderer : IModelRenderer, IGpuInstancedModelRende
     public Vector3 BoundsMin => _runtimeModel?.BoundsMin ?? _legacyRenderer?.BoundsMin ?? Vector3.Zero;
 
     public Vector3 BoundsMax => _runtimeModel?.BoundsMax ?? _legacyRenderer?.BoundsMax ?? Vector3.Zero;
+
+    public Vector3 SelectionBoundsMin => _runtimeModel?.SelectionBoundsMin ?? _legacyRenderer?.SelectionBoundsMin ?? BoundsMin;
+
+    public Vector3 SelectionBoundsMax => _runtimeModel?.SelectionBoundsMax ?? _legacyRenderer?.SelectionBoundsMax ?? BoundsMax;
+
+    public M2StaticRenderModel? RuntimeModel => _runtimeModel;
 
     public static float GlobalOpacity { get; set; } = 1.0f;
 
@@ -280,6 +290,26 @@ public sealed partial class M2Renderer : IModelRenderer, IGpuInstancedModelRende
         return index >= 0 && index < _sections.Count
             ? $"Geoset {_sections[index].SkinSectionId}"
             : string.Empty;
+    }
+
+    public IReadOnlyList<string> LoadedTexturePaths
+    {
+        get
+        {
+            if (_legacyRenderer != null)
+                return _legacyRenderer.LoadedTexturePaths;
+
+            var paths = new List<string>(_loadedTextureCache.Count);
+            foreach (string cacheKey in _loadedTextureCache.Keys)
+            {
+                string[] parts = cacheKey.Split('|');
+                string candidate = parts.Length > 0 ? parts[0] : cacheKey;
+                if (!string.IsNullOrWhiteSpace(candidate) && !paths.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+                    paths.Add(candidate);
+            }
+
+            return paths;
+        }
     }
 
     public bool GetSubObjectVisible(int index)
@@ -933,12 +963,15 @@ public void RenderInstance(Matrix4x4 modelMatrix, RenderPass pass, float fadeAlp
         }
 
         _gl.LineWidth(1.0f);
+        _gl.ActiveTexture(TextureUnit.Texture0);
         _gl.BindTexture(TextureTarget.Texture2D, 0);
         _gl.BindVertexArray(0);
         _gl.Disable(EnableCap.Blend);
+        _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
         _gl.Enable(EnableCap.DepthTest);
         _gl.DepthFunc(DepthFunction.Lequal);
         _gl.DepthMask(true);
+        _gl.Enable(EnableCap.CullFace);
         _gl.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
     }
 
@@ -1245,8 +1278,7 @@ void main()
             return null;
 
         uint[] replaceableIds = runtimeModel.Sections
-            .SelectMany(static section => section.Material.TextureBindings)
-            .Select(static binding => binding.ReplaceableId)
+            .SelectMany(static section => section.Material.TextureBindings.Select(static b => b.ReplaceableId).Concat(new[] { section.Material.ReplaceableId }))
             .Where(static replaceableId => replaceableId != 0)
             .Distinct()
             .ToArray();
@@ -1282,7 +1314,9 @@ void main()
 
     private void ApplyCharacterSelectionGroups(IReadOnlyCollection<uint> wantedGroups, string? reasonLabel)
     {
-        HashSet<uint> wantedGroupSet = wantedGroups as HashSet<uint> ?? new HashSet<uint>(wantedGroups);
+        HashSet<uint> wantedGroupSet = ReplaceableTextureResolver.ResolveEffectiveSelectionGroups(
+            wantedGroups,
+            _sections.Select(static s => (uint)s.SkinSectionId));
         int hiddenCount = 0;
 
         for (int i = 0; i < _sections.Count; i++)
@@ -1423,6 +1457,40 @@ void main()
     // instead of probing naming conventions and scanning every .blp in the data source for a look-alike.
     private string? ResolveReplaceableTexture(uint replaceableId)
     {
+        if (_explicitTextureVariations != null && _explicitTextureVariations.Count > 0)
+        {
+            if (_explicitTextureVariations.Count == 1 && (replaceableId == 1 || replaceableId == 2 || replaceableId == 8 || replaceableId == 11))
+            {
+                string singleTex = _explicitTextureVariations[0]?.Trim() ?? string.Empty;
+                if (!string.IsNullOrEmpty(singleTex))
+                {
+                    if (!singleTex.EndsWith(".blp", StringComparison.OrdinalIgnoreCase))
+                        singleTex += ".blp";
+                    return singleTex;
+                }
+            }
+
+            int variationIndex = replaceableId switch
+            {
+                1 or 11 => 0,
+                2 or 12 => 1,
+                3 or 13 => 2,
+                8 => 0,
+                _ => -1
+            };
+
+            if (variationIndex >= 0 && variationIndex < _explicitTextureVariations.Count)
+            {
+                string variation = _explicitTextureVariations[variationIndex]?.Trim() ?? string.Empty;
+                if (!string.IsNullOrEmpty(variation))
+                {
+                    if (!variation.EndsWith(".blp", StringComparison.OrdinalIgnoreCase))
+                        variation += ".blp";
+                    return variation;
+                }
+            }
+        }
+
         string? resolved = _texResolver?.Resolve(
             SourceModelPath,
             replaceableId,

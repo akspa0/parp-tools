@@ -23,6 +23,45 @@
              Link="Capture\VideoEncoderExecutableResolver.cs" />
     <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\Recording\RecordingModels.cs"
              Link="Recording\RecordingModels.cs" />
+    <!-- Spec 280 UI documentation contract: the registry parser, the renderer and the
+         control scanner are pure code, so the build check can reuse them verbatim. -->
+    <Compile Include="..\..\src\viewer\WoWViewer\UI\UiReferenceDocument.cs"
+             Link="UI\UiReferenceDocument.cs" />
+    <Compile Include="..\..\src\viewer\WoWViewer\UI\UiControlScanner.cs"
+             Link="UI\UiControlScanner.cs" />
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\UiManager\UiLayout.cs"
+             Link="UI\UiLayout.cs" />
+    <!-- Spec 286 U0: footer fit and diagnostics projection are pure, so the headless tests
+         exercise the same policy the viewer draws with. -->
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\UiManager\ViewerFooterLayout.cs"
+             Link="UI\ViewerFooterLayout.cs" />
+    <!-- Spec 292: the bottom-toolbar layer/alpha sizing rule is pure, so the headless tests
+         exercise the same counts the viewer draws with. -->
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\UiManager\BottomBarControlPolicy.cs"
+             Link="UI\BottomBarControlPolicy.cs" />
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\MinimapStatus\FooterDiagnosticsSnapshot.cs"
+             Link="UI\FooterDiagnosticsSnapshot.cs" />
+    <!-- Spec 286 U1: the text-scale and reset rules are pure, shared with the viewer. -->
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\Settings\ViewPreferencePolicy.cs"
+             Link="UI\ViewPreferencePolicy.cs" />
+    <!-- Spec 286 U2: the maps activation policy is pure, shared with the viewer. -->
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\DataSourceSession\MapsActivationPolicy.cs"
+             Link="UI\MapsActivationPolicy.cs" />
+    <!-- Spec 286 U3/U4: contextual selection presentation, header geometry, and shared category policy. -->
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\Scene\SelectionCategoryPolicy.cs"
+             Link="UI\SelectionCategoryPolicy.cs" />
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\Scene\SelectionPresentation.cs"
+             Link="UI\SelectionPresentation.cs" />
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\Scene\SelectionContextLayout.cs"
+             Link="UI\SelectionContextLayout.cs" />
+    <!-- Spec 278 / 286 NPC Gossip & Spawn Resolution: pure spawn matching, path discovery, and dialogue formatting. -->
+    <Compile Include="..\..\src\viewer\WoWViewer\Population\WorldSpawnRecord.cs"
+             Link="Population\WorldSpawnRecord.cs" />
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\Dialogue\DialogueSpawnPolicy.cs"
+             Link="Dialogue\DialogueSpawnPolicy.cs" />
+    <!-- Spec 275 Phase 4: pure camera-distance and frustum priority queue. -->
+    <Compile Include="..\..\src\viewer\WoWViewer\Terrain\Streaming\WorldAssetPriorityQueue.cs"
+             Link="Streaming\WorldAssetPriorityQueue.cs" />
   </ItemGroup>
 
   <ItemGroup>

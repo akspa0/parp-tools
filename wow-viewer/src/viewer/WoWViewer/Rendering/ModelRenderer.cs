@@ -589,7 +589,9 @@ public class MdxRenderer : IModelRenderer, IGpuInstancedModelRenderer, ISceneLig
         if (_geosets.Count == 0)
             return;
 
-        HashSet<uint> wantedGroupSet = wantedGroups as HashSet<uint> ?? new HashSet<uint>(wantedGroups);
+        HashSet<uint> wantedGroupSet = ReplaceableTextureResolver.ResolveEffectiveSelectionGroups(
+            wantedGroups,
+            _mdx.Geosets.Select(static g => g.SelectionGroup));
         int hiddenCount = 0;
 
         for (int i = 0; i < _geosets.Count; i++)
@@ -933,6 +935,17 @@ public class MdxRenderer : IModelRenderer, IGpuInstancedModelRenderer, ISceneLig
         // not precede the opaque instances it may sit in front of.
         DrawGpuInstanceSet(_gpuInstanceData, fadedPass: false);
         DrawGpuInstanceSet(_gpuInstanceFadedData, fadedPass: true);
+
+        _gl.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
+        _gl.Disable(EnableCap.Blend);
+        _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+        _gl.DepthMask(true);
+        _gl.Enable(EnableCap.DepthTest);
+        _gl.DepthFunc(DepthFunction.Lequal);
+        _gl.Enable(EnableCap.CullFace);
+        _gl.BindVertexArray(0);
+        _gl.ActiveTexture(TextureUnit.Texture0);
+        _gl.BindTexture(TextureTarget.Texture2D, 0);
     }
 
     private unsafe void DrawGpuInstanceSet(List<GpuInstanceData> instances, bool fadedPass)
@@ -994,6 +1007,17 @@ public class MdxRenderer : IModelRenderer, IGpuInstancedModelRenderer, ISceneLig
         }
 
         RenderGeosets(pass, fadeAlpha);
+
+        _gl.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
+        _gl.Disable(EnableCap.Blend);
+        _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+        _gl.DepthMask(true);
+        _gl.Enable(EnableCap.DepthTest);
+        _gl.DepthFunc(DepthFunction.Lequal);
+        _gl.Enable(EnableCap.CullFace);
+        _gl.BindVertexArray(0);
+        _gl.ActiveTexture(TextureUnit.Texture0);
+        _gl.BindTexture(TextureTarget.Texture2D, 0);
 
         // NOTE: world-scene batch instancing currently does not propagate per-instance model
         // transforms into particle emitter simulation/rendering, which can produce camera-locked
@@ -1099,6 +1123,15 @@ public class MdxRenderer : IModelRenderer, IGpuInstancedModelRenderer, ISceneLig
         }
 
         _gl.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
+        _gl.Disable(EnableCap.Blend);
+        _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+        _gl.DepthMask(true);
+        _gl.Enable(EnableCap.DepthTest);
+        _gl.DepthFunc(DepthFunction.Lequal);
+        _gl.Enable(EnableCap.CullFace);
+        _gl.BindVertexArray(0);
+        _gl.ActiveTexture(TextureUnit.Texture0);
+        _gl.BindTexture(TextureTarget.Texture2D, 0);
     }
 
     /// <summary>
@@ -1153,6 +1186,12 @@ public class MdxRenderer : IModelRenderer, IGpuInstancedModelRenderer, ISceneLig
         _gl.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
         _gl.Enable(EnableCap.DepthTest);
         _gl.DepthMask(true);
+        _gl.Enable(EnableCap.CullFace);
+        _gl.Disable(EnableCap.Blend);
+        _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+        _gl.BindVertexArray(0);
+        _gl.ActiveTexture(TextureUnit.Texture0);
+        _gl.BindTexture(TextureTarget.Texture2D, 0);
     }
 
     /// <summary>
@@ -1408,15 +1447,28 @@ public class MdxRenderer : IModelRenderer, IGpuInstancedModelRenderer, ISceneLig
 
 if (isAlphaCutout)
                     {
-                        // Alpha-tested cutout: opaque pass, depth writes ON, threshold at 0.15f to preserve
-                        // antialiased foliage edges and needle canopies for both native MDX and adapted M2 models.
-                        float alphaCutoutThreshold = 0.15f;
-                        _gl.Disable(EnableCap.Blend);
-                        _gl.DepthMask(!forceBackdropState);
-                        _gl.Uniform1(_uAlphaTest, 1);
-                        _gl.Uniform1(_uUseTextureAlpha, 1);
-                        _gl.Uniform1(_uAlphaThreshold, alphaCutoutThreshold);
-                        _gl.Uniform1(_uPremultiplyAlpha, 0);
+                        // Alpha-tested cutout: opaque pass, depth writes ON, threshold at 0.50f (128/255)
+                        // matching client decomp ground-truth World::detailDoodadAlphaRef = 128 (DetailDoodad.cpp).
+                        float alphaCutoutThreshold = 0.50f;
+                        if (fadeAlpha < 0.999f)
+                        {
+                            _gl.Enable(EnableCap.Blend);
+                            _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+                            _gl.DepthMask(false);
+                            _gl.Uniform1(_uAlphaTest, 1);
+                            _gl.Uniform1(_uUseTextureAlpha, 1);
+                            _gl.Uniform1(_uAlphaThreshold, 0.05f);
+                            _gl.Uniform1(_uPremultiplyAlpha, 0);
+                        }
+                        else
+                        {
+                            _gl.Disable(EnableCap.Blend);
+                            _gl.DepthMask(!forceBackdropState);
+                            _gl.Uniform1(_uAlphaTest, 1);
+                            _gl.Uniform1(_uUseTextureAlpha, 1);
+                            _gl.Uniform1(_uAlphaThreshold, alphaCutoutThreshold);
+                            _gl.Uniform1(_uPremultiplyAlpha, 0);
+                        }
                     }
                     else if (needsBlend)
                     {
@@ -1493,18 +1545,22 @@ if (isAlphaCutout)
                         _gl.Uniform1(_uHasTexture, 0);
                         if (ShouldSkipLayerWhenTextureIsMissing(l, needsBlend))
                         {
-                            if (needsBlend)
-                            {
-                                _gl.Disable(EnableCap.Blend);
-                                _gl.DepthMask(!forceBackdropState);
-                            }
-                            else if (noDepthWrite)
-                            {
-                                _gl.DepthMask(!forceBackdropState);
-                            }
+                            _gl.Disable(EnableCap.Blend);
+                            _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+                            _gl.DepthMask(!forceBackdropState);
 
                             if (!forceBackdropState && geoFlags.HasFlag(MdlGeoFlags.NoDepthTest))
                                 _gl.Enable(EnableCap.DepthTest);
+
+                            _gl.Uniform1(_uAlphaTest, 0);
+                            _gl.Uniform1(_uUseTextureAlpha, 0);
+                            _gl.Uniform1(_uPremultiplyAlpha, 0);
+                            _gl.Uniform1(_uAlphaThreshold, 0.0f);
+                            _gl.Uniform1(_uUnshaded, 0);
+                            _gl.Uniform1(_uEmissiveGain, 0.0f);
+                            _gl.Uniform1(_uSphereEnvMap, 0);
+                            _gl.Uniform1(_uUvSet, 0);
+                            ResetLayerUvTransform();
                             continue;
                         }
                     }
@@ -1528,17 +1584,21 @@ if (isAlphaCutout)
                     anyLayerRendered = true;
 
                     // Restore state after this layer
-                    if (needsBlend)
-                    {
-                        _gl.Disable(EnableCap.Blend);
-                        _gl.DepthMask(!forceBackdropState);
-                    }
-                    else if (noDepthWrite)
-                    {
-                        _gl.DepthMask(!forceBackdropState);
-                    }
+                    _gl.Disable(EnableCap.Blend);
+                    _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+                    _gl.DepthMask(!forceBackdropState);
                     if (!forceBackdropState && geoFlags.HasFlag(MdlGeoFlags.NoDepthTest))
                         _gl.Enable(EnableCap.DepthTest);
+
+                    _gl.Uniform1(_uAlphaTest, 0);
+                    _gl.Uniform1(_uUseTextureAlpha, 0);
+                    _gl.Uniform1(_uPremultiplyAlpha, 0);
+                    _gl.Uniform1(_uAlphaThreshold, 0.0f);
+                    _gl.Uniform1(_uUnshaded, 0);
+                    _gl.Uniform1(_uEmissiveGain, 0.0f);
+                    _gl.Uniform1(_uSphereEnvMap, 0);
+                    _gl.Uniform1(_uUvSet, 0);
+                    ResetLayerUvTransform();
                 }
             }
 
@@ -1563,7 +1623,28 @@ if (isAlphaCutout)
                 _gl.BindVertexArray(0);
             }
         }
+
+        _gl.Uniform1(_uAlphaTest, 0);
+        _gl.Uniform1(_uUseTextureAlpha, 0);
+        _gl.Uniform1(_uPremultiplyAlpha, 0);
+        _gl.Uniform1(_uAlphaThreshold, 0.0f);
+        _gl.Uniform1(_uUnshaded, 0);
+        _gl.Uniform1(_uEmissiveGain, 0.0f);
+        _gl.Uniform1(_uSphereEnvMap, 0);
+        _gl.Uniform1(_uUvSet, 0);
+        ResetLayerUvTransform();
         _gl.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
+        _gl.Disable(EnableCap.Blend);
+        _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+        if (!forceBackdropState)
+        {
+            _gl.DepthMask(true);
+            _gl.Enable(EnableCap.DepthTest);
+            _gl.DepthFunc(DepthFunction.Lequal);
+        }
+        _gl.BindVertexArray(0);
+        _gl.ActiveTexture(TextureUnit.Texture0);
+        _gl.BindTexture(TextureTarget.Texture2D, 0);
     }
 
     /// <summary>
@@ -3212,6 +3293,16 @@ void main()
         { 13, @"Textures\ReplaceableTextures\Monster\Monster01_03.blp" },
     };
 
+    private static readonly Dictionary<uint, string> Wc3DefaultReplaceableTextures = new()
+    {
+        { 1,  @"ReplaceableTextures\TeamColor\TeamColor00.blp" },
+        { 2,  @"ReplaceableTextures\TeamGlow\TeamGlow00.blp" },
+        { 11, @"ReplaceableTextures\Cliff\Cliff0.blp" },
+        { 21, @"ReplaceableTextures\Water\Water.blp" },
+        { 31, @"ReplaceableTextures\Lumber\Lumber.blp" },
+        { 32, @"ReplaceableTextures\Water\Water.blp" },
+    };
+
     private static readonly string[] CreatureVariantSuffixes = new[]
     {
         "Armored", "Armor", "Caster", "Overlord", "Rider", "Boss", "Ghost",
@@ -3267,6 +3358,17 @@ void main()
         if (explicitVariationPath != null)
             return explicitVariationPath;
 
+        bool isWc3 = (_dataSource is WoWViewer.DataSources.Wc3DataSource) || (_mdx != null && _mdx.Version <= 800);
+        if (isWc3 && Wc3DefaultReplaceableTextures.TryGetValue(replaceableId, out string? wc3Path))
+        {
+            string? found = FindExistingTextureCandidate(wc3Path);
+            if (found != null)
+                return found;
+
+            if (_dataSource is WoWViewer.DataSources.Wc3DataSource)
+                return wc3Path;
+        }
+
         // Strategy 1: DBCD-based resolver (creatures with DBC entries)
         if (_texResolver != null && _modelVirtualPath != null)
         {
@@ -3295,7 +3397,7 @@ void main()
             {
                 1 or 11 or 12 or 13 => new[] { "Bark", "_Bark", "Trunk", "_Trunk", "Skin", "_Skin", "Body", "_Body", "" },
                 2 => new[] { "Leaf", "_Leaf", "Leaves", "_Leaves", "Detail", "_Detail", "Foliage", "_Foliage", "NakedPelvisSkin00_00", "NakedPelvisSkin", "Pelvis", "Underwear", "" },
-                8 => new[] { "NakedPelvisSkin00_00", "NakedPelvisSkin", "NakedTorsoSkin00_00", "PelvisSkin00_00", "Pelvis", "Underwear", "SkinExtra", "_Extra", "" },
+                8 => new[] { "Skin00_00_Extra", "Skin_Extra", "SkinExtra", "_Extra", "NakedPelvisSkin00_00", "NakedPelvisSkin", "NakedTorsoSkin00_00", "PelvisSkin00_00", "Pelvis", "Underwear", "" },
                 _ => new[] { "" }
             };
 
@@ -3345,6 +3447,19 @@ void main()
                 .OrderBy(f => f.Length)
                 .ToList();
 
+            if (dirCandidates.Count == 0 && (isWc3 || string.IsNullOrEmpty(modelDirLower)))
+            {
+                dirCandidates = files
+                    .Where(f =>
+                    {
+                        string fname = Path.GetFileNameWithoutExtension(f).ToLowerInvariant();
+                        return fname.Contains(modelBaseLower) || modelBaseLower.Contains(fname)
+                            || (!string.IsNullOrEmpty(strippedBaseLower) && (fname.Contains(strippedBaseLower) || strippedBaseLower.Contains(fname)));
+                    })
+                    .OrderBy(f => f.Length)
+                    .ToList();
+            }
+
             if (dirCandidates.Count > 0)
             {
                 var scoredCandidates = dirCandidates
@@ -3361,10 +3476,18 @@ void main()
                             else if (fname.StartsWith(folderBaseLower) || fname.StartsWith(strippedBaseLower)) score += 40;
                             if (fname.Contains("detail") || fname.Contains("extra") || fname.Contains("hair") || fname.Contains("facial")) score -= 60;
                         }
-                        else if (replaceableId == 2 || replaceableId == 8)
+                        else if (replaceableId == 2)
                         {
                             if (fname.Contains("pelvis") || fname.Contains("naked") || fname.Contains("underwear")) score += 100;
                             if (fname.Contains("extra") || fname.Contains("detail") || fname.Contains("leaf") || fname.Contains("leaves")) score += 80;
+                            if (fname.StartsWith(modelBaseLower)) score += 50;
+                            else if (fname.StartsWith(folderBaseLower) || fname.StartsWith(strippedBaseLower)) score += 30;
+                        }
+                        else if (replaceableId == 8)
+                        {
+                            if (fname.Contains("extra")) score += 120;
+                            if (fname.Contains("detail") || fname.Contains("leaf") || fname.Contains("leaves")) score += 80;
+                            if (fname.Contains("pelvis") || fname.Contains("naked") || fname.Contains("underwear")) score += 60;
                             if (fname.StartsWith(modelBaseLower)) score += 50;
                             else if (fname.StartsWith(folderBaseLower) || fname.StartsWith(strippedBaseLower)) score += 30;
                         }
@@ -3437,6 +3560,17 @@ void main()
         if (_explicitTextureVariations == null || _explicitTextureVariations.Count == 0)
             return null;
 
+        // If exactly 1 explicit texture is provided (e.g. NPC Baked Texture), it covers ReplaceableId 1 (Character Body Skin) or 11 (Creature Skin 1).
+        // Do NOT apply the body bake to ReplaceableId 8 (TEX_COMPONENT_SKIN_EXTRA, e.g. Tauren mane/tail/hoof-fur) or ReplaceableId 2.
+        if (_explicitTextureVariations.Count == 1 && (replaceableId == 1 || replaceableId == 11))
+        {
+            string singleTex = _explicitTextureVariations[0]?.Trim() ?? string.Empty;
+            if (!string.IsNullOrEmpty(singleTex))
+            {
+                return FormatCandidatePath(singleTex);
+            }
+        }
+
         int variationIndex = replaceableId switch
         {
             1 or 11 => 0,
@@ -3450,6 +3584,12 @@ void main()
         string variation = _explicitTextureVariations[variationIndex]?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(variation))
             return null;
+
+        return FormatCandidatePath(variation);
+    }
+
+    private string FormatCandidatePath(string variation)
+    {
 
         string candidate;
         if (variation.Contains('\\') || variation.Contains('/'))
@@ -3574,6 +3714,23 @@ void main()
         return tex;
     }
 
+
+    public IReadOnlyList<string> LoadedTexturePaths
+    {
+        get
+        {
+            var paths = new List<string>(_textureCacheKeys.Count);
+            foreach (var kvp in _textureCacheKeys.OrderBy(static k => k.Key))
+            {
+                string[] parts = kvp.Value.Split('|');
+                string candidate = parts.Length > 1 ? parts[1] : kvp.Value;
+                if (!string.IsNullOrWhiteSpace(candidate) && !paths.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+                    paths.Add(candidate);
+            }
+
+            return paths;
+        }
+    }
 
     public void Dispose()
     {

@@ -255,16 +255,19 @@ internal sealed partial class ModelInspectorPanelService
     {
         if (_renderer is not IModelRenderer modelRenderer || modelRenderer.Animator == null)
         {
-            string rendererType = _renderer?.GetType().Name ?? "null";
-            if (_renderer != null && _renderer is IModelRenderer mr && mr.Animator == null)
+            if (_worldScene == null)
             {
-                ImGui.TextDisabled($"Model loaded, but Animator is null. Renderer: {rendererType}");
-                if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip("The renderer exists but has no animation controller. Try loading a model with skeletal animation data.");
-            }
-            else
-            {
-                ImGui.TextDisabled("No animatable model is loaded.");
+                string rendererType = _renderer?.GetType().Name ?? "null";
+                if (_renderer != null && _renderer is IModelRenderer mr && mr.Animator == null)
+                {
+                    ImGui.TextDisabled($"Model loaded, but Animator is null. Renderer: {rendererType}");
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("The renderer exists but has no animation controller. Try loading a model with skeletal animation data.");
+                }
+                else
+                {
+                    ImGui.TextDisabled("No animatable model is loaded.");
+                }
             }
             return;
         }
@@ -282,7 +285,7 @@ internal sealed partial class ModelInspectorPanelService
             : "None";
 
         ImGui.Text("Sequence");
-        ImGui.SetNextItemWidth(-1);
+        WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##AnimSequence", currentSeqName))
         {
             for (int s = 0; s < animator.Sequences.Count; s++)
@@ -365,7 +368,7 @@ internal sealed partial class ModelInspectorPanelService
 
         // Timeline slider
         ImGui.Separator();
-        ImGui.SetNextItemWidth(-1);
+        WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(-1);
         if (ImGui.SliderFloat("##Timeline", ref currentRel, 0, duration, $"Frame: {currentAbs:F0} / {seqEnd:F0}"))
         {
             animator.IsPlaying = false;
@@ -487,6 +490,7 @@ internal sealed partial class ModelInspectorPanelService
 
         ImGui.Separator();
         ImGui.Text("Selected WMO Controls");
+        ImGui.TextDisabled($"Root Flags: 0x{wmoRenderer.WmoData.Flags:X4} ({FormatFlagsDescriber.DescribeWmoRootFlags(wmoRenderer.WmoData.Flags)})");
         ImGui.TextDisabled("Changes apply to all loaded instances of this WMO model.");
 
         if (wmoRenderer.DoodadSetCount > 0)
@@ -637,6 +641,10 @@ internal sealed partial class ModelInspectorPanelService
                     DrawWorldMdxAnimationControls(mdxRenderer.Animator);
                 }
             }
+        }
+        else if (_worldScene != null && _renderer is not IModelRenderer)
+        {
+            SharedUiWidgets.DrawEmptyState("No Animatable Object Selected", "Select a creature, NPC, or animated game object in the world to view and control its animations.");
         }
     }
 

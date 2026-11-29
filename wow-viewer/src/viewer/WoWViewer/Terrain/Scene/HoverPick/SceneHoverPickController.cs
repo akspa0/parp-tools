@@ -396,7 +396,7 @@ public sealed class SceneHoverPickController
         // selection service (Spec 228; Epic 251 U-01 E4).
         WorldSceneHoverRayResult hover = WorldSceneSelectionAdapter.ResolveHoverRay(
             sceneHits,
-            new WorldSceneSelectionPolicy(_limitHoveredAssetRange, ComputeEffectiveHoveredAssetMaxDistance(), Vector3.Zero),
+            new WorldSceneSelectionPolicy(_limitHoveredAssetRange, ComputeEffectiveHoveredAssetMaxDistance(), rayOrigin),
             _wmosVisible,
             _doodadsVisible,
             liquidTargets);
@@ -420,11 +420,34 @@ public sealed class SceneHoverPickController
 
     private static HoveredAssetInfo BuildHoveredScenePickHitInfo(in SceneObjectPickHit hit)
     {
+        string assetKind = !string.IsNullOrEmpty(hit.DisplayName) ? "Spawn" : hit.KindLabel;
+        string displayName = !string.IsNullOrEmpty(hit.DisplayName)
+            ? $"{hit.DisplayName}{(string.IsNullOrEmpty(hit.Subname) ? "" : $" <{hit.Subname}>")}"
+            : hit.ModelName;
+        string detail;
+        if (hit.SpawnId.HasValue)
+        {
+            detail = hit.DisplayId.HasValue
+                ? $"Model: {hit.ModelName}  Spawn GUID: {hit.SpawnId.Value}  DisplayID: {hit.DisplayId.Value}"
+                : $"Model: {hit.ModelName}  Spawn GUID: {hit.SpawnId.Value}";
+        }
+        else
+        {
+            detail = !string.IsNullOrEmpty(hit.DisplayName)
+                ? (hit.UniqueId > 0 ? $"Model: {hit.ModelName}  UniqueId: {hit.UniqueId}" : $"Model: {hit.ModelName}")
+                : (hit.UniqueId > 0 ? $"UniqueId: {hit.UniqueId}" : $"Model: {hit.ModelName}");
+        }
+
+        if (hit.CustomTextures is { Length: > 0 })
+        {
+            detail = $"Skin: {string.Join(", ", hit.CustomTextures)}\n{detail}";
+        }
+
         return new HoveredAssetInfo(
-            hit.KindLabel,
-            hit.ModelName,
+            assetKind,
+            displayName,
             hit.ModelPath,
-            $"UniqueId: {hit.UniqueId}",
+            detail,
             hit.PlacementPosition,
             0,
             null,
@@ -547,7 +570,7 @@ public sealed class SceneHoverPickController
         WorldSceneSelectionAdapter.RankClickHits(
             hits,
             clickedChunkKey.HasValue,
-            new WorldSceneSelectionPolicy(_limitHoveredAssetRange, ComputeEffectiveHoveredAssetMaxDistance(), Vector3.Zero));
+            new WorldSceneSelectionPolicy(_limitHoveredAssetRange, ComputeEffectiveHoveredAssetMaxDistance(), rayOrigin));
 
         if (!logHits || hits.Count == 0)
             return;
@@ -609,7 +632,13 @@ public sealed class SceneHoverPickController
                 selectionPoint,
                 selectionPointDistanceSq,
                 sharesClickedChunk,
-                chunkGridDistance));
+                chunkGridDistance,
+                -1,
+                instance.DisplayName,
+                instance.Subname,
+                instance.SpawnId,
+                instance.DisplayId,
+                instance.CustomTextures));
         }
     }
 
@@ -822,17 +851,40 @@ public sealed class SceneHoverPickController
 
     private static HoveredAssetInfo BuildHoveredObjectInfo(string assetKind, in ObjectInstance inst, ObjectType objectType, int objectIndex)
     {
+        string effectiveKind = !string.IsNullOrEmpty(inst.AssetKind) ? inst.AssetKind : assetKind;
+        string displayName = !string.IsNullOrEmpty(inst.DisplayName)
+            ? $"{inst.DisplayName}{(string.IsNullOrEmpty(inst.Subname) ? "" : $" <{inst.Subname}>")}"
+            : inst.ModelName;
+        string detail;
+        if (inst.SpawnId.HasValue)
+        {
+            detail = inst.DisplayId.HasValue
+                ? $"Model: {inst.ModelName}  Spawn GUID: {inst.SpawnId.Value}  DisplayID: {inst.DisplayId.Value}"
+                : $"Model: {inst.ModelName}  Spawn GUID: {inst.SpawnId.Value}";
+        }
+        else
+        {
+            detail = !string.IsNullOrEmpty(inst.DisplayName)
+                ? (inst.UniqueId > 0 ? $"Model: {inst.ModelName}  UniqueId: {inst.UniqueId}" : $"Model: {inst.ModelName}")
+                : (inst.UniqueId > 0 ? $"UniqueId: {inst.UniqueId}" : $"Model: {inst.ModelName}");
+        }
+
+        if (inst.CustomTextures is { Length: > 0 })
+        {
+            detail = $"Skin: {string.Join(", ", inst.CustomTextures)}\n{detail}";
+        }
+
         return new HoveredAssetInfo(
-            assetKind,
-            inst.ModelName,
+            effectiveKind,
+            displayName,
             inst.ModelPath,
-            $"UniqueId: {inst.UniqueId}",
+            detail,
             inst.PlacementPosition,
             0,
             null,
             objectType,
-                objectIndex,
-                null);
+            objectIndex,
+            null);
     }
 
     private static HoveredAssetInfo BuildHoveredWlLiquidInfo(WlLiquidBody body)

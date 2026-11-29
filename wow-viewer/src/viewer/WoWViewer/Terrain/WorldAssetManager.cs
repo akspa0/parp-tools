@@ -13,6 +13,7 @@ using WowViewer.Core.IO.Converters;
 using WowViewer.Core.IO.Files;
 using WowViewer.Core.IO.M2Chunked;
 using WowViewer.Core.IO.M2Era1121;
+using WoWViewer.Terrain.Streaming;
 
 namespace WoWViewer.Terrain;
 
@@ -41,7 +42,7 @@ public class WorldAssetManager : IDisposable
     // Model path (normalized) → loaded renderer (null = load attempted but failed)
     private readonly Dictionary<string, IModelRenderer?> _mdxModels = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WmoRenderer?> _wmoModels = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, WmoMeshSummary> _wmoMeshSummaries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, WmoMeshSummary> _wmoMeshSummaries = new(StringComparer.OrdinalIgnoreCase);
     // WMOs whose bytes could not be parsed. Remembered so bounds/summary queries, which run per
     // placement and per scene rebuild, do not re-read and re-parse (and re-log) the same file every call.
     private readonly ConcurrentDictionary<string, byte> _unloadableWmoKeys = new(StringComparer.OrdinalIgnoreCase);
@@ -58,65 +59,61 @@ public class WorldAssetManager : IDisposable
     private static readonly int MaxMdxCached = 0; // 0 = unlimited
     private static readonly int MaxWmoCached = 0; // 0 = unlimited
 
-    // Raw file data cache — avoids re-reading the same file from MPQ multiple times
+    // Raw file data cache — avoids re-reading the same file from MPQ multiple times.
+    // On CascDataSource, CascDataSource._bytes already holds up to 1 GB of decoded FileDataID bytes
+    // lock-free, so ReadFileData skips duplicating those arrays here.
+    private readonly Lock _fileCacheLock = new();
     private readonly Dictionary<string, byte[]?> _fileDataCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<string> _fileLru = new();
     private readonly Dictionary<string, LinkedListNode<string>> _fileLruMap = new(StringComparer.OrdinalIgnoreCase);
     private long _fileDataCacheBytes;
     private readonly WorldAssetPathResolver _pathResolver;
-    private const int MaxFileCached = 1000; // Max raw file entries cached
+    private const int MaxFileCached = 4096; // Max raw file entries cached for MPQ/loose sources
     private const long MaxFileCacheBytes = 512L * 1024 * 1024; // Raw bytes only; parsed renderers have separate lifetimes.
 
-    // Deferred world-asset loading keeps tile streaming responsive.
-    private readonly Queue<string> _priorityMdxLoads = new();
-    private readonly Queue<string> _pendingMdxLoads = new();
-    private readonly HashSet<string> _queuedMdxLoads = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _priorityQueuedMdxLoads = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Queue<string> _priorityWmoLoads = new();
-    private readonly Queue<string> _pendingWmoLoads = new();
-    private readonly HashSet<string> _queuedWmoLoads = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _priorityQueuedWmoLoads = new(StringComparer.OrdinalIgnoreCase);
-    private bool _preferWmoNext;
-    private readonly Dictionary<string, string?> _bestSkinPathCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _knownMissingM2SkinPaths = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _loggedMissingM2SkinPaths = new(StringComparer.OrdinalIgnoreCase);
+    // Spec 275 Phase 3 & 4: off-thread geometry decode worker + camera-scored priority queue.
+    private readonly WorldAssetDecodeWorker _decodeWorker;
+    private readonly ConcurrentDictionary<string, byte> _prefetchedModelKeys = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string?> _bestSkinPathCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _skinIndexLock = new();
+    private readonly ConcurrentDictionary<string, byte> _knownMissingM2SkinPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _loggedMissingM2SkinPaths = new(StringComparer.OrdinalIgnoreCase);
 
-// M2 route decision tracking
-    private readonly Dictionary<string, M2RouteDecision?> _mdxRouteDecisions = new(StringComparer.OrdinalIgnoreCase);
+    // M2 route decision tracking
+    private readonly ConcurrentDictionary<string, M2RouteDecision?> _mdxRouteDecisions = new(StringComparer.OrdinalIgnoreCase);
 
     // Stats
     public int MdxModelsLoaded => _mdxModels.Count(kv => kv.Value != null);
     public int MdxModelsFailed => _mdxModels.Count(kv => kv.Value == null);
     public int WmoModelsLoaded => _wmoModels.Count(kv => kv.Value != null);
     public int WmoModelsFailed => _wmoModels.Count(kv => kv.Value == null);
-    public int FileCacheCount => _fileDataCache.Count;
-    public long FileCacheBytes => _fileDataCacheBytes;
-    public int PendingAssetLoadCount => _queuedMdxLoads.Count + _queuedWmoLoads.Count;
+    public int FileCacheCount
+    {
+        get
+        {
+            lock (_fileCacheLock)
+                return _fileDataCache.Count;
+        }
+    }
+    public long FileCacheBytes => Interlocked.Read(ref _fileDataCacheBytes);
+    public int PendingAssetLoadCount => _decodeWorker.PendingCount;
+    public int ReadyDecodedPackageCount => _decodeWorker.ReadyPackageCount;
 
     /// <summary>
-    /// Entries waiting in the distance-prioritised MDX queue.
+    /// Entries waiting in the distance- and frustum-scored MDX priority queue.
     /// </summary>
-    /// <remarks>
-    /// The priority queue is a <b>FIFO</b>, so its order is insertion order, not distance. That is
-    /// only equivalent to "nearest first" while the backlog is short: promotion runs at up to
-    /// <c>MaxNewMdxLoadsPerFrame</c> (12) while the loader drains
-    /// <c>MaxDeferredLoadsPerFrame</c> (4, clamped to 1 whenever the previous frame exceeded 33 ms),
-    /// so an unbounded backlog grows every frame and eventually pops entries that were near many
-    /// frames ago -- which renders as distant objects appearing before near ones. Callers bound the
-    /// backlog with this count.
-    /// </remarks>
-    public int PriorityMdxLoadCount => _priorityMdxLoads.Count;
+    public int PriorityMdxLoadCount => _decodeWorker.PriorityQueue.PriorityMdxCount;
 
     /// <inheritdoc cref="PriorityMdxLoadCount"/>
-    public int PriorityWmoLoadCount => _priorityWmoLoads.Count;
+    public int PriorityWmoLoadCount => _decodeWorker.PriorityQueue.PriorityWmoCount;
     public int PendingDeferredWmoDoodadLoadCount => _wmoModels.Values.Sum(renderer => renderer?.PendingDoodadModelLoadCount ?? 0);
-    public int PendingDeferredWmoMaterialTextureLoadCount => _wmoModels.Values.Sum(renderer => renderer?.PendingMaterialTextureLoadCount ?? 0);
+    public int PendingDeferredWmoMaterialTextureLoadCount => WmoMaterialTextureStreamer.PendingCount;
     public int KnownMissingM2SkinCount => _knownMissingM2SkinPaths.Count;
     public long SuppressedFailedMdxRetryCount => _suppressedFailedMdxRetryCount;
 
     public M2RouteDecision? GetRouteDecision(string normalizedKey)
         => _mdxRouteDecisions.TryGetValue(normalizedKey, out var decision) ? decision : null;
-    public long SuppressedMissingM2SkinLogCount => _suppressedMissingM2SkinLogCount;
+    public long SuppressedMissingM2SkinLogCount => Interlocked.Read(ref _suppressedMissingM2SkinLogCount);
 
     private long _fileReadRequests;
     private long _fileReadCacheHits;
@@ -130,6 +127,7 @@ public class WorldAssetManager : IDisposable
         _texResolver = texResolver;
         _buildVersion = buildVersion;
         _pathResolver = new WorldAssetPathResolver(dataSource);
+        _decodeWorker = new WorldAssetDecodeWorker(PrepareMdxModelPackage, PrepareWmoModelPackage);
     }
 
     public void SetBuildVersion(string? buildVersion)
@@ -206,10 +204,10 @@ public class WorldAssetManager : IDisposable
 
     public WorldAssetReadStats GetReadStats()
         => new(
-            _fileReadRequests,
-            _fileReadCacheHits,
-            _fileDataCache.Count,
-            _fileDataCacheBytes,
+            Interlocked.Read(ref _fileReadRequests),
+            Interlocked.Read(ref _fileReadCacheHits),
+            FileCacheCount,
+            Interlocked.Read(ref _fileDataCacheBytes),
             _pathResolver.ResolvedPathCacheHits,
             _pathResolver.PathProbeAttempts,
             _pathResolver.PathProbeResolutions,
@@ -355,6 +353,15 @@ public class WorldAssetManager : IDisposable
             boundsMax = r.BoundsMax;
             return true;
         }
+
+        int texIdx = normalizedKey.IndexOf("#tex:", StringComparison.OrdinalIgnoreCase);
+        if (texIdx >= 0 && _mdxModels.TryGetValue(normalizedKey[..texIdx], out r) && r != null)
+        {
+            boundsMin = r.BoundsMin;
+            boundsMax = r.BoundsMax;
+            return true;
+        }
+
         boundsMin = boundsMax = Vector3.Zero;
         return false;
     }
@@ -373,6 +380,15 @@ public class WorldAssetManager : IDisposable
             boundsMax = r.SelectionBoundsMax;
             return true;
         }
+
+        int texIdx = normalizedKey.IndexOf("#tex:", StringComparison.OrdinalIgnoreCase);
+        if (texIdx >= 0 && _mdxModels.TryGetValue(normalizedKey[..texIdx], out r) && r != null)
+        {
+            boundsMin = r.SelectionBoundsMin;
+            boundsMax = r.SelectionBoundsMax;
+            return true;
+        }
+
         boundsMin = boundsMax = Vector3.Zero;
         return false;
     }
@@ -418,7 +434,7 @@ public class WorldAssetManager : IDisposable
     {
         normalizedKey = NormalizeKey(normalizedKey);
 
-        if (TryGetWmoMeshSummary(normalizedKey, out var summary))
+        if (TryGetCachedWmoMeshSummary(normalizedKey, out var summary))
         {
             boundsMin = summary.BoundsMin;
             boundsMax = summary.BoundsMax;
@@ -567,9 +583,11 @@ public class WorldAssetManager : IDisposable
         return false;
     }
 
-    public void QueueMdxLoad(string normalizedKey)
+    public void QueueMdxLoad(string? normalizedKey)
     {
         normalizedKey = NormalizeKey(normalizedKey);
+        if (string.IsNullOrWhiteSpace(normalizedKey))
+            return;
 
         if (_mdxModels.TryGetValue(normalizedKey, out var cachedRenderer))
         {
@@ -579,16 +597,22 @@ public class WorldAssetManager : IDisposable
             return;
         }
 
-        if (_queuedMdxLoads.Add(normalizedKey))
-        {
+        if (_prefetchedModelKeys.TryAdd(normalizedKey, 0))
             PrefetchModelBytes(normalizedKey);
-            _pendingMdxLoads.Enqueue(normalizedKey);
-        }
+
+        _decodeWorker.EnqueueOrPromote(
+            normalizedKey,
+            isMdx: true,
+            distanceSq: WorldAssetPriorityQueue.BackgroundTilePrewarmDistanceSq,
+            inFrustum: false,
+            isPriority: false);
     }
 
-    public void PrioritizeMdxLoad(string normalizedKey)
+    public void PrioritizeMdxLoad(string? normalizedKey, float distanceSq = 0f, bool inFrustum = true)
     {
         normalizedKey = NormalizeKey(normalizedKey);
+        if (string.IsNullOrWhiteSpace(normalizedKey))
+            return;
 
         if (_mdxModels.TryGetValue(normalizedKey, out var cachedRenderer))
         {
@@ -598,39 +622,55 @@ public class WorldAssetManager : IDisposable
             return;
         }
 
-        if (_queuedMdxLoads.Add(normalizedKey))
+        if (_prefetchedModelKeys.TryAdd(normalizedKey, 0))
             PrefetchModelBytes(normalizedKey);
 
-        if (_priorityQueuedMdxLoads.Add(normalizedKey))
-            _priorityMdxLoads.Enqueue(normalizedKey);
+        _decodeWorker.EnqueueOrPromote(
+            normalizedKey,
+            isMdx: true,
+            distanceSq: distanceSq,
+            inFrustum: inFrustum,
+            isPriority: true);
     }
 
-    public void QueueWmoLoad(string normalizedKey)
+    public void QueueWmoLoad(string? normalizedKey)
     {
         normalizedKey = NormalizeKey(normalizedKey);
+        if (string.IsNullOrWhiteSpace(normalizedKey))
+            return;
 
         if (_wmoModels.ContainsKey(normalizedKey))
             return;
 
-        if (_queuedWmoLoads.Add(normalizedKey))
-        {
+        if (_prefetchedModelKeys.TryAdd(normalizedKey, 0))
             PrefetchModelBytes(normalizedKey);
-            _pendingWmoLoads.Enqueue(normalizedKey);
-        }
+
+        _decodeWorker.EnqueueOrPromote(
+            normalizedKey,
+            isMdx: false,
+            distanceSq: WorldAssetPriorityQueue.BackgroundTilePrewarmDistanceSq * 0.5f,
+            inFrustum: false,
+            isPriority: false);
     }
 
-    public void PrioritizeWmoLoad(string normalizedKey)
+    public void PrioritizeWmoLoad(string? normalizedKey, float distanceSq = 0f, bool inFrustum = true)
     {
         normalizedKey = NormalizeKey(normalizedKey);
+        if (string.IsNullOrWhiteSpace(normalizedKey))
+            return;
 
         if (_wmoModels.ContainsKey(normalizedKey))
             return;
 
-        if (_queuedWmoLoads.Add(normalizedKey))
+        if (_prefetchedModelKeys.TryAdd(normalizedKey, 0))
             PrefetchModelBytes(normalizedKey);
 
-        if (_priorityQueuedWmoLoads.Add(normalizedKey))
-            _priorityWmoLoads.Enqueue(normalizedKey);
+        _decodeWorker.EnqueueOrPromote(
+            normalizedKey,
+            isMdx: false,
+            distanceSq: distanceSq,
+            inFrustum: inFrustum,
+            isPriority: true);
     }
 
     /// <summary>
@@ -656,59 +696,49 @@ public class WorldAssetManager : IDisposable
 
         var stopwatch = Stopwatch.StartNew();
         int loadsCompleted = 0;
-
-        // Loads actually performed, as distinct from queue entries discarded as already-cached. A
-        // frame that has only skipped cache hits has paid nothing and still has its whole budget.
         int loadsStarted = 0;
 
-        // The budget is now consulted *before* starting each load rather than only between them.
-        // The old `elapsed < budget` condition would happily begin a 55 ms load with 0.1 ms of
-        // budget left, which is how a 3.5 ms budget produced a 58.1 ms stage.
+        // Spec 275 Phase 3: consume off-thread decoded packages; render thread only creates GL buffers.
         while (loadsCompleted < maxLoads
             && LoadBudget.CanStartAnotherLoad(stopwatch.Elapsed.TotalMilliseconds, maxBudgetMs, loadsStarted))
         {
-            if (!TryDequeuePendingLoad(out bool isMdx, out string? key) || string.IsNullOrWhiteSpace(key))
+            if (!_decodeWorker.TryDequeueCompleted(out PreparedModelPackage? pkg) || pkg is null)
                 break;
 
-            if (isMdx)
+            string key = pkg.NormalizedKey;
+            if (pkg.IsMdx)
             {
                 if (_mdxModels.TryGetValue(key, out var cachedRenderer))
                 {
-                    if (cachedRenderer == null && _mdxModels.ContainsKey(key))
+                    if (cachedRenderer == null)
                         _suppressedFailedMdxRetryCount++;
-
-                    loadsCompleted++;
                     continue;
                 }
 
-                double loadStartedMs = stopwatch.Elapsed.TotalMilliseconds;
-                var renderer = LoadMdxModel(key);
+                double uploadStartedMs = stopwatch.Elapsed.TotalMilliseconds;
+                IModelRenderer? renderer = UploadMdxPackage(pkg);
                 _mdxModels[key] = renderer;
                 ApplyObjectWireframePreference(renderer);
                 if (renderer != null)
-                {
                     TouchLru(_mdxLru, _mdxLruMap, key);
-                }
                 EvictMdxIfNeeded();
-                LoadBudget.RecordLoad(DeferredLoadKind.Mdx, stopwatch.Elapsed.TotalMilliseconds - loadStartedMs);
+                LoadBudget.RecordLoad(DeferredLoadKind.Mdx, stopwatch.Elapsed.TotalMilliseconds - uploadStartedMs);
                 loadsStarted++;
             }
             else
             {
-                if (!_wmoModels.TryGetValue(key, out var cachedRenderer))
-                {
-                    double loadStartedMs = stopwatch.Elapsed.TotalMilliseconds;
-                    var renderer = LoadWmoModel(key);
-                    _wmoModels[key] = renderer;
-                    ApplyObjectWireframePreference(renderer);
-                    if (renderer != null)
-                    {
-                        TouchLru(_wmoLru, _wmoLruMap, key);
-                    }
-                    EvictWmoIfNeeded();
-                    LoadBudget.RecordLoad(DeferredLoadKind.Wmo, stopwatch.Elapsed.TotalMilliseconds - loadStartedMs);
-                    loadsStarted++;
-                }
+                if (_wmoModels.ContainsKey(key))
+                    continue;
+
+                double uploadStartedMs = stopwatch.Elapsed.TotalMilliseconds;
+                WmoRenderer? renderer = UploadWmoPackage(pkg);
+                _wmoModels[key] = renderer;
+                ApplyObjectWireframePreference(renderer);
+                if (renderer != null)
+                    TouchLru(_wmoLru, _wmoLruMap, key);
+                EvictWmoIfNeeded();
+                LoadBudget.RecordLoad(DeferredLoadKind.Wmo, stopwatch.Elapsed.TotalMilliseconds - uploadStartedMs);
+                loadsStarted++;
             }
 
             loadsCompleted++;
@@ -756,34 +786,29 @@ public class WorldAssetManager : IDisposable
         if (maxLoads <= 0 || maxBudgetMs <= 0)
             return 0;
 
-        var stopwatch = Stopwatch.StartNew();
-        int loadsCompleted = 0;
-        foreach (WmoRenderer? renderer in _wmoModels.Values)
-        {
-            if (renderer == null)
-                continue;
-
-            double remainingBudgetMs = maxBudgetMs - stopwatch.Elapsed.TotalMilliseconds;
-            if (loadsCompleted >= maxLoads || remainingBudgetMs <= 0)
-                break;
-
-            loadsCompleted += renderer.ProcessDeferredMaterialTextureLoads(maxLoads - loadsCompleted, remainingBudgetMs);
-        }
-
-        return loadsCompleted;
+        return WmoMaterialTextureStreamer.ProcessCompleted(maxBudgetMs, maxLoads);
     }
 
     /// <summary>
-    /// Read file data from the data source, with caching to avoid duplicate MPQ reads.
+    /// Read file data from the data source, with thread-safe caching to avoid duplicate archive reads.
     /// </summary>
     public byte[]? ReadFileData(string virtualPath)
     {
         string key = NormalizeKey(virtualPath);
-        _fileReadRequests++;
-        if (_fileDataCache.TryGetValue(key, out var cached))
+        Interlocked.Increment(ref _fileReadRequests);
+
+        // CascDataSource already maintains a 1 GB lock-free FileDataID byte cache; avoid duplicating
+        // those arrays or serializing CASC worker threads on _fileCacheLock.
+        if (_dataSource is CascDataSource)
+            return _pathResolver.ResolveAndReadFile(key, out _);
+
+        lock (_fileCacheLock)
         {
-            _fileReadCacheHits++;
-            return cached;
+            if (_fileDataCache.TryGetValue(key, out var cached))
+            {
+                Interlocked.Increment(ref _fileReadCacheHits);
+                return cached;
+            }
         }
 
         byte[]? data = _pathResolver.ResolveAndReadFile(key, out _);
@@ -793,146 +818,130 @@ public class WorldAssetManager : IDisposable
 
     private void CacheFileData(string key, byte[]? data)
     {
-        if (_fileDataCache.TryGetValue(key, out byte[]? existing))
-            _fileDataCacheBytes -= existing?.LongLength ?? 0;
+        lock (_fileCacheLock)
+        {
+            if (_fileDataCache.TryGetValue(key, out byte[]? existing))
+                _fileDataCacheBytes -= existing?.LongLength ?? 0;
 
-        _fileDataCache[key] = data;
-        _fileDataCacheBytes += data?.LongLength ?? 0;
-        TouchLru(_fileLru, _fileLruMap, key);
-        EvictFileCacheIfNeeded();
+            _fileDataCache[key] = data;
+            _fileDataCacheBytes += data?.LongLength ?? 0;
+            TouchLru(_fileLru, _fileLruMap, key);
+            EvictFileCacheIfNeededUnderLock();
+        }
     }
 
-    public static string NormalizeKey(string path) => WorldAssetPathResolver.NormalizeKey(path);
+    public static string NormalizeKey(string? path) => WorldAssetPathResolver.NormalizeKey(path);
 
-    private bool TryDequeuePendingLoad(out bool isMdx, out string? key)
-    {
-        bool tryWmoFirst = _preferWmoNext;
-        _preferWmoNext = !_preferWmoNext;
+    // ── Private off-thread preparation & render-thread GL upload ────────
 
-        if (tryWmoFirst)
-        {
-            if (TryDequeueWmo(out key))
-            {
-                isMdx = false;
-                return true;
-            }
+    private int _mdxLoadFailCount = 0;
 
-            if (TryDequeueMdx(out key))
-            {
-                isMdx = true;
-                return true;
-            }
-        }
-        else
-        {
-            if (TryDequeueMdx(out key))
-            {
-                isMdx = true;
-                return true;
-            }
-
-            if (TryDequeueWmo(out key))
-            {
-                isMdx = false;
-                return true;
-            }
-        }
-
-        key = null;
-        isMdx = false;
-        return false;
-    }
-
-    private bool TryDequeueMdx(out string? key)
-    {
-        while (_priorityMdxLoads.TryDequeue(out key))
-        {
-            _priorityQueuedMdxLoads.Remove(key);
-
-            if (_mdxModels.TryGetValue(key, out var renderer))
-            {
-                _queuedMdxLoads.Remove(key);
-
-                if (renderer == null)
-                    _suppressedFailedMdxRetryCount++;
-
-                continue;
-            }
-
-            _queuedMdxLoads.Remove(key);
-            return true;
-        }
-
-        while (_pendingMdxLoads.TryDequeue(out key))
-        {
-            if (_mdxModels.TryGetValue(key, out var renderer))
-            {
-                _queuedMdxLoads.Remove(key);
-
-                if (renderer == null)
-                    _suppressedFailedMdxRetryCount++;
-
-                continue;
-            }
-
-            _queuedMdxLoads.Remove(key);
-            return true;
-        }
-
-        key = null;
-        return false;
-    }
-
-    private bool TryDequeueWmo(out string? key)
-    {
-        while (_priorityWmoLoads.TryDequeue(out key))
-        {
-            _priorityQueuedWmoLoads.Remove(key);
-
-            if (_wmoModels.TryGetValue(key, out var renderer) && renderer != null)
-            {
-                _queuedWmoLoads.Remove(key);
-                continue;
-            }
-
-            _queuedWmoLoads.Remove(key);
-            return true;
-        }
-
-        while (_pendingWmoLoads.TryDequeue(out key))
-        {
-            if (_wmoModels.TryGetValue(key, out var renderer) && renderer != null)
-            {
-                _queuedWmoLoads.Remove(key);
-                continue;
-            }
-
-            _queuedWmoLoads.Remove(key);
-            return true;
-        }
-
-        key = null;
-        return false;
-    }
-
-    // ── Private loading ────────────────────────────────────────────────
-
-private int _mdxLoadFailCount = 0;
     private IModelRenderer? LoadMdxModel(string normalizedKey)
+    {
+        _decodeWorker.CancelPending(normalizedKey);
+        PreparedModelPackage pkg = PrepareMdxModelPackage(normalizedKey);
+        return UploadMdxPackage(pkg);
+    }
+
+    private IModelRenderer? UploadMdxPackage(PreparedModelPackage pkg)
+    {
+        string normalizedKey = pkg.NormalizedKey;
+        if (pkg.MissingCompanionSkin && !string.IsNullOrEmpty(pkg.ResolvedModelPath))
+            RememberMissingM2SkinPath(pkg.ResolvedModelPath, normalizedKey);
+
+        if (pkg.RouteDecision is { } route)
+        {
+            _mdxRouteDecisions[normalizedKey] = route;
+            M2RouteDiagnostics.LogRouteDecision(route);
+        }
+
+        if (pkg.Error != null)
+        {
+            int failNum = Interlocked.Increment(ref _mdxLoadFailCount);
+            if (failNum <= 20)
+                ViewerLog.Important(ViewerLog.Category.Mdx, $"MDX failed [{failNum}]: {normalizedKey}\n{pkg.Error.Message}");
+            return null;
+        }
+
+        long gpuStart = Stopwatch.GetTimestamp();
+        string resolvedModelPath = pkg.ResolvedModelPath;
+        string modelDir = Path.GetDirectoryName(resolvedModelPath) ?? "";
+
+        try
+        {
+            if (pkg.RuntimeM2 != null)
+            {
+                M2Renderer createdRenderer = WowViewerM2RuntimeBridge.CreateRenderer(
+                    _gl,
+                    pkg.RuntimeM2,
+                    pkg.AdaptedMdx,
+                    Path.GetDirectoryName(resolvedModelPath),
+                    _dataSource,
+                    _texResolver,
+                    _buildVersion,
+                    resolvedModelPath,
+                    deferInitialTextureLoads: true,
+                    explicitTextureVariations: pkg.ExplicitTextures);
+                LoadPhases.Mark(ModelLoadPhase.GpuCreate, gpuStart);
+                return createdRenderer;
+            }
+
+            if (pkg.DirectMdx != null)
+            {
+                var mdxRenderer = new MdxRenderer(
+                    _gl,
+                    pkg.DirectMdx,
+                    modelDir,
+                    _dataSource,
+                    _texResolver,
+                    resolvedModelPath,
+                    pkg.ConvertedM2Fallback,
+                    _buildVersion,
+                    deferInitialTextureLoads: true,
+                    explicitTextureVariations: pkg.ExplicitTextures);
+                LoadPhases.Mark(ModelLoadPhase.GpuCreate, gpuStart);
+                return pkg.ConvertedM2Fallback
+                    ? new M2Renderer(mdxRenderer, resolvedModelPath, explicitTextureVariations: pkg.ExplicitTextures)
+                    : mdxRenderer;
+            }
+
+            return null;
+        }
+        catch (Exception ex)
+        {
+            int failNum = Interlocked.Increment(ref _mdxLoadFailCount);
+            if (failNum <= 20)
+                ViewerLog.Important(ViewerLog.Category.Mdx, $"MDX GPU upload failed [{failNum}]: {normalizedKey}\n{ex.Message}");
+            return null;
+        }
+    }
+
+    private PreparedModelPackage PrepareMdxModelPackage(string normalizedKey)
     {
         var stopwatch = Stopwatch.StartNew();
         long phaseStart = Stopwatch.GetTimestamp();
+        string loadPathKey = normalizedKey;
+        string[]? explicitTextures = null;
+        int texIdx = normalizedKey.IndexOf("#tex:", StringComparison.OrdinalIgnoreCase);
+        if (texIdx >= 0)
+        {
+            loadPathKey = normalizedKey[..texIdx];
+            string texStr = normalizedKey[(texIdx + 5)..];
+            if (!string.IsNullOrEmpty(texStr))
+                explicitTextures = texStr.Split(';', StringSplitOptions.RemoveEmptyEntries);
+        }
+
         try
         {
-            string resolvedModelPath = _pathResolver.ResolveCanonicalModelPath(normalizedKey);
+            string resolvedModelPath = _pathResolver.ResolveCanonicalModelPath(loadPathKey);
             string buildProfileId = FormatProfileRegistry.ResolveModelProfile(_buildVersion)?.ProfileId ?? "unknown";
             byte[]? data;
 
-            if (!_pathResolver.TryReadPreferredClassicModelData(normalizedKey, out string preferredClassicPath, out data))
+            if (!_pathResolver.TryReadPreferredClassicModelData(loadPathKey, out string preferredClassicPath, out data))
             {
                 data = ReadFileData(resolvedModelPath);
-                if ((data == null || data.Length == 0) && !resolvedModelPath.Equals(normalizedKey, StringComparison.OrdinalIgnoreCase))
-                    data = ReadFileData(normalizedKey);
+                if ((data == null || data.Length == 0) && !resolvedModelPath.Equals(loadPathKey, StringComparison.OrdinalIgnoreCase))
+                    data = ReadFileData(loadPathKey);
             }
             else
             {
@@ -943,99 +952,114 @@ private int _mdxLoadFailCount = 0;
             {
                 if (_pathResolver.TryGetCachedResolvedPath(resolvedModelPath, out string? cachedResolved) && !string.IsNullOrWhiteSpace(cachedResolved))
                     resolvedModelPath = cachedResolved;
-                else if (_pathResolver.TryGetCachedResolvedPath(normalizedKey, out string? cachedKeyResolved) && !string.IsNullOrWhiteSpace(cachedKeyResolved))
+                else if (_pathResolver.TryGetCachedResolvedPath(loadPathKey, out string? cachedKeyResolved) && !string.IsNullOrWhiteSpace(cachedKeyResolved))
                     resolvedModelPath = cachedKeyResolved;
             }
 
             if (data == null || data.Length == 0)
             {
-                if (_mdxLoadFailCount++ < 5)
+                if (Interlocked.Increment(ref _mdxLoadFailCount) <= 5)
                     ViewerLog.Important(ViewerLog.Category.Mdx, $"MDX data null for: \"{normalizedKey}\"");
-                return null;
+                return new PreparedModelPackage
+                {
+                    NormalizedKey = normalizedKey,
+                    IsMdx = true,
+                    ResolvedModelPath = resolvedModelPath,
+                    DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+                };
             }
 
             bool isM2Family = WarcraftNetM2Adapter.IsM2FamilyContainer(data);
             phaseStart = LoadPhases.Mark(ModelLoadPhase.ModelRead, phaseStart);
 
-            // Match the final main-branch behavior first: adapt M2 + skin directly into the runtime model.
-            // Keep byte-level conversion only as a fallback when the direct adapter path fails.
             if (isM2Family)
             {
                 WarcraftNetM2Adapter.ValidateModelProfile(data, resolvedModelPath, _buildVersion);
 
-                var candidatePaths = new List<string>();
+                // Spec 275 CASC-2: check SFID and direct 00.skin candidates FIRST; only scan the
+                // .skin file list if direct candidates miss, avoiding 1.4M CASC listfile scans.
+                var directCandidates = new List<string>(6);
                 if (WarcraftNetM2Adapter.TryGetSkinPathFromFileDataIds(data) is { } sfidSkinPath)
-                    candidatePaths.Add(sfidSkinPath);
-                candidatePaths.AddRange(WarcraftNetM2Adapter.BuildSkinCandidates(resolvedModelPath));
-                if (_dataSource != null)
-                {
-                    var bestSkinPath = ResolveBestSkinPath(resolvedModelPath);
-                    if (!string.IsNullOrWhiteSpace(bestSkinPath))
-                        candidatePaths.Add(bestSkinPath);
-                }
+                    directCandidates.Add(sfidSkinPath);
+                directCandidates.AddRange(WarcraftNetM2Adapter.BuildSkinCandidates(resolvedModelPath));
 
                 phaseStart = LoadPhases.Mark(ModelLoadPhase.SkinCandidates, phaseStart);
                 Exception? lastSkinError = null;
                 bool anySkinFound = false;
 
-                foreach (var skinPath in candidatePaths.Distinct(StringComparer.OrdinalIgnoreCase))
+                PreparedModelPackage? TryBuildFromSkinCandidates(IEnumerable<string> skinPaths)
                 {
-                    var skinBytes = ReadFileData(skinPath);
-                    phaseStart = LoadPhases.Mark(ModelLoadPhase.SkinRead, phaseStart);
-                    if (skinBytes == null || skinBytes.Length == 0)
-                        continue;
-
-                    anySkinFound = true;
-                    _knownMissingM2SkinPaths.Remove(resolvedModelPath);
-
-                    try
+                    foreach (string skinPath in skinPaths)
                     {
-                        ViewerLog.Trace($"[M2] Trying skin for {Path.GetFileName(normalizedKey)}: {skinPath} ({skinBytes.Length} bytes)");
-                        M2StaticRenderModel runtimeModel = WowViewerM2RuntimeBridge.BuildStaticRenderModel(data, skinBytes, resolvedModelPath, skinPath);
-                        phaseStart = LoadPhases.Mark(ModelLoadPhase.NativeParse, phaseStart);
-                        MdxFile? adapted = null;
+                        byte[]? skinBytes = ReadFileData(skinPath);
+                        phaseStart = LoadPhases.Mark(ModelLoadPhase.SkinRead, phaseStart);
+                        if (skinBytes == null || skinBytes.Length == 0)
+                            continue;
+
+                        anySkinFound = true;
+                        _knownMissingM2SkinPaths.TryRemove(resolvedModelPath, out _);
+
                         try
                         {
-                            // Spec 256 P1: when the native renderer is preferred, CreateRenderer ignores the
-                            // adapter model, so building it only cost a second parse of the same M2.
-                            if (!WowViewerM2RuntimeBridge.PreferNativeStaticRenderer)
-                                adapted = WarcraftNetM2Adapter.BuildRuntimeModel(data, skinBytes, resolvedModelPath, _buildVersion);
+                            ViewerLog.Trace($"[M2] Trying skin for {Path.GetFileName(normalizedKey)}: {skinPath} ({skinBytes.Length} bytes)");
+                            M2StaticRenderModel runtimeModel = WowViewerM2RuntimeBridge.BuildStaticRenderModel(data, skinBytes, resolvedModelPath, skinPath);
+                            phaseStart = LoadPhases.Mark(ModelLoadPhase.NativeParse, phaseStart);
+                            MdxFile? adapted = null;
+                            try
+                            {
+                                if (!WowViewerM2RuntimeBridge.PreferNativeStaticRenderer)
+                                    adapted = WarcraftNetM2Adapter.BuildRuntimeModel(data, skinBytes, resolvedModelPath, _buildVersion);
+                            }
+                            catch (Exception adapterEx)
+                            {
+                                ViewerLog.Debug(ViewerLog.Category.Mdx,
+                                    $"[M2] M2->MDX adapter fallback failed for {Path.GetFileName(resolvedModelPath)}: {adapterEx.Message} (native renderer will be used)");
+                            }
+
+                            phaseStart = LoadPhases.Mark(ModelLoadPhase.AdapterParse, phaseStart);
+                            var route = M2RouteDecision.Create(normalizedKey, buildProfileId, M2RouteType.AdapterSkin, M2RouteType.AdapterSkin, skinPath);
+                            ViewerLog.Info(ViewerLog.Category.Mdx,
+                                $"[M2] Selected skin for {Path.GetFileName(normalizedKey)}: {skinPath} ({skinBytes.Length} bytes)");
+
+                            return new PreparedModelPackage
+                            {
+                                NormalizedKey = normalizedKey,
+                                IsMdx = true,
+                                ResolvedModelPath = resolvedModelPath,
+                                RuntimeM2 = runtimeModel,
+                                AdaptedMdx = adapted,
+                                ExplicitTextures = explicitTextures,
+                                RouteDecision = route,
+                                DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+                            };
                         }
-                        catch (Exception adapterEx)
+                        catch (Exception ex)
                         {
+                            lastSkinError = ex;
                             ViewerLog.Debug(ViewerLog.Category.Mdx,
-                                $"[M2] M2->MDX adapter fallback failed for {Path.GetFileName(resolvedModelPath)}: {adapterEx.Message} (native renderer will be used)");
+                                $"[M2] Skin candidate failed for {Path.GetFileName(normalizedKey)}: {skinPath} ({ex.Message})");
                         }
-
-                        phaseStart = LoadPhases.Mark(ModelLoadPhase.AdapterParse, phaseStart);
-
-                        var route = M2RouteDecision.Create(normalizedKey, buildProfileId, M2RouteType.AdapterSkin, M2RouteType.AdapterSkin, skinPath);
-                        _mdxRouteDecisions[normalizedKey] = route;
-                        M2RouteDiagnostics.LogRouteDecision(route);
-
-                        ViewerLog.Info(ViewerLog.Category.Mdx,
-                            $"[M2] Selected skin for {Path.GetFileName(normalizedKey)}: {skinPath} ({skinBytes.Length} bytes)");
-                        M2Renderer createdRenderer = WowViewerM2RuntimeBridge.CreateRenderer(
-                            _gl,
-                            runtimeModel,
-                            adapted,
-                            Path.GetDirectoryName(resolvedModelPath),
-                            _dataSource,
-                            _texResolver,
-                            _buildVersion,
-                            resolvedModelPath,
-                            deferInitialTextureLoads: true);
-                        LoadPhases.Mark(ModelLoadPhase.GpuCreate, phaseStart);
-                        return createdRenderer;
                     }
-                    catch (Exception ex)
+
+                    return null;
+                }
+
+                var triedSkins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                List<string> uniqueDirect = directCandidates.Where(triedSkins.Add).ToList();
+                if (TryBuildFromSkinCandidates(uniqueDirect) is { } directBuilt)
+                    return directBuilt;
+
+                if (_dataSource != null && !_knownMissingM2SkinPaths.ContainsKey(resolvedModelPath))
+                {
+                    string? bestSkinPath = ResolveBestSkinPath(resolvedModelPath);
+                    if (!string.IsNullOrWhiteSpace(bestSkinPath) && triedSkins.Add(bestSkinPath))
                     {
-                        lastSkinError = ex;
-                        ViewerLog.Debug(ViewerLog.Category.Mdx,
-                            $"[M2] Skin candidate failed for {Path.GetFileName(normalizedKey)}: {skinPath} ({ex.Message})");
+                        if (TryBuildFromSkinCandidates([bestSkinPath]) is { } scannedBuilt)
+                            return scannedBuilt;
                     }
                 }
 
+                bool missingCompanionSkin = false;
                 if (!anySkinFound)
                 {
                     if (WarcraftNetM2Adapter.SupportsEmbeddedNativeRoute(_buildVersion))
@@ -1049,21 +1073,19 @@ private int _mdxLoadFailCount = 0;
                                 M2RouteType.NativeEmbeddedProfile,
                                 M2RouteType.NativeEmbeddedProfile,
                                 fallbackReason: "No external .skin resolved; using native embedded root-profile geometry");
-                            _mdxRouteDecisions[normalizedKey] = route;
-                            M2RouteDiagnostics.LogRouteDecision(route);
 
                             ViewerLog.Info(ViewerLog.Category.Mdx,
                                 $"[M2] Loaded native embedded root-profile geometry for {Path.GetFileName(normalizedKey)} after no external .skin resolved");
-                            return WowViewerM2RuntimeBridge.CreateRenderer(
-                                _gl,
-                                runtimeModel,
-                                adaptedMdx: null,
-                                modelDir: Path.GetDirectoryName(resolvedModelPath),
-                                dataSource: _dataSource,
-                                texResolver: _texResolver,
-                                buildVersion: _buildVersion,
-                                sourceModelPath: resolvedModelPath,
-                                deferInitialTextureLoads: true);
+                            return new PreparedModelPackage
+                            {
+                                NormalizedKey = normalizedKey,
+                                IsMdx = true,
+                                ResolvedModelPath = resolvedModelPath,
+                                RuntimeM2 = runtimeModel,
+                                ExplicitTextures = explicitTextures,
+                                RouteDecision = route,
+                                DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+                            };
                         }
                         catch (Exception ex)
                         {
@@ -1078,17 +1100,20 @@ private int _mdxLoadFailCount = 0;
                         try
                         {
                             var adapted = WarcraftNetM2Adapter.BuildRuntimeModel(data, null, resolvedModelPath, _buildVersion);
-                            string adaptedModelDir = Path.GetDirectoryName(resolvedModelPath) ?? "";
-
                             var route = M2RouteDecision.Create(normalizedKey, buildProfileId, M2RouteType.AdapterEmbeddedProfile, M2RouteType.AdapterEmbeddedProfile, fallbackReason: "No external .skin resolved, using embedded root-profile");
-                            _mdxRouteDecisions[normalizedKey] = route;
-                            M2RouteDiagnostics.LogRouteDecision(route);
-
                             ViewerLog.Info(ViewerLog.Category.Mdx,
                                 $"[M2] Loaded embedded root-profile geometry for {Path.GetFileName(normalizedKey)} after no external .skin resolved");
-                            return new M2Renderer(
-                                new MdxRenderer(_gl, adapted, adaptedModelDir, _dataSource, _texResolver, resolvedModelPath, true, _buildVersion, deferInitialTextureLoads: true),
-                                resolvedModelPath);
+                            return new PreparedModelPackage
+                            {
+                                NormalizedKey = normalizedKey,
+                                IsMdx = true,
+                                ResolvedModelPath = resolvedModelPath,
+                                DirectMdx = adapted,
+                                ConvertedM2Fallback = true,
+                                ExplicitTextures = explicitTextures,
+                                RouteDecision = route,
+                                DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+                            };
                         }
                         catch (Exception ex)
                         {
@@ -1104,24 +1129,19 @@ private int _mdxLoadFailCount = 0;
                         try
                         {
                             M2StaticRenderModel runtimeModel = WowViewerM2RuntimeBridge.BuildEra100StaticRenderModel(data, resolvedModelPath);
-                            string adaptedModelDir = Path.GetDirectoryName(resolvedModelPath) ?? "";
-
                             var route = M2RouteDecision.Create(normalizedKey, buildProfileId, M2RouteType.AdapterEmbeddedProfile, M2RouteType.AdapterEmbeddedProfile, fallbackReason: $"1.0.0-era MD20 model (era={detectedEra.ToDisplayString()}), embedded division");
-                            _mdxRouteDecisions[normalizedKey] = route;
-                            M2RouteDiagnostics.LogRouteDecision(route);
-
                             ViewerLog.Info(ViewerLog.Category.Mdx,
                                 $"[M2] Loaded embedded 1.0.0 geometry for {Path.GetFileName(normalizedKey)} (era={detectedEra.ToDisplayString()})");
-                            return WowViewerM2RuntimeBridge.CreateRenderer(
-                                _gl,
-                                runtimeModel,
-                                adaptedMdx: null,
-                                adaptedModelDir,
-                                _dataSource,
-                                _texResolver,
-                                _buildVersion,
-                                resolvedModelPath,
-                                deferInitialTextureLoads: true);
+                            return new PreparedModelPackage
+                            {
+                                NormalizedKey = normalizedKey,
+                                IsMdx = true,
+                                ResolvedModelPath = resolvedModelPath,
+                                RuntimeM2 = runtimeModel,
+                                ExplicitTextures = explicitTextures,
+                                RouteDecision = route,
+                                DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+                            };
                         }
                         catch (Exception ex)
                         {
@@ -1135,17 +1155,20 @@ private int _mdxLoadFailCount = 0;
                         try
                         {
                             var adapted = WarcraftNetM2Adapter.BuildRuntimeModel(data, null, resolvedModelPath, _buildVersion);
-                            string adaptedModelDir = Path.GetDirectoryName(resolvedModelPath) ?? "";
-
                             var route = M2RouteDecision.Create(normalizedKey, buildProfileId, M2RouteType.AdapterEmbeddedProfile, M2RouteType.AdapterEmbeddedProfile, fallbackReason: $"1.12.1 MD20 model (era={detectedEra.ToDisplayString()}), no external .skin needed");
-                            _mdxRouteDecisions[normalizedKey] = route;
-                            M2RouteDiagnostics.LogRouteDecision(route);
-
                             ViewerLog.Info(ViewerLog.Category.Mdx,
                                 $"[M2] Loaded embedded 1.12.1 geometry for {Path.GetFileName(normalizedKey)} (era={detectedEra.ToDisplayString()})");
-                            return new M2Renderer(
-                                new MdxRenderer(_gl, adapted, adaptedModelDir, _dataSource, _texResolver, resolvedModelPath, true, _buildVersion, deferInitialTextureLoads: true),
-                                resolvedModelPath);
+                            return new PreparedModelPackage
+                            {
+                                NormalizedKey = normalizedKey,
+                                IsMdx = true,
+                                ResolvedModelPath = resolvedModelPath,
+                                DirectMdx = adapted,
+                                ConvertedM2Fallback = true,
+                                ExplicitTextures = explicitTextures,
+                                RouteDecision = route,
+                                DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+                            };
                         }
                         catch (Exception ex)
                         {
@@ -1155,7 +1178,7 @@ private int _mdxLoadFailCount = 0;
                         }
                     }
 
-                    RememberMissingM2SkinPath(resolvedModelPath, normalizedKey);
+                    missingCompanionSkin = true;
                 }
 
                 if (WarcraftNetM2Adapter.IsMd20(data))
@@ -1169,17 +1192,20 @@ private int _mdxLoadFailCount = 0;
                             var convertedMdx = MdxFile.Load(convertedStream);
                             if (WarcraftNetM2Adapter.HasRenderableGeometry(convertedMdx))
                             {
-                                string convertedModelDir = Path.GetDirectoryName(resolvedModelPath) ?? "";
-
                                 var route = M2RouteDecision.Create(normalizedKey, buildProfileId, M2RouteType.AdapterSkin, M2RouteType.ConversionFallback, fallbackReason: "Adapter/skin path failed, fell back to M2->MDX conversion");
-                                _mdxRouteDecisions[normalizedKey] = route;
-                                M2RouteDiagnostics.LogRouteDecision(route);
-
                                 ViewerLog.Info(ViewerLog.Category.Mdx,
                                     $"[M2] Falling back to M2->MDX conversion for {Path.GetFileName(normalizedKey)} after adapter failure");
-                                return new M2Renderer(
-                                    new MdxRenderer(_gl, convertedMdx, convertedModelDir, _dataSource, _texResolver, resolvedModelPath, true, _buildVersion, deferInitialTextureLoads: true),
-                                    resolvedModelPath);
+                                return new PreparedModelPackage
+                                {
+                                    NormalizedKey = normalizedKey,
+                                    IsMdx = true,
+                                    ResolvedModelPath = resolvedModelPath,
+                                    DirectMdx = convertedMdx,
+                                    ConvertedM2Fallback = true,
+                                    ExplicitTextures = explicitTextures,
+                                    RouteDecision = route,
+                                    DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+                                };
                             }
 
                             lastSkinError = new InvalidDataException(
@@ -1197,26 +1223,54 @@ private int _mdxLoadFailCount = 0;
                 }
 
                 if (lastSkinError != null)
-                    throw new InvalidDataException($"All .skin candidates failed for M2: {Path.GetFileName(normalizedKey)}", lastSkinError);
+                {
+                    return new PreparedModelPackage
+                    {
+                        NormalizedKey = normalizedKey,
+                        IsMdx = true,
+                        ResolvedModelPath = resolvedModelPath,
+                        MissingCompanionSkin = missingCompanionSkin,
+                        Error = new InvalidDataException($"All .skin candidates failed for M2: {Path.GetFileName(normalizedKey)}", lastSkinError),
+                        DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+                    };
+                }
 
-                return null;
+                return new PreparedModelPackage
+                {
+                    NormalizedKey = normalizedKey,
+                    IsMdx = true,
+                    ResolvedModelPath = resolvedModelPath,
+                    MissingCompanionSkin = missingCompanionSkin,
+                    DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+                };
             }
 
-            using var ms = new MemoryStream(data);
+            using var ms = new MemoryStream(data, writable: false);
             var mdx = MdxFile.Load(ms);
-            string modelDir = Path.GetDirectoryName(resolvedModelPath) ?? "";
-
             var mdxRoute = M2RouteDecision.Create(normalizedKey, buildProfileId, M2RouteType.MdxDirect, M2RouteType.MdxDirect);
-            _mdxRouteDecisions[normalizedKey] = mdxRoute;
-            M2RouteDiagnostics.LogRouteDecision(mdxRoute);
 
-            return new MdxRenderer(_gl, mdx, modelDir, _dataSource, _texResolver, resolvedModelPath, buildVersion: _buildVersion, deferInitialTextureLoads: true);
+            return new PreparedModelPackage
+            {
+                NormalizedKey = normalizedKey,
+                IsMdx = true,
+                ResolvedModelPath = resolvedModelPath,
+                DirectMdx = mdx,
+                ConvertedM2Fallback = false,
+                ExplicitTextures = explicitTextures,
+                RouteDecision = mdxRoute,
+                DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+            };
         }
         catch (Exception ex)
         {
-            if (_mdxLoadFailCount++ < 20)
-                ViewerLog.Important(ViewerLog.Category.Mdx, $"MDX failed [{_mdxLoadFailCount}]: {normalizedKey}\n{ex.Message}");
-            return null;
+            return new PreparedModelPackage
+            {
+                NormalizedKey = normalizedKey,
+                IsMdx = true,
+                ResolvedModelPath = loadPathKey,
+                Error = ex,
+                DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+            };
         }
         finally
         {
@@ -1224,7 +1278,7 @@ private int _mdxLoadFailCount = 0;
             {
                 ViewerLog.Info(
                     ViewerLog.Category.Mdx,
-                    $"[MODEL-LOAD] {normalizedKey}: total {stopwatch.Elapsed.TotalMilliseconds:F1} ms");
+                    $"[MODEL-DECODE] {normalizedKey}: total {stopwatch.Elapsed.TotalMilliseconds:F1} ms");
             }
         }
     }
@@ -1270,8 +1324,13 @@ private int _mdxLoadFailCount = 0;
             return cachedPath;
 
         long scanStart = Stopwatch.GetTimestamp();
-        // Spec 256 P1: same result as WarcraftNetM2Adapter.FindSkinInFileList, without a whole-list scan per model.
-        string? resolvedPath = _skinPathIndex.FindBestSkin(resolvedModelPath, _dataSource?.GetFileList(".skin") ?? Array.Empty<string>());
+        IReadOnlyList<string> skinList = _dataSource?.GetFileList(".skin") ?? Array.Empty<string>();
+        string? resolvedPath;
+        lock (_skinIndexLock)
+        {
+            // Spec 256 P1: same result as WarcraftNetM2Adapter.FindSkinInFileList, without a whole-list scan per model.
+            resolvedPath = _skinPathIndex.FindBestSkin(resolvedModelPath, skinList);
+        }
         LoadPhases.Mark(ModelLoadPhase.SkinListScan, scanStart);
         _bestSkinPathCache[resolvedModelPath] = resolvedPath;
         return resolvedPath;
@@ -1279,11 +1338,25 @@ private int _mdxLoadFailCount = 0;
 
     private void PrefetchModelBytes(string normalizedKey)
     {
-        if (_dataSource is not { } mpqDataSource)
+        if (_dataSource is not { } dataSource)
             return;
 
-        string canonicalModelPath = _pathResolver.ResolveCanonicalModelPath(normalizedKey);
-        mpqDataSource.PrefetchFile(canonicalModelPath);
+        int texIdx = normalizedKey.IndexOf("#tex:", StringComparison.OrdinalIgnoreCase);
+        string modelKey = texIdx >= 0 ? normalizedKey[..texIdx] : normalizedKey;
+
+        // Spec 275 CASC-2: CascDataSource resolves FileDataIDs directly and fans out SFID/TXID/GFID/MODI/MOMT
+        // off-thread in PrefetchWorkerAsync; never run render-thread .skin listfile scans or .mdx/.mdl probes.
+        if (dataSource is CascDataSource)
+        {
+            dataSource.PrefetchFile(modelKey);
+            return;
+        }
+
+        string canonicalModelPath = _pathResolver.ResolveCanonicalModelPath(modelKey);
+        dataSource.PrefetchFile(canonicalModelPath);
+
+        if (canonicalModelPath.EndsWith(".wmo", StringComparison.OrdinalIgnoreCase))
+            return;
 
         if (canonicalModelPath.Equals(normalizedKey, StringComparison.OrdinalIgnoreCase))
         {
@@ -1291,40 +1364,46 @@ private int _mdxLoadFailCount = 0;
             {
                 string resolvedAlternatePath = _pathResolver.ResolveCanonicalModelPath(alternatePath);
                 if (!resolvedAlternatePath.Equals(canonicalModelPath, StringComparison.OrdinalIgnoreCase))
-                    mpqDataSource.PrefetchFile(resolvedAlternatePath);
+                    dataSource.PrefetchFile(resolvedAlternatePath);
             }
         }
 
-        string? bestSkinPath = ResolveBestSkinPath(canonicalModelPath);
-        if (!string.IsNullOrWhiteSpace(bestSkinPath))
-        {
-            mpqDataSource.PrefetchFile(bestSkinPath);
-            return;
-        }
-
-        if (_knownMissingM2SkinPaths.Contains(canonicalModelPath))
+        if (_knownMissingM2SkinPaths.ContainsKey(canonicalModelPath))
             return;
 
         foreach (string skinCandidate in WarcraftNetM2Adapter.BuildSkinCandidates(canonicalModelPath).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            mpqDataSource.PrefetchFile(skinCandidate);
+            dataSource.PrefetchFile(skinCandidate);
         }
     }
 
     private WmoRenderer? LoadWmoModel(string normalizedKey)
     {
-        var stopwatch = Stopwatch.StartNew();
-        long phaseStart = Stopwatch.GetTimestamp();
+        _decodeWorker.CancelPending(normalizedKey);
+        PreparedModelPackage pkg = PrepareWmoModelPackage(normalizedKey);
+        return UploadWmoPackage(pkg);
+    }
+
+    private WmoRenderer? UploadWmoPackage(PreparedModelPackage pkg)
+    {
+        string normalizedKey = pkg.NormalizedKey;
+        if (pkg.Error != null)
+        {
+            ViewerLog.Error(ViewerLog.Category.Wmo, $"WMO failed: {Path.GetFileName(normalizedKey)}\n{pkg.Error}");
+            return null;
+        }
+
+        if (pkg.WmoData == null)
+            return null;
+
+        if (pkg.WmoSummary is { } summary)
+            _wmoMeshSummaries[normalizedKey] = summary;
+
+        long gpuStart = Stopwatch.GetTimestamp();
         try
         {
-            WmoV14ToV17Converter.WmoV14Data? wmo = LoadWmoDataModel(normalizedKey);
-            if (wmo == null)
-                return null;
-
-            phaseStart = LoadPhases.Mark(ModelLoadPhase.WmoParse, phaseStart);
-
             string modelDir = Path.GetDirectoryName(normalizedKey) ?? "";
-            WmoRenderer renderer = new WmoRenderer(_gl, wmo, modelDir, _dataSource, _texResolver, _buildVersion,
+            WmoRenderer renderer = new WmoRenderer(_gl, pkg.WmoData, modelDir, _dataSource, _texResolver, _buildVersion,
                 deferInitialDoodadLoads: true,
                 deferInitialMaterialTextureLoads: true,
                 enableRuntimeGroupVisibility: _enableRuntimeWmoGroupVisibility,
@@ -1333,13 +1412,58 @@ private int _mdxLoadFailCount = 0;
                 DoodadModelShare = _wmoDoodadModels,
             };
             renderer.SetRuntimeGroupLiquidsVisible(_enableRuntimeWmoGroupLiquids);
-            LoadPhases.Mark(ModelLoadPhase.WmoGpuCreate, phaseStart);
+            LoadPhases.Mark(ModelLoadPhase.WmoGpuCreate, gpuStart);
             return renderer;
         }
         catch (Exception ex)
         {
-            ViewerLog.Error(ViewerLog.Category.Wmo, $"WMO failed: {Path.GetFileName(normalizedKey)}\n{ex}");
+            ViewerLog.Error(ViewerLog.Category.Wmo, $"WMO GPU upload failed: {Path.GetFileName(normalizedKey)}\n{ex}");
             return null;
+        }
+    }
+
+    private PreparedModelPackage PrepareWmoModelPackage(string normalizedKey)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        long phaseStart = Stopwatch.GetTimestamp();
+        try
+        {
+            WmoV14ToV17Converter.WmoV14Data? wmo = LoadWmoDataModel(normalizedKey);
+            if (wmo == null)
+            {
+                return new PreparedModelPackage
+                {
+                    NormalizedKey = normalizedKey,
+                    IsMdx = false,
+                    ResolvedModelPath = normalizedKey,
+                    UnloadableWmo = _unloadableWmoKeys.ContainsKey(normalizedKey),
+                    DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+                };
+            }
+
+            LoadPhases.Mark(ModelLoadPhase.WmoParse, phaseStart);
+            WmoMeshSummary summary = _wmoMeshSummaries.GetOrAdd(normalizedKey, _ => WmoMeshSummaryBuilder.BuildWmoMeshSummary(wmo));
+
+            return new PreparedModelPackage
+            {
+                NormalizedKey = normalizedKey,
+                IsMdx = false,
+                ResolvedModelPath = normalizedKey,
+                WmoData = wmo,
+                WmoSummary = summary,
+                DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+            };
+        }
+        catch (Exception ex)
+        {
+            return new PreparedModelPackage
+            {
+                NormalizedKey = normalizedKey,
+                IsMdx = false,
+                ResolvedModelPath = normalizedKey,
+                Error = ex,
+                DecodeDurationMs = stopwatch.Elapsed.TotalMilliseconds,
+            };
         }
         finally
         {
@@ -1347,7 +1471,7 @@ private int _mdxLoadFailCount = 0;
             {
                 ViewerLog.Info(
                     ViewerLog.Category.Wmo,
-                    $"[WMO-LOAD] {normalizedKey}: total {stopwatch.Elapsed.TotalMilliseconds:F1} ms");
+                    $"[WMO-DECODE] {normalizedKey}: total {stopwatch.Elapsed.TotalMilliseconds:F1} ms");
             }
         }
     }
@@ -1387,39 +1511,31 @@ private int _mdxLoadFailCount = 0;
             }
         }
 
-        string tmpPath = Path.Combine(Path.GetTempPath(), $"wmo_{Guid.NewGuid():N}.tmp");
-        try
+        // Spec 275 Phase 1: parse WMO v14/v16 directly in memory without writing to Path.GetTempPath().
+        var converter = new WmoV14ToV17Converter();
+        WmoV14ToV17Converter.WmoV14Data parsedV14 = converter.ParseWmoV14(data);
+
+        if (parsedV14.Groups.Count == 0 && parsedV14.GroupCount > 0 && _dataSource != null)
         {
-            File.WriteAllBytes(tmpPath, data);
-            var converter = new WmoV14ToV17Converter();
-            WmoV14ToV17Converter.WmoV14Data wmo = converter.ParseWmoV14(tmpPath);
-
-            if (wmo.Groups.Count == 0 && wmo.GroupCount > 0 && _dataSource != null)
+            string wmoDir = Path.GetDirectoryName(normalizedKey)?.Replace('/', '\\') ?? "";
+            string wmoBase = Path.GetFileNameWithoutExtension(normalizedKey);
+            for (int gi = 0; gi < parsedV14.GroupCount; gi++)
             {
-                string wmoDir = Path.GetDirectoryName(normalizedKey)?.Replace('/', '\\') ?? "";
-                string wmoBase = Path.GetFileNameWithoutExtension(normalizedKey);
-                for (int gi = 0; gi < wmo.GroupCount; gi++)
-                {
-                    string groupName = $"{wmoBase}_{gi:D3}.wmo";
-                    string groupPath = string.IsNullOrEmpty(wmoDir) ? groupName : $"{wmoDir}\\{groupName}";
-                    byte[]? groupBytes = ReadFileData(groupPath);
-                    if (groupBytes != null && groupBytes.Length > 0)
-                        converter.ParseGroupFile(groupBytes, wmo, gi);
-                }
-
-                for (int gi = 0; gi < wmo.Groups.Count; gi++)
-                {
-                    if (wmo.Groups[gi].Name == null)
-                        wmo.Groups[gi].Name = $"group_{gi}";
-                }
+                string groupName = $"{wmoBase}_{gi:D3}.wmo";
+                string groupPath = string.IsNullOrEmpty(wmoDir) ? groupName : $"{wmoDir}\\{groupName}";
+                byte[]? groupBytes = ReadFileData(groupPath);
+                if (groupBytes != null && groupBytes.Length > 0)
+                    converter.ParseGroupFile(groupBytes, parsedV14, gi);
             }
 
-            return wmo;
+            for (int gi = 0; gi < parsedV14.Groups.Count; gi++)
+            {
+                if (parsedV14.Groups[gi].Name == null)
+                    parsedV14.Groups[gi].Name = $"group_{gi}";
+            }
         }
-        finally
-        {
-            try { File.Delete(tmpPath); } catch { }
-        }
+
+        return parsedV14;
     }
 
     private List<byte[]> LoadWmoGroupBytes(string normalizedKey, byte[] rootBytes)
@@ -1481,15 +1597,15 @@ private int _mdxLoadFailCount = 0;
 
     private void RememberMissingM2SkinPath(string resolvedModelPath, string normalizedKey)
     {
-        _knownMissingM2SkinPaths.Add(resolvedModelPath);
+        _knownMissingM2SkinPaths.TryAdd(resolvedModelPath, 0);
 
-        if (_loggedMissingM2SkinPaths.Add(resolvedModelPath))
+        if (_loggedMissingM2SkinPaths.TryAdd(resolvedModelPath, 0))
         {
             ViewerLog.Important(ViewerLog.Category.Mdx, $"[M2] Missing companion .skin for: {Path.GetFileName(normalizedKey)}");
             return;
         }
 
-        _suppressedMissingM2SkinLogCount++;
+        Interlocked.Increment(ref _suppressedMissingM2SkinLogCount);
     }
 
     private void EvictMdxIfNeeded()
@@ -1528,7 +1644,7 @@ private int _mdxLoadFailCount = 0;
         }
     }
 
-    private void EvictFileCacheIfNeeded()
+    private void EvictFileCacheIfNeededUnderLock()
     {
         while ((_fileDataCache.Count > MaxFileCached || _fileDataCacheBytes > MaxFileCacheBytes) && _fileLru.Count > 0)
         {
@@ -1543,6 +1659,7 @@ private int _mdxLoadFailCount = 0;
 
     public void Dispose()
     {
+        _decodeWorker.Dispose();
         foreach (var r in _mdxModels.Values)
             r?.Dispose();
         _mdxModels.Clear();
@@ -1555,22 +1672,18 @@ private int _mdxLoadFailCount = 0;
         _wmoLru.Clear();
         _wmoLruMap.Clear();
 
-        _fileDataCache.Clear();
-        _fileDataCacheBytes = 0;
-        _fileLru.Clear();
-        _fileLruMap.Clear();
+        lock (_fileCacheLock)
+        {
+            _fileDataCache.Clear();
+            _fileDataCacheBytes = 0;
+            _fileLru.Clear();
+            _fileLruMap.Clear();
+        }
 
-        _pendingMdxLoads.Clear();
-        _queuedMdxLoads.Clear();
-        _priorityQueuedMdxLoads.Clear();
-        _priorityWmoLoads.Clear();
-        _pendingWmoLoads.Clear();
-        _queuedWmoLoads.Clear();
-        _priorityQueuedWmoLoads.Clear();
+        _prefetchedModelKeys.Clear();
         _bestSkinPathCache.Clear();
         _knownMissingM2SkinPaths.Clear();
         _loggedMissingM2SkinPaths.Clear();
-        _priorityMdxLoads.Clear();
         _pathResolver.Clear();
     }
 }

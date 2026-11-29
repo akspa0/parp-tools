@@ -23,114 +23,95 @@ namespace WoWViewer;
 // name in the moved code resolves exactly as it did there.
 internal sealed partial class NavigatorPanelService
 {
+    private SkyControlsService? _skyControls;
+    private SkyControlsService SkyControls => _skyControls ??= new SkyControlsService(_host);
 
-    internal void DrawLeftSidebar()
+    internal void DrawWorkspaceContent()
     {
-        if (!_useTabUi || !_showLeftSidebar)
-            return;
-
-        var io = ImGui.GetIO();
-        float topOffset = GetTopChromeHeight();
-        float sidebarHeight = io.DisplaySize.Y - topOffset - BottomBarHeight - StatusBarHeight;
-
-        _leftSidebarWidth = ClampFixedSidebarWidth(_leftSidebarWidth, isLeftSidebar: true, io.DisplaySize.X);
-        ImGui.SetNextWindowPos(new Vector2(0, topOffset), ImGuiCond.Always);
-        ImGui.SetNextWindowSize(new Vector2(_leftSidebarWidth, sidebarHeight), ImGuiCond.Always);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(6, 6));
-        ImGui.PushStyleColor(ImGuiCol.WindowBg, new Vector4(0.08f, 0.08f, 0.10f, 0.85f));
-        if (ImGui.Begin("##LeftSidebar", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoSavedSettings))
+        if (SharedUiWidgets.ActionButton("Open Game Folder..."))
         {
-            bool hasWorldLoaded = _worldScene != null || _terrainManager != null || _vlmTerrainManager != null;
-
-            DrawWorkspaceBarsPanelContent();
-
-            ImGui.Separator();
-
-            ImGui.Separator();
-
-            DrawSharedWorldOverviewSection(inScrollableChild: true);
-            if (hasWorldLoaded)
-                ImGui.Separator();
-
-            DrawFileBrowserContent(hasWorldLoaded ? 260f : 0f);
-
-            ImGui.Separator();
-            if (_discoveredMaps.Count > 0)
-                DrawMapDiscoveryContent();
+            _host.ShowFolderInput = true;
+            _host.FolderInputBuf = string.IsNullOrWhiteSpace(_host.LastGameFolderPath) ? "" : _host.LastGameFolderPath;
         }
-        ImGui.End();
-        ImGui.PopStyleColor();
-        ImGui.PopStyleVar();
+        ImGui.SameLine();
+        if (SharedUiWidgets.ActionButton("Open File...")) _host.WantOpenFile = true;
+        _host.WorkbenchPanels.DrawCameraContent();
+        if (SharedUiWidgets.SectionHeader("Fog", defaultOpen: true, id: "WorkspaceFog"))
+            _host.DrawAuthoritativeFogControls(showDescription: false);
+        if (SharedUiWidgets.SectionHeader("Lighting", defaultOpen: true, id: "WorkspaceLighting"))
+            _host.LightingPanel.DrawLightingContent();
+        if (SharedUiWidgets.SectionHeader("Sky", defaultOpen: true, id: "WorkspaceSky"))
+            SkyControls.DrawSkyControlsContent();
     }
 
-    internal void DrawLegacyLeftSidebar()
+    internal void DrawMapsContent()
     {
-        if (!_shellLayout.HasAnyShellPanelsInLane(ShellPanelLane.Left))
-            return;
-
-        var io = ImGui.GetIO();
-        float topOffset = GetTopChromeHeight();
-        float sidebarHeight = io.DisplaySize.Y - topOffset - BottomBarHeight - StatusBarHeight;
-        if (_useDockspaceUi)
-        {
-            DrawDockedShellPanelsForLane(ShellPanelLane.Left, sidebarHeight);
-            return;
-        }
-
-        _leftSidebarWidth = ClampFixedSidebarWidth(_leftSidebarWidth, isLeftSidebar: true, io.DisplaySize.X);
-        ImGui.SetNextWindowPos(new Vector2(0, topOffset), ImGuiCond.Always);
-        ImGui.SetNextWindowSize(new Vector2(_leftSidebarWidth, sidebarHeight), ImGuiCond.Always);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(6, 6));
-        if (ImGui.Begin("##LegacyLeftSidebar", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoSavedSettings))
-        {
-            DrawFixedSidebarWidthControl(
-                "Navigator Width",
-                ref _leftSidebarWidth,
-                isLeftSidebar: true,
-                io.DisplaySize.X,
-                "Resize the fixed navigator without relying on the edge splitter.");
-            DrawNavigatorPanelContent();
-        }
-        ImGui.End();
-        ImGui.PopStyleVar();
+        DrawWorldOverviewContent();
+        DrawMapExportControls();
+        DrawMapDiscoveryContent();
     }
 
-    internal void DrawNavigatorPanelContent()
+    internal void DrawFilesContent() => DrawFileBrowserContent();
+
+    public enum DiagnosticsTab
     {
-        bool hasWorldLoaded = _worldScene != null || _terrainManager != null || _vlmTerrainManager != null;
-
-        DrawSharedWorldOverviewSection(inScrollableChild: false);
-
-        ImGui.SetNextItemOpen(!hasWorldLoaded, ImGuiCond.Once);
-        if (_showFileBrowser && ImGui.CollapsingHeader("File Browser", hasWorldLoaded ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None))
-            DrawFileBrowserContent(hasWorldLoaded ? 260f : 0f);
-
-        DrawSharedWorldMapsSection(defaultOpenWhenNoWorld: false);
+        Stats,
+        Performance,
+        Log
     }
 
-    private void DrawSharedWorldOverviewSection(bool inScrollableChild)
+    private DiagnosticsTab _diagnosticsTab = DiagnosticsTab.Stats;
+
+    internal void DrawDiagnosticsContent()
     {
-        bool hasWorldLoaded = _worldScene != null || _terrainManager != null || _vlmTerrainManager != null;
-        if (!hasWorldLoaded)
-            return;
-
-        ImGui.SetNextItemOpen(true, ImGuiCond.Once);
-        if (ImGui.CollapsingHeader("World Overview", ImGuiTreeNodeFlags.DefaultOpen))
+        if (_host.ShowPerfWindow)
         {
-            if (inScrollableChild)
-            {
-                float overviewHeight = MathF.Min(340f, MathF.Max(210f, ImGui.GetContentRegionAvail().Y * 0.42f));
-                if (ImGui.BeginChild("##LeftWorldOverview", new Vector2(0f, overviewHeight), true,
-                    ImGuiWindowFlags.None))
-                    DrawWorldOverviewContent();
-                ImGui.EndChild();
-            }
-            else
-            {
-                DrawWorldOverviewContent();
-            }
+            _diagnosticsTab = DiagnosticsTab.Performance;
+            _host.ShowPerfWindow = false;
+        }
+        else if (_host.ShowLogViewer)
+        {
+            _diagnosticsTab = DiagnosticsTab.Log;
+            _host.ShowLogViewer = false;
+        }
 
-            DrawMapExportControls();
+        bool isStats = _diagnosticsTab == DiagnosticsTab.Stats;
+        bool isPerf = _diagnosticsTab == DiagnosticsTab.Performance;
+        bool isLog = _diagnosticsTab == DiagnosticsTab.Log;
+
+        if (SharedUiWidgets.ActionButton("Stats", enabled: !isStats, help: "Runtime memory, asset cache, and scene graph statistics", small: true))
+            _diagnosticsTab = DiagnosticsTab.Stats;
+        ImGui.SameLine();
+        if (SharedUiWidgets.ActionButton("Performance", enabled: !isPerf, help: "Frame timing history, hitch detection, and submission efficiency", small: true))
+            _diagnosticsTab = DiagnosticsTab.Performance;
+        ImGui.SameLine();
+        if (SharedUiWidgets.ActionButton("Log", enabled: !isLog, help: "Live logging and trace messages", small: true))
+            _diagnosticsTab = DiagnosticsTab.Log;
+
+        ImGui.Separator();
+
+        switch (_diagnosticsTab)
+        {
+            case DiagnosticsTab.Performance:
+                _host.PerfPanel.DrawPerfContent();
+                break;
+            case DiagnosticsTab.Log:
+                _host.DrawLogViewerContent();
+                break;
+            case DiagnosticsTab.Stats:
+            default:
+                _host.ViewerChrome.DrawRuntimeStatsPanelContent();
+                break;
+        }
+    }
+
+    internal void DrawProjectOutputContent()
+    {
+        if (SharedUiWidgets.SectionHeader("Project Output", id: "ProjectOutput"))
+        {
+            if (ImGui.InputText("Output root", ref _host.ProjectOutputRootDir, 1024))
+                _host.HandleProjectOutputRootChanged();
+            ImGui.TextWrapped(_host.GetProjectOutputRootDirectory());
         }
     }
 
@@ -145,7 +126,7 @@ internal sealed partial class NavigatorPanelService
             return;
 
         ImGui.Spacing();
-        ImGui.SeparatorText("Export Map");
+        SharedUiWidgets.SectionTitle("Export Map");
         Terrain.MapExportFormats.DrawCheckboxes("sidebar");
 
         ImGui.BeginDisabled(!Terrain.MapExportFormats.Any);
@@ -157,20 +138,6 @@ internal sealed partial class NavigatorPanelService
             ImGui.SetTooltip("Writes the loaded DAT folder in every ticked format, plus a manifest naming every field carried and dropped.");
     }
 
-    private void DrawSharedWorldMapsSection(bool defaultOpenWhenNoWorld = false)
-    {
-        if (_discoveredMaps.Count == 0)
-            return;
-
-        bool hasWorldLoaded = _worldScene != null || _terrainManager != null || _vlmTerrainManager != null;
-        if (_autoOpenWorldMapsPanel)
-            ImGui.SetNextItemOpen(true, ImGuiCond.Always);
-        else if (defaultOpenWhenNoWorld)
-            ImGui.SetNextItemOpen(!hasWorldLoaded, ImGuiCond.Once);
-
-        if (ImGui.CollapsingHeader("World Maps"))
-            DrawMapDiscoveryContent();
-    }
 
     private void DrawWorldOverviewContent()
     {
@@ -182,42 +149,6 @@ internal sealed partial class NavigatorPanelService
                 : "World");
 
         ImGui.Text(sceneLabel);
-
-        if (TryGetActiveMinimapState(out var existingTiles, out var isTileLoaded, out int loadedTileCount, out string? mapName))
-        {
-            float camTileX = (WoWConstants.MapOrigin - _camera.Position.X) / MinimapWorldTileSize;
-            float camTileY = (WoWConstants.MapOrigin - _camera.Position.Y) / MinimapWorldTileSize;
-            ClampMinimapPanOffset();
-            int ctX = (int)MathF.Floor(camTileX);
-            int ctY = (int)MathF.Floor(camTileY);
-
-            ImGui.TextDisabled($"Tile: ({ctX}, {ctY})  Loaded: {loadedTileCount}");
-            if (_minimapRenderer != null && (_minimapRenderer.IsBusy || _minimapRenderer.UploadedTileCount > 0 || _minimapRenderer.FailedTileCount > 0))
-            {
-                float progress = _minimapRenderer.LoadingProgress;
-                string overlay = _minimapRenderer.IsBusy
-                    ? $"Minimap {progress * 100f:F0}%  {_minimapRenderer.PendingTileCount} pending"
-                    : $"Minimap ready  {_minimapRenderer.UploadedTileCount} tiles";
-                ImGui.ProgressBar(progress, new Vector2(MathF.Min(220f, ImGui.GetContentRegionAvail().X), 0f), overlay);
-                if (_minimapRenderer.FailedTileCount > 0)
-                    ImGui.TextDisabled($"Missing or failed tiles: {_minimapRenderer.FailedTileCount}");
-            }
-
-            float mapSize = ComputeMinimapSquareSize(ImGui.GetContentRegionAvail().X, 220f, 140f);
-            var cursorPos = ImGui.GetCursorScreenPos();
-            DrawInteractiveMinimapSurface(
-                "##sidebarMinimapInteraction",
-                cursorPos,
-                mapSize,
-                existingTiles,
-                isTileLoaded,
-                mapName,
-                MinimapTeleportMode.Armed,
-                out _,
-                out _,
-                out _);
-            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + mapSize + 4f);
-        }
 
         if (_worldScene != null || _terrainManager != null || _vlmTerrainManager != null)
         {
@@ -232,20 +163,16 @@ internal sealed partial class NavigatorPanelService
         if (_worldScene != null && (_worldScene.Pm4Overlay.ShowPm4Overlay || _worldScene.Pm4Overlay.Pm4LoadAttempted))
             ImGui.TextDisabled($"PM4: {_worldScene.Pm4Overlay.Pm4VisibleObjectCount}/{_worldScene.Pm4Overlay.Pm4ObjectCount} visible objects");
 
-        if (ImGui.Button(_fullscreenMinimap ? "Exit Full Minimap" : "Full Minimap"))
-            ToggleFullscreenMinimap();
-
-        ImGui.SameLine();
-        if (ImGui.Button(_showMinimapWindow ? "Hide Pop-out" : "Pop Out"))
-            _showMinimapWindow = !_showMinimapWindow;
-
-        if (_pendingMinimapTeleportTile.HasValue)
-            ImGui.TextDisabled($"Teleport armed: ({_pendingMinimapTeleportTile.Value.tileX}, {_pendingMinimapTeleportTile.Value.tileY}) {_pendingMinimapTeleportClickCount}/{MinimapTeleportConfirmClicks}");
     }
 
     private void DrawMapDiscoveryContent()
     {
-        if (_discoveredMaps.Count == 0) return;
+        if (_discoveredMaps.Count == 0)
+        {
+            ImGui.Spacing();
+            ImGui.TextDisabled("No maps discovered in active client.");
+            return;
+        }
 
         ImGui.Text($"{_discoveredMaps.Count} maps discovered");
         DrawMapSortModeSelector("##mapListSort");
@@ -256,8 +183,7 @@ internal sealed partial class NavigatorPanelService
 
         var sortedMaps = MapListSorting.Sort(_discoveredMaps, _mapListSortMode).ToList();
 
-        float listHeight = MathF.Min(300f, MathF.Max(120f, ImGui.GetContentRegionAvail().Y - 34f));
-        if (ImGui.BeginChild("MapList", new Vector2(0, listHeight), true))
+        if (ImGui.BeginChild("MapList", Vector2.Zero, true))
         {
             var style = ImGui.GetStyle();
             float rowHeight = GetUniformListRowHeight();
@@ -279,15 +205,12 @@ internal sealed partial class NavigatorPanelService
                 if (hasWdt)
                     reservedActionWidth += loadButtonWidth + style.ItemSpacing.X;
                 float labelWidth = MathF.Max(1f, ImGui.GetContentRegionAvail().X - reservedActionWidth);
-                if (!hasWdt) ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.5f, 0.5f, 0.5f, 1f));
+                bool clicked = hasWdt
+                    ? ImGui.Selectable(label, false, ImGuiSelectableFlags.AllowDoubleClick, new Vector2(labelWidth, 0f))
+                    : SharedUiWidgets.MutedSelectable(label, false, ImGuiSelectableFlags.AllowDoubleClick, new Vector2(labelWidth, 0f));
 
-                if (ImGui.Selectable(label, false, ImGuiSelectableFlags.AllowDoubleClick, new Vector2(labelWidth, 0f)))
-                {
-                    if (hasWdt && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
-                        _worldLoader.LoadMapAtDefaultSpawn(map);
-                }
-
-                if (!hasWdt) ImGui.PopStyleColor();
+                if (clicked && hasWdt && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
+                    _worldLoader.LoadMapAtDefaultSpawn(map);
 
                 if (hasWdt)
                 {
@@ -316,7 +239,7 @@ internal sealed partial class NavigatorPanelService
                     ImGui.Text($"WDT: {(hasWdt ? "Found" : "Missing")}");
                     ImGui.Text($"WDL: {(hasWdl ? "Found" : "Missing")}");
                     if (previewState == WdlPreviewWarmState.Ready)
-                        ImGui.TextColored(new Vector4(0f, 1f, 0f, 1f), "WDL preview ready. Click 'Spawn' to choose a start tile.");
+                        SharedUiWidgets.SuccessText("WDL preview ready. Click 'Spawn' to choose a start tile.");
                     else if (!hasWdl)
                         ImGui.TextDisabled("No WDL preview is available. 'Load' will use the default map spawn.");
                     else if (previewState is WdlPreviewWarmState.Loading or WdlPreviewWarmState.NotQueued)
@@ -336,9 +259,21 @@ internal sealed partial class NavigatorPanelService
 
     private void DrawFileBrowserContent(float reservedFooterHeight = 0f)
     {
+        _fileBrowserExtras.DrawOpenWc3(
+            (root, listfile) => _dataSourceSession.LoadWc3DataSource(root, listfile),
+            _dataSource is Wc3DataSource wc3Source ? wc3Source.Summary : null);
+
         if (_dataSource == null || !_dataSource.IsLoaded)
         {
-            ImGui.TextWrapped("No data source loaded.\nUse File > Open Game Folder to load MPQ archives.");
+            SharedUiWidgets.DrawEmptyState(
+                "No data source loaded",
+                "Use File > Open Game Folder to load MPQ archives, or 'Open WC3 Beta data' above.",
+                "Open Game Folder...",
+                () =>
+                {
+                    _host.ShowFolderInput = true;
+                    _host.FolderInputBuf = string.IsNullOrWhiteSpace(_host.LastGameFolderPath) ? "" : _host.LastGameFolderPath;
+                });
             return;
         }
 
@@ -349,6 +284,7 @@ internal sealed partial class NavigatorPanelService
         {
             (string value, string label)[] filters =
             {
+                (DataSourceSessionService.AllFilesFilter, "All files"),
                 (".mdx", ".mdx/.mdl"),
                 (".wmo", ".wmo"),
                 (".m2", ".m2"),
@@ -375,18 +311,18 @@ internal sealed partial class NavigatorPanelService
 
         if (TryGetSelectedBrowserAssetPath(out string selectedAssetPath))
         {
-            if (ImGui.Button("Open Selected"))
+            if (SharedUiWidgets.ActionButton("Open Selected"))
                 _modelLoader.LoadFileFromDataSource(selectedAssetPath);
 
             ImGui.SameLine();
-            if (ImGui.Button("Copy Path"))
+            if (SharedUiWidgets.ActionButton("Copy Path"))
                 CopyTextToClipboard(selectedAssetPath, "asset path");
 
             if (_taxiAndAreaPoi.TryGetTaxiActorOverrideRouteId(out _)
                 && TaxiAndAreaPoiSelectionService.IsTaxiActorModelPath(selectedAssetPath))
             {
                 ImGui.SameLine();
-                if (ImGui.Button("Use For Taxi Override"))
+                if (SharedUiWidgets.ActionButton("Use For Taxi Override"))
                     _taxiAndAreaPoi.TryApplySelectedBrowserAssetToTaxiOverride();
             }
 
@@ -395,40 +331,49 @@ internal sealed partial class NavigatorPanelService
 
         if (_dataSourceSession.HasWorldReturnTarget() && _worldScene == null)
         {
-            if (ImGui.Button("Return To Last World"))
+            if (SharedUiWidgets.ActionButton("Return To Last World"))
                 _dataSourceSession.ReturnToLastWorldScene();
         }
+
+        _fileBrowserExtras.DrawExport(_dataSource,
+            TryGetSelectedBrowserAssetPath(out string exportSelected) ? exportSelected : null,
+            _filteredFiles, message => _statusMessage = message);
 
         ImGui.Text($"{_filteredFiles.Count} files");
         ImGui.Separator();
 
-        float remainingH = ImGui.GetContentRegionAvail().Y - reservedFooterHeight;
-        if (_discoveredMaps.Count > 0)
-            remainingH = MathF.Max(remainingH - 360f, 100f);
-        else
-            remainingH = MathF.Max(remainingH, 100f);
-        if (ImGui.BeginChild("FileList", new Vector2(0, remainingH), true))
+        Vector2 fileListSize = reservedFooterHeight > 0f
+            ? new Vector2(0f, -reservedFooterHeight)
+            : Vector2.Zero;
+        if (ImGui.BeginChild("FileList", fileListSize, true))
         {
             float rowHeight = GetUniformListRowHeight();
             GetVisibleListRange(_filteredFiles.Count, rowHeight, out int startIndex, out int endIndex);
             if (startIndex > 0)
                 ImGui.Dummy(new Vector2(0, startIndex * rowHeight));
 
+            var mipCounts = _dataSourceSession.MipCounts;
             for (int i = startIndex; i < endIndex; i++)
             {
                 var file = _filteredFiles[i];
                 var displayName = Path.GetFileName(file);
+                if (mipCounts.TryGetValue(file, out int mips))
+                    displayName += $"  [{mips} mip{(mips == 1 ? "" : "s")}]";
                 bool selected = i == _selectedFileIndex;
 
+                ImGui.PushID(i);
                 if (ImGui.Selectable(displayName, selected, ImGuiSelectableFlags.AllowDoubleClick))
                 {
                     _selectedFileIndex = i;
                     if (ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
                         _modelLoader.LoadFileFromDataSource(file);
+                    else if (_dataSource is Wc3DataSource && DataFileViewerService.IsImagePath(file))
+                        _modelLoader.LoadFileFromDataSource(file); // WC3 folders have no world to lose: preview on click.
                 }
 
                 if (ImGui.IsItemHovered())
                     ImGui.SetTooltip(file);
+                ImGui.PopID();
             }
 
             if (endIndex < _filteredFiles.Count)
@@ -439,6 +384,9 @@ internal sealed partial class NavigatorPanelService
 
     private static string GetExtensionFilterLabel(string extensionFilter)
     {
+        if (extensionFilter == DataSourceSessionService.AllFilesFilter)
+            return "All files";
+
         return extensionFilter.Equals(".mdx", StringComparison.OrdinalIgnoreCase)
             ? ".mdx/.mdl"
             : extensionFilter;

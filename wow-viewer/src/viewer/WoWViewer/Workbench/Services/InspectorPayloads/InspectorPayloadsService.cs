@@ -3,11 +3,15 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using WowViewer.Core.Population;
 using WowViewer.Core.Runtime.World.Inspection;
+using WowViewer.Core.Runtime.World;
 using WowViewer.Core.Wmo;
+using WoWViewer.Population;
 using WoWViewer.Rendering;
 using WoWViewer.Terrain;
 using WoWViewer.Workbench;
+using WoWViewer.Workbench.Services.Dialogue;
 using ObjectInstance = WowViewer.Core.Runtime.World.WorldObjectInstance;
 using static WoWViewer.ViewerApp;
 
@@ -52,7 +56,7 @@ internal sealed partial class InspectorPayloadsService
                 var idSection = builder.AddSection("PM4 Object Identity");
                 idSection.Row("Tile", $"({pm4Key.tileX}, {pm4Key.tileY})", isImportant: true);
                 idSection.Row("Viewer Part", $"{pm4Key.objectPart}");
-                idSection.Row("Placement Z", debug.Ck24 == 0 ? "none" : $"{z:F3} yd", isImportant: true);
+                idSection.Row("Object Z", debug.Ck24 == 0 ? "none" : $"{z:F3} yd", isImportant: true);
                 idSection.Row("Surface Class", $"0x{debug.DominantGroupKey:X2}", isImportant: true);
                 idSection.Row("MSHD Region", $"{debug.MshdRegionId}");
                 idSection.Row("Dominant MSCN Ref", $"{debug.DominantMscnRefIndex}");
@@ -67,15 +71,13 @@ internal sealed partial class InspectorPayloadsService
                 builder.AddSection("PM4 Object Identity")
                     .Row("Tile", $"({pm4Key.tileX}, {pm4Key.tileY})", isImportant: true)
                     .Row("Viewer Part", $"{pm4Key.objectPart}")
+                    .Row("Object Z", pm4Key.ck24 == 0 ? "none" : $"{BitConverter.UInt32BitsToSingle(pm4Key.ck24 << 8):F3} yd", isImportant: true)
                     .Row("Raw MSUR._0x1C", $"0x{pm4Key.ck24:X6}");
             }
 
             builder.AddSection("PM4 Actions")
                 .Action("clear_pm4_selection", "Clear PM4 Selection")
-                .Action("open_pm4_workbench", "Open in PM4 Tools")
-                .Action("export_pm4_json", "Export PM4 JSON")
-                .Action("export_pm4_obj", "Export PM4 OBJ")
-                .Action("export_pm4_llm", "Export PM4 LLM Bundle");
+                .Action("open_pm4_workbench", "Open in PM4 Tools");
 
             _terrainInspection.AppendPinnedTerrainChunkInspection(builder);
             return builder.Build();
@@ -162,8 +164,31 @@ internal sealed partial class InspectorPayloadsService
 
     private void BuildWmoInspector(InspectorContentBuilder builder, ObjectInstance inst)
     {
-        builder.ObjectType = "WMO";
-        builder.Headline = $"WMO '{Path.GetFileName(inst.ModelPath)}' (Index {inst.PlacementEntryIndex})";
+        builder.ObjectType = !string.IsNullOrEmpty(inst.AssetKind) ? inst.AssetKind : "WMO";
+        if (!string.IsNullOrEmpty(inst.DisplayName))
+        {
+            string sub = !string.IsNullOrEmpty(inst.Subname) ? $" <{inst.Subname}>" : "";
+            builder.Headline = $"{inst.DisplayName}{sub} (WMO)";
+
+            var entity = builder.AddSection("Entity Identity");
+            entity.Row("Name", inst.DisplayName, isImportant: true);
+            if (!string.IsNullOrEmpty(inst.Subname))
+                entity.Row("Title / Subname", $"<{inst.Subname}>", isImportant: true);
+            if (inst.SpawnEntryId.HasValue)
+                entity.Row("Template Entry", $"{inst.SpawnEntryId.Value}", isImportant: true);
+            if (!string.IsNullOrEmpty(inst.AssetKind))
+                entity.Row("Entity Kind", inst.AssetKind);
+            if (inst.SpawnId.HasValue)
+                entity.Row("Spawn GUID", $"{inst.SpawnId.Value}", isImportant: true);
+            if (inst.DisplayId.HasValue)
+                entity.Row("Display ID", $"{inst.DisplayId.Value}");
+            if (inst.FileDataId.HasValue)
+                entity.Row("FileDataID", $"{inst.FileDataId.Value}");
+        }
+        else
+        {
+            builder.Headline = $"WMO '{Path.GetFileName(inst.ModelPath)}' (Index {inst.PlacementEntryIndex})";
+        }
 
         var placement = builder.AddSection("Placement");
         placement.Row("Asset", inst.ModelPath, isImportant: true);
@@ -174,7 +199,8 @@ internal sealed partial class InspectorPayloadsService
         placement.Row("WoW Coordinates", $"({wowX:F2}, {wowY:F2}, {wowZ:F2})");
         placement.Row("Rotation", $"({inst.PlacementRotation.X:F1}°, {inst.PlacementRotation.Y:F1}°, {inst.PlacementRotation.Z:F1}°)");
         placement.Row("Scale", $"{inst.PlacementScale:F3}");
-        placement.Row("UniqueId", $"{inst.UniqueId}");
+        if (!inst.SpawnId.HasValue && inst.UniqueId > 0)
+            placement.Row("UniqueId", $"{inst.UniqueId}");
         placement.Row("Bounds", $"Min ({inst.BoundsMin.X:F1}, {inst.BoundsMin.Y:F1}, {inst.BoundsMin.Z:F1}) Max ({inst.BoundsMax.X:F1}, {inst.BoundsMax.Y:F1}, {inst.BoundsMax.Z:F1})");
 
         string normKey = WorldAssetManager.NormalizeKey(inst.ModelPath);
@@ -183,6 +209,7 @@ internal sealed partial class InspectorPayloadsService
         {
             var geo = builder.AddSection("WMO Geometry & Doodads");
             geo.Row("Group Count", $"{wmo.GroupRenderCount}", isImportant: true);
+            geo.Row("Root Flags", $"0x{wmo.WmoData.Flags:X4} ({FormatFlagsDescriber.DescribeWmoRootFlags(wmo.WmoData.Flags)})");
             geo.Row("Doodad Definitions", $"{wmo.DoodadDefCount}");
             geo.Row("Doodad Instances", $"{wmo.DoodadInstanceCount}");
             geo.Row("Active Doodad Set", $"{wmo.ActiveDoodadSet} ({wmo.GetDoodadSetName(wmo.ActiveDoodadSet)})", isImportant: true);
@@ -205,6 +232,8 @@ internal sealed partial class InspectorPayloadsService
                 }
             }
         }
+
+        AppendSpawnDialogueAndQuests(builder, inst);
 
         builder.AddSection("WMO Actions")
             .Action("frame_selection", "Frame in Camera")
@@ -272,11 +301,46 @@ internal sealed partial class InspectorPayloadsService
     private void BuildMdxInspector(InspectorContentBuilder builder, ObjectInstance inst)
     {
         string kind = inst.ModelPath.EndsWith(".m2", StringComparison.OrdinalIgnoreCase) ? "M2" : "MDX";
-        builder.ObjectType = kind;
-        builder.Headline = $"{kind} '{Path.GetFileName(inst.ModelPath)}' (Index {inst.PlacementEntryIndex})";
+        builder.ObjectType = !string.IsNullOrEmpty(inst.AssetKind) ? inst.AssetKind : kind;
+        if (!string.IsNullOrEmpty(inst.DisplayName))
+        {
+            string sub = !string.IsNullOrEmpty(inst.Subname) ? $" <{inst.Subname}>" : "";
+            builder.Headline = $"{inst.DisplayName}{sub} ({kind})";
+
+            var entity = builder.AddSection("Entity Identity");
+            entity.Row("Name", inst.DisplayName, isImportant: true);
+            if (!string.IsNullOrEmpty(inst.Subname))
+                entity.Row("Title / Subname", $"<{inst.Subname}>", isImportant: true);
+            if (inst.SpawnEntryId.HasValue)
+                entity.Row("Template Entry", $"{inst.SpawnEntryId.Value}", isImportant: true);
+            if (!string.IsNullOrEmpty(inst.AssetKind))
+                entity.Row("Entity Kind", inst.AssetKind);
+            if (inst.SpawnId.HasValue)
+                entity.Row("Spawn GUID", $"{inst.SpawnId.Value}", isImportant: true);
+            if (inst.DisplayId.HasValue)
+                entity.Row("Display ID", $"{inst.DisplayId.Value}");
+            if (inst.FileDataId.HasValue)
+                entity.Row("FileDataID", $"{inst.FileDataId.Value}");
+        }
+        else
+        {
+            builder.Headline = $"{kind} '{Path.GetFileName(inst.ModelPath)}' (Index {inst.PlacementEntryIndex})";
+        }
 
         var placement = builder.AddSection("Placement");
         placement.Row("Asset", inst.ModelPath, isImportant: true);
+        if (inst.CustomTextures is { Length: > 0 })
+        {
+            if (inst.CustomTextures.Length == 1)
+            {
+                placement.Row("NPC Skin / Bake", inst.CustomTextures[0], isImportant: true);
+            }
+            else
+            {
+                for (int t = 0; t < inst.CustomTextures.Length; t++)
+                    placement.Row($"Skin Texture {t + 1}", inst.CustomTextures[t], isImportant: true);
+            }
+        }
         float wowX = WoWConstants.MapOrigin - inst.PlacementPosition.Y;
         float wowY = WoWConstants.MapOrigin - inst.PlacementPosition.X;
         float wowZ = inst.PlacementPosition.Z;
@@ -284,11 +348,13 @@ internal sealed partial class InspectorPayloadsService
         placement.Row("WoW Coordinates", $"({wowX:F2}, {wowY:F2}, {wowZ:F2})");
         placement.Row("Rotation", $"({inst.PlacementRotation.X:F1}°, {inst.PlacementRotation.Y:F1}°, {inst.PlacementRotation.Z:F1}°)");
         placement.Row("Scale", $"{inst.PlacementScale:F3}");
-        placement.Row("UniqueId", $"{inst.UniqueId}");
+        if (!inst.SpawnId.HasValue && inst.UniqueId > 0)
+            placement.Row("UniqueId", $"{inst.UniqueId}");
         placement.Row("Bounds", $"Min ({inst.BoundsMin.X:F1}, {inst.BoundsMin.Y:F1}, {inst.BoundsMin.Z:F1}) Max ({inst.BoundsMax.X:F1}, {inst.BoundsMax.Y:F1}, {inst.BoundsMax.Z:F1})");
 
         string normKey = WorldAssetManager.NormalizeKey(inst.ModelPath);
-        IModelRenderer? modelRenderer = _worldScene?.Assets.GetMdx(normKey);
+        string lookupKey = !string.IsNullOrEmpty(inst.ModelKey) ? inst.ModelKey : normKey;
+        IModelRenderer? modelRenderer = _worldScene?.Assets.GetMdx(lookupKey) ?? _worldScene?.Assets.GetMdx(normKey);
         if (modelRenderer != null)
         {
             var animSection = builder.AddSection("Sequences & Mesh");
@@ -298,12 +364,123 @@ internal sealed partial class InspectorPayloadsService
             animSection.Row("Sequence Count", $"{seqCount}", isImportant: true);
             animSection.Row("Current Sequence", $"{currSeq} ({(isPlaying ? "Playing" : "Stopped")})");
             animSection.Row("Sub-Objects / Geosets", $"{modelRenderer.SubObjectCount}");
+            if (modelRenderer is M2Renderer m2 && m2.RuntimeModel != null)
+            {
+                uint modelFlags = m2.RuntimeModel.Model.Flags;
+                animSection.Row("Model Flags", $"0x{modelFlags:X4} ({FormatFlagsDescriber.DescribeM2ModelFlags(modelFlags)})");
+            }
+
+            IReadOnlyList<string> loadedTextures = modelRenderer.LoadedTexturePaths;
+            if (loadedTextures.Count > 0)
+            {
+                var texSection = builder.AddSection($"Resolved Textures ({loadedTextures.Count})");
+                for (int t = 0; t < loadedTextures.Count; t++)
+                    texSection.Row($"Slot {t}", loadedTextures[t]);
+            }
         }
 
-        builder.AddSection("Model Actions")
+        AppendSpawnDialogueAndQuests(builder, inst);
+
+        var actions = builder.AddSection("Model Actions")
             .Action("frame_selection", "Frame in Camera")
-            .Action("copy_asset_path", "Copy Asset Path")
-            .Action("open_pm4_workbench", "Open in PM4 Tools");
+            .Action("copy_asset_path", "Copy Asset Path");
+        if (inst.CustomTextures is { Length: > 0 })
+            actions.Action("copy_skin_path", "Copy Skin Path");
+        actions.Action("open_pm4_workbench", "Open in PM4 Tools");
+        actions.Action("magnetize_to_pm4", "Magnetize / Snap to PM4 Template");
+        actions.Action("fill_pm4_doodads", "Fill PM4 Doodads with Model");
+        if (_pm4DoodadDuplication.CanUndo)
+            actions.Action("undo_pm4_duplication", "Undo PM4 Operation");
+    }
+
+    private void AppendSpawnDialogueAndQuests(InspectorContentBuilder builder, ObjectInstance inst)
+    {
+        if (!DialogueSpawnPolicy.TryMatchSpawnForInstance(in inst, _sqlSpawnStreaming.CachedMapSpawns, out WorldSpawnRecord? spawn)
+            || spawn == null)
+        {
+            return;
+        }
+
+        _sqlSpawnStreaming.EnsureFlavorDataLoadedForActiveVersion();
+        WorldDialogueService dialogue = _sqlSpawnStreaming.DialogueService;
+
+        if (!dialogue.HasFlavorData)
+        {
+            var loadingSection = builder.AddSection("Dialogue & Gossip");
+            loadingSection.Row(
+                "Dataset Status",
+                dialogue.IsLoading ? "Loading flavor data..." : "Flavor dataset not loaded");
+            loadingSection.Action("open_gossip_panel", "Open Gossip Panel");
+            return;
+        }
+
+        if (spawn.SpawnType == WorldSpawnType.Creature)
+        {
+            IReadOnlyList<string> gossipList = dialogue.GetGossipForCreature(spawn.EntryId);
+            IReadOnlyList<DialogueTextRecord> barks = dialogue.GetBarksForCreature(spawn.EntryId);
+
+            var gossipSection = builder.AddSection("Dialogue & Gossip");
+            if (gossipList.Count == 0 && barks.Count == 0)
+            {
+                gossipSection.Row("Gossip / Barks", "None recorded");
+            }
+            else
+            {
+                for (int i = 0; i < gossipList.Count; i++)
+                {
+                    string label = gossipList.Count == 1 ? "Greeting" : $"Greeting {i + 1}";
+                    gossipSection.Row(label, $"\"{DialogueSpawnPolicy.FormatDialogueText(gossipList[i])}\"", isImportant: i == 0);
+                }
+
+                int barkPreviewCount = Math.Min(barks.Count, 5);
+                for (int i = 0; i < barkPreviewCount; i++)
+                {
+                    DialogueTextRecord bark = barks[i];
+                    gossipSection.Row($"Bark ({bark.Type})", $"\"{DialogueSpawnPolicy.FormatDialogueText(bark.Text)}\"");
+                }
+
+                if (barks.Count > barkPreviewCount)
+                    gossipSection.Row("Additional Barks", $"+{barks.Count - barkPreviewCount} more in Gossip panel");
+
+                gossipSection.Action("speak_greeting_in_chat", "Speak Greeting in Chat");
+            }
+
+            gossipSection.Action("open_gossip_panel", "Open Gossip Panel");
+        }
+
+        IReadOnlyList<QuestTemplateRecord> quests = spawn.SpawnType == WorldSpawnType.Creature
+            ? dialogue.GetQuestsForCreature(spawn.EntryId)
+            : dialogue.GetQuestsForGameObject(spawn.EntryId);
+
+        if (quests.Count > 0 || spawn.SpawnType == WorldSpawnType.Creature)
+        {
+            var questSection = builder.AddSection("Quests Offered");
+            if (quests.Count == 0)
+            {
+                questSection.Row("Offered Quests", "None recorded");
+            }
+            else
+            {
+                for (int i = 0; i < quests.Count; i++)
+                {
+                    QuestTemplateRecord quest = quests[i];
+                    var detailRows = new List<InspectorRow>
+                    {
+                        new("Quest ID", $"{quest.QuestId}"),
+                        new("Level", $"{quest.QuestLevel} (Min {quest.MinLevel})"),
+                    };
+                    if (!string.IsNullOrWhiteSpace(quest.Objectives))
+                        detailRows.Add(new InspectorRow("Objectives", DialogueSpawnPolicy.FormatDialogueText(quest.Objectives)));
+                    if (!string.IsNullOrWhiteSpace(quest.Details))
+                        detailRows.Add(new InspectorRow("Details", DialogueSpawnPolicy.FormatDialogueText(quest.Details)));
+
+                    questSection.Table($"[{quest.QuestLevel}] {quest.Title}", detailRows);
+                }
+
+                if (spawn.SpawnType == WorldSpawnType.GameObject)
+                    questSection.Action("open_gossip_panel", "Open Gossip Panel");
+            }
+        }
     }
 
     private void BuildStandaloneModelInspector(InspectorContentBuilder builder)
@@ -316,6 +493,7 @@ internal sealed partial class InspectorPayloadsService
 
             var info = builder.AddSection("WMO Information");
             info.Row("Asset Path", _loadedFilePath ?? "Unknown", isImportant: true);
+            info.Row("Root Flags", $"0x{standaloneWmo.WmoData.Flags:X4} ({FormatFlagsDescriber.DescribeWmoRootFlags(standaloneWmo.WmoData.Flags)})");
             info.Row("Groups", $"{standaloneWmo.GroupRenderCount}");
             info.Row("Doodad Definitions", $"{standaloneWmo.DoodadDefCount}");
             info.Row("Active Doodad Set", $"{standaloneWmo.ActiveDoodadSet} ({standaloneWmo.GetDoodadSetName(standaloneWmo.ActiveDoodadSet)})", isImportant: true);
@@ -346,12 +524,25 @@ internal sealed partial class InspectorPayloadsService
 
             var info = builder.AddSection("Model Information");
             info.Row("Asset Path", _loadedFilePath ?? "Unknown", isImportant: true);
+            if (standaloneModel is M2Renderer m2 && m2.RuntimeModel != null)
+            {
+                uint modelFlags = m2.RuntimeModel.Model.Flags;
+                info.Row("Model Flags", $"0x{modelFlags:X4} ({FormatFlagsDescriber.DescribeM2ModelFlags(modelFlags)})");
+            }
             int seqCount = standaloneModel.Animator?.Sequences.Count ?? 0;
             int currSeq = standaloneModel.Animator?.CurrentSequence ?? 0;
             bool isPlaying = standaloneModel.Animator?.IsPlaying ?? false;
             info.Row("Sequences", $"{seqCount}", isImportant: true);
             info.Row("Current Sequence", $"{currSeq} ({(isPlaying ? "Playing" : "Stopped")})");
             info.Row("Sub-Objects / Geosets", $"{standaloneModel.SubObjectCount}");
+
+            IReadOnlyList<string> loadedTextures = standaloneModel.LoadedTexturePaths;
+            if (loadedTextures.Count > 0)
+            {
+                var texSection = builder.AddSection($"Resolved Textures ({loadedTextures.Count})");
+                for (int t = 0; t < loadedTextures.Count; t++)
+                    texSection.Row($"Slot {t}", loadedTextures[t]);
+            }
         }
 
         builder.AddSection("Actions")
@@ -412,6 +603,14 @@ internal sealed partial class InspectorPayloadsService
                     _navigatorPanel.CopyTextToClipboard(_loadedFilePath, "Model Path");
                 break;
 
+            case "copy_skin_path":
+                if (_worldScene?.Selection.SelectedInstance.HasValue == true
+                    && _worldScene.Selection.SelectedInstance.Value.CustomTextures is { Length: > 0 } skins)
+                {
+                    _navigatorPanel.CopyTextToClipboard(string.Join("; ", skins), "Skin Path");
+                }
+                break;
+
             case "copy_chunk_texture_summary":
                 if (_terrainInspection.TryGetPinnedTerrainChunkInspectionTarget(out var chunkInfo, out _)
                     && _terrainInspection.TryResolvePinnedTerrainChunkInspectionData(chunkInfo, out var chunkData, out var tileTextures, out _)
@@ -436,24 +635,47 @@ internal sealed partial class InspectorPayloadsService
                 _terrainInspection.ClearSelectedTerrainChunk();
                 break;
 
+            case "magnetize_to_pm4":
+                if (_worldScene?.Selection.SelectedInstance.HasValue == true)
+                {
+                    _pm4DoodadDuplication.MagnetizePlacementToPm4(_worldScene.Selection.SelectedInstance.Value);
+                }
+                break;
+
+            case "fill_pm4_doodads":
+                if (_worldScene?.Selection.SelectedInstance.HasValue == true)
+                {
+                    ObjectInstance selectedInst = _worldScene.Selection.SelectedInstance.Value;
+                    int tileX = selectedInst.TileX;
+                    int tileY = selectedInst.TileY;
+                    if (!selectedInst.HasTileCoordinate && _terrainInspection.TryGetPinnedTerrainChunkInspectionTarget(out var pinnedChunk, out _))
+                    {
+                        tileX = pinnedChunk.TileX;
+                        tileY = pinnedChunk.TileY;
+                    }
+                    _pm4DoodadDuplication.DuplicateModelToUnmatchedPm4Doodads(selectedInst, tileX, tileY);
+                }
+                break;
+
+            case "undo_pm4_duplication":
+                _pm4DoodadDuplication.UndoLastDuplication();
+                break;
+
             case "clear_pm4_selection":
                 _worldScene?.Pm4Overlay.ClearPm4ObjectSelection();
                 break;
 
+            case "open_gossip_panel":
+                _sqlSpawnStreaming.SelectGossipSpawnFromCurrentSelection();
+                _host.UiManager.OpenViewer(ViewerPanel.Gossip);
+                break;
+
+            case "speak_greeting_in_chat":
+                _sqlSpawnStreaming.SpeakSelectedCreatureGreetingInChat();
+                break;
+
             case "open_pm4_workbench":
                 _pm4Workbench.OpenPm4Workbench(Pm4WorkbenchTab.Selection);
-                break;
-
-            case "export_pm4_json":
-                _pm4Workbench.ExportPm4ObjectsJson();
-                break;
-
-            case "export_pm4_obj":
-                _pm4Workbench.ExportPm4ObjectsObjSet();
-                break;
-
-            case "export_pm4_llm":
-                _pm4Workbench.ExportPm4LlmEvidenceBundle();
                 break;
 
             case "clear_wl_selection":

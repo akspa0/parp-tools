@@ -36,7 +36,9 @@ public static class WmoContainerFallThroughFilter
     /// so the interior object takes priority.
     /// If all candidates are removed or no interior objects exist, the original list is preserved.
     /// </summary>
-    public static IReadOnlyList<CandidateObject> ApplyFallThrough(IReadOnlyList<CandidateObject> candidates)
+    public static IReadOnlyList<CandidateObject> ApplyFallThrough(
+        IReadOnlyList<CandidateObject> candidates,
+        Vector3? cameraPosition = null)
     {
         if (candidates == null || candidates.Count <= 1)
             return candidates ?? [];

@@ -25,50 +25,55 @@ internal sealed partial class Pm4WorkbenchService
         {
             ImGui.TextDisabled("Select a PM4 object to inspect.");
             ImGui.Spacing();
-            if (ImGui.Button("Open Data I/O"))
-                OpenWorkbenchTab(WorkbenchTab.Editor, 2); // Spec 231 D1: exports live on the Data I/O page
+            if (ImGui.Button("Open PM4 Selection & Exports"))
+                OpenPm4Workbench(Pm4WorkbenchTab.Selection);
             ImGui.PopTextWrapPos();
             return;
         }
 
         var key = _worldScene.Pm4Overlay.SelectedPm4ObjectKey.Value;
-        ImGui.Text($"Tile ({key.tileX}, {key.tileY})  CK24 0x{key.ck24:X6}  part {key.objectPart}");
+        float keyZ = key.ck24 != 0 ? BitConverter.UInt32BitsToSingle(key.ck24 << 8) : 0f;
+        string keyZStr = key.ck24 != 0 ? $"Object Z {keyZ:F3}" : "Object Z (none)";
+        ImGui.Text($"Tile ({key.tileX}, {key.tileY})  {keyZStr} (raw 0x{key.ck24:X6})  part {key.objectPart}");
 
         if (_worldScene.Pm4Overlay.TryGetSelectedPm4ObjectDebugInfo(out Pm4ObjectDebugInfo d))
         {
-            ImGui.Separator();
-            ImGui.Text($"Type: 0x{d.Ck24Type:X2}  ObjId: {d.Ck24ObjectId}");
-            ImGui.Text($"MSHD: F00={d.MshdField00}  Region={d.MshdRegionId}  F08={d.MshdField08}");
-            ImGui.Text($"MSLK: group=0x{d.LinkGroupObjectId:X8}  refs={d.LinkedPositionRefCount}");
-            ImGui.Text($"GroupKey: 0x{d.DominantGroupKey:X2}  Attr: 0x{d.DominantAttributeMask:X2}  MscnRef: {d.DominantMscnRefIndex}");
-
-            if (d.DistinctTypeFlags != 0)
+            if (ImGui.CollapsingHeader("Advanced PM4 Forensics & Raw Chunks##SceneGraphAdvForensics"))
             {
-                var tf = new List<string>();
-                for (int bit = 1; bit < 32; bit++)
-                    if ((d.DistinctTypeFlags & (1u << bit)) != 0)
-                        tf.Add(bit switch { 0x03 => "m2-top", 0x10 => "floor-int", 0x12 => "ext-solid", _ => $"0x{bit:X2}" });
-                byte gk = d.DominantGroupKey;
-                bool match = (d.DistinctTypeFlags & (1u << gk)) != 0;
-                string gkl = gk switch { 0x03 => "m2-surf", 0x10 => "floor-int", 0x12 => "ext-solid", 0x13 => "portal-int", _ => $"0x{gk:X2}" };
-                ImGui.Text($"GroupKey={gkl}  TypeFlags: {string.Join(" ", tf)}  {(match ? "MATCH" : "MISMATCH")}");
-            }
-
-            if (_worldScene.Pm4Overlay.TryGetSelectedPm4ObjectResearchInfo(out var ri) && ri.MslkRawEntries.Count > 0)
-            {
+                float placementZ = BitConverter.UInt32BitsToSingle(d.Ck24 << 8);
                 ImGui.Separator();
-                ImGui.TextDisabled($"MSLK entries ({ri.MslkRawEntries.Count}):");
-                foreach (string line in ri.MslkRawEntries.Take(5))
-                    ImGui.TextUnformatted(line);
-                if (ri.MslkRawEntries.Count > 5)
-                    ImGui.TextDisabled($"+ {ri.MslkRawEntries.Count - 5} more");
+                ImGui.Text($"Object Z (MSUR.0x1C): ~= {placementZ:F3}  (raw 0x{d.Ck24:X6}, exp 0x{d.Ck24Type:X2})");
+                ImGui.Text($"MSHD: F00={d.MshdField00}  Region(0x04)={d.MshdRegionId}  F08={d.MshdField08}");
+                ImGui.Text($"MSLK: group(0x04)=0x{d.LinkGroupObjectId:X8}  linked MPRL refs={d.LinkedPositionRefCount}");
+                ImGui.Text($"MSUR: class(0x00)=0x{d.DominantGroupKey:X2}  mslk_first_index(0x18)={d.DominantMscnRefIndex}");
+
+                if (d.DistinctTypeFlags != 0)
+                {
+                    var tf = new List<string>();
+                    for (int bit = 1; bit < 32; bit++)
+                        if ((d.DistinctTypeFlags & (1u << bit)) != 0)
+                            tf.Add($"0x{bit:X2}");
+                    byte gk = d.DominantGroupKey;
+                    string gkl = gk switch { 0x03 => "0x03 (doodad)", 0x10 => "0x10 (lowest floor)", 0x11 => "0x11 (floor)", 0x12 => "0x12 (floor)", 0x13 => "0x13 (upper floor)", 0x14 => "0x14 (angled)", 0x15 => "0x15 (flat base)", _ => $"0x{gk:X2}" };
+                    ImGui.Text($"SurfaceClass={gkl}  MSLK.0x00 flags: {string.Join(", ", tf)}");
+                }
+
+                if (_worldScene.Pm4Overlay.TryGetSelectedPm4ObjectResearchInfo(out var ri) && ri.MslkRawEntries.Count > 0)
+                {
+                    ImGui.Separator();
+                    ImGui.TextDisabled($"MSLK entries ({ri.MslkRawEntries.Count}):");
+                    foreach (string line in ri.MslkRawEntries.Take(5))
+                        ImGui.TextUnformatted(line);
+                    if (ri.MslkRawEntries.Count > 5)
+                        ImGui.TextDisabled($"+ {ri.MslkRawEntries.Count - 5} more");
+                }
             }
         }
 
         ImGui.Separator();
         ImGui.Spacing();
-        if (ImGui.Button("Open Data I/O"))
-            OpenWorkbenchTab(WorkbenchTab.Editor, 2); // Spec 231 D1: exports live on the Data I/O page
+        if (ImGui.Button("Open PM4 Selection & Exports"))
+            OpenPm4Workbench(Pm4WorkbenchTab.Selection);
 
         ImGui.Separator();
         DrawPm4SceneGraph();
@@ -229,29 +234,23 @@ internal sealed partial class Pm4WorkbenchService
 
         ImGui.TextDisabled($"Files: {stats.TotalFiles}  MSLK entries: {stats.TotalMslkEntries}");
         ImGui.Separator();
-        ImGui.Text($"Anchor-only links: {stats.AnchorOnlyLinks} ({anchorPct:F1}%)");
-        ImGui.TextDisabled("MspiFirstIndex < 0 — prior art reads these as doodad placements carrying anchors");
-        ImGui.Text($"Path-window links: {stats.PathWindowLinks} ({pathPct:F1}%)");
-        ImGui.TextDisabled("MspiFirstIndex >= 0 — these connect surfaces via MSPI/MSPV path vertices");
+        ImGui.Text($"Open-passage links: {stats.AnchorOnlyLinks} ({anchorPct:F1}%)");
+        ImGui.TextDisabled("MSPI_first_index == -1 (flags 0x01 / 0x11) — shared polygon boundary with no wall geometry");
+        ImGui.Text($"Wall-quad links: {stats.PathWindowLinks} ({pathPct:F1}%)");
+        ImGui.TextDisabled("MSPI_first_index >= 0 — vertical wall/step quads in MSPV/MSPI along source edge MSLK.0x01");
         ImGui.Separator();
         ImGui.Text($"Components with MSLK links: {stats.ComponentsWithLinks} ({linkedPct:F1}%)");
         ImGui.Text($"Components without links: {stats.ComponentsWithoutLinks} ({unlinkedPct:F1}%)");
-        ImGui.TextDisabled($"RefIndex mismatches: {stats.RefIndexMismatches} (MSLK.RefIndex → MSUR bounds failures)");
+        ImGui.TextDisabled($"Cross-tile / unaddressed target indices: {stats.RefIndexMismatches} (resolved via target tile MSLK.0x0C)");
 
         if (ImGui.IsItemHovered())
         {
             ImGui.BeginTooltip();
-            ImGui.Text("MSLK.RefIndex → MSUR is 99.64% resolved (1,268,782 fits / 4,553 misses)");
-            ImGui.Text("but that is a bounds test, not a semantic one.");
-            ImGui.Text("The 4,553 misses are RefIndex values that don't index a valid MSUR entry.");
+            ImGui.Text("MSLK.msur_index addresses a surface in the target tile named by MSLK.0x0C");
+            ImGui.Text("(low byte = tileX, next byte = tileY; 82.5% same-tile, 17.5% adjacent tile).");
+            ImGui.Text("Same-tile links are 100% reciprocal; entries flagged here exceed the source tile's MSUR count.");
             ImGui.EndTooltip();
         }
-
-        ImGui.Separator();
-        ImGui.TextColored(new Vector4(0.8f, 0.9f, 1f, 1f), "Research leads:");
-        ImGui.BulletText("Anchor-only links (53% of 1.27M links) — next place to look for doodad identity");
-        ImGui.BulletText("MSLK.RefIndex semantics — 4,553 entries don't fit MSUR (gap in bounds test)");
-        ImGui.BulletText("MSLK.TypeFlags — 10 distinct values, 19 subtypes (0x03=M2, 0x10=floor, 0x12=wall)");
     }
 
     private void DrawPm4FullSceneOutliner()
@@ -287,7 +286,7 @@ internal sealed partial class Pm4WorkbenchService
         ImGui.TextDisabled($"Total: {allObjects.Count} objects across {byTile.Count} tiles");
 
         // Search filter
-        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
+        WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
         ImGui.InputText("##Pm4SceneFilter", ref _pm4SceneFilter, 256);
         bool hasFilter = !string.IsNullOrWhiteSpace(_pm4SceneFilter);
         string filterLower = hasFilter ? _pm4SceneFilter.ToLowerInvariant() : "";
@@ -309,7 +308,7 @@ internal sealed partial class Pm4WorkbenchService
             int tileSurfaceCount = tileObjects.Sum(static e => e.surfaceCount);
             int tileCk24Count = byCk24.Count;
 
-            string tileLabel = $"Tile ({tx}, {ty})  [{tileCk24Count} CK24 groups, {tileSurfaceCount} surfaces]";
+            string tileLabel = $"Tile ({tx}, {ty})  [{tileCk24Count} Object Z groups, {tileSurfaceCount} surfaces]";
             if (hasFilter && !tileLabel.ToLowerInvariant().Contains(filterLower))
             {
                 bool childMatch = byCk24.Any(g => Ck24MatchesFilter(g.Key, g.ToList(), filterLower));
@@ -333,7 +332,9 @@ internal sealed partial class Pm4WorkbenchService
                 int partCount = ck24Objects.Count;
 
                 string typeLabel = GetCk24TypeLabel(ck24Type);
-                string ck24Label = $"CK24 0x{ck24:X6}  Type=0x{ck24Type:X2} ({typeLabel})  ObjId={ck24ObjId}  [{partCount} parts, {ck24SurfaceCount} surfaces]  Region={regionId}  MSLK=0x{linkGroupId:X8}";
+                float decodedZ = ck24 != 0 ? BitConverter.UInt32BitsToSingle(ck24 << 8) : 0f;
+                string zStr = ck24 != 0 ? $"Object Z {decodedZ:F3}" : "Object Z (none)";
+                string ck24Label = $"{zStr} (raw 0x{ck24:X6}, exp 0x{ck24Type:X2}) [{partCount} parts, {ck24SurfaceCount} surfaces] Region={regionId} MSLK=0x{linkGroupId:X8}";
 
                 if (hasFilter && !ck24Label.ToLowerInvariant().Contains(filterLower))
                     continue;
@@ -411,7 +412,8 @@ internal sealed partial class Pm4WorkbenchService
                     if (ImGui.IsItemHovered())
                     {
                         ImGui.BeginTooltip();
-                        ImGui.Text($"CK24: 0x{ck24:X6}  Type: 0x{ck24Type:X2}  ObjId: {ck24ObjId}");
+                        float hoverZ = ck24 != 0 ? BitConverter.UInt32BitsToSingle(ck24 << 8) : 0f;
+                        ImGui.Text($"Placement Z: {hoverZ:F2} yd  ObjId: {ck24ObjId}  Type: 0x{ck24Type:X2}");
                         ImGui.Text($"MSLK Group: 0x{linkGroupId:X8}");
                         ImGui.Text($"Linked MPRL refs: {o.linkedPositionRefCount}");
                         ImGui.Text($"MSHD: F00={first.ck24ObjectId}  Region={regionId}");
@@ -446,7 +448,8 @@ internal sealed partial class Pm4WorkbenchService
         }
 
         // Summary header
-        ImGui.Text($"CK24 0x{graph.Ck24:X6}  Type=0x{graph.Ck24Type:X2}  ObjId={graph.Ck24ObjectId}");
+        float graphZ = graph.Ck24 != 0 ? BitConverter.UInt32BitsToSingle(graph.Ck24 << 8) : 0f;
+        ImGui.Text($"Object Z {graphZ:F3}  (raw 0x{graph.Ck24:X6}, exp 0x{graph.Ck24Type:X2})  ObjId={graph.Ck24ObjectId}");
         ImGui.TextDisabled($"Tile ({graph.SelectedTileX}, {graph.SelectedTileY})  Part {graph.SelectedObjectPartId}");
         ImGui.TextDisabled($"{graph.LinkGroupCount} link groups, {graph.MscnRefGroupCount} mscnRef groups, {graph.PartCount} parts, {graph.SurfaceCount} surfaces, {graph.TotalIndexCount} indices");
         ImGui.Separator();
@@ -520,13 +523,12 @@ internal sealed partial class Pm4WorkbenchService
         };
     }
 
-    private void ExportPm4OverlayReport()
+    internal void ExportPm4OverlayReport()
     {
         if (_worldScene == null) return;
 
         string timestamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
-        string outputDir = Path.Combine(
-            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "output", "tmp");
+        string outputDir = Path.GetFullPath(ExportDir);
         Directory.CreateDirectory(outputDir);
         string mdPath = Path.Combine(outputDir, $"pm4_overlay_{timestamp}.md");
 
@@ -556,8 +558,8 @@ internal sealed partial class Pm4WorkbenchService
         {
             sw.WriteLine("## MSHD Regions");
             sw.WriteLine();
-            sw.WriteLine("| Region | Objects | Tiles | CK24 | MSLK | Avg Z |");
-            sw.WriteLine("|--------|---------|-------|------|------|-------|");
+            sw.WriteLine("| Region | Objects | Tiles | Height Bands | MSLK Groups | Avg Z (yd) |");
+            sw.WriteLine("|--------|---------|-------|--------------|-------------|------------|");
             foreach (var r in summary.Regions)
             {
                 string marker = r.IsSelectedRegion ? " ← selected" : "";
@@ -569,10 +571,11 @@ internal sealed partial class Pm4WorkbenchService
         // Selected object
         if (_worldScene.Pm4Overlay.TryGetSelectedPm4ObjectDebugInfo(out Pm4ObjectDebugInfo debug))
         {
+            float z = debug.Ck24 != 0 ? BitConverter.UInt32BitsToSingle(debug.Ck24 << 8) : 0f;
             sw.WriteLine("## Selected Object");
             sw.WriteLine();
             sw.WriteLine($"- Tile: `({debug.TileX}, {debug.TileY})`");
-            sw.WriteLine($"- CK24: `0x{debug.Ck24:X6}` type=`0x{debug.Ck24Type:X2}` objId=`{debug.Ck24ObjectId}`");
+            sw.WriteLine($"- Placement Z: `{z:F2} yd` (Part `{debug.ObjectPartId}`, raw 0x{debug.Ck24:X6})");
             sw.WriteLine($"- MSHD: F00=`{debug.MshdField00}` region=`{debug.MshdRegionId}` F08=`{debug.MshdField08}`");
             sw.WriteLine($"- MSLK group=`0x{debug.LinkGroupObjectId:X8}` MscnRef=`{debug.DominantMscnRefIndex}` linked refs=`{debug.LinkedPositionRefCount}`");
             sw.WriteLine($"- Surfaces=`{debug.SurfaceCount}` group=`0x{debug.DominantGroupKey:X2}` attr=`0x{debug.DominantAttributeMask:X2}` avgH=`{debug.AverageSurfaceHeight:F2}`");
@@ -596,6 +599,7 @@ internal sealed partial class Pm4WorkbenchService
             }
         }
 
+        sw.Flush();
         _statusMessage = $"Wrote PM4 overlay report: {mdPath}";
     }
 
@@ -604,7 +608,8 @@ internal sealed partial class Pm4WorkbenchService
         var first = ck24Objects[0];
         byte ck24Type = (byte)((ck24 >> 16) & 0xFF);
         ushort ck24ObjId = (ushort)(ck24 & 0xFFFF);
-        string ck24Label = $"CK24 0x{ck24:X6}  Type=0x{ck24Type:X2}  ObjId={ck24ObjId}  Region={first.mshdRegionId}  MSLK=0x{first.linkGroupObjectId:X8}";
+        float filterZ = ck24 != 0 ? BitConverter.UInt32BitsToSingle(ck24 << 8) : 0f;
+        string ck24Label = $"Placement Z={filterZ:F2}yd  ObjId={ck24ObjId}  Region={first.mshdRegionId}  MSLK=0x{first.linkGroupObjectId:X8}";
         if (ck24Label.ToLowerInvariant().Contains(filterLower))
             return true;
 

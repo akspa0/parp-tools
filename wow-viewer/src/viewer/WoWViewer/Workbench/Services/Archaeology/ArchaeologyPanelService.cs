@@ -34,6 +34,7 @@ using WowViewer.Core.Runtime.World.Visibility;
 using ObjectInstance = WowViewer.Core.Runtime.World.WorldObjectInstance;
 using WowViewer.Core.IO.Converters;
 using WoWViewer.Workbench;
+using WoWViewer.Workbench.Services.WorkbenchPanels;
 using CoreMdxCollisionSummary = WowViewer.Core.Mdx.MdxCollisionSummary;
 using CoreMdxGeometryFile = WowViewer.Core.Mdx.MdxGeometryFile;
 using CoreMdxSummary = WowViewer.Core.Mdx.MdxSummary;
@@ -52,10 +53,18 @@ namespace WoWViewer;
 internal sealed partial class ArchaeologyPanelService
 {
     private readonly IViewerAppHost _host;
+    private readonly DonorTilePickerService _donorTilePicker;
+    private readonly DonorGroupTransformWorkbenchService _donorGroupTransformWorkbench;
+    private readonly DonorChunkEditService _donorChunkEdit;
+    internal DonorTilePickerService DonorTilePicker => _donorTilePicker;
+    internal DonorChunkEditService DonorChunkEdit => _donorChunkEdit;
 
     internal ArchaeologyPanelService(IViewerAppHost host)
     {
         _host = host;
+        _donorTilePicker = new DonorTilePickerService(host);
+        _donorGroupTransformWorkbench = new DonorGroupTransformWorkbenchService();
+        _donorChunkEdit = new DonorChunkEditService(host);
     }
 
     // Host bridge: see ArchaeologyPanelService.Host.cs.
@@ -63,7 +72,6 @@ internal sealed partial class ArchaeologyPanelService
 
     // Experimental pages retain their existing internal selectors while the
     // top-level destination owns the only visible category switch.
-    private int _activeArcheologyTabIndex = 0;
     private double _archeologyPlaybackAccumulator = 0.0; // for fractional uniqueId advancement
     private int _archeologyPlaybackRestoreMin = -1; // saved on Play, restored on Stop
     private int _archeologyPlaybackRestoreMax = -1;
