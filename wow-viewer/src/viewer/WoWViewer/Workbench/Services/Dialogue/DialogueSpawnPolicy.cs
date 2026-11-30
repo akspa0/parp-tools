@@ -155,14 +155,48 @@ internal static partial class DialogueSpawnPolicy
     /// portably across IDE debug outputs, published builds, and repository layouts.
     /// </summary>
     internal static string? ResolvePopulationDatasetRoot(string version, params string?[] probeStarts)
+        => ResolvePopulationDatasetRoot(version, includeDefaultRoots: true, probeStarts);
+
+    internal static string? ResolvePopulationDatasetRoot(string version, bool includeDefaultRoots, params string?[] probeStarts)
     {
         if (string.IsNullOrWhiteSpace(version))
             return null;
 
-        foreach (string candidateDir in EnumeratePopulationDirectories(version, probeStarts))
+        foreach (string candidateDir in EnumeratePopulationDirectories(version, probeStarts, includeDefaultRoots))
         {
             if (IsPopulationDatasetDirectory(candidateDir))
                 return candidateDir;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Walks ancestor directories from the supplied probe roots (and by default the current working
+    /// directory and application base directory) to locate an <c>alpha-core</c> checkout containing
+    /// <c>etc/databases/world</c> and <c>etc/databases/dbc</c>.
+    /// </summary>
+    internal static string? ResolveAlphaCoreSqlRoot(params string?[] probeStarts)
+        => ResolveAlphaCoreSqlRoot(includeDefaultRoots: true, probeStarts);
+
+    internal static string? ResolveAlphaCoreSqlRoot(bool includeDefaultRoots, params string?[] probeStarts)
+    {
+        var yielded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string current in EnumerateAncestorDirectories(probeStarts, includeDefaultRoots))
+        {
+            string[] candidates =
+            [
+                Path.Combine(current, "external", "alpha-core"),
+                Path.Combine(current, "libs", "alpha-core"),
+                Path.Combine(current, "wow-viewer", "external", "alpha-core"),
+                Path.Combine(current, "wow-viewer", "libs", "alpha-core"),
+            ];
+
+            foreach (string candidate in candidates)
+            {
+                if (yielded.Add(candidate) && IsAlphaCoreSqlRoot(candidate))
+                    return candidate;
+            }
         }
 
         return null;
@@ -243,6 +277,13 @@ internal static partial class DialogueSpawnPolicy
         return false;
     }
 
+    private static bool IsAlphaCoreSqlRoot(string directory)
+    {
+        string worldDir = Path.Combine(directory, "etc", "databases", "world");
+        string dbcDir = Path.Combine(directory, "etc", "databases", "dbc");
+        return Directory.Exists(worldDir) && Directory.Exists(dbcDir);
+    }
+
     private static bool IsPopulationDatasetDirectory(string directory)
     {
         if (!Directory.Exists(directory))
@@ -254,18 +295,46 @@ internal static partial class DialogueSpawnPolicy
             return true;
         }
 
-        return Directory.EnumerateFiles(directory, "map_*.json").Any();
+        try
+        {
+            return Directory.EnumerateFiles(directory, "map_*.json").Any();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
-    private static IEnumerable<string> EnumeratePopulationDirectories(string version, IEnumerable<string?>? probeStarts)
+    private static IEnumerable<string> EnumeratePopulationDirectories(
+        string version,
+        IEnumerable<string?>? probeStarts,
+        bool includeDefaultRoots = true)
     {
-        string?[] roots = probeStarts is null
-            ? [Environment.CurrentDirectory, AppContext.BaseDirectory]
-            : probeStarts.Concat([Environment.CurrentDirectory, AppContext.BaseDirectory]).ToArray();
-
         var yielded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (string? rawStart in roots)
+        foreach (string current in EnumerateAncestorDirectories(probeStarts, includeDefaultRoots))
+        {
+            string direct = Path.Combine(current, "data", "population", version);
+            if (yielded.Add(direct))
+                yield return direct;
+
+            string nested = Path.Combine(current, "wow-viewer", "data", "population", version);
+            if (yielded.Add(nested))
+                yield return nested;
+        }
+    }
+
+    private static IEnumerable<string> EnumerateAncestorDirectories(
+        IEnumerable<string?>? probeStarts,
+        bool includeDefaultRoots)
+    {
+        IEnumerable<string?> starts = probeStarts ?? Array.Empty<string?>();
+        if (includeDefaultRoots)
+            starts = starts.Concat([Environment.CurrentDirectory, AppContext.BaseDirectory]);
+
+        var seenAncestors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string? rawStart in starts)
         {
             if (string.IsNullOrWhiteSpace(rawStart))
                 continue;
@@ -282,13 +351,8 @@ internal static partial class DialogueSpawnPolicy
 
             for (int depth = 0; depth <= 8 && !string.IsNullOrEmpty(current); depth++)
             {
-                string direct = Path.Combine(current, "data", "population", version);
-                if (yielded.Add(direct))
-                    yield return direct;
-
-                string nested = Path.Combine(current, "wow-viewer", "data", "population", version);
-                if (yielded.Add(nested))
-                    yield return nested;
+                if (seenAncestors.Add(current))
+                    yield return current;
 
                 current = Directory.GetParent(current)?.FullName;
             }

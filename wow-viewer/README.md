@@ -1,6 +1,6 @@
 # WoWViewer Toolkit (`wow-viewer`)
 
-The primary development and runtime workspace for `parp-tools`. This project provides a library-first .NET 10 architecture for parsing, inspecting, rendering, and reconciling World of Warcraft client data. **Current version: v0.7.0** (see [`eng/Version.props`](eng/Version.props) and [`docs/releases/v0.7.0.md`](docs/releases/v0.7.0.md)). Client support is format- and build-specific: legacy coverage ranges from complete to partial by era, 5.0.1 has been tested, and modern CASC has been tested on WoW: Forever `wow_classic_beta` 1.60.1.69876 (11.2.7-based). The 12.x M2 path is Warcraft.NET-backed. Current implementation and proof status: [`specs/STATUS.md`](specs/STATUS.md).
+The primary development and runtime workspace for `parp-tools`. This project provides a library-first .NET 10 architecture for parsing, inspecting, rendering, and reconciling World of Warcraft client data. **Current version: v0.7.1** (see [`eng/Version.props`](eng/Version.props) and [`docs/releases/v0.7.1.md`](docs/releases/v0.7.1.md)). Client support is format- and build-specific: legacy coverage ranges from complete to partial by era, 5.0.1 has been tested, and modern CASC has been tested on WoW: Forever `wow_classic_beta` 1.60.1.69876 (11.2.7-based). The 12.x M2 path is Warcraft.NET-backed. Current implementation and proof status: [`specs/STATUS.md`](specs/STATUS.md).
 
 > **Bring your own data.** parp-tools ships no game data. Point it at your own client install, MPQ set, CASC install or extracted map folder.
 
@@ -155,7 +155,7 @@ Alpha 0.5.3–0.5.5 uses a distinct monolithic WDT map format; later clients use
 | **Later legacy** | Through 5.0.1 | **5.0.1 tested; overall partial** | Format-family coverage varies across later legacy builds |
 | **Modern CASC** | WoW: Forever 1.60.1 (build 703xx+) | **Tested** | `wow_classic_beta` is 11.2.7-based; `MAID`/`MDID` terrain, FileDataID placements, `MD21` M2, `GFID`/`MODI` WMO, DB2, and DAT v26 terrain project files; 12.x M2 parsing uses Warcraft.NET |
 
-**Support summary (v0.7.0):** 0.5.3–0.11 complete; 0.12–5.x partial, with 5.0.1 tested; modern CASC tested on WoW: Forever `wow_classic_beta` 1.60.1.69876. Support remains format/build-specific rather than a blanket guarantee for an entire era.
+**Support summary (v0.7.1):** 0.5.3–0.11 complete; 0.12–5.x partial, with 5.0.1 tested; modern CASC tested on WoW: Forever `wow_classic_beta` 1.60.1.69876. Support remains format/build-specific rather than a blanket guarantee for an entire era.
 
 The M2 reader path for 12.x data uses Warcraft.NET; per-format and per-build validation remains distinct from the tested 1.60.1 and 703xx+ builds.
 

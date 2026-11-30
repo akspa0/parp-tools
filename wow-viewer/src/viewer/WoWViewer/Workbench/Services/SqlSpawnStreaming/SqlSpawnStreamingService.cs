@@ -264,7 +264,7 @@ internal sealed class SqlSpawnStreamingService
         if (_datasetMode == PopulationDatasetMode.Custom)
         {
             if (string.IsNullOrWhiteSpace(_sqlAlphaCoreRoot))
-                TryAutoPopulateAlphaCoreRoot();
+                TryAutoPopulateAlphaCoreSqlFallback();
             return;
         }
 
@@ -282,35 +282,19 @@ internal sealed class SqlSpawnStreamingService
         }
         else if (string.IsNullOrWhiteSpace(_sqlAlphaCoreRoot))
         {
-            TryAutoPopulateAlphaCoreRoot();
+            TryAutoPopulateAlphaCoreSqlFallback();
         }
     }
 
-    internal void TryAutoPopulateAlphaCoreRoot()
+    internal void TryAutoPopulateAlphaCoreRoot() => EnsureDatasetRootConfigured();
+
+    private void TryAutoPopulateAlphaCoreSqlFallback()
     {
-        EnsureDatasetRootConfigured();
-        if (!string.IsNullOrWhiteSpace(_sqlAlphaCoreRoot))
-            return;
-
-        // Fallback to alpha-core SQL roots
-        string[] candidates =
+        string? candidate = DialogueSpawnPolicy.ResolveAlphaCoreSqlRoot();
+        if (!string.IsNullOrWhiteSpace(candidate))
         {
-            Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "..", "..", "external", "alpha-core")),
-            Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "external", "alpha-core")),
-            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "external", "alpha-core")),
-            @"I:\parp\parp-tools\wow-viewer\libs\alpha-core"
-        };
-
-        foreach (var candidate in candidates)
-        {
-            string worldDir = Path.Combine(candidate, "etc", "databases", "world");
-            string dbcDir = Path.Combine(candidate, "etc", "databases", "dbc");
-            if (Directory.Exists(worldDir) && Directory.Exists(dbcDir))
-            {
-                _sqlAlphaCoreRoot = candidate;
-                _sqlSpawnStatus = $"Auto-detected alpha-core SQL root: {candidate}";
-                return;
-            }
+            _sqlAlphaCoreRoot = candidate;
+            _sqlSpawnStatus = $"Auto-detected alpha-core SQL root: {candidate}";
         }
     }
 

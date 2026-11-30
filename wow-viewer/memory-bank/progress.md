@@ -1,5 +1,11 @@
 # Progress — wow-viewer
 
+## 2026-11-30 — v0.7.1 Hotfix Release (Standalone Startup StackOverflow Fix)
+
+- Diagnosed the `v0.7.0` standalone Windows crash (`0xc00000fd` / `STATUS_STACK_OVERFLOW`) reported immediately on launch outside the repository checkout: `ViewerApp.OnLoad()` called `SqlSpawnStreamingService.TryAutoPopulateAlphaCoreRoot()`, which mutated mutually recursively with `EnsureDatasetRootConfigured()` whenever `data/population/{version}` was absent from ancestor directories and `_sqlAlphaCoreRoot` was empty.
+- Fixed `SqlSpawnStreamingService` so `TryAutoPopulateAlphaCoreRoot()` delegates one-way to `EnsureDatasetRootConfigured()`, which falls back via a non-recursive `TryAutoPopulateAlphaCoreSqlFallback()` helper to `DialogueSpawnPolicy.ResolveAlphaCoreSqlRoot()` (removing the leftover hardcoded local path and guarding `IsPopulationDatasetDirectory` against `IOException`/`UnauthorizedAccessException`).
+- Added missing-root and `libs/alpha-core` ancestor regression tests in `DialogueSpawnPolicyTests` (`11/11` passing), verified `ParpToolsWoWViewer.exe` Release `win-x64` launches cleanly from an isolated directory outside the repository tree, bumped `eng/Version.props` + metadata/docs to `v0.7.1`, and published the `v0.7.1` release tag.
+
 ## 2026-11-28 — Spec 275 CASC Continent Streaming, Off-Thread Decode Worker & Shared DXT WMO Materials
 
 - Upgraded `CascDataSource` (`CASC-2`): two-lane prefetch (`_priorityPrefetchQueue` for model/WMO roots, `SFID` skins, and `GFID` groups ahead of `_bulkPrefetchQueue` for `TXID`/`MOMT` textures and `MODI` doodads), `Lazy<byte[]?>` in-flight read coalescing, write-through `ReadFile` caching + dependency fan-out, `1 GB` cache cap, and `_prefetchSeen` eviction reset so continent backtracking can re-prefetch evicted files.

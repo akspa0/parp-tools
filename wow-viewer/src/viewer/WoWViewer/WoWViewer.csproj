@@ -12,7 +12,7 @@
          eng/Version.props (imported via Directory.Build.props) so the viewer, libraries,
          and the About box all report the same version. Do not hardcode versions here. -->
     <Product>parp-tools WoWViewer</Product>
-    <Description>parp-tools WoWViewer v0.7.0 for WoW Alpha 0.5.3 through 5.x and WoW: Forever (CASC)</Description>
+    <Description>parp-tools WoWViewer v0.7.1 for WoW Alpha 0.5.3 through 5.x and WoW: Forever (CASC)</Description>
   </PropertyGroup>
 
   <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">

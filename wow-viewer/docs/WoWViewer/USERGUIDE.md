@@ -1,6 +1,6 @@
 # parp-tools WoWViewer Comprehensive User Guide
 
-**Application Version**: `v0.7.0`
+**Application Version**: `v0.7.1`
 **Platform Support**: Windows x64, Linux x64, macOS (Apple Silicon arm64 / Intel x64)
 
 `WoWViewer` is an interactive 3D desktop application for inspecting, analyzing, rendering, and reconciling World of Warcraft client data.
@@ -84,7 +84,7 @@ dotnet run --project src/viewer/WoWViewer/WoWViewer.csproj -c Debug
 
 ## 3. User Interface Overview
 
-`WoWViewer` v0.7.0 uses a scene-first dual-dock shell (`ViewerUiManager`, layout schema `v7`). The 3D viewport occupies the full window behind compact anchored icon rails; tool panels open only on demand inside resizable left and right docks rather than drifting across the scene as floating windows.
+`WoWViewer` v0.7.1 uses a scene-first dual-dock shell (`ViewerUiManager`, layout schema `v7`). The 3D viewport occupies the full window behind compact anchored icon rails; tool panels open only on demand inside resizable left and right docks rather than drifting across the scene as floating windows.
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────────┐

@@ -187,4 +187,56 @@ public sealed class DialogueSpawnPolicyTests
         Assert.True(data.CreatureGossip.TryGetValue(entryId, out List<string>? gossip) && gossip.Count > 0);
         Assert.True(data.CreatureQuestStarters.TryGetValue(entryId, out List<int>? questIds) && questIds.Count > 0);
     }
+
+    [Fact]
+    public void ResolveRoots_WhenNoDatasetOrAlphaCoreAncestorsExist_ReturnNullWithoutThrowing()
+    {
+        string isolatedDir = Path.Combine(Path.GetTempPath(), $"wowviewer-isolated-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(isolatedDir);
+        try
+        {
+            string? populationRoot = DialogueSpawnPolicy.ResolvePopulationDatasetRoot(
+                "0.5.3",
+                includeDefaultRoots: false,
+                isolatedDir);
+            string? alphaCoreRoot = DialogueSpawnPolicy.ResolveAlphaCoreSqlRoot(
+                includeDefaultRoots: false,
+                isolatedDir);
+
+            Assert.Null(populationRoot);
+            Assert.Null(alphaCoreRoot);
+        }
+        finally
+        {
+            if (Directory.Exists(isolatedDir))
+                Directory.Delete(isolatedDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ResolveAlphaCoreSqlRoot_FindsLibsAlphaCoreAncestorWithWorldAndDbcDatabases()
+    {
+        string rootDir = Path.Combine(Path.GetTempPath(), $"wowviewer-alphacore-{Guid.NewGuid():N}");
+        string alphaCoreDir = Path.Combine(rootDir, "libs", "alpha-core");
+        string worldDir = Path.Combine(alphaCoreDir, "etc", "databases", "world");
+        string dbcDir = Path.Combine(alphaCoreDir, "etc", "databases", "dbc");
+        string probeDir = Path.Combine(rootDir, "artifacts", "win-x64");
+        Directory.CreateDirectory(worldDir);
+        Directory.CreateDirectory(dbcDir);
+        Directory.CreateDirectory(probeDir);
+
+        try
+        {
+            string? resolved = DialogueSpawnPolicy.ResolveAlphaCoreSqlRoot(
+                includeDefaultRoots: false,
+                probeDir);
+
+            Assert.Equal(Path.GetFullPath(alphaCoreDir), resolved);
+        }
+        finally
+        {
+            if (Directory.Exists(rootDir))
+                Directory.Delete(rootDir, recursive: true);
+        }
+    }
 }
