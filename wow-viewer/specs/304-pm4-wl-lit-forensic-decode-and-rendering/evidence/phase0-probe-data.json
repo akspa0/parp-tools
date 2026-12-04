@@ -1,0 +1,652 @@
+{
+  "Pm4": {
+    "InputDirectory": "i:\\parp\\parp-tools\\wow-viewer/test_data/development/World/Maps/development",
+    "FilesScanned": 616,
+    "FilesWithMprr": 502,
+    "MprrNodes": 4287660,
+    "LeafNodes": 3247873,
+    "InnerNodes": 1039787,
+    "M1": {
+      "Leaves": 3247873,
+      "LiquidLeaves": 92026,
+      "LiquidWithHeight": 76463,
+      "LiquidWithoutHeight": 15563,
+      "NonLiquidLeaves": 3155847,
+      "NonLiquidWithoutHeight": 3155847,
+      "NonLiquidWithHeight": 0,
+      "OrderedBounds": 3247873,
+      "BoundsIn512Grid": 3247873,
+      "Types": [
+        {
+          "Value": "3",
+          "Count": 1483949
+        },
+        {
+          "Value": "5",
+          "Count": 1016226
+        },
+        {
+          "Value": "17",
+          "Count": 655672
+        },
+        {
+          "Value": "9",
+          "Count": 62688
+        },
+        {
+          "Value": "41",
+          "Count": 20663
+        },
+        {
+          "Value": "25",
+          "Count": 8675
+        }
+      ]
+    },
+    "M2": {
+      "Ranges": 133482,
+      "MprlPoints": 178588,
+      "CoveredOnce": 178588,
+      "CoveredMoreThanOnce": 0,
+      "Uncovered": 0,
+      "OutOfRangeRanges": 0,
+      "CoveredOnceFraction": 1,
+      "ContainedZeroMarginFraction": 0.0009015163392837145,
+      "ContainedOneCellFraction": 0.012968396532801756,
+      "PermutedCoveredOnceFraction": 0.6361513651533137
+    },
+    "L1": {
+      "Reciprocal": 1268782,
+      "FullShareLinks": 672246,
+      "FullShareEdgeMatches": 672246,
+      "FullShareEdgeMatchFraction": 1,
+      "StepUpLinks": 0,
+      "ByFlags": [
+        {
+          "Flags": 1,
+          "Count": 668292,
+          "Mean": 0,
+          "Min": 0,
+          "Max": 0
+        },
+        {
+          "Flags": 2,
+          "Count": 449079,
+          "Mean": 0,
+          "Min": 0,
+          "Max": 0
+        },
+        {
+          "Flags": 4,
+          "Count": 54548,
+          "Mean": 0,
+          "Min": 0,
+          "Max": 0
+        },
+        {
+          "Flags": 10,
+          "Count": 64040,
+          "Mean": 0,
+          "Min": 0,
+          "Max": 0
+        },
+        {
+          "Flags": 12,
+          "Count": 23365,
+          "Mean": 0,
+          "Min": 0,
+          "Max": 0
+        },
+        {
+          "Flags": 17,
+          "Count": 3954,
+          "Mean": 0,
+          "Min": 0,
+          "Max": 0
+        },
+        {
+          "Flags": 18,
+          "Count": 4087,
+          "Mean": 0,
+          "Min": 0,
+          "Max": 0
+        },
+        {
+          "Flags": 20,
+          "Count": 393,
+          "Mean": 0,
+          "Min": 0,
+          "Max": 0
+        },
+        {
+          "Flags": 26,
+          "Count": 836,
+          "Mean": 0,
+          "Min": 0,
+          "Max": 0
+        },
+        {
+          "Flags": 28,
+          "Count": 188,
+          "Mean": 0,
+          "Min": 0,
+          "Max": 0
+        }
+      ],
+      "Flags": [
+        {
+          "Value": "1",
+          "Count": 668292
+        },
+        {
+          "Value": "2",
+          "Count": 449079
+        },
+        {
+          "Value": "10",
+          "Count": 64040
+        },
+        {
+          "Value": "4",
+          "Count": 54548
+        },
+        {
+          "Value": "12",
+          "Count": 23365
+        },
+        {
+          "Value": "18",
+          "Count": 4087
+        },
+        {
+          "Value": "17",
+          "Count": 3954
+        },
+        {
+          "Value": "26",
+          "Count": 836
+        },
+        {
+          "Value": "20",
+          "Count": 393
+        },
+        {
+          "Value": "28",
+          "Count": 188
+        }
+      ]
+    },
+    "L2": {
+      "NonReciprocal": 0,
+      "AdjacentBackLink": 0,
+      "MeanNonReciprocalDistance": 0,
+      "MeanRandomPairDistance": 0,
+      "Flags": []
+    },
+    "C1": {
+      "Files": 309,
+      "ExpectedCount": 1342410,
+      "ActualCount": 1342410,
+      "CountMatches": 309,
+      "PortalSamples": 824318,
+      "PortalMatches": 447759,
+      "PortalMatchFraction": 0.5431872165838911,
+      "PortalIndexOverruns": 0,
+      "ShuffledPortalSamples": 52273
+    },
+    "C2": {
+      "PolygonPointSamples": 518092,
+      "ExactCentroids": 125443,
+      "ExactCentroidFraction": 0.24212495078094237,
+      "NearCentroidFraction": 0.9614798143958988,
+      "TwinsWithinEight": 4766
+    },
+    "S1": {
+      "RealCorrelation": 0.15257068651852793,
+      "ShuffledCorrelation": 0.007016000484696158,
+      "Samples": 297,
+      "ZeroPackedParams": 186060,
+      "NonZeroPackedParams": 332032
+    },
+    "S2": {
+      "WmoClassSurfaces": 333736,
+      "WmoZeroHeight": 1704,
+      "M2ClassSurfaces": 184356,
+      "M2ZeroHeight": 184356,
+      "SteepClassSurfaces": 105,
+      "MeanSteepNormalZ": 0.5902176249594916,
+      "MeanNonSteepNormalZ": 0.8869278171467897,
+      "MeanWmoNormalZ": 0.9022226086500782,
+      "Classes": [
+        {
+          "Value": "3",
+          "Count": 184356
+        },
+        {
+          "Value": "18",
+          "Count": 161359
+        },
+        {
+          "Value": "16",
+          "Count": 87243
+        },
+        {
+          "Value": "19",
+          "Count": 71293
+        },
+        {
+          "Value": "17",
+          "Count": 13493
+        },
+        {
+          "Value": "21",
+          "Count": 243
+        },
+        {
+          "Value": "20",
+          "Count": 105
+        }
+      ]
+    },
+    "P1": {
+      "InteriorPoints": 48887,
+      "InteriorMarkerMatches": 48887,
+      "InteriorInsidePolygon": 47407,
+      "EdgePoints": 129701,
+      "EdgeOnPolygon": 74938,
+      "EdgeOnPolygonFraction": 0.5777750364299428,
+      "MeanEdgeDistance": 0.29669909367248837,
+      "ShuffledEdgeOnPolygonFraction": 0.17067717288224454,
+      "NearestEdgeMatchesOrdinalFraction": 0.9122597358540027,
+      "InvalidPolygonRefs": 0
+    },
+    "H1": {
+      "Headers": 502,
+      "Field04Ones": 140,
+      "ZeroTailHeaders": 502,
+      "Field00Within534": 502,
+      "Field08Within534": 502,
+      "Field00Clamped": 289,
+      "Field08Clamped": 292,
+      "MeanMprrSpanCells": 511,
+      "Field00Values": [
+        {
+          "Value": "534",
+          "Count": 289
+        },
+        {
+          "Value": "209",
+          "Count": 5
+        },
+        {
+          "Value": "26",
+          "Count": 4
+        },
+        {
+          "Value": "448",
+          "Count": 4
+        },
+        {
+          "Value": "2",
+          "Count": 3
+        },
+        {
+          "Value": "307",
+          "Count": 3
+        },
+        {
+          "Value": "375",
+          "Count": 3
+        },
+        {
+          "Value": "382",
+          "Count": 3
+        },
+        {
+          "Value": "42",
+          "Count": 3
+        },
+        {
+          "Value": "450",
+          "Count": 3
+        },
+        {
+          "Value": "528",
+          "Count": 3
+        },
+        {
+          "Value": "72",
+          "Count": 3
+        }
+      ],
+      "Field08Values": [
+        {
+          "Value": "534",
+          "Count": 292
+        },
+        {
+          "Value": "1",
+          "Count": 6
+        },
+        {
+          "Value": "376",
+          "Count": 5
+        },
+        {
+          "Value": "404",
+          "Count": 4
+        },
+        {
+          "Value": "477",
+          "Count": 4
+        },
+        {
+          "Value": "374",
+          "Count": 3
+        },
+        {
+          "Value": "441",
+          "Count": 3
+        },
+        {
+          "Value": "449",
+          "Count": 3
+        },
+        {
+          "Value": "454",
+          "Count": 3
+        },
+        {
+          "Value": "517",
+          "Count": 3
+        },
+        {
+          "Value": "79",
+          "Count": 3
+        },
+        {
+          "Value": "143",
+          "Count": 2
+        }
+      ],
+      "Field04Values": [
+        {
+          "Value": "1",
+          "Count": 140
+        },
+        {
+          "Value": "3262",
+          "Count": 13
+        },
+        {
+          "Value": "974",
+          "Count": 13
+        },
+        {
+          "Value": "3285",
+          "Count": 8
+        },
+        {
+          "Value": "378",
+          "Count": 8
+        },
+        {
+          "Value": "249",
+          "Count": 5
+        },
+        {
+          "Value": "2497",
+          "Count": 5
+        },
+        {
+          "Value": "288",
+          "Count": 5
+        },
+        {
+          "Value": "2158",
+          "Count": 4
+        },
+        {
+          "Value": "295",
+          "Count": 4
+        },
+        {
+          "Value": "306",
+          "Count": 4
+        },
+        {
+          "Value": "387",
+          "Count": 4
+        }
+      ]
+    },
+    "Notes": [
+      "All probes are read-only; no reader, writer, or source corpus file is modified.",
+      "Negative controls use a fixed seed (30420261204) for reproducibility.",
+      "MPRR framing follows the operator-supplied Titi PM4 reference: 16-byte nodes; byte 0x03 != 0 is a leaf; byte 0x04 is quarter-yard liquid height (0xFFFF on non-liquid); bytes 0x08..0x0F are the cell rectangle.",
+      "MPRL position frame is (MO - worldY, worldZ, MO - worldX); MSVT frame is (MPRL.Z, MPRL.X, MPRL.Y)."
+    ]
+  },
+  "Wl": {
+    "InputDirectory": "wow-viewer/test_data/original_development/World/Maps/development",
+    "FilesRead": 70,
+    "Blocks": 3949,
+    "Links": 63184,
+    "ValidNeighbors": 29598,
+    "MissingNeighbors": 33586,
+    "SubIndexOutOfRange": 0,
+    "TrailingPaddingNonZero": 0,
+    "RealHitFraction": 0.5763565105750389,
+    "ControlHitFraction": 0.005720960371052452,
+    "Slots": [
+      {
+        "Slot": 0,
+        "BestEdge": "S",
+        "PositionOrder": "reversed",
+        "BestHits": 1528,
+        "BestSamples": 3375,
+        "BestHitFraction": 0.4527407407407407,
+        "ControlHits": 66,
+        "ControlSamples": 13432,
+        "ControlHitFraction": 0.004913639070875521
+      },
+      {
+        "Slot": 1,
+        "BestEdge": "S",
+        "PositionOrder": "reversed",
+        "BestHits": 429,
+        "BestSamples": 1251,
+        "BestHitFraction": 0.34292565947242204,
+        "ControlHits": 35,
+        "ControlSamples": 4936,
+        "ControlHitFraction": 0.007090761750405186
+      },
+      {
+        "Slot": 2,
+        "BestEdge": "W",
+        "PositionOrder": "same",
+        "BestHits": 366,
+        "BestSamples": 885,
+        "BestHitFraction": 0.4135593220338983,
+        "ControlHits": 25,
+        "ControlSamples": 3496,
+        "ControlHitFraction": 0.007151029748283753
+      },
+      {
+        "Slot": 3,
+        "BestEdge": "S",
+        "PositionOrder": "reversed",
+        "BestHits": 1543,
+        "BestSamples": 3322,
+        "BestHitFraction": 0.4644792293798916,
+        "ControlHits": 78,
+        "ControlSamples": 13180,
+        "ControlHitFraction": 0.005918057663125948
+      },
+      {
+        "Slot": 4,
+        "BestEdge": "E",
+        "PositionOrder": "same",
+        "BestHits": 425,
+        "BestSamples": 1240,
+        "BestHitFraction": 0.34274193548387094,
+        "ControlHits": 41,
+        "ControlSamples": 4912,
+        "ControlHitFraction": 0.008346905537459284
+      },
+      {
+        "Slot": 5,
+        "BestEdge": "E",
+        "PositionOrder": "same",
+        "BestHits": 363,
+        "BestSamples": 885,
+        "BestHitFraction": 0.4101694915254237,
+        "ControlHits": 22,
+        "ControlSamples": 3496,
+        "ControlHitFraction": 0.006292906178489702
+      },
+      {
+        "Slot": 6,
+        "BestEdge": "N",
+        "PositionOrder": "same",
+        "BestHits": 1534,
+        "BestSamples": 3292,
+        "BestHitFraction": 0.46597812879708383,
+        "ControlHits": 63,
+        "ControlSamples": 13056,
+        "ControlHitFraction": 0.004825367647058824
+      },
+      {
+        "Slot": 7,
+        "BestEdge": "E",
+        "PositionOrder": "same",
+        "BestHits": 457,
+        "BestSamples": 1267,
+        "BestHitFraction": 0.3606945540647198,
+        "ControlHits": 35,
+        "ControlSamples": 4984,
+        "ControlHitFraction": 0.007022471910112359
+      },
+      {
+        "Slot": 8,
+        "BestEdge": "N",
+        "PositionOrder": "same",
+        "BestHits": 332,
+        "BestSamples": 885,
+        "BestHitFraction": 0.3751412429378531,
+        "ControlHits": 22,
+        "ControlSamples": 3492,
+        "ControlHitFraction": 0.006300114547537228
+      },
+      {
+        "Slot": 9,
+        "BestEdge": "N",
+        "PositionOrder": "same",
+        "BestHits": 1521,
+        "BestSamples": 3301,
+        "BestHitFraction": 0.4607694637988488,
+        "ControlHits": 75,
+        "ControlSamples": 13120,
+        "ControlHitFraction": 0.005716463414634146
+      },
+      {
+        "Slot": 10,
+        "BestEdge": "W",
+        "PositionOrder": "same",
+        "BestHits": 453,
+        "BestSamples": 1234,
+        "BestHitFraction": 0.36709886547811993,
+        "ControlHits": 30,
+        "ControlSamples": 4892,
+        "ControlHitFraction": 0.006132461161079314
+      },
+      {
+        "Slot": 11,
+        "BestEdge": "N",
+        "PositionOrder": "same",
+        "BestHits": 334,
+        "BestSamples": 885,
+        "BestHitFraction": 0.37740112994350283,
+        "ControlHits": 27,
+        "ControlSamples": 3488,
+        "ControlHitFraction": 0.007740825688073395
+      },
+      {
+        "Slot": 12,
+        "BestEdge": "S",
+        "PositionOrder": "same",
+        "BestHits": 2041,
+        "BestSamples": 2041,
+        "BestHitFraction": 1,
+        "ControlHits": 42,
+        "ControlSamples": 8104,
+        "ControlHitFraction": 0.005182625863770977
+      },
+      {
+        "Slot": 13,
+        "BestEdge": "E",
+        "PositionOrder": "same",
+        "BestHits": 1846,
+        "BestSamples": 1848,
+        "BestHitFraction": 0.9989177489177489,
+        "ControlHits": 34,
+        "ControlSamples": 7300,
+        "ControlHitFraction": 0.004657534246575342
+      },
+      {
+        "Slot": 14,
+        "BestEdge": "N",
+        "PositionOrder": "same",
+        "BestHits": 2041,
+        "BestSamples": 2041,
+        "BestHitFraction": 1,
+        "ControlHits": 37,
+        "ControlSamples": 8076,
+        "ControlHitFraction": 0.004581475978207033
+      },
+      {
+        "Slot": 15,
+        "BestEdge": "W",
+        "PositionOrder": "same",
+        "BestHits": 1846,
+        "BestSamples": 1846,
+        "BestHitFraction": 1,
+        "ControlHits": 39,
+        "ControlSamples": 7324,
+        "ControlHitFraction": 0.005324959038776625
+      }
+    ],
+    "SubIndexCounts": [
+      {
+        "Value": "0",
+        "Count": 41123
+      },
+      {
+        "Value": "1",
+        "Count": 7299
+      },
+      {
+        "Value": "2",
+        "Count": 7487
+      },
+      {
+        "Value": "3",
+        "Count": 7275
+      }
+    ],
+    "VersionCounts": [
+      {
+        "Value": "0",
+        "Count": 3
+      },
+      {
+        "Value": "1",
+        "Count": 65
+      },
+      {
+        "Value": "2",
+        "Count": 2
+      }
+    ]
+  }
+}

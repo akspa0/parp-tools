@@ -18,12 +18,12 @@ description: "Task breakdown for Spec 304: PM4, WL*, and LIT Forensic Decode, Re
 
 **Purpose**: Resolve all remaining open format anomalies (`Exp M1/M2`, `Exp L1/L2`, `Exp C1/C2`, `Exp S1/S2/P1/H1`, `Exp W1`) on real `test_data` corpora with positive + shuffled negative controls before editing any writers or UI workbenches.
 
-- [ ] T001 [P] Implement read-only `MPRR` 16-byte block probes `Exp M1` (`76,463` `e2 != 0xFFFF` blocks with `flags ∈ {0x09,0x19,0x29}`) and `Exp M2` (`MPRL[e0]` parent vs. leaf `512×512` containment / 8B footer alignment) in `wow-viewer/src/core/WowViewer.Core.PM4/Research/Pm4MprrAnalyzer.cs` and `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/`
-- [ ] T002 [P] Implement read-only `MSLK` directionality (`Exp L1`: signed `dZ`, normal dot product, `MSUR._0x00` transition matrix on `0x02/0x04/0x0A/0x0C`) and `723` non-reciprocal co-edge probes (`Exp L2`) in `wow-viewer/src/core/WowViewer.Core.PM4/Research/Pm4ResearchLinkageAnalyzer.cs`
-- [ ] T003 [P] Implement read-only `MSCN` Spearman emission-order correlation (`Exp C1`) and duplicate contour loop probe (`Exp C2`) in `wow-viewer/src/core/WowViewer.Core.PM4/Research/Pm4MscnNatureAnalyzer.cs`
-- [ ] T004 [P] Implement read-only field probes `Exp S1` (`62` joined & `100,649` nonzero `MSUR._0x1C` misses vs. cross-tile `MODF`/scale), `Exp S2` (`MSUR._0x00 ∈ {20, 21}`), `Exp P1` (`MPRL._0x14/_0x16`), and `Exp H1` (`MSHD._0x00/_0x08/_0x04`) in `wow-viewer/src/core/WowViewer.Core.PM4/Research/` and `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/`
-- [ ] T005 [P] Implement read-only `WL*` `Data[0..63]` weld-slot probe (`Exp W1`) mapping each slot `0..15` and `subIndex ∈ {0..3}` to neighbor block edges/corners across all `3,949` real blocks in `wow-viewer/tests/WowViewer.Core.Tests/` or `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/AdtLiquidConvergenceSupport.cs`
-- [ ] T006 Execute Phase 0 probes on real `wow-viewer/test_data/` corpora and record positive vs. negative control results in `wow-viewer/specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md`
+- [x] T001 [P] Implement read-only `MPRR` 16-byte block probes `Exp M1` (`76,463` liquid leaves with quarter-yard height) and `Exp M2` (leaf MPRL range partition) in `Pm4Phase0ForensicProbe.cs` + `inspect phase0-forensic`. Receipt: [`phase0-forensic-receipt.md`](evidence/phase0-forensic-receipt.md) §3.
+- [x] T002 [P] Implement read-only `MSLK` directionality (`Exp L1`: flag-1 edge ordinal, signed dZ) and `Exp L2` reciprocity probes in `Pm4Phase0ForensicProbe.cs`. Receipt: [`phase0-forensic-receipt.md`](evidence/phase0-forensic-receipt.md) §3.
+- [x] T003 [P] Implement read-only `MSCN` count-identity / portal (`Exp C1`) and centroid / duplicate-loop (`Exp C2`) probes in `Pm4Phase0ForensicProbe.cs`. Receipt: [`phase0-forensic-receipt.md`](evidence/phase0-forensic-receipt.md) §3.
+- [x] T004 [P] Implement read-only field probes `Exp S1` (`MSUR._0x1C` placement Z), `Exp S2` (classes 20/21), `Exp P1` (`MPRL._0x14/_0x16` edge ordinal), and `Exp H1` (`MSHD`) in `Pm4Phase0ForensicProbe.cs`. Receipt: [`phase0-forensic-receipt.md`](evidence/phase0-forensic-receipt.md) §3.
+- [x] T005 [P] Implement read-only `WL*` `Data[0..63]` weld-slot probe (`Exp W1`) in `WlWeldSlotProbe.cs` across all `3,949` real blocks. Receipt: [`phase0-forensic-receipt.md`](evidence/phase0-forensic-receipt.md) §3.
+- [x] T006 Execute Phase 0 probes on real `wow-viewer/test_data/` corpora and record positive vs. negative control results in `evidence/phase0-forensic-receipt.md` (+ machine-readable `evidence/phase0-probe-data.json`). **Gate partially met:** W1 overall `>=99%` threshold and M2 containment frame remain open; Phase 1 stays blocked pending operator review.
 
 **Checkpoint**: `Exp W1` and PM4 open anomalies settled and recorded in `evidence/phase0-forensic-receipt.md`.
 
@@ -118,6 +118,11 @@ description: "Task breakdown for Spec 304: PM4, WL*, and LIT Forensic Decode, Re
 ---
 
 ## Phase 4B: User Story 4 — `0.5.3.3368 WoWClient.exe` REA/Ghidra Audit & Dead-Code Archaeology (Priority: P2)
+
+> **DEFERRED by operator 2026-12-04.** All `T044`–`T053` are on hold; effort is directed to PM4/WL\*
+> work (Phase 0 complete, Phase 1 gated on operator review). No REA session, evidence bundle, or
+> binary audit is to be started until the operator lifts this deferral and supplies the
+> `0.5.3.3368` `WoWClient.exe` path.
 
 **Goal**: Verify 100% Alpha reader fidelity (`Exp A1..A6`), cross-verify US2/US3 liquid and LIT math against client code (`Exp A2`, `Exp A3`), catalog historically significant dead/unreferenced engine code (`Exp A7`), and produce technical documentation backed by REA Evidence IDs — without modifying frozen working readers (`AGENTS.md §4`).
 

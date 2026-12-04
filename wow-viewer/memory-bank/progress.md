@@ -1,5 +1,12 @@
 # Progress — wow-viewer
 
+## 2026-12-04 (Spec 304 Phase 0) — Read-Only PM4/WL* Forensic Probes Executed
+
+- Implemented `Pm4Phase0ForensicProbe.cs` (Exp M1/M2, L1/L2, C1/C2, S1/S2, P1, H1), `WlWeldSlotProbe.cs` (Exp W1), and `inspect phase0-forensic` CLI; all read-only, zero frozen-reader edits, zero `WorldScene`/`ViewerApp` members.
+- Full corpus run (`616` PM4s, `70` WL\* files, `3,949` blocks): `3,247,873` MPRR leaves / `1,039,787` inner nodes; `76,463` liquid-height leaves; `178,588/178,588` MPRL records covered exactly once (permuted control `63.62%`); `672,246/672,246` MSLK flag-1 edge matches; `309/309` MSCN count identity; `91.23%` MPRL edge-ordinal match vs `17.07%` shuffled; WL\* slots `12..15` at `99.89–100%` vs `0.57%` shuffled control.
+- Gate **partially met**: W1 overall `57.64%` (below `>=99%` spec threshold; slots `0..11` need corner/edge model) and M2 containment frame offset unresolved. Phase 1 code remains blocked pending operator review. Receipt: [`phase0-forensic-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md); JSON: `phase0-probe-data.json`.
+- Operator-supplied Titi PM4 research (`.secrets/from_Titi/PM4.md`, `PM4_ADT_pathing_creation.txt`, `PM4-odd-cases.md`) cited as external evidence under `FR-037`; it corrected the MPRR leaf framing used by the probes.
+
 ## 2026-12-04 (Spec 304 Planning) — PM4/PD4, WL\*, and LIT Forensic Corpus Audits & SpecKit Authoring
 
 - Ran read-only forensic probes across local `616` `development` PM4s (+ `2` PD4s), `70` unique `.wlw`/`.wlm`/`.wll` files vs. `466` companion ADTs, and `areatest.lit`/`lights.lit`:

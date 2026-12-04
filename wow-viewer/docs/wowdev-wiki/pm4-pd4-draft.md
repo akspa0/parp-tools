@@ -2,7 +2,9 @@
 
 **Baseline `wowdev.wiki` Articles:** [PM4](https://wowdev.wiki/PM4) · [PD4](https://wowdev.wiki/PD4)
 
-> **Reconciled 2026-12-04.** Aligned with the [PM4 measured format reference](../research/pm4-format-reference.md), [Spec 279](../../specs/279-decode-pm4-format/spec.md), and Specs 288–303. Confidence labels follow [wowdev-wiki/README.md](README.md): **Verified** (corpus-wide measurement or shared parser behavior), **Working interpretation** (active tooling/viewer interpretation backed by corpus evidence, not final native proof), and **Open** (observed but unclosed). PD4 observations are verified on the WoD garrison v48 sample and are not globally certified across all PD4 builds.
+> **Reconciled 2026-12-04.** Aligned with the [PM4 measured format reference](../research/pm4-format-reference.md), [Spec 279](../../specs/279-decode-pm4-format/spec.md), Specs 288–303, and the **Spec 304 Phase 0 forensic probes** ([receipt](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md), [data](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-probe-data.json)). Confidence labels follow [wowdev-wiki/README.md](README.md): **Verified** (corpus-wide measurement or shared parser behavior), **Working interpretation** (active tooling/viewer interpretation backed by corpus evidence, not final native proof), and **Open** (observed but unclosed). PD4 observations are verified on the WoD garrison v48 sample and are not globally certified across all PD4 builds.
+>
+> **2026-12-04 correction wave.** Operator-supplied external PM4 research (Titi, `.secrets/from_Titi/PM4.md` and companions) plus the Spec 304 Phase 0 probes overturned several earlier readings in this draft: `MPRR` is a **16-byte quadtree**, not a `4k+3` sentinel list; `MSLK._0x04` is a **dense connection id**, not an object-group id; `MPRL._0x04` is the **touched MSUR polygon index**; `MPRL._0x14` is the **polygon edge ordinal**; `MSUR._0x00` is a **flag byte**, not elevation strata; and `MSCN` is **polygon centroids + portal points**, not a boundary contour chain. Sections 0, 3, 4, 6, 6c, 7, 7a and 9 were corrected in place. These claims are attributed to the operator-supplied research and the local corpus receipt, **not** to `wowdev.wiki` or unnamed "community" sources (`FR-037`).
 
 **Status**: draft for wiki submission. Every claim below cites the command that produced it and the
 figure it produced, so an editor can re-run it.
@@ -23,17 +25,17 @@ Being server-side data explains a good deal of what follows. Nothing here is lai
 |---|---|---|
 | **`MVER`** | Shown as build/version `48` on PD4 (`0x3010` PM4 undocumented). | Format version (`16` with `0x30` high byte on PM4 = `12304`; `48` on PD4), not a client build stamp (§2). |
 | **PD4 `MSHD` / `MSLK` / `MSVT`** | PD4 lists `MSHD`, 20B `MSLK`, and `(MapOrigin - x, MapOrigin - y, z / 36)` on `MSVT`. | In the v48 PD4 sample (`MVER = 48`), `MSHD` is absent, `MSLK` uses a **24-byte stride**, and `MSVT` is object-local (`y, x, z` swapped, no `MapOrigin` subtraction). PM4 `MSVT.z` matches unscaled yard placements (apply `/36` only when source Z is in inches). |
-| **`MSUR._0x00`** | Marked *"bitmask32 flags"*. | **Surface class:** `0x03` = M2 doodad top (`100%` `_0x1C == 0`), `0x10..0x15` = placed/WMO floor & roof strata. Located at `+0x00` (not `+0x08`). |
+| **`MSUR._0x00`** | Marked *"bitmask32 flags"*. | **Flag byte** (same bit set as MPRR leaf types): `0x10` = WMO surface, `0x02` = outdoor, `0x04` = too steep, `0x01` = working/unexplained. Classes `16..21` are WMO surfaces, `3` is M2 doodads. Earlier "elevation strata" reading refuted (§3). Located at `+0x00` (not `+0x08`). |
 | **`MSUR._0x02`** | Unlabeled `uint8`. | **`mslk_index_count`**: window length into `MSLK` (not an attribute bitmask). |
 | **`MSUR._0x10`** | Unlabeled `float`. | **Signed plane distance**: `-dot(normal, v0)` in raw `MSVT` space (`99.998%` exact). |
 | **`MSUR._0x18`** | Unlabeled `uint32_t _0x18` (PD4 leaves `_0x18` unlabeled; earlier `wow-viewer` code treated it as an index into `MSCN`). | **`mslk_first_index`:** start of this surface's contiguous window in `MSLK` (`0` overruns vs `6,240` into `MSCN`). |
 | **`MSUR._0x1C`** | Unlabeled `uint32_t _0x1c` (earlier `wow-viewer` code read it as packed `CK24`). | **IEEE-754 `float` `Placement.Z`** (`93.58%` bit-exact with `MODF`/`MDDF` `Position.Z`; `0.0f` = unattributed/doodad bucket). Equal-Z objects collide on `_0x1C`. |
 | **`MSLK._0x01`** | Unlabeled `uint8`. | **Zero-based source-polygon edge ordinal** (`0..count-1` in `MSVI`-window order, valid on `100%` of `1,273,335` links). |
-| **`MSLK._0x04`** | Called *"An index somewhere"*. | **Object-group ID** matching `MPRL._0x04` (`98.97%`); finer group reused across placements, not a unique placement ID. |
+| **`MSLK._0x04`** | Called *"An index somewhere"*. | **Dense connection id** shared by the two directions of a link; `MSCN[len(MSUR) + id]` is that connection's portal point. Earlier "object-group id matching `MPRL._0x04`" reading refuted (§4). |
 | **`MSLK._0x0C` & `_0x10`** | `_0x0C` called *"0xffffffff"*; `_0x10` unlabeled. | `_0x0C` = packed target tile `0xFFFF0000 \| (tileY << 8) \| tileX` (reversed vs filename); `_0x10` = target `MSUR` index in that tile. |
-| **`MSCN`** | Noted only as *"n ≠ normals"*. | **Ordered boundary contour polyline/ring chain** (`4.417` yd median step, `6.09%` closed rings, `1.245` yd off `MSVT`). |
-| **`MPRL._0x00`, `_0x04`, `pos`** | `_0x00` called *"Always 0"*; `pos` unpermuted. | `_0x00` has `265` region IDs; `_0x04` = `MSLK._0x04` (NOT a heading angle); `position` is **permuted** `(Z, X, Y)` terrain-contact points (`MapOrigin - p.Z, MapOrigin - p.X, p.Y`). |
-| **`MPRR`** | Unlabeled `uint16[2]`. | **`4k+3` sentinel-delimited (`0xFFFF`) spatial quadtree index** over `MPRL`. |
+| **`MSCN`** | Noted only as *"n ≠ normals"*. | **Path-graph points**: `MSCN[i]` for `i < len(MSUR)` is polygon `i`'s centroid (68% exact area centroids); `MSCN[len(MSUR) + connectionId]` is the portal point. Count identity verified `309/309` files. Earlier "boundary contour chain" reading refuted (§6). |
+| **`MPRL._0x00`, `_0x04`, `_0x14`, `pos`** | `_0x00` called *"Always 0"*; `pos` unpermuted. | `_0x00` = **tile id** `(fileY << 8) \| fileX` (265/265 verified); `_0x04` = **touched MSUR polygon index** (NOT `MSLK._0x04`, NOT a heading angle); `_0x14` = **polygon edge ordinal** (`-1` for interior points, `0x3FFF` marker in `_0x16`); `position` is **permuted** `(Z, X, Y)` terrain-contact points (`MapOrigin - p.Z, MapOrigin - p.X, p.Y`). |
+| **`MPRR`** | Unlabeled `uint16[2]`. | **Flat array of 16-byte quadtree nodes**: inner nodes hold four `u32` child node indices; leaves hold an MPRL range, a type byte at `0x03`, a quarter-yard liquid height at `0x04` (`0xFFFF` on non-liquid), and a `512×512` cell rectangle at `0x08..0x0F`. `3,247,873` leaves / `1,039,787` inner nodes; leaf ranges partition all `178,588` MPRL records exactly once. Earlier `4k+3` sentinel reading refuted (§7). |
 | **`MDBH`..`MDSF`** | Unexplained subchunk wrapper. | Destructible-building state links (`MDSF.msur_index` → `MDOS` state). |
 
 ---
@@ -60,10 +62,11 @@ object-local frame.
 ## 1a. How to read "misses" in these chunks
 
 A recurring pattern across PM4: a relationship that looks like a partly-broken index is usually a
-**mixed population** rather than a failing one. `MPRR` interleaves `0xFFFF` sentinels with its data.
-`MSUR._0x1C` looked like a key with odd byte structure until it was read as a float. `MSUR._0x18`
-looked like a partial index into one chunk until it was read as a window into another, where it
-partitions the stream exactly.
+**mixed population** or a **wrong framing** rather than a failing one. `MPRR` looked like a
+`0xFFFF`-delimited list until it was read as fixed 16-byte quadtree nodes — the `0xFFFF` is a
+non-liquid leaf's height field, not a sentinel. `MSUR._0x1C` looked like a key with odd byte
+structure until it was read as a float. `MSUR._0x18` looked like a partial index into one chunk
+until it was read as a window into another, where it partitions the stream exactly.
 
 So when a bounds test reports "fits N, misses M", the M are worth characterising before they are
 called errors — they are often sentinels, out-of-band markers, or a second record kind sharing the
@@ -96,7 +99,7 @@ resemblance itself.
 
 | offset | type | meaning |
 |---|---|---|
-| `0x00` | uint8 | **surface class** (`0x03` = M2 doodad top, 100% `_0x1C == 0`; `0x10..0x15` = placed/WMO surfaces stratified by elevation) — **not** at `+0x08` (`+0x08` is `normal.y`) |
+| `0x00` | uint8 | **class flag byte** (`0x10` WMO, `0x02` outdoor, `0x04` too steep, `0x01` working). Classes `16..21` are WMO surfaces; class `3` is M2 doodads (100% `_0x1C == 0`). Earlier "elevation strata" reading refuted — see §3.2. **Not** at `+0x08` (`+0x08` is `normal.y`) |
 | `0x01` | uint8 | **vertex count** of this surface |
 | `0x02` | uint8 | **count of this surface's `MSLK` entries** — see §4 |
 | `0x03` | uint8 | padding (always `0`) |
@@ -107,6 +110,15 @@ resemblance itself.
 | `0x1C` | float | **Z of the placement that produced this object** (`0.0f` = unattributed/doodad bucket) — see §5 |
 
 A surface is a **polygon fan** over `MSVI[0x14 .. 0x14 + 0x01)` → `MSVT`. Faces = Σ(count − 2).
+
+### 3.2 Correction: `0x00` is a flag byte, not elevation strata
+
+The earlier reading treated values `16..21` as height tiers. The operator-supplied PM4 research
+shows they are **flag combinations** on a WMO surface: `0x10` = WMO, `0x02` = outdoor, `0x04` =
+too steep, `0x01` = working/unexplained. Class `20` (`0x14`) is the "too steep" class: its mean
+normal Z is **0.590** against **0.887** for non-steep classes in the Spec 304 Phase 0 corpus probe
+(`518,092` surfaces). Class `3` (M2 doodads) has `_0x1C == 0` for **184,356 / 184,356** surfaces.
+Polygons carry **3–24** vertices (the earlier 3–10 bound was a corpus artefact).
 
 Polygon sizes are **not** triangles. In the garrison PD4: 4×2640, 5×385, 3×257, 6×151, 7×7 —
 **77% quads**.
@@ -145,6 +157,20 @@ names a **neighbouring surface** — not the owning one.
 
 A directed or accidental relation does not reciprocate. `MSLK` is therefore the **undirected
 adjacency graph** of the navmesh.
+
+### 4.1 Correction: `_0x04` is a connection id, not an object-group id
+
+The earlier "object-group id matching `MPRL._0x04` (`98.97%`)" reading is **refuted**. `MSLK._0x04`
+is a **dense connection id** shared by the two directions of most links, and
+`MSCN[len(MSUR) + connectionId]` is that connection's portal point. `MPRL._0x04` is instead the
+**index of the touched MSUR polygon** — the two fields merely overlap numerically because both are
+small dense integers. The Spec 304 Phase 0 probe verified the edge-ordinal half of this model:
+`672,246 / 672,246` flag-1 links have both source-edge endpoints on the target polygon (§6c).
+
+Link flags (`_0x00`) are connection roles: bit `0` = fully shared edge with no portal; bit `1` =
+partly shared edge with a 2-yard vertical portal quad; bit `3` (`0x08`) = target is higher (median
+`+0.98` yd); bit `2` (`0x04`) = target edges not collinear; bit `4` (`0x10`) = local WMO-only
+(confirmed corpus-wide, `0` cross-tile links).
 
 **47.03%** of adjacency records carry an `MSPI`/`MSPV` path window (598,882 of 1,273,319) — a
 **vertical quad** standing on that connection. The other 53% (`MspiFirstIndex < 0`) are **open
@@ -265,7 +291,26 @@ open.
 
 ---
 
-## 6. `MSCN` — an ordered chain of points lying just off the mesh
+## 6. `MSCN` — path-graph points (centroids + portal points)
+
+> **2026-12-04 correction.** The "ordered boundary contour polyline/ring chain" reading below was
+> based on point-set and point-order statistics. The operator-supplied PM4 research identifies the
+> actual construction, and the Spec 304 Phase 0 probe confirms the count identity on all `309`
+> geometry files:
+>
+> - `MSCN.Count == len(MSUR) + distinct(MSLK._0x04 connection ids)` — **309/309** files.
+> - `MSCN[i]` for `i < len(MSUR)` is polygon `i`'s point: **68%** are exact area centroids within
+>   `0.02` yd; the rest are shifted by small near-constant xy offsets (cause open). The local probe
+>   measured **96.15%** within `1.0` yd of a vertex-average centroid (24.21% within `0.02` yd —
+>   the exact test needs an area-weighted centroid).
+> - `MSCN[len(MSUR) + connectionId]` is the connection's portal point: the portal quad's **xy**
+>   centre within `0.001` yd in the external research; the local probe measured **54.32%** within
+>   `0.01` yd using a reconstructed MSPI→MSPV centre (portal-centre reconstruction needs follow-up).
+>
+> The repeated, shifted 8-point pattern on tile `00_00` is the two GuardTower placements, whose
+> `MODF` positions differ by exactly that shift. The "boundary contour" and "no known index
+> consumer" conclusions below are therefore **superseded**; the ordered-chain statistics remain
+> valid measurements of a point stream whose ordering follows polygon + connection-id emission.
 
 `MSCN` holds **positions**, in the same coordinate frame as `MSVT` and `MSPV` (all three share axis
 order and overlapping ranges; `MPRL` is the only permuted chunk in the file). The viewer draws them
@@ -414,6 +459,19 @@ model. The component order given in the ledger was measured by exactly this prop
 component lands inside the cell's own terrain height range 89.38% of the time with a median miss of
 zero, and no other component order comes close.
 
+### 6c.1 Corrected field semantics (2026-12-04)
+
+| field | earlier reading | corrected reading | evidence |
+|---|---|---|---|
+| `0x00` | region/zone parent ID (`265` distinct) | **tile id** `(fileY << 8) \| fileX` | operator-supplied PM4 research, `265/265` verified |
+| `0x04` | object-group id equal to `MSLK._0x04` | **index of the touched MSUR polygon** | always `< len(MSUR)`; point lies on that polygon's plane |
+| `0x14` | small decaying counter (`0..6+`) | **edge ordinal of the touched polygon** (`-1` = interior point) | Spec 304 Phase 0: nearest polygon edge equals recorded ordinal for **91.23%** of edge points vs **17.07%** shuffled; polygons have up to 24 vertices |
+| `0x16` | `0x0000` / `0x3FFF` | **`0x3FFF` exactly when `0x14 == -1`**, else `0` | **48,887 / 48,887** interior points carry the marker |
+
+Interior points sit on the ADT surface inside the polygon (60–75% within `0.01` yd); edge points lie
+exactly on the polygon edge with a step-on margin of about `−0.09..+1.33` yd above ground. Their
+spacing along an edge is irregular (median `0.92` yd) and the sampling rule remains open.
+
 **It is not an anchor, and it does not carry `_0x1C`.** Both readings fail:
 
 - **Counts.** 178,588 `MPRL` points against 1,598 objects, and the point count equals the object count
@@ -475,17 +533,49 @@ adjacency component first; there is no free join to lean on.
 
 ---
 
-## 7. `MPRR` — spatial quadtree index over `MPRL`
+## 7. `MPRR` — a 16-byte quadtree over the tile's terrain grid
 
-`MPRR` is a flat array of `uint16` pairs (`17,150,640` records across `502` structured files) delimited by a sentinel (`Value1 == 0xFFFF`): `13,978,231` non-sentinel entries in **`3,171,410`** runs (`3,171,912` runs counted across all `616` files).
+> **2026-12-04 correction.** The `4k+3` sentinel-delimited reading below was an artefact of splitting
+> the stream on `Value1 == 0xFFFF`. That `0xFFFF` is a **leaf's liquid-height field**, not a
+> terminator. `MPRR` is a flat array of **16-byte nodes**; every chunk is an exact multiple of 16
+> bytes. The Spec 304 Phase 0 probe measured **4,287,660 nodes** across `502` structured files:
+> **3,247,873 leaves** and **1,039,787 inner nodes**. The leaf total matches the external research
+> exactly (`3,171,410` ordinary leaves + `76,463` liquid leaves).
 
-**Runs are block-quantised (`4k + 3`).** **99.9843%** of runs have length `≡ 3 (mod 4)` across `246` distinct run lengths (max `5,019`); residues `0` and `2` are empty, with only `497` exceptions at residue `1`. A run plus its terminating sentinel occupies a whole number of 4-entry (16-byte) blocks, and `75.5%` are the minimal single block (`3` data entries + `1` sentinel).
+**Node layout:**
 
-**Measured quadtree structure (`Working interpretation`):**
-- `record 0` and `record 1` are ordered spatial values in `3,171,133 / 3,171,912` runs (`99.98%`), though they match the exact min/max of the run's middle entries in only `0.04%` (`1,186` runs).
-- Middle entries (`records 2..n-2`) are valid `MPRL` indices in `1,966,930` runs (`62%`). `98.8%` of runs group `MPRL` points sharing a single `_0x04` object-group ID, and `100%` share a single `_0x00` region ID.
-- `record n-1` before `0xFFFF` is `(0, 768)` in `1,366,697` runs (`43%`).
-- Node widths/heights are powers of two (`2`, `1`, `4`, `8`, `32`, `16`). The first run of each file is a special header rather than a node.
+| offset | type | inner node | leaf |
+|---|---|---|---|
+| `0x00` | u16 | child 0 (low) | first `MPRL` index |
+| `0x02` | u16 | child 0 (high) | low byte = `MPRL` count; high byte = **type flags** (never `0` → leaf discriminator) |
+| `0x04` | i16 | child 1 (low) | **liquid height in quarter yards**; `0xFFFF` on non-liquid leaves |
+| `0x06` | u16 | child 1 (high) | `0` |
+| `0x08` | u16 | child 2 (low) | first cell x (`0..511`) |
+| `0x0A` | u16 | child 2 (high) | first cell y |
+| `0x0C` | u16 | child 3 (low) | last cell x |
+| `0x0E` | u16 | child 3 (high) | last cell y |
+
+Inner nodes hold four `u32` child **node indices** (quadrants `(x,y)`, `(x+1,y)`, `(x+1,y+1)`,
+`(x,y+1)`); all resolve `< N_blk`. Nodes `0..255` are the tile's ADT chunks, each a `32×32`-cell
+square. The tree is **minimal by type**: every inner node whose children are all leaves has children
+of differing types — a leaf is a maximal aligned square of one type. Liquid height and `MPRL`
+membership never cause a split.
+
+**Verified measurements (Spec 304 Phase 0):**
+- Leaf type distribution: `3=1,483,949` (walkable), `5=1,016,226` (too steep), `17=655,672`,
+  `9=62,688` (liquid), `41=20,663`, `25=8,675`.
+- `76,463` liquid leaves carry a height; `3,155,847 / 3,155,847` non-liquid leaves have `0xFFFF`.
+- `3,247,873 / 3,247,873` leaf cell rectangles are ordered and inside the `0..511` grid.
+- Leaf `MPRL` ranges cover **178,588 / 178,588** records **exactly once** (`0` gaps, `0` overlaps,
+  `0` out-of-range); a permuted-start control covers only `63.62%`.
+- Leaf types are flags: `0x03` walkable, `0x05` too steep, `0x08` liquid, `0x10` object-covered,
+  `0x20` object-in-liquid. The `0x19` (liquid + object) and `0x29` (liquid with object in it) classes
+  remain partly unexplained; the external research catalogues affected tiles.
+
+**Terrain types are regenerable from the ADT** (external research): a cell is steep when an ADT
+triangle crossing it has normal Z `< 0.6` (53°), reproducing `99.4%` of cells; liquid height equals
+`4 × MH2O` height for `534,752 / 534,786` cells on 14 tiles. The residual `0.6%` extra-steep cells
+near cliffs are unexplained (possibly a different bake-time heightmap).
 
 ## 7a. State of knowledge, field by field
 
@@ -498,16 +588,16 @@ table is the honest accounting of the rest, so a reader can tell a result from a
 | chunk | field | status | note |
 |---|---|---|---|
 | `MVER` | word | PARTIAL | low byte = version; **not** a build or size (measured). High byte `0x30` on PM4 UNKNOWN |
-| `MSHD` | `0x00`, `0x08` | PARTIAL | clamped world-unit spans capped at `534` (`ceil(533.333)`). Earlier crossed correlations against point-stream spans (`+0.780`/`+0.847`) did not hold in Phase 3 (`r = 0.13–0.26` vs point streams; `r = 0.39–0.58` vs raw placement spans; `r = 0.7623 / 0.7946` vs `MDBH`) |
+| `MSHD` | `0x00`, `0x08` | PARTIAL | clamped at `534` (`ceil(533.333)`) in **502/502** files; external research reads them as the overlap of a multi-tile rectangle with the tile. Values are **shared by groups of neighbouring tiles** (e.g. `b=974` across 13 tiles). `b` is **not** a region id — the same value appears on far-apart tiles. Earlier crossed correlations against point-stream spans (`+0.780`/`+0.847`) did not hold in Phase 3 |
 | `MSHD` | `0x04` | PARTIAL | `== 1` marks a tile with **no surfaces**: 140 of 193 empty tiles, **0 of 309** tiles with geometry. Otherwise 207 distinct values over 309 geometry tiles, 62 shared by more than one tile. **All tile-coordinate readings eliminated** (packed XY 0/502, low byte as tile X or Y 1/502). Acts as a scene-region bucket, not a unique cross-tile owner |
 | `MSHD` | `0x0C`–`0x1C` | **Verified** | **zero in 502/502 files** — five reserved fields, not five mysteries |
 | `MSPV` | positions | **Verified** | wall/step portal vertices (only `43.15%` coincide with `MSVT` at `0.25 yd`, along shared floor-edge junctions) |
 | `MSPI` | indices | **Verified** | 2,418,205 fits, 0 misses into `MSPV` |
-| `MSCN` | positions | **Verified** | an **ordered polyline chain**: consecutive entries sit a median `4.417` apart against `161.247` random. Closes into short rings (`6.09%` return within `0.5` in `<= 64` steps vs `1.79%` shuffled). Lies a median `1.245` from nearest `MSVT` (`378,614` closer to boundary vs `281,007` interior; median `0.304` vs `0.554`). Nothing indexes it because an ordered chain is its own edge list. Leading reading: **navmesh boundary contour** (`Working interpretation`). NOT doodad data (§6b) |
+| `MSCN` | positions | **Verified** | **path-graph points**: `MSCN[i<len(MSUR)]` = polygon centroid (68% exact area centroids); `MSCN[len(MSUR)+connectionId]` = portal point. Count identity verified **309/309** files. The ordered-chain / short-ring statistics below are real measurements of emission order, but the "boundary contour" reading is **superseded** (§6). NOT doodad data (§6b) |
 | `MSLK` | `MspiFirstIndex`/`Count` | **Verified** | vertical wall/step quad window (`98.05%` 4-index, `0%` Z-dominant); `MspiFirstIndex == -1` = open passage (`52.97%`) |
 | `MSLK` | `RefIndex` | **Verified** | target `MSUR` surface in the tile addressed by `LinkId` (`1,257,562` same-tile `100%` reciprocal; `15,773` cross-tile: `14,659` resolved to 8-neighbors, `1,114` to absent files, `0` out-of-range) |
 | `MSLK` | `_0x00` type flags | **Verified** | **a 5-bit connection-role bitfield**: bit `0` = no geometry (`0x01`/`0x11` carry no wall window `100%` across `443,882` records; other 8 values carry one `100%` across `386,351`). Bits `1` and `2` never co-occur. Bit `4` (`0x10`) = local-only (`0` cross-tile links for `17/18/20/26/28`) |
-| `MSLK` | `_0x04` | **Verified** | **object-group id** matching `MPRL._0x04` for `176,748 / 178,588` (`98.97%`) points; reused across placements (`283,066` pairs + `250,192` singletons; `5,155` groups map to one model, `20,543` multi-model, `3,466` none) |
+| `MSLK` | `_0x04` | **Verified** | **dense connection id** shared by reciprocal link directions; `MSCN[len(MSUR)+id]` is the portal point. Earlier "object-group id matching `MPRL._0x04`" reading **refuted** (§4.1) |
 | `MSLK` | `SystemFlag` | **Verified** | **constant `32768` (`0x8000`)** across `486,819+` records |
 | `MSLK` | `_0x02` | **Verified** | **constant `0`** — real padding |
 | `MSLK` | `_0x01` (`Subtype`) | **Verified** | **zero-based source-polygon edge ordinal** (`0..count-1` in `MSVI`-window order), valid across all `1,273,335` records (Spec 279 Phase 2A: `674,013` boundary matches vs `137` shifted / `96` one-based; `536,142 / 598,882` vertical-plane alignment) |
@@ -520,10 +610,10 @@ table is the honest accounting of the rest, so a reader can tell a result from a
 | `MSUR` | `0x03` | **Verified** | **constant `0`** — real padding |
 | `MPRL` | position | **Verified** | **only permuted chunk**: height is `Y`, horizontal pair is `(Z, X)`, so ADT placement space is `(MapOrigin - p.Z, MapOrigin - p.X, p.Y)` (`89.38%` inside cell terrain height range, median error `0.202`) |
 | `MPRL` | `Unk02`, `Unk06` | **Verified** | **constant `-1` (`0xFFFF`) and `32768` (`0x8000`)** across all `178,588` records |
-| `MPRL` | `Unk14`, `Unk16` | **Verified** | `Unk16` is `0x0000` (`101,851`) or `0x3FFF` (`39,367`); `Unk14 == -1` (`0xFFFF`) marks the exact same `39,367` records; otherwise a small decaying counter (`0..6+`) |
-| `MPRL` | `Unk04` | **Verified** | **object-group id** equal to `MSLK._0x04` (`98.97%`); median intra-group spacing `1.62` yd vs `170.99` random. **NOT an angle** (legacy helpers in `Pm4PlacementMath.cs` / `Pm4OverlayMprlHelpers.cs` still retain deprecated angle code) |
-| `MPRL` | `Unk00` | PARTIAL | region/zone parent ID (`265` distinct corpus-wide; every `_0x04` group maps to exactly one `_0x00`) |
-| `MPRR` | entries | **Working interpretation** | `4k+3` sentinel-delimited spatial quadtree index over `MPRL` (§7) |
+| `MPRL` | `Unk14`, `Unk16` | **Verified** | `Unk14` = **polygon edge ordinal** (`-1` = interior point); `Unk16 == 0x3FFF` exactly when `Unk14 == -1` (**48,887/48,887** interior points). Nearest-edge match **91.23%** vs **17.07%** shuffled (§6c.1) |
+| `MPRL` | `Unk04` | **Verified** | **index of the touched MSUR polygon** (always `< len(MSUR)`; point lies on that polygon's plane). Earlier "object-group id equal to `MSLK._0x04`" and "packed angle" readings both **refuted** (§6c.1) |
+| `MPRL` | `Unk00` | **Verified** | **tile id** `(fileY << 8) \| fileX` (`265/265` verified). Earlier "region/zone parent ID" reading refuted |
+| `MPRR` | nodes | **Verified** | **16-byte quadtree nodes**: inner = four `u32` child indices; leaf = MPRL range + type byte at `0x03` + quarter-yard liquid height at `0x04` + `512×512` cell rect. `3,247,873` leaves / `1,039,787` inner nodes; leaf ranges partition all `178,588` MPRL records exactly once (§7) |
 | `MDSF` | both indices | **Verified** | `2,684` fits, `0` misses; links destructible `MSUR` surfaces to `MDOS` states |
 | `MDOS`, `MDBH`, `MDBI`, `MDBF` | | PARTIAL | destructible-building payload (`MDBH=502, MDBI=10, MDBF=30, MDOS=526`); present essentially on one tile in this corpus |
 | `MCRC` (PD4) | word | **Open** | `0` in the v48 reference file (`MSHD` absent/unparsed in PD4 `Pd4ResearchReader`) |
@@ -605,7 +695,15 @@ dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug --
 dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 modf-recovery --input <dir> --adt-dir <dir>
 dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 zero-bucket --input <dir>
 dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 stretch-locality --input <dir> --adt-dir <dir>
+
+# Spec 304 Phase 0 read-only forensic probes (PM4 + WL*)
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- phase0-forensic --pm4-dir <pm4-dir> --wl-dir <wl-dir> --output <receipt.json>
 ```
+
+The Phase 0 probes and their positive/negative controls are receipted in
+[`phase0-forensic-receipt.md`](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md).
+Two criteria remain open (WL\* weld-slot overall threshold, MPRR cell-frame containment); all other
+experiments reached their positive-control thresholds on the real corpus.
 
 `--adt-dir` wants the directory holding the tiles' ADTs. Two traps there, both of which produce a
 clean-looking null rather than an error. A corpus can mix monolithic and split tiles, and for split
@@ -618,19 +716,41 @@ carries a tile's placements is often not the file that carries its terrain.
 ## 9. Open questions
 
 - `MSUR._0x10`'s exact convention.
-- Whether `MSCN`'s rings are navmesh contours. The test that would settle it: contour points must hug
-  the **boundary** of a walkable region rather than its interior, so measure distance to the nearest
-  `MSUR` surface edge against distance to its interior. ("Which stream indexes `MSCN`" is closed -
-  nothing does, because an ordered chain needs no index.)
+- `MSCN` centroid shifts: ~32% of polygon points are offset by small near-constant xy amounts
+  (about `(-0.20, -0.19)` yd for ~30%); cause open. Portal-centre reconstruction also needs
+  follow-up (local probe: `54.32%` XY agreement at `0.01` yd).
 - What sets the vertical extent of the stretched `_0x1C == 0` surfaces. The over-water reading is
   refuted at cell granularity (§5a); a per-vertex version is not.
-- `MPRR` entirely, under the 4n+3 constraint.
+- `MPRR` leaf types `0x19` (liquid + object) and `0x29` (liquid with object in it), the `0.6%`
+  extra-steep cells near cliffs, and the exact `MSHD` `a/b/c` rectangle semantics.
 - `MVER`'s `0x30` high byte on PM4.
-- `MPRL.Unk00` and `Unk04`, still the most structured unknowns in the format.
-- The 34.4% of `MSLK` entries with no adjacency component link, and the 1.24% of edges that do not
-  reciprocate (cross-tile neighbours are the obvious candidate, untested).
+- `MSLK` flag `0x04` (non-collinear target edges) and bit `0x10` (local WMO-only) mechanisms.
 - Rotation, for placement reconstruction (§6d). Assets placed more than once can be registered against
   each other, which gives relative rotation; pinning it absolutely needs one instance with a known
   `MODF` row.
 - Whether `MSUR` floor surfaces sitting at ground level are a further terrain-height source. They are
   far denser than `MPRL` and would lift the 9.51% coverage in §6c. Untested.
+- **Resolved since the previous revision:** `MPRR` framing (§7), `MSLK._0x04` / `MPRL._0x04` /
+  `MPRL._0x14` / `MPRL._0x00` semantics (§4.1, §6c.1), `MSUR._0x00` flag bits (§3.2), and the
+  `MSCN` construction (§6). The "34.4% unlinked" and "1.24% non-reciprocal" figures were artefacts
+  of same-`_0x04` local-only filtering; `MSUR._0x18..+0x02` partitions all `1,273,335` `MSLK`
+  records with zero overruns.
+
+---
+
+## 10. Cross-reference: WL\* weld graph (Spec 304 Phase 0)
+
+The `WLW`/`WLM`/`WLL` liquid files are a separate format (see [`wl-draft.md`](wl-draft.md)), but the
+Spec 304 Phase 0 probe measured their `Data[0..63]` weld table on the same corpus and the result is
+relevant to PM4 terrain/liquid reconstruction:
+
+- `Data[0..63]` is **16 × { int32 neighborBlockIndex, uint32 subIndex }**. Across `3,949` blocks and
+  `29,598` non-`-1` links: `0` out-of-range neighbor indices, `0` out-of-range subIndices
+  (`0..3`), and `Data[64..79] == 0` in every block.
+- Slots `12..15` map cleanly to the `S/E/N/W` block edges with **99.89–100%** geometric boundary-vertex
+  agreement; the shuffled-neighbour control is **0.57%** overall (`<= 0.83%` per slot). Slots `0..11`
+  need a corner/edge-slot model before the spec's `>= 99%` overall threshold is met.
+- Raw `WL*` vertex Z matches companion `MH2O` Z (`< 0.01` yd); the long-standing "buried water"
+  symptom came from `WlLiquidLoader`'s transposed XY mapping, not from a Z scale or offset.
+
+Receipt: [`phase0-forensic-receipt.md`](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md).

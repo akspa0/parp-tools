@@ -2,7 +2,11 @@
 
 **Spec:** `304-pm4-wl-lit-forensic-decode-and-rendering`
 **Date:** 2026-12-04
-**Status:** Baseline corpus measurements recorded from read-only repository probes; Phase 0 falsifiable experiments queued prior to writer/editor changes.
+**Status:** Baseline corpus measurements recorded from read-only repository probes; Phase 0 falsifiable experiments **executed 2026-12-04** — see [`evidence/phase0-forensic-receipt.md`](evidence/phase0-forensic-receipt.md) and [`evidence/phase0-probe-data.json`](evidence/phase0-probe-data.json). Phase 1 remains gated pending operator review of two partial criteria (W1 overall threshold, M2 containment frame).
+
+## 2026-12-04 operator-supplied external evidence (Titi PM4 research)
+
+The operator supplied `.secrets/from_Titi/PM4.md`, `PM4_ADT_pathing_creation.txt`, and `PM4-odd-cases.md`. These are **operator-provided external research**, not `wowdev.wiki` or "community" claims (`FR-037`). They resolve the framing used by the Phase 0 probes: MPRR is a 16-byte quadtree (leaf type at `0x03`, quarter-yard liquid height at `0x04`, `0xFFFF` on non-liquid); leaf MPRL ranges partition all `178,588` contacts; MPRL `0x04` is the touched MSUR polygon index and `0x14` its edge ordinal; MSCN is polygon centroids plus connection-id portal points; MSLK `0x04` is a dense connection id. The odd-cases file catalogues terrain-changed tiles, type `0x19`/`0x29` liquid cells, extra steep cells, MSCN centroid shifts, MSLK flag `0x04`, MSUR classes 20/21, and shared MSHD `b` values.
 
 ---
 
