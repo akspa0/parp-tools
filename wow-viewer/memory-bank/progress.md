@@ -1,5 +1,11 @@
 # Progress — wow-viewer
 
+## 2026-12-04 (Spec 304 Phase 0 follow-up) — Both Open Criteria Resolved
+
+- Added `phase0-forensic --diagnose-file` per-file MPRR frame dump; tested candidate mappings on tile `14_50` and found the tile-origin axes were swapped. Correct frame: `cellX = (MPRL.X - firstIndex*533.333)/1.041667`, `cellY = (MPRL.Z - secondIndex*533.333)/1.041667`. Corpus re-run: M2 containment `3.95%` at 0-cell, `53.73%` at 1-cell, **`98.37%` at 3-cell, `100.00%` at 8-cell**.
+- Extended Exp W1 with 32-config slot mapping, shared-vertex and centre-offset diagnostics. All `29,598` links connect blocks sharing a boundary vertex (**100%** vs **5.77%** shuffled). Slots `12..15` are axial `S/E/N/W` edge links (`99.89–100%`); slots `0..11` are corner links including diagonal neighbours. The earlier `57.66%` was an axial-only model misapplied to corner links.
+- **Phase 0 gate now MET**; receipt, wiki (`pm4-pd4-draft.md` §10), task ledger, STATUS and memory bank updated. Phase 1 unblocked subject to operator `§9.1` approval.
+
 ## 2026-12-04 (Spec 304 Phase 0) — Read-Only PM4/WL* Forensic Probes Executed
 
 - Implemented `Pm4Phase0ForensicProbe.cs` (Exp M1/M2, L1/L2, C1/C2, S1/S2, P1, H1), `WlWeldSlotProbe.cs` (Exp W1), and `inspect phase0-forensic` CLI; all read-only, zero frozen-reader edits, zero `WorldScene`/`ViewerApp` members.

@@ -747,9 +747,14 @@ relevant to PM4 terrain/liquid reconstruction:
 - `Data[0..63]` is **16 × { int32 neighborBlockIndex, uint32 subIndex }**. Across `3,949` blocks and
   `29,598` non-`-1` links: `0` out-of-range neighbor indices, `0` out-of-range subIndices
   (`0..3`), and `Data[64..79] == 0` in every block.
-- Slots `12..15` map cleanly to the `S/E/N/W` block edges with **99.89–100%** geometric boundary-vertex
-  agreement; the shuffled-neighbour control is **0.57%** overall (`<= 0.83%` per slot). Slots `0..11`
-  need a corner/edge-slot model before the spec's `>= 99%` overall threshold is met.
+- **100.00%** of links connect blocks that share a boundary vertex (shuffled-neighbour control:
+  **5.77%**). Slots `12..15` are axial edge links (`S/E/N/W`) at **99.89–100%**; slots `0..11` are
+  **corner links** connecting a corner vertex to the two axial neighbours and the diagonal neighbour
+  around that corner (block-centre offsets include `(-25,-25)`, `(-25,25)`, `(25,25)`, `(25,-25)`).
+  The earlier `57.66%` figure came from applying an axial-edge-only model to corner links.
+- The MPRR cell frame was also resolved in the same follow-up: `cellX = (MPRL.X - firstIndex*533.333)/1.041667`,
+  `cellY = (MPRL.Z - secondIndex*533.333)/1.041667`; MPRL points fall within 3 cells of their owning
+  leaf for **98.37%** of records and within 8 cells for **100%**.
 - Raw `WL*` vertex Z matches companion `MH2O` Z (`< 0.01` yd); the long-standing "buried water"
   symptom came from `WlLiquidLoader`'s transposed XY mapping, not from a Z scale or offset.
 

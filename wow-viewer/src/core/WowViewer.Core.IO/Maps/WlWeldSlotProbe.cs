@@ -141,32 +141,88 @@ public static class WlWeldSlotProbe
 
     private static int OppositeEdge(int edge) => (edge + 2) % 4;
 
+    private static Vector3 Center(WlBlock block)
+    {
+        Vector3 sum = Vector3.Zero;
+        foreach (Vector3 vertex in block.Vertices)
+            sum += vertex;
+        return sum / block.Vertices.Length;
+    }
+
     private sealed class SlotAccumulator(int slot)
     {
-        private readonly int[] _hits = new int[8];
-        private readonly int[] _samples = new int[8];
+        // 4 edges x 4 positions x 2 orders = 32 configurations per slot.
+        private readonly int[] _hits = new int[32];
+        private readonly int[] _samples = new int[32];
         private int _controlHits;
         private int _controlSamples;
+        private long _controlSharedHits, _controlSharedSamples;
+        private long _sharedVertexLinks;
+        private long _links;
+        private readonly Dictionary<(int, int), int> _centerOffsets = [];
+        private readonly Dictionary<int, int> _sharedSourceVertices = [];
 
         public void Observe(WlBlock source, WlBlock neighbor, int subIndex)
         {
+            _links++;
+            bool shared = false;
+            for (int vi = 0; vi < source.Vertices.Length; vi++)
+            {
+                Vector3 a = source.Vertices[vi];
+                foreach (Vector3 b in neighbor.Vertices)
+                {
+                    if (Vector3.Distance(a, b) <= SnapTolerance)
+                    {
+                        shared = true;
+                        _sharedSourceVertices.TryGetValue(vi, out int vertexCount);
+                        _sharedSourceVertices[vi] = vertexCount + 1;
+                        break;
+                    }
+                }
+                if (shared)
+                    break;
+            }
+            if (shared)
+                _sharedVertexLinks++;
+
+            Vector3 ca = Center(source), cb = Center(neighbor);
+            var offset = ((int)MathF.Round(cb.X - ca.X), (int)MathF.Round(cb.Y - ca.Y));
+            _centerOffsets.TryGetValue(offset, out int count);
+            _centerOffsets[offset] = count + 1;
+
             for (int edge = 0; edge < 4; edge++)
             {
-                for (int order = 0; order < 2; order++)
+                for (int position = 0; position < 4; position++)
                 {
-                    int config = edge * 2 + order;
-                    int position = order == 0 ? subIndex : 3 - subIndex;
-                    Vector3 a = source.Vertices[VertexIndex(edge, position)];
-                    Vector3 b = neighbor.Vertices[VertexIndex(OppositeEdge(edge), position)];
-                    _samples[config]++;
-                    if (Vector3.Distance(a, b) <= SnapTolerance)
-                        _hits[config]++;
+                    for (int order = 0; order < 2; order++)
+                    {
+                        int config = (edge * 4 + position) * 2 + order;
+                        int neighborPosition = order == 0 ? position : 3 - position;
+                        Vector3 a = source.Vertices[VertexIndex(edge, position)];
+                        Vector3 b = neighbor.Vertices[VertexIndex(OppositeEdge(edge), neighborPosition)];
+                        _samples[config]++;
+                        if (Vector3.Distance(a, b) <= SnapTolerance)
+                            _hits[config]++;
+                    }
                 }
             }
         }
 
         public void ObserveControl(WlBlock source, WlBlock neighbor, int subIndex)
         {
+            _controlSharedSamples++;
+            foreach (Vector3 a in source.Vertices)
+            {
+                foreach (Vector3 b in neighbor.Vertices)
+                {
+                    if (Vector3.Distance(a, b) <= SnapTolerance)
+                    {
+                        _controlSharedHits++;
+                        goto controlDone;
+                    }
+                }
+            }
+        controlDone:
             for (int edge = 0; edge < 4; edge++)
             {
                 int position = subIndex;
@@ -181,7 +237,7 @@ public static class WlWeldSlotProbe
         public WlWeldSlotResult ToResult()
         {
             int best = 0;
-            for (int i = 1; i < 8; i++)
+            for (int i = 1; i < 32; i++)
             {
                 double rate = _samples[i] == 0 ? 0 : (double)_hits[i] / _samples[i];
                 double bestRate = _samples[best] == 0 ? 0 : (double)_hits[best] / _samples[best];
@@ -190,16 +246,24 @@ public static class WlWeldSlotProbe
             }
 
             string[] edgeNames = ["S", "E", "N", "W"];
+            int edge = best / 8;
+            int position = (best / 2) % 4;
             return new WlWeldSlotResult(
                 slot,
-                edgeNames[best / 2],
-                best % 2 == 0 ? "same" : "reversed",
+                edgeNames[edge],
+                $"pos{position}:{(best % 2 == 0 ? "same" : "reversed")}",
                 _hits[best],
                 _samples[best],
                 _samples[best] == 0 ? 0 : (double)_hits[best] / _samples[best],
                 _controlHits,
                 _controlSamples,
-                _controlSamples == 0 ? 0 : (double)_controlHits / _controlSamples);
+                _controlSamples == 0 ? 0 : (double)_controlHits / _controlSamples,
+                _links == 0 ? 0 : (double)_sharedVertexLinks / _links,
+                _centerOffsets.OrderByDescending(static kv => kv.Value).Take(3)
+                    .Select(static kv => new WlValueFrequency($"({kv.Key.Item1},{kv.Key.Item2})", kv.Value)).ToList(),
+                _sharedSourceVertices.OrderByDescending(static kv => kv.Value).Take(4)
+                    .Select(static kv => new WlValueFrequency($"v{kv.Key}", kv.Value)).ToList(),
+                _controlSharedSamples == 0 ? 0 : (double)_controlSharedHits / _controlSharedSamples);
         }
     }
 }
@@ -215,7 +279,11 @@ public sealed record WlWeldSlotResult(
     double BestHitFraction,
     long ControlHits,
     long ControlSamples,
-    double ControlHitFraction);
+    double ControlHitFraction,
+    double SharedVertexFraction,
+    IReadOnlyList<WlValueFrequency> TopCenterOffsets,
+    IReadOnlyList<WlValueFrequency> TopSharedSourceVertices,
+    double ControlSharedVertexFraction);
 
 public sealed record WlWeldSlotReport(
     string InputDirectory,

@@ -51,8 +51,10 @@
       "Uncovered": 0,
       "OutOfRangeRanges": 0,
       "CoveredOnceFraction": 1,
-      "ContainedZeroMarginFraction": 0.0009015163392837145,
-      "ContainedOneCellFraction": 0.012968396532801756,
+      "ContainedZeroMarginFraction": 0.039481936076332116,
+      "ContainedOneCellFraction": 0.537331735614935,
+      "ContainedThreeCellFraction": 0.983694313167738,
+      "ContainedEightCellFraction": 0.9999608036374225,
       "PermutedCoveredOnceFraction": 0.6361513651533137
     },
     "L1": {
@@ -436,184 +438,600 @@
     "MissingNeighbors": 33586,
     "SubIndexOutOfRange": 0,
     "TrailingPaddingNonZero": 0,
-    "RealHitFraction": 0.5763565105750389,
+    "RealHitFraction": 0.5766267991080478,
     "ControlHitFraction": 0.005720960371052452,
     "Slots": [
       {
         "Slot": 0,
         "BestEdge": "S",
-        "PositionOrder": "reversed",
+        "PositionOrder": "pos0:same",
         "BestHits": 1528,
         "BestSamples": 3375,
         "BestHitFraction": 0.4527407407407407,
         "ControlHits": 66,
         "ControlSamples": 13432,
-        "ControlHitFraction": 0.004913639070875521
+        "ControlHitFraction": 0.004913639070875521,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(-25,0)",
+            "Count": 1478
+          },
+          {
+            "Value": "(0,-25)",
+            "Count": 1240
+          },
+          {
+            "Value": "(-25,-25)",
+            "Count": 511
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v0",
+            "Count": 3375
+          }
+        ],
+        "ControlSharedVertexFraction": 0.05330553901131626
       },
       {
         "Slot": 1,
-        "BestEdge": "S",
-        "PositionOrder": "reversed",
-        "BestHits": 429,
+        "BestEdge": "W",
+        "PositionOrder": "pos0:same",
+        "BestHits": 430,
         "BestSamples": 1251,
-        "BestHitFraction": 0.34292565947242204,
+        "BestHitFraction": 0.3437250199840128,
         "ControlHits": 35,
         "ControlSamples": 4936,
-        "ControlHitFraction": 0.007090761750405186
+        "ControlHitFraction": 0.007090761750405186,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(0,-25)",
+            "Count": 403
+          },
+          {
+            "Value": "(-25,0)",
+            "Count": 393
+          },
+          {
+            "Value": "(-25,-25)",
+            "Count": 366
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v0",
+            "Count": 1251
+          }
+        ],
+        "ControlSharedVertexFraction": 0.055105348460291734
       },
       {
         "Slot": 2,
         "BestEdge": "W",
-        "PositionOrder": "same",
-        "BestHits": 366,
+        "PositionOrder": "pos0:same",
+        "BestHits": 368,
         "BestSamples": 885,
-        "BestHitFraction": 0.4135593220338983,
+        "BestHitFraction": 0.415819209039548,
         "ControlHits": 25,
         "ControlSamples": 3496,
-        "ControlHitFraction": 0.007151029748283753
+        "ControlHitFraction": 0.007151029748283753,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(0,-25)",
+            "Count": 336
+          },
+          {
+            "Value": "(-25,0)",
+            "Count": 307
+          },
+          {
+            "Value": "(-25,-25)",
+            "Count": 174
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v0",
+            "Count": 885
+          }
+        ],
+        "ControlSharedVertexFraction": 0.06750572082379863
       },
       {
         "Slot": 3,
         "BestEdge": "S",
-        "PositionOrder": "reversed",
+        "PositionOrder": "pos0:same",
         "BestHits": 1543,
         "BestSamples": 3322,
         "BestHitFraction": 0.4644792293798916,
         "ControlHits": 78,
         "ControlSamples": 13180,
-        "ControlHitFraction": 0.005918057663125948
+        "ControlHitFraction": 0.005918057663125948,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(-25,0)",
+            "Count": 1490
+          },
+          {
+            "Value": "(0,25)",
+            "Count": 1251
+          },
+          {
+            "Value": "(-25,25)",
+            "Count": 435
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v3",
+            "Count": 1779
+          },
+          {
+            "Value": "v0",
+            "Count": 1543
+          }
+        ],
+        "ControlSharedVertexFraction": 0.04825493171471927
       },
       {
         "Slot": 4,
         "BestEdge": "E",
-        "PositionOrder": "same",
+        "PositionOrder": "pos0:same",
         "BestHits": 425,
         "BestSamples": 1240,
         "BestHitFraction": 0.34274193548387094,
         "ControlHits": 41,
         "ControlSamples": 4912,
-        "ControlHitFraction": 0.008346905537459284
+        "ControlHitFraction": 0.008346905537459284,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(0,25)",
+            "Count": 399
+          },
+          {
+            "Value": "(-25,0)",
+            "Count": 381
+          },
+          {
+            "Value": "(-25,25)",
+            "Count": 370
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v3",
+            "Count": 836
+          },
+          {
+            "Value": "v0",
+            "Count": 404
+          }
+        ],
+        "ControlSharedVertexFraction": 0.06596091205211727
       },
       {
         "Slot": 5,
         "BestEdge": "E",
-        "PositionOrder": "same",
+        "PositionOrder": "pos0:same",
         "BestHits": 363,
         "BestSamples": 885,
         "BestHitFraction": 0.4101694915254237,
         "ControlHits": 22,
         "ControlSamples": 3496,
-        "ControlHitFraction": 0.006292906178489702
+        "ControlHitFraction": 0.006292906178489702,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(0,25)",
+            "Count": 329
+          },
+          {
+            "Value": "(-25,0)",
+            "Count": 287
+          },
+          {
+            "Value": "(-25,25)",
+            "Count": 200
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v3",
+            "Count": 577
+          },
+          {
+            "Value": "v0",
+            "Count": 308
+          }
+        ],
+        "ControlSharedVertexFraction": 0.06521739130434782
       },
       {
         "Slot": 6,
         "BestEdge": "N",
-        "PositionOrder": "same",
-        "BestHits": 1534,
+        "PositionOrder": "pos3:same",
+        "BestHits": 1535,
         "BestSamples": 3292,
-        "BestHitFraction": 0.46597812879708383,
+        "BestHitFraction": 0.46628189550425275,
         "ControlHits": 63,
         "ControlSamples": 13056,
-        "ControlHitFraction": 0.004825367647058824
+        "ControlHitFraction": 0.004825367647058824,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(25,0)",
+            "Count": 1485
+          },
+          {
+            "Value": "(0,25)",
+            "Count": 1211
+          },
+          {
+            "Value": "(25,25)",
+            "Count": 455
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v12",
+            "Count": 1534
+          },
+          {
+            "Value": "v3",
+            "Count": 1266
+          },
+          {
+            "Value": "v15",
+            "Count": 492
+          }
+        ],
+        "ControlSharedVertexFraction": 0.04840686274509804
       },
       {
         "Slot": 7,
         "BestEdge": "E",
-        "PositionOrder": "same",
+        "PositionOrder": "pos3:same",
         "BestHits": 457,
         "BestSamples": 1267,
         "BestHitFraction": 0.3606945540647198,
         "ControlHits": 35,
         "ControlSamples": 4984,
-        "ControlHitFraction": 0.007022471910112359
+        "ControlHitFraction": 0.007022471910112359,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(0,25)",
+            "Count": 419
+          },
+          {
+            "Value": "(25,25)",
+            "Count": 382
+          },
+          {
+            "Value": "(25,0)",
+            "Count": 368
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v3",
+            "Count": 456
+          },
+          {
+            "Value": "v15",
+            "Count": 421
+          },
+          {
+            "Value": "v12",
+            "Count": 389
+          },
+          {
+            "Value": "v7",
+            "Count": 1
+          }
+        ],
+        "ControlSharedVertexFraction": 0.06340288924558588
       },
       {
         "Slot": 8,
         "BestEdge": "N",
-        "PositionOrder": "same",
-        "BestHits": 332,
+        "PositionOrder": "pos3:same",
+        "BestHits": 335,
         "BestSamples": 885,
-        "BestHitFraction": 0.3751412429378531,
+        "BestHitFraction": 0.3785310734463277,
         "ControlHits": 22,
         "ControlSamples": 3492,
-        "ControlHitFraction": 0.006300114547537228
+        "ControlHitFraction": 0.006300114547537228,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(25,0)",
+            "Count": 305
+          },
+          {
+            "Value": "(0,25)",
+            "Count": 296
+          },
+          {
+            "Value": "(25,25)",
+            "Count": 214
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v12",
+            "Count": 332
+          },
+          {
+            "Value": "v3",
+            "Count": 307
+          },
+          {
+            "Value": "v15",
+            "Count": 245
+          },
+          {
+            "Value": "v7",
+            "Count": 1
+          }
+        ],
+        "ControlSharedVertexFraction": 0.06643757159221077
       },
       {
         "Slot": 9,
         "BestEdge": "N",
-        "PositionOrder": "same",
+        "PositionOrder": "pos0:same",
         "BestHits": 1521,
         "BestSamples": 3301,
         "BestHitFraction": 0.4607694637988488,
         "ControlHits": 75,
         "ControlSamples": 13120,
-        "ControlHitFraction": 0.005716463414634146
+        "ControlHitFraction": 0.005716463414634146,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(25,0)",
+            "Count": 1475
+          },
+          {
+            "Value": "(0,-25)",
+            "Count": 1216
+          },
+          {
+            "Value": "(25,-25)",
+            "Count": 470
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v12",
+            "Count": 2032
+          },
+          {
+            "Value": "v0",
+            "Count": 1268
+          },
+          {
+            "Value": "v4",
+            "Count": 1
+          }
+        ],
+        "ControlSharedVertexFraction": 0.04695121951219512
       },
       {
         "Slot": 10,
         "BestEdge": "W",
-        "PositionOrder": "same",
-        "BestHits": 453,
+        "PositionOrder": "pos3:same",
+        "BestHits": 454,
         "BestSamples": 1234,
-        "BestHitFraction": 0.36709886547811993,
+        "BestHitFraction": 0.3679092382495948,
         "ControlHits": 30,
         "ControlSamples": 4892,
-        "ControlHitFraction": 0.006132461161079314
+        "ControlHitFraction": 0.006132461161079314,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(0,-25)",
+            "Count": 423
+          },
+          {
+            "Value": "(25,0)",
+            "Count": 395
+          },
+          {
+            "Value": "(25,-25)",
+            "Count": 320
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v12",
+            "Count": 781
+          },
+          {
+            "Value": "v0",
+            "Count": 453
+          }
+        ],
+        "ControlSharedVertexFraction": 0.06541291905151267
       },
       {
         "Slot": 11,
         "BestEdge": "N",
-        "PositionOrder": "same",
+        "PositionOrder": "pos0:same",
         "BestHits": 334,
         "BestSamples": 885,
         "BestHitFraction": 0.37740112994350283,
         "ControlHits": 27,
         "ControlSamples": 3488,
-        "ControlHitFraction": 0.007740825688073395
+        "ControlHitFraction": 0.007740825688073395,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(25,0)",
+            "Count": 308
+          },
+          {
+            "Value": "(0,-25)",
+            "Count": 287
+          },
+          {
+            "Value": "(25,-25)",
+            "Count": 215
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v12",
+            "Count": 578
+          },
+          {
+            "Value": "v0",
+            "Count": 306
+          },
+          {
+            "Value": "v4",
+            "Count": 1
+          }
+        ],
+        "ControlSharedVertexFraction": 0.06192660550458716
       },
       {
         "Slot": 12,
         "BestEdge": "S",
-        "PositionOrder": "same",
+        "PositionOrder": "pos0:same",
         "BestHits": 2041,
         "BestSamples": 2041,
         "BestHitFraction": 1,
         "ControlHits": 42,
         "ControlSamples": 8104,
-        "ControlHitFraction": 0.005182625863770977
+        "ControlHitFraction": 0.005182625863770977,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(-25,0)",
+            "Count": 1955
+          },
+          {
+            "Value": "(-24,0)",
+            "Count": 12
+          },
+          {
+            "Value": "(-10,23)",
+            "Count": 12
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v0",
+            "Count": 2041
+          }
+        ],
+        "ControlSharedVertexFraction": 0.05133267522211254
       },
       {
         "Slot": 13,
         "BestEdge": "E",
-        "PositionOrder": "same",
+        "PositionOrder": "pos0:same",
         "BestHits": 1846,
         "BestSamples": 1848,
         "BestHitFraction": 0.9989177489177489,
         "ControlHits": 34,
         "ControlSamples": 7300,
-        "ControlHitFraction": 0.004657534246575342
+        "ControlHitFraction": 0.004657534246575342,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(0,25)",
+            "Count": 1753
+          },
+          {
+            "Value": "(23,10)",
+            "Count": 12
+          },
+          {
+            "Value": "(0,29)",
+            "Count": 8
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v3",
+            "Count": 1848
+          }
+        ],
+        "ControlSharedVertexFraction": 0.05315068493150685
       },
       {
         "Slot": 14,
         "BestEdge": "N",
-        "PositionOrder": "same",
+        "PositionOrder": "pos0:same",
         "BestHits": 2041,
         "BestSamples": 2041,
         "BestHitFraction": 1,
         "ControlHits": 37,
         "ControlSamples": 8076,
-        "ControlHitFraction": 0.004581475978207033
+        "ControlHitFraction": 0.004581475978207033,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(25,0)",
+            "Count": 1955
+          },
+          {
+            "Value": "(24,0)",
+            "Count": 12
+          },
+          {
+            "Value": "(10,-23)",
+            "Count": 12
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v12",
+            "Count": 2041
+          }
+        ],
+        "ControlSharedVertexFraction": 0.05448241703813769
       },
       {
         "Slot": 15,
         "BestEdge": "W",
-        "PositionOrder": "same",
+        "PositionOrder": "pos0:same",
         "BestHits": 1846,
         "BestSamples": 1846,
         "BestHitFraction": 1,
         "ControlHits": 39,
         "ControlSamples": 7324,
-        "ControlHitFraction": 0.005324959038776625
+        "ControlHitFraction": 0.005324959038776625,
+        "SharedVertexFraction": 1,
+        "TopCenterOffsets": [
+          {
+            "Value": "(0,-25)",
+            "Count": 1753
+          },
+          {
+            "Value": "(-23,-10)",
+            "Count": 12
+          },
+          {
+            "Value": "(0,-29)",
+            "Count": 8
+          }
+        ],
+        "TopSharedSourceVertices": [
+          {
+            "Value": "v0",
+            "Count": 1846
+          }
+        ],
+        "ControlSharedVertexFraction": 0.05570726379027854
       }
     ],
     "SubIndexCounts": [

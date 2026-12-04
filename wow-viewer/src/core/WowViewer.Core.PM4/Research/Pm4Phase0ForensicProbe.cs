@@ -101,6 +101,74 @@ public static class Pm4Phase0ForensicProbe
             ]);
     }
 
+    /// <summary>
+    /// Diagnostic dump for the MPRR cell-frame question: prints raw MPRL positions alongside the
+    /// leaf rectangle they are assigned to, under several candidate tile-origin mappings.
+    /// </summary>
+    public static IReadOnlyList<string> DiagnoseMprrFrame(string path, int sampleLeaves = 6)
+    {
+        var lines = new List<string>();
+        Pm4ResearchDocument doc = Pm4ResearchReader.ReadFile(path);
+        Pm4ChunkRecord? chunk = doc.Chunks.FirstOrDefault(static c => c.Signature == "MPRR");
+        if (chunk is null)
+            return ["no MPRR chunk"];
+
+        List<MprrNode> nodes = ParseMprrNodes(chunk.Payload);
+        (int first, int second) = ParseTileIndices(path);
+        IReadOnlyList<Pm4MprlEntry> mprl = doc.KnownChunks.Mprl;
+        float step = Grid512Step;
+
+        lines.Add($"file={Path.GetFileName(path)} tileFirst={first} tileSecond={second} nodes={nodes.Count} mprl={mprl.Count} step={step:F6}");
+        if (mprl.Count > 0)
+        {
+            lines.Add($"MPRL raw ranges: X [{mprl.Min(static p => p.Position.X):F2},{mprl.Max(static p => p.Position.X):F2}] "
+                + $"Y [{mprl.Min(static p => p.Position.Y):F2},{mprl.Max(static p => p.Position.Y):F2}] "
+                + $"Z [{mprl.Min(static p => p.Position.Z):F2},{mprl.Max(static p => p.Position.Z):F2}]");
+        }
+
+        var leaves = nodes.Where(static n => n.IsLeaf && n.MprlCount > 0).ToList();
+
+        // Test candidate (horizontal component pair, origin, step) mappings over every leaf point.
+        // Component order follows the documented MPRL frame: X = MO-worldY, Y = height, Z = MO-worldX.
+        var candidates = new (string Name, Func<Vector3, (double, double)> Map)[]
+        {
+            ("(X-first*T)/step,(Z-second*T)/step", p => ((p.X - first * Pm4CoordinateService.TileSize) / step, (p.Z - second * Pm4CoordinateService.TileSize) / step)),
+            ("X/step,Z/step", p => (p.X / step, p.Z / step)),
+            ("Z/step,X/step", p => (p.Z / step, p.X / step)),
+            ("(MO-X)/step,(MO-Z)/step", p => ((Pm4CoordinateService.MapOrigin - p.X) / step, (Pm4CoordinateService.MapOrigin - p.Z) / step)),
+            ("X/1.05,Z/1.05", p => (p.X / 1.05, p.Z / 1.05)),
+            ("X/1.05-1.5,Z/1.05-1.5", p => (p.X / 1.05 - 1.5, p.Z / 1.05 - 1.5)),
+            ("X/step-1.5,Z/step-1.5", p => (p.X / step - 1.5, p.Z / step - 1.5)),
+        };
+
+        foreach ((string name, Func<Vector3, (double, double)> map) in candidates)
+        {
+            long total = 0, in0 = 0, in1 = 0, in3 = 0, in8 = 0;
+            foreach (MprrNode leaf in leaves)
+            {
+                for (int i = leaf.MprlFirst; i < leaf.MprlFirst + leaf.MprlCount && i < mprl.Count; i++)
+                {
+                    (double cx, double cy) = map(mprl[i].Position);
+                    total++;
+                    if (Inside(leaf.MinX, leaf.MinY, leaf.MaxX, leaf.MaxY, cx, cy, 0)) in0++;
+                    if (Inside(leaf.MinX, leaf.MinY, leaf.MaxX, leaf.MaxY, cx, cy, 1)) in1++;
+                    if (Inside(leaf.MinX, leaf.MinY, leaf.MaxX, leaf.MaxY, cx, cy, 3)) in3++;
+                    if (Inside(leaf.MinX, leaf.MinY, leaf.MaxX, leaf.MaxY, cx, cy, 8)) in8++;
+                }
+            }
+            lines.Add($"mapping {name,-28} n={total,7} in0={in0 / (double)total:P2} in1={in1 / (double)total:P2} in3={in3 / (double)total:P2} in8={in8 / (double)total:P2}");
+        }
+
+        foreach (MprrNode leaf in leaves.Take(sampleLeaves))
+        {
+            Vector3 p = mprl[leaf.MprlFirst].Position;
+            lines.Add($"leaf#{leaf.Index} type=0x{leaf.Type:X2} rect=({leaf.MinX},{leaf.MinY})..({leaf.MaxX},{leaf.MaxY}) "
+                + $"mprl=[{leaf.MprlFirst},{leaf.MprlFirst + leaf.MprlCount}) raw=({p.X:F2},{p.Y:F2},{p.Z:F2}) "
+                + $"cell=({p.X / step:F1},{p.Z / step:F1})");
+        }
+        return lines;
+    }
+
     // ---------------------------------------------------------------- MPRR
 
     private readonly record struct MprrNode(
@@ -199,10 +267,11 @@ public static class Pm4Phase0ForensicProbe
             return;
 
         // MPRR cell bounds are tile-relative (0..511); MPRL positions are map-relative placement
-        // coordinates. Tile first index bounds placement Y (= MO - MPRL.X), second bounds
-        // placement X (= MO - MPRL.Z) per Pm4CoordinateService.GetPlacementTileBand.
-        double originX = tileSecond * Pm4CoordinateService.TileSize;
-        double originY = tileFirst * Pm4CoordinateService.TileSize;
+        // coordinates. Measured on tile 14_50: MPRL.X lies in the FIRST filename index's band and
+        // MPRL.Z in the SECOND's (e.g. X=7759.9 in [14*533.33,15*533.33], Z=27093.2 in
+        // [50*533.33,51*533.33]), mapping exactly onto the owning leaf's cell rectangle.
+        double originX = tileFirst * Pm4CoordinateService.TileSize;
+        double originY = tileSecond * Pm4CoordinateService.TileSize;
         (double, double) ToCell(Vector3 p)
             => ((p.X - originX) / Grid512Step, (p.Z - originY) / Grid512Step);
 
@@ -239,6 +308,10 @@ public static class Pm4Phase0ForensicProbe
                     acc.ContainedZeroMargin++;
                 if (Inside(leaf.MinX, leaf.MinY, leaf.MaxX, leaf.MaxY, gx, gy, 1))
                     acc.ContainedOneCell++;
+                if (Inside(leaf.MinX, leaf.MinY, leaf.MaxX, leaf.MaxY, gx, gy, 3))
+                    acc.ContainedThreeCells++;
+                if (Inside(leaf.MinX, leaf.MinY, leaf.MaxX, leaf.MaxY, gx, gy, 8))
+                    acc.ContainedEightCells++;
             }
         }
 
@@ -767,7 +840,7 @@ public static class Pm4Phase0ForensicProbe
     private sealed class M2Accumulator
     {
         public long Ranges, MprlPoints, CoveredOnce, CoveredMoreThanOnce, Uncovered, OutOfRangeRanges;
-        public long ContainedZeroMargin, ContainedOneCell;
+        public long ContainedZeroMargin, ContainedOneCell, ContainedThreeCells, ContainedEightCells;
         public long PermutedCoveredOnce, PermutedSamples;
 
         public Pm4Phase0M2 ToResult() => new(
@@ -775,6 +848,8 @@ public static class Pm4Phase0ForensicProbe
             MprlPoints == 0 ? 0 : (double)CoveredOnce / MprlPoints,
             MprlPoints == 0 ? 0 : (double)ContainedZeroMargin / MprlPoints,
             MprlPoints == 0 ? 0 : (double)ContainedOneCell / MprlPoints,
+            MprlPoints == 0 ? 0 : (double)ContainedThreeCells / MprlPoints,
+            MprlPoints == 0 ? 0 : (double)ContainedEightCells / MprlPoints,
             PermutedSamples == 0 ? 0 : (double)PermutedCoveredOnce / PermutedSamples);
     }
 
@@ -939,6 +1014,8 @@ public sealed record Pm4Phase0M2(
     double CoveredOnceFraction,
     double ContainedZeroMarginFraction,
     double ContainedOneCellFraction,
+    double ContainedThreeCellFraction,
+    double ContainedEightCellFraction,
     double PermutedCoveredOnceFraction);
 
 public sealed record Pm4Phase0Dz(int Flags, long Count, double Mean, double Min, double Max);

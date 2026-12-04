@@ -14,6 +14,20 @@ public static class Phase0ForensicCommandSupport
         string? pm4Directory = GetOption(args, "--pm4-dir");
         string? wlDirectory = GetOption(args, "--wl-dir");
         string? output = GetOption(args, "--output", "-o");
+        string? diagnoseFile = GetOption(args, "--diagnose-file");
+
+        if (!string.IsNullOrWhiteSpace(diagnoseFile))
+        {
+            if (!File.Exists(diagnoseFile))
+            {
+                Console.Error.WriteLine($"File not found: {diagnoseFile}");
+                Environment.ExitCode = 1;
+                return;
+            }
+            foreach (string line in Pm4Phase0ForensicProbe.DiagnoseMprrFrame(diagnoseFile))
+                Console.WriteLine(line);
+            return;
+        }
         int maxFiles = 0;
         string? maxFilesValue = GetOption(args, "--max-files");
         if (!string.IsNullOrWhiteSpace(maxFilesValue))
@@ -88,7 +102,7 @@ public static class Phase0ForensicCommandSupport
         Console.WriteLine($"  M1 liquid leaves: {r.M1.LiquidLeaves} (with height {r.M1.LiquidWithHeight}, without {r.M1.LiquidWithoutHeight}); non-liquid without height {r.M1.NonLiquidWithoutHeight}/{r.M1.NonLiquidLeaves}");
         Console.WriteLine($"  M1 bounds in 512 grid: {r.M1.BoundsIn512Grid}/{r.M1.Leaves}");
         Console.WriteLine($"  M2 MPRL covered exactly once: {r.M2.CoveredOnce}/{r.M2.MprlPoints} ({r.M2.CoveredOnceFraction:P2}); permuted control {r.M2.PermutedCoveredOnceFraction:P2}");
-        Console.WriteLine($"  M2 containment: 0-cell {r.M2.ContainedZeroMarginFraction:P2}, 1-cell {r.M2.ContainedOneCellFraction:P2}");
+        Console.WriteLine($"  M2 containment: 0-cell {r.M2.ContainedZeroMarginFraction:P2}, 1-cell {r.M2.ContainedOneCellFraction:P2}, 3-cell {r.M2.ContainedThreeCellFraction:P2}, 8-cell {r.M2.ContainedEightCellFraction:P2}");
         Console.WriteLine($"  L1 reciprocal links: {r.L1.Reciprocal}; full-share edge match {r.L1.FullShareEdgeMatches}/{r.L1.FullShareLinks} ({r.L1.FullShareEdgeMatchFraction:P2}); step-up {r.L1.StepUpLinks}");
         Console.WriteLine($"  L2 non-reciprocal: {r.L2.NonReciprocal}; adjacent back-link {r.L2.AdjacentBackLink}; distance {r.L2.MeanNonReciprocalDistance:F2} vs random {r.L2.MeanRandomPairDistance:F2} yd");
         Console.WriteLine($"  C1 MSCN count matches: {r.C1.CountMatches}/{r.C1.Files}; portal match {r.C1.PortalMatches}/{r.C1.PortalSamples} ({r.C1.PortalMatchFraction:P2})");
@@ -105,8 +119,9 @@ public static class Phase0ForensicCommandSupport
         Console.WriteLine($"  Files: {r.FilesRead}  blocks: {r.Blocks}  links: {r.Links}  valid neighbors: {r.ValidNeighbors}");
         Console.WriteLine($"  subIndex out of range: {r.SubIndexOutOfRange}; Data[64..79] non-zero: {r.TrailingPaddingNonZero}");
         Console.WriteLine($"  Best-slot geometric hit rate: {r.RealHitFraction:P2} vs shuffled control {r.ControlHitFraction:P2}");
+        Console.WriteLine($"  Shared-boundary-vertex rate: {r.Slots.Average(static s => s.SharedVertexFraction):P2} vs shuffled control {r.Slots.Average(static s => s.ControlSharedVertexFraction):P2}");
         foreach (WlWeldSlotResult slot in r.Slots)
-            Console.WriteLine($"    slot {slot.Slot,2}: edge {slot.BestEdge} order {slot.PositionOrder,-8} hits {slot.BestHits}/{slot.BestSamples} ({slot.BestHitFraction:P2}) control {slot.ControlHitFraction:P2}");
+            Console.WriteLine($"    slot {slot.Slot,2}: edge {slot.BestEdge} order {slot.PositionOrder,-8} hits {slot.BestHits}/{slot.BestSamples} ({slot.BestHitFraction:P2}) control {slot.ControlHitFraction:P2} sharedVertex {slot.SharedVertexFraction:P2} offsets {string.Join(",", slot.TopCenterOffsets.Select(o => o.Value + ":" + o.Count))} verts {string.Join(",", slot.TopSharedSourceVertices.Select(v => v.Value + ":" + v.Count))}");
     }
 
     private sealed record Phase0ForensicBundle(Pm4Phase0Report? Pm4, WlWeldSlotReport? Wl);
