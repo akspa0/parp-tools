@@ -1,277 +1,152 @@
-# LIT
+# LIT — Format Specification, `wowdev.wiki` Deltas & Rendering Pipeline
 
-**LIT** files contain lighting information for Alpha-era World of Warcraft maps (0.5.3 through ~0.8.0). They provide time-keyframed color and float tracks for different weather and water conditions.
+**Baseline `wowdev.wiki` Articles:**
+- [LIT](https://wowdev.wiki/LIT)
+- Successor DBC/DB2 tables: [DB/Light](https://wowdev.wiki/DB/Light) · [DB/LightParams](https://wowdev.wiki/DB/LightParams) · [DB/LightIntBand](https://wowdev.wiki/DB/LightIntBand) · [DB/LightFloatBand](https://wowdev.wiki/DB/LightFloatBand) · [DB/LightSkybox](https://wowdev.wiki/DB/LightSkybox)
 
-> **[Implementation Note]**: This documentation extends the original wowdev.wiki LIT page with findings from the wow-viewer implementation (`WowViewer.Core.IO.Lit`). Implementation-specific observations are marked with `[Implementation Note: ...]` blocks. Original wiki terminology and structure are preserved where possible.
+**LIT** files store Alpha-era map lighting, fog, and sky color curves (`0.5.3` through `~0.11.x`) using a `2,880`-unit day/night clock (`24` real minutes per cycle) across weather and underwater conditions.
+
+**Confidence labels** (per [wowdev-wiki/README.md](README.md)): **Verified** (backed by strict byte-exact decoding and corpus tests), **Working interpretation** (active rendering behavior supported by corpus data), **Open** (undecoded fields).
 
 ---
 
-## File Structure
+## 1. `wowdev.wiki` Assumptions vs. Modifications
 
-### Header (8 bytes)
+| Aspect | `wowdev.wiki` Baseline Assumption ([LIT](https://wowdev.wiki/LIT)) | Empirically Verified / Codebase Modification |
+|---|---|---|
+| **Version `2` (`areatest.lit`)** | Undocumented; wiki starts at `0x80000003` (v8.3). | **Fully specified (`Verified`):** `version = 0x00000002`, `rawLightCount = -1`, `64`B light header (with reserved `0x1C` word instead of `dropoff`), `60`B legacy prefix (`15 × int32`), and **2** data sets (`9` tracks, `2` float bands, `0xA24`B each) = **`5,324` (`0x14CC`) bytes**. |
+| **`lightCount == -1` rule** | Wiki notes `-1` yields a single partial entry. | `rawLightCount == -1` is valid for **all** versions (`v2`, `v83`, `v84`, `v85`; on `v83–v85` it reads `0` light headers and `1` `Partial` group); conversely, **`version == 2` is only valid when `rawLightCount == -1`**. |
+| **Position axes & `1/36` scale** | Lists `(X, Y, Z)` and speculates `/36` is for *"Cube-Mapped LightMapping"*. | **Verified XZY fixed-point at `1/36` world units:** file layout is `(posX, posZ, posY)`, so game-world `XYZ = (rawX / 36, rawZ / 36, rawY / 36)`. `Radius`, `Dropoff`, and Float Band `0` (`FogEnd`) use the same `1/36` scale. |
+| **4 light groups per light** | Calls groups `#1/#3` *"usually all black"* and `#2` *"might be ghost view"*. | Groups `0..3` are fixed weather/water states matching `DB/Light` Params: `0 = Clear`, `1 = Storm`, `2 = ClearWater`, `3 = StormWater`. |
+| **Float band layout & `highlightSky`** | Calls the 7 float bands *"pretty difficult to interpret"*. | `Band 0 = FogEnd` (`1/36` units), `Band 1 = FogStartScalar`, followed by **`int32 highlightSky`**, then `Bands 2..5` (4 sky bands), then `int32 cloudMask`, then (v85 only) `4 × 10` parameter floats. |
+| **Track `8` (`ShadowOpacity`)** | `CurrentLight` struct labels an extra field `ShadowOpacity`, while track `8` is `?`. | Kept strictly as **`Unknown8`** — not promoted to shadow opacity without client proof (`MCSH` terrain shadow bits are independent). |
+| **Exact validation** | Wiki omits strict ordering/length checks. | All light headers precede all group payloads; total file length and per-group byte stride must match with zero trailing bytes. |
+
+---
+
+## 2. Binary File Structure (`Verified`)
+
+### 2.1 File Header (`8` bytes)
 
 | Offset | Type | Name | Description |
-|--------|------|------|-------------|
-| 0x00 | uint32 | `version` | Format version |
-| 0x04 | int32 | `rawLightCount` | Number of lights, or -1 for v2 partial layout |
+|---|---|---|---|
+| `0x00` | `uint32` | `version` | Format version (`2`, `0x80000003`, `0x80000004`, `0x80000005`) |
+| `0x04` | `int32` | `rawLightCount` | Light count (`>= 0`), or `-1` for single partial layout |
 
-**Known Versions:**
+| Version | Hex | Era | Tracks/Group | Group Stride | Parameter Bands |
+|---|---|---|---|---|---|
+| `2` | `0x00000002` | Pre-alpha (`0.5.3`, `areatest.lit`) | `9` | `0xA24` (×2 data sets after `60`B prefix) | No |
+| `83` | `0x80000003` | Alpha v8.3 | `14` | `0x1140` (`4,416`B; 4 groups = `0x4500`) | No |
+| `84` | `0x80000004` | Alpha v8.4 (`0.5.3`) | `18` | `0x1550` (`5,456`B; 4 groups = `0x5540`) | No |
+| `85` | `0x80000005` | Alpha v8.5 (`0.11.0+`) | `18` | `0x15F0` (`5,616`B; 4 groups = `0x57C0`) | Yes (`4 × 10` floats = `0xA0`B) |
 
-| Version | Hex | Era | Track Count | Group Stride | Parameter Bands |
-|---------|-----|-----|-------------|--------------|-----------------|
-| 2 | 0x00000002 | Pre-alpha (0.5.3) | 9 | 0xA24 (per data set) | No |
-| 83 | 0x80000003 | Alpha v8.3 | 14 | 0x1140 | No |
-| 84 | 0x80000004 | Alpha v8.4 | 18 | 0x1550 | No |
-| 85 | 0x80000005 | Alpha v8.5 | 18 | 0x15F0 | Yes (4×10) |
-
-> **[Implementation Note]**: `rawLightCount = -1` is only valid for version 2 and indicates the pre-alpha single-partial layout. All other versions require `rawLightCount >= 0`. The reader validates exact file length against the expected layout for each version.
-
----
-
-## Light Header (64 bytes each)
-
-All versions share the same 64-byte header structure. Headers are stored contiguously **before** any group payloads.
+### 2.2 Light Headers (`64` bytes × `headerCount`, contiguous before payloads)
 
 | Offset | Type | Name | Description |
-|--------|------|------|-------------|
-| 0x00 | int32 | `chunkX` | ADT chunk X coordinate (-1 = default/global light) |
-| 0x04 | int32 | `chunkY` | ADT chunk Y coordinate (-1 = default/global light) |
-| 0x08 | int32 | `chunkRadius` | Chunk radius (-1 = default/global light) |
-| 0x0C | float | `positionX` | **Client fixed-point X** (1/36 world units) |
-| 0x10 | float | `positionY` | **Client fixed-point Z** (1/36 world units) |
-| 0x14 | float | `positionZ` | **Client fixed-point Y** (1/36 world units) |
-| 0x18 | float | `radius` | Core radius (fixed-point, 1/36 world units) |
-| 0x1C | float | `dropoff` | Falloff distance (fixed-point, 1/36 world units) |
-| 0x20 | char[32] | `name` | Null-terminated name (0xFD also terminates) |
+|---|---|---|---|
+| `0x00` | `int32` | `chunkX` | ADT chunk X (`-1` = default/global light) |
+| `0x04` | `int32` | `chunkY` | ADT chunk Y (`-1` = default/global light) |
+| `0x08` | `int32` | `chunkRadius` | Chunk radius (`-1` = default/global light) |
+| `0x0C` | `float` | `positionX` | Fixed-point world X (`÷ 36.0`) |
+| `0x10` | `float` | `positionY` | Fixed-point world **Z** (height, `÷ 36.0`) |
+| `0x14` | `float` | `positionZ` | Fixed-point world **Y** (`÷ 36.0`) |
+| `0x18` | `float` | `radius` | Core radius (`÷ 36.0`) |
+| `0x1C` | `float` | `dropoff` | Falloff distance (`÷ 36.0`; reserved/discarded in v2) |
+| `0x20` | `char[32]` | `name` | Name string (`0x00` or `0xFD` terminated) |
 
-> **[Implementation Note]**: The position components are stored in **XZY order** (file Y = world Z, file Z = world Y). This is a client fixed-point format at **1/36 world units per unit**.
->
-> **Spatial Conversion (Implementation Finding):**
-> ```csharp
-> // Raw fixed-point XZY → Semantic game-world XYZ
-> WorldPosition = (positionX / 36, positionZ / 36, positionY / 36)
-> 
-> // Game-world XYZ → Renderer coordinates (mapOrigin = 17066.666... for Azeroth)
-> RendererPosition = (mapOrigin - WorldPosition.Y, mapOrigin - WorldPosition.X, WorldPosition.Z)
-> ```
->
-> **Version 2 Difference**: The v2 pre-alpha header lacks a separate `dropoff` field. The final 4 bytes (offset 0x1C) are reserved (read as uint32 and discarded to preserve alignment). `dropoff` is effectively 0 for v2.
+A light is the **global/default light** when `rawLightCount == -1` or `(chunkX == -1 && chunkY == -1 && chunkRadius == -1)`.
 
-### Default/Global Light Detection
+### 2.3 Group Payload Structure
 
-A light is the default/global light when:
-```
-chunkX == -1 && chunkY == -1 && chunkRadius == -1
-```
+1. **Track Lengths:** `int32 trackLength[trackCount]` (`0..32` valid keyframes per track).
+2. **Color Tracks (AoS interleaved slots, `256` bytes per track):**
+   ```c
+   struct LitColorKeyframeSlot {
+     int32_t  timeOfDay;   // 0..2880 inclusive (2880 wraps to 0)
+     uint32_t packedBgrx;  // Blue | (Green << 8) | (Red << 16) | (Unused << 24)
+   };
+   LitColorKeyframeSlot slots[32]; // only first trackLength[i] slots are active
+   ```
+3. **Float Bands & Group Flags (in exact disk order):**
+   - *Standard v83–v85:*
+     - `float fogEnd[32]` (Band `0`, `1/36` units)
+     - `float fogStartScalar[32]` (Band `1`)
+     - `int32 highlightSky` *(sits between Band 1 and Bands 2..5)*
+     - `float skyBands[4][32]` (Bands `2..5`)
+     - `int32 cloudMask`
+     - *(v85 only)* `float parameterBands[4][10]` (`0xA0` bytes)
+   - *Version 2 (`areatest.lit`, `0xA24`B per set):* `9` tracks + `float fogEnd[32]` + `float fogStartScalar[32]`, stored twice (`Partial` primary set + `LegacyPartialAlternate` set with alternate fog values `12000.0` / `0.5`).
 
----
+### 2.4 Color Track Indices (`0..17`)
 
-## Light Groups
-
-Each light contains multiple groups for different weather/water conditions. **All headers are read first, then all group payloads** (strict ordering, not interleaved).
-
-### Standard Layout (v83, v84, v85)
-
-4 groups per light, in fixed order:
-
-| Index | Kind | Description |
-|-------|------|-------------|
-| 0 | Clear | Clear weather |
-| 1 | Storm | Storm weather |
-| 2 | ClearWater | Clear underwater |
-| 3 | StormWater | Storm underwater |
-
-### Version 2 Partial Layout
-
-Single light (`rawLightCount = -1`) with **2 data sets** instead of 4 groups:
-
-| Index | Kind | Description |
-|-------|------|-------------|
-| 0 | Partial | Primary partial profile |
-| 1 | LegacyPartialAlternate | Second data set (semantic unknown) |
-
-> **[Implementation Note]**: The `LegacyPartialAlternate` group kind is an implementation-assigned name for the second data set in the v2 pre-alpha layout. Its semantic purpose is not established; it is retained for inspection rather than discarded. Only the primary `Partial` data set drives lighting evaluation.
+| Index | Semantic | Index | Semantic |
+|---|---|---|---|
+| `0` | `Direct` (directional sunlight) | `9` | `Sun` (v84/v85) |
+| `1` | `Ambient` (ambient fill) | `10` | `SunHalo` (v84/v85) |
+| `2` | `SkyTop` (zenith) | `11` | `Unknown11` |
+| `3` | `SkyMiddle` | `12` | `Cloud` (v84/v85) |
+| `4` | `SkyMiddleToHorizon` | `13` | `Unknown13` |
+| `5` | `SkyAboveHorizon` | `14` | `Unknown14` |
+| `6` | `SkyHorizon` (horizon) | `15` | `GroundShadow` (v84/v85) |
+| `7` | `Fog` (fog / distant terrain) | `16` | `WaterLight` (shallow water, v84/v85) |
+| `8` | `Unknown8` | `17` | `WaterDark` (deep water, v84/v85) |
 
 ---
 
-## Group Payload Structure
+## 3. Evaluating and Rendering LIT Data (`Working interpretation`)
 
-### Track Length Array
-```
-int32 trackLength[trackCount]  // 0-32 keyframes per track
-```
+### 3.1 World Clock & Cyclic Track Interpolation
 
-### Color Tracks (per track, 32 slots each)
-```
-int32 timeOfDay[32]    // 0-2880 inclusive, 2880 wraps to 0
-uint32 packedBgrx[32]  // BGRX format
-```
+- **Clock:** `2,880` units per day (`1,440` real seconds = `24` real minutes per cycle). Given normalized time $u \in [0, 1)$, wrapped time is $t = (u \bmod 1) \cdot 2880$.
+- **Color decoding:** Unpack `BGRX` bytes to linear floats in $[0, 1]$: `R = ((p >> 16) & 0xFF) / 255`, `G = ((p >> 8) & 0xFF) / 255`, `B = (p & 0xFF) / 255`.
+- **Cyclic linear interpolation:** Map time `2880` to `0`, sort active keyframes by `TimeOfDay`, and interpolate between adjacent keys `(t_a, c_a)` and `(t_b, c_b)`. Across midnight (`t < t_0` or `t > t_{N-1}`), wrap `(t_{N-1}, c_{N-1})` to `(t_0 + 2880, c_0)`.
 
-Only the first `trackLength` slots are valid. Remaining slots are padding (zeros).
+### 3.2 Float Bands & Renderer Fog Range
 
-> **[Implementation Note]**: Color tracks use **cyclic linear interpolation** over the inclusive 0..2880 domain. Time 2880 is treated as 0 for interpolation. The 2880 units/day matches the Alpha 0.5.3 day/night cycle (24 real minutes per cycle).
+- **Curve sampling:** Trim trailing near-zero (`< 0.0001`) entries from the 32-slot float band down to `populatedCount`. Step size is $\Delta t = 2880 / (\text{populatedCount} - 1)$; linearly interpolate `samples[floor(t / Δt)]` and `samples[ceil(t / Δt)]` (substituting the nonzero neighbor if one sample is `< 0.0001`).
+- **World fog conversion:**
+  $$\text{FogEnd} = \frac{\text{fogEndFixedUnits}}{36.0} \quad (\text{fallback } 1500.0\text{ yd if } \le 1\text{ or non-finite})$$
+  $$\text{FogStart} = \operatorname{clamp}\big(\text{FogEnd} \cdot (1 - \operatorname{clamp}(\text{fogStartScalar}, 0, 1)),\; 0,\; \text{FogEnd} - 1\big)$$
+  *(Default `fogStartScalar = 0.25` places fog start at `75%` of `FogEnd`.)*
 
-#### BGRX Color Format
-```
-packedBgrx = Blue | (Green << 8) | (Red << 16) | (Unused << 24)
-// Each component 0-255, decoded to 0.0-1.0 float range
-```
+### 3.3 Spatial Transform & Local-Zone Blending
 
-> **[Implementation Note]**: Colors are stored as **BGRX** (blue in lowest byte), not RGB. The unused byte (alpha) is typically 0.
+1. **Coordinates:** Convert light center `(posX, posZ, posY) / 36.0` into renderer coordinates via `(MapOrigin - world.Y, MapOrigin - world.X, world.Z)` (`MapOrigin = 17066.66666`), and scale `Radius` and `Dropoff` by `1/36.0`.
+2. **Spatial weight:** Evaluate the global/default light (Group `0` Clear) as the baseline. For each local light at distance $d$ from the camera:
+   - Inside core (`d <= Radius` and `Radius > 0.01`): $w = 1.0$.
+   - Inside falloff (`Dropoff > 0.01` and `d - Radius < max(1, Dropoff)`): $w = 1 - \frac{\max(0, d - \text{Radius})}{\max(1, \text{Dropoff})}$.
+   - Blend sequentially over the accumulated baseline (`newW = clamp(totalW + w, 0, 1)`, `alpha = w / newW`, `accum = lerp(accum, localSample, alpha)`).
 
-### Float Bands
+### 3.4 Sun Direction, Sky Dome & Scene Shader Consumption
 
-Fixed-count float arrays retained in disk order.
-
-| Version | Band Count | Samples/Band | Semantics |
-|---------|------------|--------------|-----------|
-| v2 | 2 | 32 | Band 0: Fog End, Band 1: Fog Start Scalar (observed) |
-| v83-v84 | 6 | 32 | 0:FogEnd, 1:FogStartScalar, 2-5:Sky bands (4) |
-| v85 | 6 + 4 param | 32 + 10 | Same as v84 plus 4 parameter bands × 10 samples |
-
-> **[Implementation Note]**: v2 pre-alpha only exposes 2 float bands (observed first samples: ~10000.0 and 0.25). The remaining legacy prefix (60 bytes = 15×int32 before the data sets) is consumed for alignment but not assigned guessed semantics. v85 adds 4 parameter bands (10 samples each) after `cloudMask`.
-
-### Additional Fields (v83-v85 only)
-```
-int32 highlightSky   // Sky highlight index
-int32 cloudMask      // Cloud mask
-```
+- **Directional Sun Vector (`terrain → sun`):**
+  - *Native Alpha `0.5.3.3368` trace:* piecewise-linear interpolation over 4 quarter-day polar angles `[127°, 110°, 127°, 110°]` at downward azimuth `225°`, negated to point toward the sun.
+  - *Smooth solar arc:* constant `45°` azimuth with elevation cycling between `20°` (midnight) and `37°` (noon): $\text{el} = 20^\circ + 17^\circ \cdot \frac{\sin(2\pi u - \pi/2) + 1}{2}$.
+- **Sky Dome:** Interpolate zenith (`SkyTop`) → mid sky bands (`3..5`) → `SkyHorizon`, blending toward `Fog` near the horizon (`vHeight < 0.15`), and overlay `Sun`/`SunHalo`/`Cloud` tracks when rendered.
+- **Scene Shaders & Object Fog:**
+  - **Terrain:** Standard Lambert `max(dot(N, L), 0)` weighted by baked `MCSH` shadow visibility (`1 - shadow * strength`) + `AmbientColor`, then linear distance fog `clamp((FogEnd - dist) / (FogEnd - FogStart), 0, 1)` toward `FogColor`.
+  - **M2 / MDX & WMO:** Squared Half-Lambert `pow(dot(N, L) * 0.5 + 0.5, 2.0)` + `AmbientColor` (plus local point/WMO lights and baked `MOCV`), with delayed object fog `objectFogStart = min(FogEnd - 64, max(FogStart, FogEnd * 0.6))` (additive M2 blends attenuate toward black instead of mixing `FogColor`).
+  - **WDL low-detail horizon:** Lambert + early distance haze (`smoothstep(FogStart * 0.45, FogEnd * 0.96, dist)` blended up to `0.92` toward `FogColor`).
+- **DBC Fallback:** When `.lit` files are absent (`1.9+` clients), evaluate the exact same pipeline from build-scoped `Light` (`FalloffStart`/`FalloffEnd ÷ 36`), `LightParams`, `LightIntBand`, `LightFloatBand`, and `LightSkybox` DBC/DB2 tables.
 
 ---
 
-## Version-Specific Details
-
-### Version 2 (0x00000002) — Pre-alpha Partial (areatest.lit)
-
-**Observed File**: `World/Azeroth/areatest.lit` (0.5.3.3368 client)
-
-**Complete Layout:**
-```
-Header (8 bytes):     version=2, rawLightCount=-1
-Light Header (64B):   "Global Light", default position (all -1, zeros)
-Legacy Prefix (60B):  15×int32 (all zeros in observed file)
-Data Set 0 (0xA24B):  9 tracks, 2 float bands (Partial)
-Data Set 1 (0xA24B):  9 tracks, 2 float bands (LegacyPartialAlternate)
-Total: 8 + 64 + 60 + 0xA24 + 0xA24 = 0x1490 bytes
-```
-
-**Track Count**: 9 (vs 14/18 in later versions)
-
-**Observed Track Data** (from implementation test fixtures):
-
-**Data Set 0 (Primary/Partial):**
-- Track 0 (DirectColor): 4 keyframes at times 0, 720, 1440, 2160
-- Track 8 (Unknown): 3 keyframes at times 0, 720, 1440
-- Float Band 0: First sample 10000.0 (likely Fog End)
-- Float Band 1: First sample 0.25 (likely Fog Start Scalar)
-
-**Data Set 1 (LegacyPartialAlternate):**
-- **No color tracks** (all track lengths = 0)
-- Float Band 0: First sample 12000.0
-- Float Band 1: First sample 0.5
-
-> **[Implementation Note]**: This is the only known v2 file. The wow-viewer implementation handles it as a special case: single light, no standard groups, two data sets with reduced track count (9). The second data set (`LegacyPartialAlternate`) contains **only float bands** (no color tracks) with different fog values. Its semantic purpose is not established — it may represent an alternate fog configuration or an earlier iteration of the format. It is retained for inspection rather than discarded. Only the primary `Partial` data set drives lighting evaluation.
-
-### Version 83 (0x80000003)
-- Track Count: 14
-- Group Stride: 0x1140
-- 4 groups × 14 tracks × 32 slots + 6 float bands × 32 + highlightSky + cloudMask
-
-### Version 84 (0x80000004)
-- Track Count: 18
-- Group Stride: 0x1550
-- 4 groups × 18 tracks × 32 slots + 6 float bands × 32 + highlightSky + cloudMask
-
-### Version 85 (0x80000005)
-- Track Count: 18
-- Group Stride: 0x15F0
-- Same as v84 plus 4 parameter bands × 10 samples
-
----
-
-## Color Track Indices (Standard Layout)
-
-Based on implementation and observed data:
-
-| Index | Semantic | Notes |
-|-------|----------|-------|
-| 0 | Direct Color | Primary directional light color |
-| 1 | Ambient Color | Ambient fill color |
-| 2 | Sky Top | Zenith sky color |
-| 3 | Sky Upper | Upper sky band |
-| 4 | Sky Middle | Middle sky band |
-| 5 | Sky Lower | Lower sky band |
-| 6 | Sky Horizon | Horizon sky color |
-| 7 | Fog Color | Fog color |
-| 8 | Unknown | **[Implementation Note]**: Not promoted to shadow opacity without client proof. MCSH terrain visibility is a separate signal. |
-| 9-17 | Additional | Present in v84/v85; semantics not fully established |
-
-> **[Implementation Note]**: Track 8 is explicitly left as "Unknown" in the implementation. Shadow opacity semantics are an inference unless separately recovered.
-
----
-
-## Time System
-
-- **2880 time units per day** (Light/LIT clock)
-- **24 real minutes per cycle** (0.5.3 contract)
-- Keyframe times: inclusive 0..2880
-- Cyclic interpolation: 2880 wraps to 0
-
-> **[Implementation Note]**: The wow-viewer `WorldTimeCycle` uses this same 2880-unit clock. `ToTimeUnits(normalizedTime)` and `FromTimeUnits(timeUnits)` provide conversion to/from 0..1 normalized game time.
-
----
-
-## Validation Rules (Implementation)
-
-The wow-viewer reader enforces:
-
-1. **Exact file length** — no trailing data allowed
-2. **Track lengths** — 0..32 keyframes
-3. **Keyframe times** — 0..2880 inclusive
-4. **Supported versions only** — 2, 0x80000003, 0x80000004, 0x80000005
-5. **rawLightCount** — -1 (v2 only) or >= 0
-6. **Headers before payloads** — strict ordering
-7. **Group stride exact match** — byte-perfect consumption
-
----
-
-## Known Files
+## 4. Known Files & Discovery Order
 
 | Map | File | Version | Notes |
-|-----|------|---------|-------|
-| Azeroth | `areatest.lit` | 2 | Only known v2 file |
-| Various | `lights.lit` | 83-85 | Standard layout |
-| Various | `light.lit` | 83-85 | Alternate name |
+|---|---|---|---|
+| Azeroth | `areatest.lit` | `2` | Only known v2 partial file |
+| Various | `lights.lit` / `light.lit` | `83–85` | Standard multi-light layout |
 
-> **[Implementation Note]**: The wow-viewer discovers all `.lit` files directly in the map folder (`World/<map>` or `World/Maps/<map>`), not just the conventional names.
-
----
-
-## Differences from Original Wiki
-
-| Aspect | Original Wiki | Implementation Findings |
-|--------|---------------|------------------------|
-| Version 2 | Not documented | Fully specified (partial layout, 9 tracks, 2 data sets) |
-| Group Strides | Not specified | Exact strides per version |
-| Header/Payload Order | Not specified | Strict: all headers, then all payloads |
-| Spatial Coordinates | Not specified | XZY fixed-point at 1/36, Y/Z swap |
-| Color Format | Not specified | BGRX packed |
-| Float Band Semantics | Partial | FogEnd, FogStartScalar, 4 Sky bands, v85 parameter bands |
-| Parameter Bands | Not documented | v85 only, 4×10 samples |
-| Track 8 | Not specified | Unknown (not shadow opacity without proof) |
-| Validation | Not specified | Exact length, bounds, ordering |
+Search `World\<map>\` and `World\Maps\<map>\` in priority order (`lights.lit`, `areatest.lit`, `light.lit`, then alphabetical `.lit`).
 
 ---
 
-## References
+## 5. Reference Implementation Notes (`wow-viewer`)
 
-- **Implementation**: `WowViewer.Core.IO.Lit.LitProfileReader`
-- **Models**: `WowViewer.Core.IO.Lit.LitProfileModels`
-- **Runtime Loader**: `WoWViewer.Terrain.LitLoader`
-- **Coordinate Transform**: `WowViewer.Core.Lit.LitCoordinateTransform`
-- **Tests**: `WowViewer.Core.Tests.LitProfileReaderTests`
-- **Time Cycle**: `WowViewer.Core.Maps.WorldTimeCycle`
-
----
-
-*Last updated: 2026-08-16 | Based on wow-viewer implementation (0.5.3.3368 client corpus)*
+- **Core parser & models:** `wow-viewer/src/core/WowViewer.Core.IO/Lit/LitProfileReader.cs`, `LitProfileModels.cs`; tests in `wow-viewer/tests/WowViewer.Core.Tests/LitProfileReaderTests.cs`.
+- **Spatial & time helpers:** `wow-viewer/src/core/WowViewer.Core/Lit/LitCoordinateTransform.cs`, `LitSourcePathResolver.cs`, `LitSpatialSampler.cs`, `Maps/WorldTimeCycle.cs`, `Terrain/TerrainLightingMath.cs`, `Terrain/TerrainSolarDirection.cs`, and `WowViewer.Core.Renderer/Terrain/Native0533368WorldLightDirection.cs`.
+- **Build-scoped Light DBC fallback:** `wow-viewer/src/core/WowViewer.Core.IO/Lighting/BuildScopedLightDbcProfileResolver.cs`, `BuildScopedLightDbcModels.cs`, `LightDbcCatalog.cs`.
+- **Runtime viewer shaders & current simplifications:** `wow-viewer/src/viewer/WoWViewer/Terrain/LitLoader.cs`, `TerrainLighting.cs`, `WorldScene.cs`, `TerrainRenderer.cs`, `WdlTerrainRenderer.cs`, `Rendering/SkyDomeRenderer.cs`, `Rendering/M2Renderer.cs`, `Rendering/WmoRenderer.cs`:
+  - `WorldScene` currently calls `LitLoader.EvaluateLighting(..., includeUnprovenLocalZones: false)`, so local LIT zones are not blended in normal flight unless opted in.
+  - `LitLoader` / `SkyDomeRenderer` currently evaluate and render only **5 color tracks** (`Direct`, `Ambient`, `SkyTop`, `SkyHorizon`, `Fog`) plus `FogEnd` and `FogStartScalar`; intermediate sky bands (`3–5`), `Sun`/`SunHalo` (`9–10`), `Cloud` (`12`), `GroundShadow` (`15`), `WaterLight`/`WaterDark` (`16–17`), and `SkyFloatBands` (`2..5`) are parsed but not yet wired into `SkyDomeRenderer` or `LiquidShader`.

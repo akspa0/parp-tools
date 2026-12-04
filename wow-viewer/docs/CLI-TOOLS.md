@@ -4,43 +4,41 @@
 **Execution Pattern**: `dotnet run --project wow-viewer/tools/<tool-dir>/<project>/<project>.csproj -c Debug -- <command> [options]`
 
 **Release packages**: each platform release has a separate `ParpToolsWoWViewer-tools-<rid>.zip` with
-all nine apphosts and project manifests in one shared output directory; the viewer is in its own smaller
+all **ten** apphosts and project manifests in one shared output directory; the viewer is in its own smaller
 ZIP. Common DBDs, listfiles, runtime libraries and project dependencies are included once. Run the platform
 apphost from the CLI-tools archive; its `.dll`, `.deps.json`, and `.runtimeconfig.json` are beside it.
 No .NET runtime is required. The CLI-tools archive includes
 [`tools/README.md`](../tools/README.md) with the current tool map and examples.
 
 > [!IMPORTANT]
-> The canonical current CLI entry point is [`../tools/README.md`](../tools/README.md). This file is the expanded historical command reference and can include older workflow notes; prefer the tooling README for current project paths, boundaries, and safety rules.
+> The canonical current CLI entry point is [`../tools/README.md`](../tools/README.md). Run commands from the repository root in PowerShell 7; replace `<client-root>` with your own local client directory.
 
 ---
 
 ## Table of Contents
-1. [Format Inspector (`wowviewer-inspect`)](#1-format-inspector-wowviewer-inspect)
+1. [Format Inspector (`WowViewer.Tool.Inspect`)](#1-format-inspector-wowviewertoolinspect)
    - [Rosetta Calibration Corpus Generator (`rosetta-generate`)](#rosetta-calibration-corpus-generator-rosetta-generate)
    - [M2 & MDX Model Inspection](#m2--mdx-model-inspection)
-   - [PM4 Geometry & Reconciliation Tools](#pm4-geometry--reconciliation-tools)
-   - [Terrain & Map Inspection (`map inspect`)](#terrain--map-inspection-map-inspect)
-   - [WMO World Model Inspection](#wmo-world-model-inspection)
-   - [BLP Texture Inspection](#blp-texture-inspection)
-   - [Lighting Inspection (`lit` & `light`)](#lighting-inspection-lit--light)
-   - [Audio Catalog Inspection (`audio alpha-area`)](#audio-catalog-inspection-audio-alpha-area)
-   - [Archive & Listfile Caching](#archive--listfile-caching)
+   - [PM4 / PD4 Geometry & Reconciliation Tools](#pm4--pd4-geometry--reconciliation-tools)
+   - [Terrain, Map & ADT Inspection (`map`, `adt`, `restore-unauthored`)](#terrain-map--adt-inspection-map-adt-restore-unauthored)
+   - [WMO, BLP, DBC, Lighting, Audio & Archives](#wmo-blp-dbc-lighting-audio--archives)
    - [CASC Installs (`casc`)](#casc-installs-casc)
    - [DAT v26 Terrain (`adt-ahdr`)](#dat-v26-terrain-adt-ahdr)
-2. [Format Converter (`wowviewer-converter`)](#2-format-converter-wowviewer-converter)
-   - [Alpha WDT → LK Format (`alpha-to-lk`)](#alpha-wdt--lk-format-alpha-to-lk)
-   - [LK Format → Alpha WDT (`lk-to-alpha`)](#lk-format--alpha-wdt-lk-to-alpha)
-3. [Terrain Tensor Harvester (`wowviewer-harvest`)](#3-terrain-tensor-harvester-wowviewer-harvest)
+2. [Format Converter (`WowViewer.Tool.Converter`)](#2-format-converter-wowviewertoolconverter)
+   - [Alpha WDT → LK Format (`convert-alpha-to-lk`)](#alpha-wdt--lk-format-convert-alpha-to-lk)
+   - [LK Format → Alpha WDT (`convert-lk-to-alpha`)](#lk-format--alpha-wdt-convert-lk-to-alpha)
+   - [Additional Split-ADT, WMO, M2/MDX & Dataset Commands](#additional-split-adt-wmo-m2mdx--dataset-commands)
+3. [Terrain Tensor Harvester (`WowViewer.Tool.Harvest`)](#3-terrain-tensor-harvester-wowviewertoolharvest)
    - [Harvesting Maps to NPZ / Zarr](#harvesting-maps-to-npz--zarr)
    - [Synthesizing Minimaps (`synthetic-minimap`)](#synthesizing-minimaps-synthetic-minimap)
    - [CASC Clients in Harvest](#casc-clients-in-harvest)
    - [Streaming Pipe to Python (`harvest-stream`)](#streaming-pipe-to-python-harvest-stream)
-4. [Python ML Toolchain (`data-harvester`)](#4-python-ml-toolchain-data-harvester)
+4. [Companion CLI Tools (`Capture`, `ValidationCapture`, `MaskValidate`, `PopulationExtractor`, `WdlRead`, `WmoMinimap`, `V22Enrich`)](#4-companion-cli-tools)
+5. [Python ML Toolchain (`data-harvester`)](#5-python-ml-toolchain-data-harvester)
 
 ---
 
-## 1. Format Inspector (`wowviewer-inspect`)
+## 1. Format Inspector (`WowViewer.Tool.Inspect`)
 
 **Project**: `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj`
 
@@ -48,9 +46,9 @@ No .NET runtime is required. The CLI-tools archive includes
 Generates synthetic, fully-labeled ADT and WDT map tiles placing every enumerable model/WMO on a museum pedestal with high-resolution antialiased MCAL/MCLY terrain labels.
 
 ```powershell
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
   rosetta-generate `
-  --client-root "H:\CLIENTS\WoW-0.5.3.3368-Client" `
+  --client-root "<client-root>" `
   --output "output/rosetta_alpha" `
   --map-name "RosettaAlpha" `
   --pedestal-height 4.0 `
@@ -111,115 +109,100 @@ dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug --
 
 ---
 
-### PM4 Geometry & Reconciliation Tools
+### PM4 / PD4 Geometry & Reconciliation Tools
 
 ```powershell
-# Inspect PM4 chunk inventory (MSCN, MSPV, MSUR, MSHD, MSLK)
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
+# Inspect PM4 chunk inventory (MSCN, MSPV, MSUR, MSHD, MSLK, MPRL, MPRR)
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
   pm4 inspect --input "World/Maps/Azeroth/Azeroth_32_48.pm4"
 
+# Inspect or export a PD4 WMO navmesh file
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  pd4 inspect --input "path/to/model.pd4"
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  pd4 export-obj --input "path/to/model.pd4" --output "output/model_pd4.obj"
+
 # Export geometry segments and object clusters from PM4
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
   pm4 export-segments --input "World/Maps/Azeroth/Azeroth_32_48.pm4" --output "segments.json"
 
 # Export asset reference signal corpus from seed ADT placements
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
   pm4 export-asset-signals `
-  --archive-root "H:\CLIENTS\World of Warcraft 3.3.5a" `
+  --archive-root "<client-root>" `
   --seed-placements "World/Maps/Azeroth/Azeroth_32_48_obj0.adt" `
   --kind all --output "corpus.json"
 
 # Match PM4 segments against reference asset corpus
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
   pm4 match-assets `
   --input "World/Maps/Azeroth/Azeroth_32_48.pm4" `
   --asset-corpus "corpus.json" --output "match_report.json"
 ```
 
+Additional `pm4` subcommands include `audit`, `audit-directory`, `linkage`, `mscn`, `mshd`, `msur-window`, `adjacency-components`, `cross-tile`, `bond-stats`, `unknowns`, `match`, `match-report`, `manifest`, `synthesize-placements`, and `build-wmo-fingerprint-db` / `match-fingerprints` / `match-surfaces`.
+
 ---
 
-### Terrain & Map Inspection (`map inspect`)
+### Terrain, Map & ADT Inspection (`map`, `adt`, `restore-unauthored`)
 
 ```powershell
 # Inspect single ADT tile or WDT file from disk
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
   map inspect --input "World/Maps/Azeroth/Azeroth_32_48.adt"
 
-# Survey and summarize every WDT map discovered inside a client MPQ archive
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
-  map inspect --archive-root "H:\CLIENTS\WoW-0.5.3.3368-Client"
+# Survey and summarize every WDT map discovered inside a client archive
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  map inspect --archive-root "<client-root>"
+
+# UniqueId stratigraphy & cross-map chronological fork report
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  map stratigraphy --input "World/Maps/Azeroth"
+
+# ADT liquid format & WL* convergence checks
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  adt liquid-formats --input "World/Maps/Azeroth"
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  adt liquid-convergence --input "World/Maps/Azeroth"
 
 # Generate a blank valid ADT tile (for terrain authoring or repair)
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
   map generate-blank --tile-x 32 --tile-y 48 --map-name "TestMap" --format lk `
   --texture "tileset\grass\greensward.blp" --output-dir "output/blank_maps"
 ```
 
+For `restore-unauthored` (PM4-backed development-map restoration), see the [Development Map Restoration guide](WoWViewer/development-map-restoration.md).
+
 ---
 
-### WMO World Model Inspection
+### WMO, BLP, DBC, Lighting, Audio & Archives
 
 ```powershell
-# Inspect WMO root header, group count, materials, and bounding boxes
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
+# WMO root header, group count, materials, and bounding boxes (plus --dump-lights)
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
   wmo inspect --input "World/wmo/Dungeon/AZ_Subway/Subway.wmo"
 
-# Dump internal light definitions (MOLT chunks)
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
-  wmo inspect --input "World/wmo/Dungeon/AZ_Subway/Subway.wmo" --dump-lights
-```
+# BLP dimensions, mipmaps, and compression (DXT1/DXT3/DXT5/Raw)
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  blp inspect --archive-root "<client-root>" --virtual-path "tileset/ocean/westfallseafloor.blp"
 
----
+# DBC dump
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  dbc dump --input "DBFilesClient/AreaTable.dbc"
 
-### BLP Texture Inspection
-
-```powershell
-# Inspect image dimensions, mipmap levels, and compression format (DXT1/DXT3/DXT5/Raw)
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
-  blp inspect --input "tileset/ocean/westfallseafloor.blp"
-
-# Read directly from an MPQ client archive via virtual path
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
-  blp inspect --archive-root "H:\CLIENTS\World of Warcraft 3.3.5a" `
-  --virtual-path "tileset/ocean/westfallseafloor.blp"
-```
-
----
-
-### Lighting Inspection (`lit` & `light`)
-
-```powershell
-# Inspect Alpha .lit lighting file
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
+# Alpha .lit file inspection & 2880-clock profile evaluation (plus `light profile` for build-scoped Light* DBCs)
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
   lit inspect --input "World/Maps/Kalimdor/Kalimdor.lit"
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  lit profile --input "World/Maps/Kalimdor/Kalimdor.lit" --game-time 0.0,0.25,0.5,0.75 --output "lighting_profile.json"
 
-# Evaluate lighting parameters at specific times of day (0.0 = midnight, 0.5 = noon)
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
-  lit profile --input "World/Maps/Kalimdor/Kalimdor.lit" `
-  --game-time 0.0,0.25,0.5,0.75 --output "lighting_profile.json"
-```
+# Alpha 0.5.3 AreaMIDIAmbiences catalog + AreaTable.dbc join
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  audio alpha-area --archive-root "<client-root>" --build "0.5.3.3368" --limit 20
 
----
-
-### Audio Catalog Inspection (`audio alpha-area`)
-
-```powershell
-# Inspect Alpha 0.5.3 AreaMIDIAmbiences catalog and join against AreaTable.dbc
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
-  audio alpha-area --archive-root "H:\CLIENTS\WoW-0.5.3.3368-Client" `
-  --build "0.5.3.3368" --limit 20
-```
-
----
-
-### Archive & Listfile Caching
-
-```powershell
-# Build fast JSON listfile cache from an archive directory
-dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- `
-  archive build-listfile-cache `
-  --archive-root "H:\CLIENTS\World of Warcraft 3.3.5a" `
-  --cache-key "3.3.5.12340"
+# Archive listfile cache, asset ref sweep (`assets refs|sweep`), and WTF probes (`wtf sweep|probe`)
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  archive build-listfile-cache --archive-root "<client-root>" --cache-key "3.3.5.12340"
 ```
 
 ### CASC Installs (`casc`)
@@ -230,7 +213,7 @@ community listfile CSVs (`id;path`) and may be repeated.
 
 ```powershell
 $exe = 'wow-viewer\tools\inspect\WowViewer.Tool.Inspect\bin\Release\net10.0\WowViewer.Tool.Inspect.exe'
-$install = 'D:\Games\World of Warcraft'
+$install = '<client-root>'
 $listfile = "$env:LOCALAPPDATA\WoWViewer\community-listfile-withcapitals.csv"
 
 # Products and builds in .build.info
@@ -246,9 +229,10 @@ $listfile = "$env:LOCALAPPDATA\WoWViewer\community-listfile-withcapitals.csv"
 & $exe casc exists --install $install --product wow_classic_beta --product wow_classic_era --cache output\casc-cache `
   --paths-file paths.txt --listfile $listfile [--show-missing]
 
-# Parse a WMO (groups via GFID, textures/doodads via FileDataIDs) and report resolution
+# Parse a WMO (groups via GFID, textures/doodads via FileDataIDs) or survey all WMOs (`wmo-survey`)
 & $exe casc wmo --install $install --product wow_classic_beta --cache output\casc-cache --listfile $listfile `
   --path 'WORLD\WMO\AZEROTH\BUILDINGS\CHAPEL\DUSKWOODCHAPEL.WMO'
+& $exe casc wmo-survey --install $install --product wow_classic_beta --cache output\casc-cache --listfile $listfile
 
 # Build chunked M2s on the native render path (SFID skin, TXID textures)
 & $exe casc m2 --install $install --product wow_classic_beta --cache output\casc-cache --listfile $listfile `
@@ -276,31 +260,34 @@ $listfile = "$env:LOCALAPPDATA\WoWViewer\community-listfile-withcapitals.csv"
 Search DB2 tables for integer values (every column, arrays element-wise; also prints the nearest row IDs):
 
 ```powershell
-& $exe casc db2 --install "I:\wow12\World of Warcraft" --product wow_classic_beta --cache output\cache\casc `
-  --defs libs\wowdev\WoWDBDefs\definitions --listfile $env:LOCALAPPDATA\WoWViewer\community-listfile-withcapitals.csv `
+& $exe casc db2 --install "<client-root>" --product wow_classic_beta --cache output\cache\casc `
+  --defs wow-viewer\libs\wowdev\WoWDBDefs\definitions --listfile $env:LOCALAPPDATA\WoWViewer\community-listfile-withcapitals.csv `
   --table Map --table AreaTable --find 2869
 ```
 
 ### DAT v26 Terrain (`adt-ahdr`)
 
 `adt-ahdr check` was added in v0.5.4-alpha; `adt-ahdr roundtrip` and `adt-ahdr objects` were added in
-v0.6.0-alpha.
+v0.6.0-alpha; `adt-ahdr export-lk` converts DAT tiles to LK ADTs.
 
 ```powershell
 # Decode every AHDR-family file in a folder (any names), check ACNK indices, and verify that
 # ALOC-adjacent tiles share identical edge heights
-& $exe adt-ahdr check --root test_data\v22_adts\unknown
+& $exe adt-ahdr check --root wow-viewer\test_data\v22_adts\unknown
 
 # Decode and re-encode every file with the experimental writer; reports byte-identical files
-& $exe adt-ahdr roundtrip --root test_data\v22_adts\unknown
+& $exe adt-ahdr roundtrip --root wow-viewer\test_data\v22_adts\unknown
 
 # Resolve ACDO object placements and measure their heights against the terrain (add --list to print each)
-& $exe adt-ahdr objects --root test_data\v22_adts\unknown
+& $exe adt-ahdr objects --root wow-viewer\test_data\v22_adts\unknown
+
+# Export DAT v26 tiles to LK ADTs
+& $exe adt-ahdr export-lk --root wow-viewer\test_data\v22_adts\unknown --out output\dat_lk_export
 ```
 
 ---
 
-## 2. Format Converter (`wowviewer-converter`)
+## 2. Format Converter (`WowViewer.Tool.Converter`)
 
 **Project**: `wow-viewer/tools/converter/WowViewer.Tool.Converter/WowViewer.Tool.Converter.csproj`
 
@@ -310,7 +297,7 @@ Converts pre-release Alpha 0.5.3 monolithic WDT maps into standard modern Wrath 
 ```powershell
 dotnet run --project wow-viewer/tools/converter/WowViewer.Tool.Converter/WowViewer.Tool.Converter.csproj -c Debug -- `
   convert-alpha-to-lk `
-  --input "H:\CLIENTS\WoW-0.5.3.3368-Client\World\Maps\Kalimdor\Kalimdor.wdt" `
+  --input "<client-root>\World\Maps\Kalimdor\Kalimdor.wdt" `
   --output "output/converted/Kalimdor_LK"
 ```
 
@@ -324,37 +311,42 @@ dotnet run --project wow-viewer/tools/converter/WowViewer.Tool.Converter/WowView
   --output "output/converted/RosettaAlpha_Monolith.wdt"
 ```
 
+### Additional Split-ADT, WMO, M2/MDX & Dataset Commands
+
+`WowViewer.Tool.Converter` also provides:
+- `convert-split-adt-to-lk` — merge Cata/MoP split ADTs (`_obj0`/`_tex0`) into monolithic LK ADTs.
+- `convert-wmo-v14-to-v17` / `convert-wmo-v17-to-v14` — convert WMO monoliths (v14) ↔ split root/group WMOs (v17).
+- `convert-m2-to-mdx` / `convert-mdx-to-m2` / `validate-roundtrip` — cross-era model conversion and round-trip checks.
+- `extract-map`, `extract-minimap-tiles`, `detect`, `dataset-*` (`list-maps`, `scan`, `merge`, `split-pm4`, `audit`, `curate`, `build-cache`), `ml-*`, `terrain-*-patch`, and `*-v10-*` research commands.
+
 ---
 
-## 3. Terrain Tensor Harvester (`wowviewer-harvest`)
+## 3. Terrain Tensor Harvester (`WowViewer.Tool.Harvest`)
 
 **Project**: `wow-viewer/tools/harvest/WowViewer.Tool.Harvest/WowViewer.Tool.Harvest.csproj`
 
 ### Harvesting Maps to NPZ / Zarr
 
 ```powershell
-# Harvest single map from loose ADT folder
-dotnet run --project wow-viewer/tools/harvest/WowViewer.Tool.Harvest -c Debug -- `
-  harvest-map --input-dir "C:\Extracted\World\Maps\Azeroth" --output "output/tensors/Azeroth.npz"
+# Harvest single map from loose ADT folder (writes per-tile *_harvest.npz files under --output-dir)
+dotnet run --project wow-viewer/tools/harvest/WowViewer.Tool.Harvest/WowViewer.Tool.Harvest.csproj -c Debug -- `
+  harvest-map --input-dir "<extracted-map-dir>" --output-dir "output/tensors/Azeroth"
 
-# Harvest map directly from MPQ client archives
-dotnet run --project wow-viewer/tools/harvest/WowViewer.Tool.Harvest -c Debug -- `
-  harvest-map-mpq --client-root "H:\CLIENTS\World of Warcraft 3.3.5a" `
-  --map-name "Azeroth" --output "output/tensors/Azeroth.npz"
-
-# Build complete multi-build Zarr dataset
-dotnet run --project wow-viewer/tools/harvest/WowViewer.Tool.Harvest -c Debug -- `
-  harvest-dataset --client-root "H:\CLIENTS\World of Warcraft 3.3.5a" `
-  --builds "3.3.5.12340" --output "output/datasets/warcraft_terrain.zarr"
+# Harvest map directly from MPQ client archives (uses --map and --output-dir)
+dotnet run --project wow-viewer/tools/harvest/WowViewer.Tool.Harvest/WowViewer.Tool.Harvest.csproj -c Debug -- `
+  harvest-map-mpq --client-root "<client-root>" `
+  --map "Azeroth" --output-dir "output/tensors/Azeroth"
 ```
+
+Additional `Harvest` commands: `harvest-tile`, `extract-unified`, `discover-maps`, `extract-holes`, `extract-tilesets`, `split-minimap-image`, `relief-to-map`, `dump-texture-names`, `dump-dat`, `sun-diagnostic`, `control-corpus`, `inspect-minimap-blp`, `capture-objects`, and `curate`.
 
 ### Synthesizing Minimaps (`synthetic-minimap`)
 Composes paired terrain and liquid minimap images directly from raw ADT elevation, vertex colors, and alpha blend layers without requiring shipped minimap graphics.
 
 ```powershell
-dotnet run --project wow-viewer/tools/harvest/WowViewer.Tool.Harvest -c Debug -- `
+dotnet run --project wow-viewer/tools/harvest/WowViewer.Tool.Harvest/WowViewer.Tool.Harvest.csproj -c Debug -- `
   synthetic-minimap `
-  --client-root "H:\CLIENTS\World of Warcraft 3.3.5a" `
+  --client-root "<client-root>" `
   --map Azeroth `
   --output-dir "output/synthetic_minimaps/Azeroth"
 ```
@@ -373,9 +365,9 @@ files and authored minimaps through the WDT `MAID` chunk, and split `_tex0.adt` 
 | `--casc-cache <dir>` | CDN download cache (default `output/cache/casc`) |
 
 ```powershell
-dotnet run --project wow-viewer/tools/harvest/WowViewer.Tool.Harvest -c Debug -- `
+dotnet run --project wow-viewer/tools/harvest/WowViewer.Tool.Harvest/WowViewer.Tool.Harvest.csproj -c Debug -- `
   synthetic-minimap `
-  --client-root "I:\wow12\World of Warcraft" `
+  --client-root "<client-root>" `
   --casc-product wow_classic_beta --cdn-fill `
   --map development `
   --output-dir "output/synthetic_minimaps/development" `
@@ -389,12 +381,30 @@ and logs a warning for each.
 Streams binary V22 tile blobs to standard output for direct consumption by Python data pipelines.
 
 ```powershell
-cmd /c "dotnet run --project wow-viewer/tools/harvest/WowViewer.Tool.Harvest -c Debug -- harvest-stream --stream-profile v22 --client-root ""H:\CLIENTS\World of Warcraft 3.3.5a"" --map Azeroth --limit 10 1> output\tmp\v22_stream.bin 2> output\tmp\v22_stream.log"
+dotnet run --project wow-viewer/tools/harvest/WowViewer.Tool.Harvest/WowViewer.Tool.Harvest.csproj -c Debug -- `
+  harvest-stream --stream-profile v22 --client-root "<client-root>" --map Azeroth --limit 10 `
+  > output\tmp\v22_stream.bin
 ```
 
 ---
 
-## 4. Python ML Toolchain (`data-harvester`)
+## 4. Companion CLI Tools
+
+The remaining seven CLI projects under `wow-viewer/tools/` follow the same `dotnet run --project ...` pattern:
+
+| Project | Folder | Primary Verbs / Flags |
+|---|---|---|
+| `WowViewer.Tool.Capture` | `tools/capture/` | `render` — headless terrain tile rendering |
+| `WowViewer.Tool.ValidationCapture` | `tools/validation-capture/` | `capture`, `capture-batch`, `profile-render` — production scene capture & profiling |
+| `WowViewer.Tool.MaskValidate` | `tools/mask-validate/` | `<adt-path> <client-root> [output-dir] [listfile]` or `--archive <client-root> <adt-virtual-path> ...` |
+| `WowViewer.Tool.PopulationExtractor` | `tools/population/` | `--sql`, `--alpha-sql`, `--dbc`, `--version`, `--output`, `--maps`, `--no-transpose-corners` |
+| `WowViewer.Tool.WdlRead` | `tools/wdl-read/` | `read`, `synth` — WDL `MARE` parsing & synthetic lattice generation |
+| `WowViewer.Tool.WmoMinimap` | `tools/wmo-minimap/` | `list-minimap-blps`, `probe-dbc-chain`, `extract-wmo-minimaps` |
+| `WowViewer.Tool.V22Enrich` | `tools/enrich/` | `--v18-store`, `--client-root`, `--output`, `--build-key`, `[--limit]`, `[--verbose]` |
+
+---
+
+## 5. Python ML Toolchain (`data-harvester`)
 
 Located in `wow-viewer/data-harvester/`, this Python environment manages dataset generation and ML training workflows.
 
@@ -403,7 +413,7 @@ cd wow-viewer/data-harvester
 
 # Build V22 Zarr dataset from game client in a single command
 uv run python scripts/build_v22_dataset.py harvest-build `
-  --client-root "H:\CLIENTS\World of Warcraft 3.3.5a" `
+  --client-root "<client-root>" `
   --map Azeroth --limit 50 --output "../output/datasets/v22/Azeroth_sample.zarr"
 
 # Inspect dataset summary

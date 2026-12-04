@@ -1,9 +1,6 @@
 # DAT v26 Terrain Format (raw ADT project files)
 
-**Naming (2026-09-16)**: these are **DAT files**: the raw terrain project files that the client's ADTs are built from (the
-wiki's ADT/v22 page now also describes versions 22/23/26 as DAT files). The repo paths
-(`adt-v26-format.md`, `specs/archived/237-adt-v26-terrain/`, and code names such as `AdtV26`) keep "ADT" to avoid churn. The format
-name is **DAT v26**.
+**Naming (2026-09-16)**: these are **DAT files**: the raw terrain project files that the client's ADTs are built from (see the baseline [ADT/v22](https://wowdev.wiki/ADT/v22) and [ADT/v23](https://wowdev.wiki/ADT/v23) pages on `wowdev.wiki`, as well as our generalized format & rendering guide [`dat-draft.md`](../wowdev-wiki/dat-draft.md)). The repo paths (`adt-v26-format.md`, `specs/archived/237-adt-v26-terrain/`, and code names such as `AdtV26`) keep "ADT" to avoid churn. The format name is **DAT v26**.
 
 **Status**: living document, first written 2026-09-16. Owner spec: [237 ADT v26](../../specs/archived/237-adt-v26-terrain/spec.md).
 **Confidence key**: **MEASURED** = proven on the real corpus with evidence linked; *open* = observed but not explained;
@@ -16,7 +13,7 @@ exists.
 
 | When (2026-09-16) | Event |
 |---|---|
-| ~8 hours before first analysis | The format first appears publicly in the `wow_classic_beta` build: the first WoW: Forever build on Battle.net servers, and the first build of the final WoW remaster on a new engine |
+| ~8 hours before first analysis | The format first appears publicly in the `wow_classic_beta` build: the first WoW: Forever build on Battle.net servers |
 | ~1 hour before first analysis | The files are identified at a glance as ADT "v22" and passed to this project |
 | First analysis | The files are measured, identified as version 26, and tile placement is decoded from the new `ALOC` chunk |
 
@@ -102,7 +99,7 @@ Evidence: [first-v22-dat-render-2026-09-20.md](../../specs/archived/237-adt-v26-
 | `AOCH` | 2048 | all bytes zero in every file | *open* |
 | `AVTX` | 132100 | float32 × (129² + 128²): outer 129×129 **row-major**, then inner 128×128 | outer order and tile axes **MEASURED**; inner order *hypothesis* |
 | `ANRM` | 99075 | int8 × 3 × (129² + 128²), outer then inner; components **(column axis, vertical, row axis)**, 127 = 1.0 | **MEASURED** (mean dot 0.985 with height-derived normals; next-best order 0.658; every vector has length 127). Inner order *hypothesis* |
-| `ATEX` | variable | one texture path per chunk, **no NUL terminator** (length = chunk size) | **MEASURED** |
+| `ATEX` | variable | one texture path per chunk, `Latin1` with **no NUL terminator** (length = chunk size; `ReadCString` strips optional trailing NULs) | **MEASURED** |
 | `ADOO` | variable | one model path per chunk, **no NUL terminator** (225 or 285 per file, near-identical across tiles, so it looks map-global) | **MEASURED** |
 | `ADST` | 12 | 3×uint32 `(uniqueId, model FileDataID, 1)`, e.g. `(63420377, 190719 = World/critter/BIRDS/Bird01.m2, 1)` | **MEASURED**: 321 rows in 7 files, 321/321 FileDataIDs name models in the community listfile, last field always 1. **None of the uniqueIds match an `ACDO`** in the 699 files and the rows have no position, so they are not placements |
 | `ACNK` | 64 or more | 64-byte header, then `ALYR × 0..4`, `ASHD` (512), `ACDO × n` (56 or 60 each). Header: +0x00/+0x04 chunk index; +0x08 = `0xD000`; +0x0C = 0; +0x10 uint16 = 0; **+0x12 16 bytes = 2-bit 8×8 predominant layer map** (LSB first, row-major); +0x22 uint64 sparse bitmask (725 of 179,200 chunks non-zero; position of MCNK's no-effect-doodad map); the rest 0 | predominant map **MEASURED** (95.0% of 239,808 cells match the dominant AMAP layer, control 67.9%); +0x22 *hypothesis*; others constant |
@@ -117,7 +114,7 @@ Evidence: [first-v22-dat-render-2026-09-20.md](../../specs/archived/237-adt-v26-
   every byte. (This run also found that `ATEX`/`ADOO` names carry no NUL terminator.)
 - `AdtAhdrTileBuilder` builds a v26 tile from ADT data through the measured frames (heights × 36, sequential alpha →
   weights, MDDF/MODF → chunk-relative `ACDO`, MCNR → `ANRM`, MCCV → `ACVT`). In the viewer:
-  **File → Export Nearby Tiles as DAT v26 (experimental)** writes the loaded ADT map's tiles within 2 of the camera to
+  **Right Action Bar > Exports > World & Terrain Geometry > DAT Conversion** writes the loaded ADT map's tiles within 2 of the camera to
   `output/dat_v26_export/`. Checks on the output: reopen with **Open DAT v26 Terrain Folder** and compare with the ADT view;
   `inspect adt-ahdr check` (seams) and `adt-ahdr objects` (object heights vs terrain); `evidence/scripts/anrm_acvt_v26.py`
   (stored normals vs heights, which tests the MCNR → ANRM mapping against independent client normals).
@@ -138,7 +135,7 @@ Evidence: [first-v22-dat-render-2026-09-20.md](../../specs/archived/237-adt-v26-
 | 0x20 | float | always 1.0 |
 | 0x24 | uint32 | always 0 |
 | 0x28 | float | mostly 0, 298 distinct values (±1484); *open* |
-| 0x2C | uint32 | uniqueId, distinct for every record |
+| 0x2C | int32 | uniqueId (signed `int32` mixing two allocators in v26: 4,096 positive `63,418,942..63,423,379` and 1,213 negative `-1,233..-2`, `22.85%`; v22 has no negative IDs) |
 | 0x30 | uint32 | count of trailing uint32 values: 0 (56-byte records) or 1 (60-byte records, all WMOs) |
 | 0x34 | uint32 | 0 (3,143), 65536 (2,159), 1/2/3 (7); *open* |
 | 0x38 | uint32 × count | 1 or 2; *open* (possibly a WMO doodad set) |
@@ -172,6 +169,8 @@ Not proven: no file or table in these builds refers to 2869.
 - `ALOC[1]` is tile X, along the height grid's **column** axis. `ALOC[2]` is tile Y, along the **row** axis. Observed ranges are X 18–45, Y 16–40.
 - Proof: for every pair of `ALOC`-adjacent tiles, the last outer column (or row) equals the neighbour's first column (or row) exactly. The median |Δh| is 0.0000 over 35 X-pairs and 36 Y-pairs. Every one of the other 15 edge pairings per axis is ≥ 650 off, so the test could not pass by accident.
 - Heights are **absolute** at tile level: they are continuous across tile edges with no per-tile offset.
+- **Writer / Reader Notes**: `AdtAhdrWriter` omits `MVER`/`ALOC` when null and unconditionally writes `AOCH`; `AdtAhdrReader` skips `AFBO` (tracked separately by `AdtV23SummaryReader`).
+- **Tile-axis & Rendering notes**: `AhdrTerrainAdapter`, `DatToLkAdtConverter`, and `DatLayerSource` map `TileX = ALOC.tile_y`, `TileY = ALOC.tile_x` for row-major `AVTX` and expose `TransposeChunks` while DAT vs. shipped ADT axis orientation remains open. For the complete terrain/normal/vertex-color/alpha-weight/object rendering pipeline across `v22`, `v23`, and `v26`, see [`dat-draft.md`](../wowdev-wiki/dat-draft.md).
 
 ## Open questions
 

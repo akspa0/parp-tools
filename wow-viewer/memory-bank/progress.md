@@ -1,5 +1,11 @@
 # Progress — wow-viewer
 
+## 2026-12-04 — Documentation Sync, `wowdev.wiki` Deltas & Format Rendering Guides
+
+- Created [`docs/wowdev-wiki/wl-draft.md`](../docs/wowdev-wiki/wl-draft.md) and [`docs/wowdev-wiki/dat-draft.md`](../docs/wowdev-wiki/dat-draft.md), and generalized [`lit-draft.md`](../docs/wowdev-wiki/lit-draft.md), [`pm4-pd4-draft.md`](../docs/wowdev-wiki/pm4-pd4-draft.md), [`alpha-draft.md`](../docs/wowdev-wiki/alpha-draft.md), [`adt-v18-followups.md`](../docs/wowdev-wiki/adt-v18-followups.md), [`dat-v26.wiki`](../docs/wowdev-wiki/dat-v26.wiki), [`pm4-format-reference.md`](../docs/research/pm4-format-reference.md), [`pm4-chunk-semantics.md`](../docs/architecture/pm4-chunk-semantics.md), and [`pm4-color-palette.md`](../docs/architecture/pm4-color-palette.md) with explicit `wowdev.wiki` citations, wiki-assumption-vs-modification tables, standalone rendering pipelines for **WL\***, **LIT**, **PM4/PD4**, and **DAT (`v22`/`v23`/`v26`)**, and separated `wow-viewer` reference implementation notes.
+- Fixed 6 discrepancies in `lit-draft.md` (`rawLightCount == -1`, interleaved AoS color tracks, `highlightSky` disk order, v2 `0x14CC` total bytes, per-group stride formulas, all 18 color track slots) and reconciled PM4/PD4 docs against Specs 270, 279, and 288–303.
+- Synced `README.md`, `wow-viewer/README.md`, `docs/README.md`, `docs/wowdev-wiki/README.md`, `docs/CLI-TOOLS.md`, `docs/WoWViewer/USERGUIDE.md`, `docs/WoWViewer/README.md`, `docs/WoWViewer/development-map-restoration.md`, and `specs/STATUS.md` against `v0.7.1`, 8 core libraries, and 10 CLI projects.
+
 ## 2026-11-30 — v0.7.1 Hotfix Release (Standalone Startup StackOverflow Fix)
 
 - Diagnosed the `v0.7.0` standalone Windows crash (`0xc00000fd` / `STATUS_STACK_OVERFLOW`) reported immediately on launch outside the repository checkout: `ViewerApp.OnLoad()` called `SqlSpawnStreamingService.TryAutoPopulateAlphaCoreRoot()`, which mutated mutually recursively with `EnsureDatasetRootConfigured()` whenever `data/population/{version}` was absent from ancestor directories and `_sqlAlphaCoreRoot` was empty.

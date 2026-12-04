@@ -12,6 +12,7 @@ Everything below was observed in 699 files from that build. Where a field's mean
 
 == Chunk order ==
  MVER AHDR ALOC AOCH AVTX ANRM [ATEX × n] ADOO × n ACNK × 256 [ADST × n] ACVT
+* '''Encoding (`ATEX`/`ADOO`)''': `AdtAhdrReader` and `AdtAhdrWriter` encode texture and doodad names as '''Latin1''' (`ISO-8859-1`) with no NUL terminator (`ReadCString` strips an optional trailing NUL if present).
 * <tt>ATEX</tt> is present in 30 files and absent in the other 669.
 * <tt>ADST</tt> is present in 7 files, as a run of 2–139 chunks between the last <tt>ACNK</tt> and <tt>ACVT</tt>.
 
@@ -128,7 +129,7 @@ size: 0x38 (5298 observed) or 0x3C (11 observed, all WMOs). Zero or more per chu
  /*0x20*/ float    unknown0;         // 1.0 in every observed record
  /*0x24*/ uint32_t unknown1;         // 0 in every observed record
  /*0x28*/ float    unknown2;         // mostly 0
- /*0x2C*/ uint32_t uniqueId;
+ /*0x2C*/ int32_t  uniqueId;         // signed: v26 mixes positive (63,418,942..63,423,379) and negative (-1,233..-2) IDs
  /*0x30*/ uint32_t extra_count;      // 0, or 1 in the 0x3C records
  /*0x34*/ uint32_t unknown3;         // 0, 1, 2, 3 or 0x10000
  /*0x38*/ uint32_t extra[extra_count]; // 1 or 2
@@ -154,7 +155,19 @@ size: (129 × 129 + 128 × 128) × 4 = 132100. Present in every observed file.
 == Open questions ==
 * <tt>AHDR</tt> +0x14 (8396383), <tt>ALOC.unknown</tt> (2869), and why <tt>ALOC</tt> repeats the tile coordinates.
 * <tt>AOCH</tt> (all zero), and why no <tt>ADST.uniqueId</tt> matches an <tt>ACDO</tt>.
-* The inner <tt>AVTX</tt>/<tt>ANRM</tt> grid order and the <tt>ACVT</tt> red/blue order.
-* <tt>ACNK</tt> +0x22, the <tt>ASHD</tt> bit layout (all zero so far), and <tt>ACDO</tt> unknown0..3.
+* '''Tile-axis transposition note''': Viewer/converter code (`AhdrTerrainAdapter`, `DatToLkAdtConverter`, `DatLayerSource`) maps `TileX = ALOC.tile_y`, `TileY = ALOC.tile_x` for row-major `AVTX` and exposes `TransposeChunks`, because whether the DAT grid axes match or transpose shipped ADT axes remains unverified.
+* The <tt>AOCH</tt> (all zero), <tt>ADST.uniqueId</tt> non-overlap, inner <tt>AVTX</tt>/<tt>ANRM</tt> grid order, <tt>ACVT</tt> red/blue order, <tt>ACNK</tt> +0x22, <tt>ASHD</tt> bit layout, and <tt>ACDO</tt> unknown0..3 questions above remain open.
+
+== Differences from [[ADT/v22]] and [[ADT/v23]] documentation ==
+* '''<tt>AVTX</tt> units:''' heights are in '''inches''' (divide by 36 for ADT yards).
+* '''<tt>ANRM</tt> axis order:''' components are <tt>(column axis, vertical, row axis)</tt>, not generic XYZ.
+* '''<tt>AMAP</tt> semantics:''' <tt>4096</tt>-byte <tt>AMAP</tt> chunks are per-layer blend weights summing to ~255 across all layers (including layer 0), not sequential <tt>MCAL</tt> alpha; <tt>v22</tt> variable-size <tt>AMAP</tt> payloads are not <tt>MCAL</tt> 4-bit RLE.
+* '''<tt>ACDO</tt> layout &amp; frame:''' <tt>+0x1C</tt> is a scalar <tt>float scale</tt> (not <tt>float[3]</tt>), <tt>+0x2C</tt> is a signed <tt>int32_t uniqueId</tt>, and offsets are inches from chunk centre / chunk 145-vertex mean height.
+* '''<tt>ATEX</tt> / <tt>ADOO</tt> encoding:''' Latin1 bytes without NUL termination.
+
+== Rendering notes ==
+* Slice <tt>AVTX</tt> (<tt>129×129</tt> outer + <tt>128×128</tt> inner) into <tt>16×16</tt> chunks of 145 interleaved vertices, divide heights by 36, and fan 4 triangles per cell from each inner vertex.
+* Unpack <tt>ANRM</tt> (<tt>col, vertical, row</tt>) to Z-up renderer normals <tt>normalize(-row, -col, vertical)</tt>, unpack <tt>ACVT</tt> as BGRA (<tt>clamp(rgb * 2.0, 0, 2)</tt> tint), and convert <tt>AMAP</tt> blend weights to sequential alpha (<tt>w_i / sum(w_0..w_i)</tt>).
+* Anchor <tt>ACDO</tt> objects to the mean of their owning chunk's 145 <tt>AVTX</tt> heights and divide horizontal offsets by 150 inches/cell (<tt>150 / 36 = 4.1667</tt> yd).
 
 [[Category:Format]]

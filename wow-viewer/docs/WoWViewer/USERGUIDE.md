@@ -76,9 +76,12 @@ dotnet run --project src/viewer/WoWViewer/WoWViewer.csproj -c Debug
 | `--full-load` | Disable bounded streaming and load entire map into memory | `--full-load` |
 | `--verbose` | Enable debug logging to console and log window | `--verbose` |
 | `--capture-shot <name>` | Automatically take a screenshot after startup | `--capture-shot "stormwind_entrance"` |
+| `--capture-with-ui` / `--capture-no-ui` | Capture startup screenshot with or without UI chrome | `--capture-no-ui` |
 | `--capture-output <dir>` | Directory to save captured screenshots | `--capture-output "output/captures"` |
 | `--capture-after-frames <n>` | Frame delay before triggering screenshot | `--capture-after-frames 60` |
 | `--exit-after-capture` | Terminate application immediately after capture | `--exit-after-capture` |
+| `--partial-load` | Restrict startup tile loading for targeted checks | `--partial-load` |
+| `--validation-*` / `--probe-*` | Automated validation-capture and asset-probe flags (`StartupAutomationService`) | `--probe-asset "..."` |
 
 ---
 
@@ -110,7 +113,7 @@ dotnet run --project src/viewer/WoWViewer/WoWViewer.csproj -c Debug
 ### Shell regions
 
 - **Top Menu Bar (`File`, `View`, `Help`)**:
-  - **File**: shared path-picker loaders (**Open File...**, **Open Alpha WDT (loose map)...**, **Open Loose PM4 / PD4 File...**, **Open Game Folder (MPQ)...**, **Open CASC Install (local)...**, **Open CASC Install (local + CDN fill)...**, **Open DAT Terrain Folder...**, **Open Saved Game Folder**, **Attach Loose Map Folder...**, **Load Loose Map Folder Against Saved Base**), **Save/Forget Known-Good Base**, **Settings...**, and **Quit**.
+  - **File**: shared path-picker loaders (**Open File...**, **Open Alpha WDT (loose map)...**, **Open Loose PM4 / PD4 File...**, **Open Game Folder (MPQ)...**, **Open CASC Install (local)...**, **Open CASC Install (local + CDN fill)...**, **Open DAT Terrain Folder...**, **Open Saved Game Folder**, **Attach Loose Map Folder...**, **Load Loose Map Folder Against Saved Base**), **Save Current Game Folder As Known-Good Base**, **Forget Known-Good Base**, **Settings...**, and **Quit**.
   - **View**: **Reset Camera**, **Hide UI Chrome** (`Tab`), **Left Sidebar** (`[`), **Right Sidebar** (`]`), **Workspaces** (**Viewer Workbench** `I`, **Editor Workbench**, **Archaeology Workbench**), **Texture Masks & Blending...**, **Visual Options...**, **Camera and Fog...**, **Text Size** (slider `0.85x`–`2.20x` + `100%`–`175%` presets, scaling both text and widget padding/row metrics), and three non-destructive resets that preserve the loaded client/map: **Reset Text Size Only**, **Reset Layout Only**, and **Reset Layout and Text Size**.
   - **Help**: **Keyboard Shortcuts** (`F1`), searchable **UI Reference** (all 194 documented controls), and **About**.
 - **Left Action Rail (`[`) & `LeftDock`**:
@@ -122,7 +125,7 @@ dotnet run --project src/viewer/WoWViewer/WoWViewer.csproj -c Debug
   - **Taxi** & **Capture**: flight-path riding/playlists and camera-path/video capture studio.
   - **Diagnostics**: unified **Stats**, **Performance**, and **Log** tabs.
   - **Audio**: OpenAL master/music/ambience/SFX volumes, mute, 3D emitter pins, and `SoundEntries` preview.
-  - **Options**: **Display** (Render Quality, Lighting, Theme, Minimap), **Overlays** (Alpha, Shadows, MCCV, Contours, Liquid, WL, Bounding Boxes, PM4 Overlay, Color Spawns), **Texture Masks**, **Grids**, **Objects** (wireframes, animation, 3D Cursor & **Reload cursor model**), **Audio**, and **Simulation** (Spawn BBs Only).
+  - **Options**: **Display** (Render Quality, Theme, Minimap — Lighting lives in **Workspace**), **Overlays** (Alpha, Shadows, MCCV, Contours, Liquid, WL, Bounding Boxes, PM4 Overlay, Color Spawns), **Texture Masks**, **Grids**, and **Objects** (wireframes, animation, 3D Cursor & **Reload cursor model**). *(Audio has its own left-rail panel; **Spawn BBs Only** lives in **Right Action Rail > World > LOD & Budget**.)*
 - **Minimap (upper-right)**: independent framed square map with collapse/expand (`[~]`), zoom (`+` / `-` or scroll wheel), pan (drag), triple-click teleport, and fullscreen map (`M`).
 - **Right Action Rail (`]`) & `RightDock`** (tucked below the minimap, resizable from its left splitter):
   - **Inspector** (`I`): pages *Context*, *Animations*, *Model Info*, *Scene Investigation*, *MCNK Flags*, and *World Context*.
@@ -139,7 +142,7 @@ dotnet run --project src/viewer/WoWViewer/WoWViewer.csproj -c Debug
   - Hover tooltips, the selection header, and enabled bounding boxes share one deterministic category policy (`SelectionCategoryPolicy`): **Tree** (evidenced foliage paths/tokens — forest green), **WMO** (sky blue), **WMO Doodad** (warm brass), **NPC** (vibrant lime-green), **GameObject** (warm amber), **PM4 Surface** (violet/gold), **Liquid** (aqua), **Navigation** (azure), and explicit **Unknown** fallback (never guessing every M2/MDX is a tree).
 - **Chat Dock (lower-left)**: starts collapsed (`Expand chat`) so the scene stays unobstructed; holds world barker/gossip logs and population controls when expanded.
 - **Bottom Toolbar & Status Bar**:
-  - Non-scrolling adaptive toolbar: per-liquid-family checkboxes (**Water**, **Ocean**, **Magma**, **Slime**), **Doodads**, **WMOs**, **Terrain**, **PM4**, **Tile** / **Chunk** / **Cell** grids, **Mute** (single mute control, muted by default), **Layers** (opens the left-dock Layers/Texture Masks panel), and **M2/MDX Opacity** + **WMO Opacity** sliders.
+  - Non-scrolling adaptive toolbar: per-liquid-family checkboxes (**Water**, **Ocean**, **Magma**, **Slime**), **Doodads**, **WMOs**, **Terrain**, **PM4**, **Tile** / **Chunk** / **Cell** grids, **Mute** (single mute control, muted by default), **Layers** (opens the left-dock Layers/Texture Masks panel), and **M2/MDX Opacity** + **WMO Opacity** sliders. For WL\* loose liquid project formats (`.wlw`/`.wlm`/`.wll`/`.wlq`) and how liquids render in `LiquidRenderer`, see [the WL\* format and rendering guide](../wowdev-wiki/wl-draft.md).
   - Status bar: local/WoW coordinates, tile, and facing on the left; area, pending loads, and **FPS** on the right. Hovering **FPS** discloses the full multi-line frame/streaming/asset diagnostics tooltip inside client bounds.
 
 ---

@@ -1,6 +1,6 @@
 # PM4 Color Palette
 
-**Status**: Active | **Owner**: WoWViewer
+**Status**: Active (reconciled 2026-12-04 against Specs 288 & 302) | **Owner**: WoWViewer
 
 ## Rule
 
@@ -8,56 +8,65 @@ Three color families, three jobs. Never mix them.
 
 | Family | Use | Saturation |
 |---|---|---|
-| **Light pastels** | Containers, borders, bounds | Low — light values |
-| **Dark pastels** | Mesh lines, mesh triangles | Low-medium — dark values |
-| **Saturated (free)** | Markers, highlights, selection | High |
+| **Light pastels** | Containers, borders, bounds | Low–medium light values |
+| **Categorical / Semantic mesh** | Surface polygons and cluster hues | Distinct mid-to-high hues reserved per palette mode |
+| **Saturated signals** | Markers, highlights, selection | High-contrast markers (`Pm4ColorSelection`, `Pm4ColorHighlight`, `MSCN`/`MSPV` cubes) |
 
-The pastel families are reserved — never put a marker or highlight color in pastel. The saturated family is reserved for **interactive signals** that must be unmistakable against the mesh.
+---
 
-## Light Pastels — Containers / Bounds
+## Light Pastels — Containers / Bounds (`Pm4OverlayColors.cs`)
 
 | Token | RGB | Use |
 |---|---|---|
 | `Pm4ColorObjectBounds` | `(1.00, 0.75, 0.80)` | Per-object bounds (sub-merged) |
-| `Pm4ColorCk24Bounds` | varies by ck24Type (0.65-0.95 all channels) | Per-CK24 merged bounds, type-keyed |
+| `Pm4ColorCk24Bounds` | `(0.70, 1.00, 0.80)` | Per-CK24 / compound bounds token (type-keyed overrides also exist in `Pm4OverlayMeshRenderer`) |
 | `Pm4ColorSelectedBounds` | `(1.00, 1.00, 0.95)` | Selected object inner bounds |
-| `Pm4ColorMddfBounds` | `(1.00, 0.70, 1.00)` | MDDF (M2) instance bounds |
-| `Pm4ColorModfBounds` | `(0.75, 0.95, 1.00)` | MODF (WMO) instance bounds |
+| `Pm4ColorMddfBounds` | `(1.00, 0.70, 1.00)` | `MDDF` (M2) instance bounds |
+| `Pm4ColorModfBounds` | `(0.75, 0.95, 1.00)` | `MODF` (WMO) instance bounds |
 
-## Dark Pastels — Mesh
+---
+
+## Mesh Palettes (`Pm4ColorCodingEngine.cs`, Spec 288 & Spec 302)
+
+`Pm4CoreColorPalette` supports `InstanceCluster` (default), `SemanticCategory`, `ElevationRamp`, `MatchStatus`, `PlacementZ`, `Tile`, `MshdRegion`, and `SurfaceCount`:
+
+1. **`InstanceCluster` (Default)**: Calls `ComputeInstanceColor(...)` using golden-ratio HSV (`s = 0.78, v = 0.92`) seeded by `ck24` when nonzero, or quantized `(X, Y, Z)` anchor when `ck24 == 0` so adjacent doodads receive distinct hues.
+2. **`SemanticCategory`**: Maps `MSUR.GroupKey` (`+0x00`, `DominantGroupKey`, fallback `Ck24Type`) via `ComputeSemanticCategoryColor`:
+
+| Constant (`Pm4ColorCodingEngine`) | Surface Class | RGB | Meaning |
+|---|---|---|---|
+| `ColorDoodad` | `0x03` | `(0.96, 0.48, 0.22)` | M2 doodad walkable top (coral/tangerine) |
+| `ColorFloorLowest` | `0x10` | `(0.20, 0.82, 0.40)` | Lowest / ground-level WMO floor (forest green) |
+| `ColorFloorCommon` | `0x11`, `0x12` | `(0.15, 0.75, 0.90)` | Standard interior/WMO floors (cyan) |
+| `ColorFloorUpper` | `0x13` | `(0.30, 0.52, 0.95)` | Upper-level WMO floor (royal blue) |
+| `ColorFloorAngled` | `0x14` | `(0.72, 0.35, 0.90)` | Angled / roof surface (violet) |
+| `ColorTerrainLinker` | `0x01` | `(0.85, 0.85, 0.30)` | Terrain-linker class (lime) |
+| `ColorConnector` | `0x02` | `(0.10, 0.95, 0.85)` | Connector class (turquoise) |
+| `ColorGeneric` | other | `(0.65, 0.68, 0.72)` | Unclassified / generic surface (slate) |
+
+*(Spec 302: when `SemanticCategory` mode is active, `Pm4OverlayMeshRenderer` preserves the underlying semantic surface colors on selected objects instead of overwriting them flatly.)*
+
+3. **`ElevationRamp`**: Smoothly interpolates world `Z` across Navy `(0.08, 0.12, 0.40)` → Cyan `(0.12, 0.65, 0.85)` → Green `(0.25, 0.85, 0.38)` → Orange `(0.95, 0.62, 0.15)` → Pale Gold `(0.98, 0.95, 0.82)`.
+4. **`MatchStatus`**: `ColorMatched` `(0.22, 0.88, 0.38)`, `ColorUnmatched` `(0.95, 0.38, 0.28)` (`0x03`), `ColorDuplicated` `(1.00, 0.82, 0.10)`, `ColorIgnored` `(0.50, 0.55, 0.60)`.
+
+---
+
+## Markers / Saturated Signals (`Pm4OverlayColors.cs` & `Pm4ColorCodingEngine.cs`)
 
 | Token | RGB | Use |
 |---|---|---|
-| `GetPm4TypeColor(0x40)` | `(0.85, 0.55, 0.30)` | Ck24Type 0x40 (M2) |
-| `GetPm4TypeColor(0x80)` | `(0.80, 0.40, 0.25)` | Ck24Type 0x80 (M2 ext) |
-| `GetPm4TypeColor(other)` | `(0.80, 0.50, 0.30)` | Other Ck24Type |
-| `GetTypeFlagColor(0x03)` | `(0.30, 0.65, 0.45)` | TypeFlag 0x03 (M2 top) |
-| `GetTypeFlagColor(0x10)` | `(0.30, 0.55, 0.65)` | TypeFlag 0x10 (interior floor) |
-| `GetTypeFlagColor(0x12)` | `(0.80, 0.45, 0.45)` | TypeFlag 0x12 (exterior solid) |
-| `ColorFromHeight` | gradient `(0.45,0.55,0.80)` → `(0.80,0.50,0.45)` | Height color mode |
+| `Pm4ColorMscn` / `ColorConnector` | `(0.10, 0.95, 1.00)` / `(0.10, 0.95, 0.85)` | `MSCN` ordered boundary contour chain points (all `MSCN` entries rendered directly; **not** indexed by `MSUR._0x18`) |
+| `Pm4ColorMspv` / `ColorWall` | `(1.00, 0.20, 0.80)` / `(0.95, 0.78, 0.18)` | `MSPV` portal/wall vertices (cubes via `Pm4OverlayColors`; wall segments via `Pm4ColorCodingEngine.ColorWall`) |
+| `Pm4ColorMprl` / `ColorTerrainLinker` | `(0.40, 0.80, 0.85)` / `(0.85, 0.85, 0.30)` | `MPRL` terrain-contact points |
+| `Pm4ColorCentroid` | `(0.70, 0.55, 0.50)` | Per-object centroid pin |
+| `Pm4ColorHighlight` | `(0.20, 1.00, 0.95)` | Search/highlight match |
+| `Pm4ColorSelection` | `(1.00, 0.95, 0.20)` | Active selection highlight |
 
-## Markers / Free Saturated
-
-| Token | RGB | Use |
-|---|---|---|
-| `Pm4ColorMscn` | `(0.10, 0.95, 1.00)` | MSCN scene-graph connector anchor. One cube per MSUR surface (placed via `MSUR.MscnRefIndex`). Saturated cyan — pops against pastel mesh. See `pm4-chunk-semantics.md`. |
-| `Pm4ColorMspv` | `(1.00, 0.20, 0.80)` | MSPV path-vertex position. One cube per `MSPI` index reached from an `MSLK` link's path-vertex chain. Only present when surfaces are connected. Saturated magenta — pops against pastel mesh and against MSCN. See `pm4-chunk-semantics.md`. |
-| `Pm4ColorCentroid` | `(0.70, 0.55, 0.50)` | Per-object centroid pin (dark pastel) |
-| `Pm4ColorMprl` | `(0.40, 0.80, 0.85)` | MPRL position reference (medium pastel teal) |
-| `Pm4ColorHighlight` | `(0.20, 1.00, 0.95)` | **Search/highlight match — saturated teal** |
-| `Pm4ColorSelection` | `(1.00, 0.95, 0.20)` | **Group selection — saturated yellow** |
-
-## Anti-Patterns
-
-- ❌ Bright neon mesh (`(0.10, 1.00, 0.40)`) — clashes with the saturated signal family
-- ❌ White or near-white mesh — kills contrast with selection
-- ❌ Saturated highlights inside the pastel mesh palette — they don't pop
-- ❌ Saturated mesh that's also a selection color — can't tell what's selected
+---
 
 ## Source of Truth
 
-All PM4 color constants live in `wow-viewer/src/viewer/WoWViewer/Terrain/WorldScene.cs` near the `ColorFromHeight` / `GetPm4TypeColor` helpers, in the `// PM4 color system` block.
-
-When adding a new PM4 visualization, pick a family first. If the new visual is a **container**, use a light pastel. If it's a **mesh** (line/triangle), use a dark pastel. If it's a **signal** (marker/highlight/selection), use saturated.
-
-For the canonical reading of what each PM4 stream actually is (MSUR, MSCN, MSLK, MSPI, MSPV, MSVI, MSVT, MPRL) and the TypeFlags classification (`0x03` walkable M2-top, `0x10` walkable interior floor, `0x12` structural exterior solid), see `wow-viewer/docs/architecture/pm4-chunk-semantics.md`. The "MSCN = polygon centroids / MSPV = shared vertices" reading previously used in the palette doc is dead.
+- **Palette engine & RGB tokens**: `wow-viewer/src/core/WowViewer.Core.PM4/Services/Pm4ColorCodingEngine.cs`
+- **Viewer overlay tokens & legacy fallbacks**: `wow-viewer/src/viewer/WoWViewer/Terrain/Pm4/Pm4OverlayColors.cs`
+- **Viewer color service & mesh renderer**: `wow-viewer/src/viewer/WoWViewer/Terrain/Pm4/Services/Pm4ColorCodingService.cs`, `Pm4OverlayMeshRenderer.cs`
+- **Chunk semantics**: [`wow-viewer/docs/architecture/pm4-chunk-semantics.md`](pm4-chunk-semantics.md)

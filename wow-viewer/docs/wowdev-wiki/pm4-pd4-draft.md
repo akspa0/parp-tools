@@ -1,12 +1,8 @@
-# PM4 / PD4 — wowdev.wiki draft
+# PM4 / PD4 — Format Specification, `wowdev.wiki` Deltas & Rendering Guide
 
-> **Historical draft — current PM4 route changed 2026-10-20.** Read the
-> [PM4 measured format reference](../research/pm4-format-reference.md) and
-> [Spec 279](../../specs/279-decode-pm4-format/spec.md). This document retains older hypotheses,
-> incompatible subsets and now-refuted file-local reference assumptions. Its statements about
-> object IDs/types, point-node identities, coordinates and provenance are **not** automatically
-> current decoded facts. Do not publish it unchanged as a verified specification. PD4 observations
-> here are historical and are not re-certified by the new PM4 corpus measurements.
+**Baseline `wowdev.wiki` Articles:** [PM4](https://wowdev.wiki/PM4) · [PD4](https://wowdev.wiki/PD4)
+
+> **Reconciled 2026-12-04.** Aligned with the [PM4 measured format reference](../research/pm4-format-reference.md), [Spec 279](../../specs/279-decode-pm4-format/spec.md), and Specs 288–303. Confidence labels follow [wowdev-wiki/README.md](README.md): **Verified** (corpus-wide measurement or shared parser behavior), **Working interpretation** (active tooling/viewer interpretation backed by corpus evidence, not final native proof), and **Open** (observed but unclosed). PD4 observations are verified on the WoD garrison v48 sample and are not globally certified across all PD4 builds.
 
 **Status**: draft for wiki submission. Every claim below cites the command that produced it and the
 figure it produced, so an editor can re-run it.
@@ -29,8 +25,26 @@ consumption or for human editing — index streams are packed to tile exactly, p
 dense, and several fields carry more than one thing at a time. Fields that look malformed usually
 turn out to be a different reading rather than an error (see §1a).
 
-**Scope note**: this draft *corrects* two things the wiki currently states. Both corrections are
-measured, and both are called out explicitly rather than silently substituted.
+**Scope note**: this specification explicitly documents where empirical corpus measurements and rendering requirements diverge from the baseline [PM4](https://wowdev.wiki/PM4) and [PD4](https://wowdev.wiki/PD4) `wowdev.wiki` pages.
+
+## 0. `wowdev.wiki` Assumptions vs. Modifications
+
+| Field / Chunk | `wowdev.wiki` Assumption ([PM4](https://wowdev.wiki/PM4) / [PD4](https://wowdev.wiki/PD4)) | Empirically Verified / Codebase Modification |
+|---|---|---|
+| **`MVER`** | Shown as build/version `48` on PD4 (`0x3010` PM4 undocumented). | Format version (`16` with `0x30` high byte on PM4 = `12304`; `48` on PD4), not a client build stamp (§2). |
+| **PD4 `MSHD` / `MSLK` / `MSVT`** | PD4 lists `MSHD`, 20B `MSLK`, and `(MapOrigin - x, MapOrigin - y, z / 36)` on `MSVT`. | In the v48 PD4 sample (`MVER = 48`), `MSHD` is absent, `MSLK` uses a **24-byte stride**, and `MSVT` is object-local (`y, x, z` swapped, no `MapOrigin` subtraction). PM4 `MSVT.z` matches unscaled yard placements (apply `/36` only when source Z is in inches). |
+| **`MSUR._0x00`** | Marked *"bitmask32 flags"*. | **Surface class:** `0x03` = M2 doodad top (`100%` `_0x1C == 0`), `0x10..0x15` = placed/WMO floor & roof strata. Located at `+0x00` (not `+0x08`). |
+| **`MSUR._0x02`** | Unlabeled `uint8`. | **`mslk_index_count`**: window length into `MSLK` (not an attribute bitmask). |
+| **`MSUR._0x10`** | Unlabeled `float`. | **Signed plane distance**: `-dot(normal, v0)` in raw `MSVT` space (`99.998%` exact). |
+| **`MSUR._0x18`** | Described as an index into `MSCN`. | **Falsified:** **`mslk_first_index`**, start of this surface's contiguous window in `MSLK` (`0` overruns vs `6,240` into `MSCN`). |
+| **`MSUR._0x1C`** | Unlabeled `uint32` (often misread as packed `CK24` ID). | **IEEE-754 `float` `Placement.Z`** (`93.58%` bit-exact with `MODF`/`MDDF` `Position.Z`; `0.0f` = unattributed/doodad bucket). Equal-Z objects collide on `_0x1C`. |
+| **`MSLK._0x01`** | Unlabeled `uint8`. | **Zero-based source-polygon edge ordinal** (`0..count-1` in `MSVI`-window order, valid on `100%` of `1,273,335` links). |
+| **`MSLK._0x04`** | Called *"An index somewhere"*. | **Object-group ID** matching `MPRL._0x04` (`98.97%`); finer group reused across placements, not a unique placement ID. |
+| **`MSLK._0x0C` & `_0x10`** | `_0x0C` called *"0xffffffff"*; `_0x10` unlabeled. | `_0x0C` = packed target tile `0xFFFF0000 \| (tileY << 8) \| tileX` (reversed vs filename); `_0x10` = target `MSUR` index in that tile. |
+| **`MSCN`** | Noted only as *"n ≠ normals"*. | **Ordered boundary contour polyline/ring chain** (`4.417` yd median step, `6.09%` closed rings, `1.245` yd off `MSVT`). |
+| **`MPRL._0x00`, `_0x04`, `pos`** | `_0x00` called *"Always 0"*; `pos` unpermuted. | `_0x00` has `265` region IDs; `_0x04` = `MSLK._0x04` (NOT a heading angle); `position` is **permuted** `(Z, X, Y)` terrain-contact points (`MapOrigin - p.Z, MapOrigin - p.X, p.Y`). |
+| **`MPRR`** | Unlabeled `uint16[2]`. | **`4k+3` sentinel-delimited (`0xFFFF`) spatial quadtree index** over `MPRL`. |
+| **`MDBH`..`MDSF`** | Unexplained subchunk wrapper. | Destructible-building state links (`MDSF.msur_index` → `MDOS` state). |
 
 ---
 
@@ -41,10 +55,10 @@ data. They contain no renderable object geometry; they describe the surfaces cha
 on, how those surfaces connect, and what blocks movement between them.
 
 | | PM4 | PD4 |
-|---|---|---|
-| unit | one ADT tile | one WMO |
-| coordinates | distance-from-origin, tile-independent | object-local, centred near origin |
-| chunks | `MVER MSHD MSPV MSPI MSCN MSLK MSVT MSVI MSUR MPRL MPRR MDBH MDBI MDBF MDOS MDSF` | `MVER MCRC MSPV MSPI MSCN MSLK MSVI MSVT MSUR` |
+|---|---|
+| unit | one ADT tile (`MVER = 12304 / 0x3010`) | one WMO (`MVER = 48 / 0x0030`) |
+| coordinates | distance-from-origin, tile-independent (`MSVT`/`MSPV`/`MSCN` in YXZ; `MPRL` permuted) | object-local, centred near origin (`Pd4ResearchReader` swaps `X/Y` when parsing `MSVT`) |
+| chunks | `MVER MSHD MSPV MSPI MSCN MSLK MSVT MSVI MSUR MPRL MPRR MDBH MDBI MDBF MDOS MDSF` | `MVER MCRC MSPV MSPI MSCN MSLK MSVI MSVT MSUR` (`MSHD` is not present/parsed in the v48 sample; `MSLK` is **24 bytes/entry** vs 20 bytes in PM4) |
 
 PD4 is the per-model core; PM4 is that core placed into tile space plus the tile-level structures
 (placement lists, destructible-building payloads). The garrison PD4's `MSVT` spans
@@ -92,15 +106,15 @@ resemblance itself.
 
 | offset | type | meaning |
 |---|---|---|
-| `0x00` | uint8 | unknown (no measured semantic) |
+| `0x00` | uint8 | **surface class** (`0x03` = M2 doodad top, 100% `_0x1C == 0`; `0x10..0x15` = placed/WMO surfaces stratified by elevation) — **not** at `+0x08` (`+0x08` is `normal.y`) |
 | `0x01` | uint8 | **vertex count** of this surface |
 | `0x02` | uint8 | **count of this surface's `MSLK` entries** — see §4 |
-| `0x03` | uint8 | padding |
-| `0x04` | float[3] | surface normal |
-| `0x10` | float | plane distance |
+| `0x03` | uint8 | padding (always `0`) |
+| `0x04` | float[3] | surface normal (`+0x04` X, `+0x08` Y, `+0x0C` Z; matches polygon normal within `5°` for `506,626 / 518,092` surfaces) |
+| `0x10` | float | **signed plane distance** (`-dot(normal, v0)` in raw `MSVT` space: `518,080 / 518,092 = 99.998%`, median error `0`) |
 | `0x14` | uint32 | **first index into `MSVI`**, window length = `0x01` |
 | `0x18` | uint32 | **first index into `MSLK`**, window length = `0x02` — see §4 |
-| `0x1C` | float | **Z of the placement that produced this object** — see §5 |
+| `0x1C` | float | **Z of the placement that produced this object** (`0.0f` = unattributed/doodad bucket) — see §5 |
 
 A surface is a **polygon fan** over `MSVI[0x14 .. 0x14 + 0x01)` → `MSVT`. Faces = Σ(count − 2).
 
@@ -199,10 +213,7 @@ float in another file cannot also carry X and Y.
 **never above** — the signature of a model origin at or beneath the walkable floor (median
 normalised position −0.037).
 
-**Consequences.** Every "CK24" slice is a slice of a float; the nickname's "type" byte is the float's
-**exponent band**, which is why a tile appears to have only ~4 "types". Grouping by the value works
-only because distinct placements sit at distinct heights, and it **must collide for two objects at
-equal height**. `0x1C == 0` (`0.0f`) is not an object: it is the unattributed bucket, described in 5a.
+**Consequences.** Every "CK24" slice is a slice of a float; the nickname's "type" byte is the float's **exponent band**, which is why a tile appears to have only ~4 "types". Grouping by the value works only because distinct placements sit at distinct heights, and it **must collide for two objects at equal height** (resolved in viewer tooling by using composite `(TileX, TileY, ComponentId)` object identity). `0x1C == 0` (`0.0f`) is not an object: it is the unattributed/doodad bucket, described in §5a.
 
 The field carries **no X or Y**. A full per-object placement is `(placement.X, placement.Y, 0x1C)`,
 where X and Y come from the joined `MODF`/`MDDF` record and `0x1C` is both the join key and the
@@ -475,23 +486,17 @@ adjacency component first; there is no free join to lean on.
 
 ---
 
-## 7. `MPRR` — sentinel-delimited range records
+## 7. `MPRR` — spatial quadtree index over `MPRL`
 
-`MPRR` is a flat array of `uint16` pairs delimited by a sentinel (`Value1 == 0xFFFF`): 13,978,231
-non-sentinel entries in **3,171,410** runs across 502 files. The working description is **range
-records** — runs that delimit a span of something — and the structure supports that shape even though
-the referent is undecoded.
+`MPRR` is a flat array of `uint16` pairs (`17,150,640` records across `502` structured files) delimited by a sentinel (`Value1 == 0xFFFF`): `13,978,231` non-sentinel entries in **`3,171,410`** runs (`3,171,912` runs counted across all `616` files).
 
-**Runs are block-quantised.** **99.9843% of runs have length ≡ 3 (mod 4)**, measured over all **246**
-distinct run lengths, max 5019. Residues 0 and 2 are **empty**; the only 497 exceptions are residue 1.
-A run plus its terminating sentinel therefore always occupies a whole number of 4-entry (16-byte)
-blocks, and 75.5% are the minimal single block (3 data entries + 1 sentinel). **Any candidate reading
-must reproduce that quantisation.**
+**Runs are block-quantised (`4k + 3`).** **99.9843%** of runs have length `≡ 3 (mod 4)` across `246` distinct run lengths (max `5,019`); residues `0` and `2` are empty, with only `497` exceptions at residue `1`. A run plus its terminating sentinel occupies a whole number of 4-entry (16-byte) blocks, and `75.5%` are the minimal single block (`3` data entries + `1` sentinel).
 
-Eliminated so far: the run count matches **no** chunk's entry count (best 4/502 = 0.8%), so it is not
-a per-entry list for any known chunk. Value range tests are weak and non-discriminating (best
-non-self domain `MSVI` at 67.6% / 79.0%) and are **bound tests only** — a value in range never proves
-ownership.
+**Measured quadtree structure (`Working interpretation`):**
+- `record 0` and `record 1` are ordered spatial values in `3,171,133 / 3,171,912` runs (`99.98%`), though they match the exact min/max of the run's middle entries in only `0.04%` (`1,186` runs).
+- Middle entries (`records 2..n-2`) are valid `MPRL` indices in `1,966,930` runs (`62%`). `98.8%` of runs group `MPRL` points sharing a single `_0x04` object-group ID, and `100%` share a single `_0x00` region ID.
+- `record n-1` before `0xFFFF` is `(0, 768)` in `1,366,697` runs (`43%`).
+- Node widths/heights are powers of two (`2`, `1`, `4`, `8`, `32`, `16`). The first run of each file is a special header rather than a node.
 
 ## 7a. State of knowledge, field by field
 
@@ -504,76 +509,113 @@ table is the honest accounting of the rest, so a reader can tell a result from a
 | chunk | field | status | note |
 |---|---|---|---|
 | `MVER` | word | PARTIAL | low byte = version; **not** a build or size (measured). High byte `0x30` on PM4 UNKNOWN |
-| `MSHD` | `0x00` | PARTIAL | a **clamped world-unit span**, not a count — see below |
-| `MSHD` | `0x04` | PARTIAL | `== 1` marks a tile with **no surfaces**: 140 of 193 empty tiles, **0 of 309** tiles with geometry. Otherwise 207 distinct values over 309 geometry tiles, 62 shared by more than one tile. **All tile-coordinate readings eliminated** (packed XY 0/502, low byte as tile X or Y 1/502) |
-| `MSHD` | `0x08` | PARTIAL | the companion span on the other axis — see below |
-| `MSHD` | `0x0C`–`0x1C` | **MEASURED** | **zero in 502/502 files** — five reserved fields, not five mysteries |
-| `MSPV` | positions | MEASURED | wall vertices |
-| `MSPI` | indices | MEASURED | 2,418,205 fits, 0 misses into `MSPV` |
-| `MSCN` | positions | **MEASURED** | an **ordered chain**: consecutive entries sit a median 4.417 apart against 161.247 for a random same-file pair. Closes into short rings (6.09% of starts return within 0.5 in <=64 steps, against 1.79% shuffled; lengths decay from 3 while the shuffled control is flat). Lies a median 1.245 from the nearest `MSVT` vertex (control 50.188) - near, consistently offset, not coincident. Nothing indexes it because an ordered chain is its own edge list. Leading reading: a **navmesh contour**, unproven. NOT doodad data (§6b) |
-| `MSLK` | `MspiFirstIndex`/`Count` | MEASURED | wall-quad window; negative = open passage |
-| `MSLK` | `RefIndex` | MEASURED | neighbouring surface, 98.76% reciprocal |
-| `MSLK` | `_0x00` type flags | **MEASURED** | **a bitfield, and bit 0 means the record carries NO geometry**. Values 0x01 and 0x11 carry a wall window 0.0% of the time across 443,882 records; the other eight values carry one 100.0% of the time across 386,351. No exceptions either way. Only 10 of 32 combinations occur, using bits 0-4, and **bits 1 and 2 never co-occur** - a two-state selector with bits 3 and 4 as independent modifiers |
-| `MSLK` | `_0x04` | PARTIAL | **a group key whose groups are tiny** - 283,066 groups of exactly two against 250,192 singletons over 830,233 records, which is where the "near-unique" reading came from: 250,192 + 283,066 gives a distinct ratio of ~0.65 against the 0.676 measured. Values are always below the record count; they equal their own array index 0.21% of the time. **Not** an edge id joining half-edges - paired records are adjacent 7.11% of the time, share a `RefIndex` 0.38% (control 0.01%), and point at each other **0.08%**. Paired records share `TypeFlags` **99.82%** of the time. A pair is never a geometry record bound to an anchor: over 283,066 pairs, 77.09% are two anchors, 22.91% are two wall records, and one-of-each is **0.00%** - which follows from the shared `TypeFlags` once bit 0 is known to decide it. What a pair denotes is open |
-| `MSLK` | `SystemFlag` | **MEASURED** | **constant 32768 (0x8000)** across 486,819 records - no information content |
-| `MSLK` | `_0x02` | **MEASURED** | **constant 0** - real padding |
-| `MSLK` | `_0x01` subtype | **MEASURED as NOT a taxonomy** | 19 values that do not separate on anything: carries-wall 43-52%, mean window length 4.04, mean Z extent ~1.9 for every one of them, and each co-occurs with all 10 `_0x00` values. The counts decay like a counter rather than partitioning like a category - 229468, 218771, 211486, 131560, 28663, 7336, 1960, 613, 190, 84, 29, 26, 18, 8, 7, 6, 5, 2, 1. The name asserts a taxonomy the data denies; a sequence number or depth is the leading reading |
-| `MSLK` | `LinkId` | **MEASURED** | **a tile address**, packed **reversed** relative to the filename: `0xFFFF0000 \| (second << 8) \| first` for `<map>_<first>_<second>`. Stated as X and Y this is `(tileY << 8) \| tileX`, but that phrasing is the trap - readers whose tile parser calls the FIRST number X will get it backwards, so it is given by filename position here. Scored over 1,248,682 links in 305 files with diagonal tiles excluded (a tile whose two numbers are equal cannot separate the hypotheses): **98.74%** against a mismatched-tile control of **0.31%**; the filename order scores **0.00%**. High 16 bits are `0xFFFF` in 305/305 files. Names the tile a link's target lives in - 82.5% this tile, 17.5% an adjacent one, **0% any more distant tile** |
-| `MSVT` | positions | MEASURED | floor vertices |
-| `MSVI` | indices | MEASURED | 1,930,146 fits, 0 misses |
-| `MSUR` | `0x01`, `0x02`, `0x14`, `0x18`, `0x1C`, normal | MEASURED | see §3-§5 |
-| `MSUR` | `0x10` | PARTIAL | behaves as a signed plane distance |
-| `MSUR` | `0x00` | **MEASURED** | surface class - `0x03` marks doodad surfaces (100.0% carry no placement height); `0x10`-`0x15` are placed, stratified by height inside the object |
-| `MSUR` | `0x03` | **MEASURED** | **constant 0** - real padding |
-| `MPRL` | position | **MEASURED** | the **only permuted chunk**, and the permutation is now known: height is component **Y**, horizontal pair is **Z then X**, so ADT placement space is `(MapOrigin - p.Z, MapOrigin - p.X, p.Y)`. Of the six component orders, only this one puts the height inside the terrain range of the cell it sits over - **89.38%** of 69,659 points, median miss **0.000**, against a wrong-cell control of 19.27%; the other five score 0.00%-0.25%. The points mark where a placed model **meets the ground** (§6c) |
-| `MPRL` | `Unk02`, `Unk06` | **MEASURED** | **constant 65535 and 32768** across 54,295 records |
-| `MPRL` | `Unk14`, `Unk16` | **MEASURED as one flag plus a counter** | `Unk16` takes two values, `0x0000` (101,851) and `0x3FFF` (39,367); `Unk14`'s `0xFFFF` bucket is **also 39,367**, so the two fields mark the same records - one sentinel carried redundantly. Excluding it, `Unk14` is a small counter decaying from zero (31950, 29916, 24357, 12712, 2016, 653, 165, 47, 12, ...), not 14 categories |
-| `MPRL` | `Unk04` | **MEASURED** | **a footprint group id.** Points sharing a value sit a median **1.62** world units apart against **170.99** for random groups of the same size in the same file - roughly 105x tighter than chance, over 141,218 records. About 166 groups per file. It says which footprint a terrain-contact point belongs to. **It is NOT an angle:** the observed range is 0..38317 and a 16-bit heading scaled by `2*pi/65536` would reach ~65535. This project had such a conversion live in `Pm4ObjectPositionDecoder`; it has been removed |
-| `MPRL` | `Unk00` | PARTIAL | averages **1.0 distinct value per file**, so it is a per-TILE value rather than a per-point one; 95 distinct across 200 files. What it identifies is open. Note a spatial-coherence test on it is vacuous - with one group per file, within-group distance equals its own control by construction |
-| `MPRR` | everything | UNKNOWN | structure only (§7) |
-| `MDSF` | both indices | MEASURED | 2,684 fits, 0 misses; links a surface to a destruction state |
-| `MDOS`, `MDBH`, `MDBI`, `MDBF` | | PARTIAL | destructible-building payload; `MDBF` holds filenames. Present on essentially one tile in this corpus, so treat as unrepresentative. Note what `MDSF` + `MDOS` amount to together: a **per-surface destruction state**, i.e. a mechanism for swapping which surfaces are walkable as world state changes — the navmesh side of destructible buildings, which is era-appropriate for Cataclysm |
-| `MCRC` (PD4) | word | UNKNOWN | zero in the reference file |
+| `MSHD` | `0x00`, `0x08` | PARTIAL | clamped world-unit spans capped at `534` (`ceil(533.333)`). Earlier crossed correlations against point-stream spans (`+0.780`/`+0.847`) did not hold in Phase 3 (`r = 0.13–0.26` vs point streams; `r = 0.39–0.58` vs raw placement spans; `r = 0.7623 / 0.7946` vs `MDBH`) |
+| `MSHD` | `0x04` | PARTIAL | `== 1` marks a tile with **no surfaces**: 140 of 193 empty tiles, **0 of 309** tiles with geometry. Otherwise 207 distinct values over 309 geometry tiles, 62 shared by more than one tile. **All tile-coordinate readings eliminated** (packed XY 0/502, low byte as tile X or Y 1/502). Acts as a scene-region bucket, not a unique cross-tile owner |
+| `MSHD` | `0x0C`–`0x1C` | **Verified** | **zero in 502/502 files** — five reserved fields, not five mysteries |
+| `MSPV` | positions | **Verified** | wall/step portal vertices (only `43.15%` coincide with `MSVT` at `0.25 yd`, along shared floor-edge junctions) |
+| `MSPI` | indices | **Verified** | 2,418,205 fits, 0 misses into `MSPV` |
+| `MSCN` | positions | **Verified** | an **ordered polyline chain**: consecutive entries sit a median `4.417` apart against `161.247` random. Closes into short rings (`6.09%` return within `0.5` in `<= 64` steps vs `1.79%` shuffled). Lies a median `1.245` from nearest `MSVT` (`378,614` closer to boundary vs `281,007` interior; median `0.304` vs `0.554`). Nothing indexes it because an ordered chain is its own edge list. Leading reading: **navmesh boundary contour** (`Working interpretation`). NOT doodad data (§6b) |
+| `MSLK` | `MspiFirstIndex`/`Count` | **Verified** | vertical wall/step quad window (`98.05%` 4-index, `0%` Z-dominant); `MspiFirstIndex == -1` = open passage (`52.97%`) |
+| `MSLK` | `RefIndex` | **Verified** | target `MSUR` surface in the tile addressed by `LinkId` (`1,257,562` same-tile `100%` reciprocal; `15,773` cross-tile: `14,659` resolved to 8-neighbors, `1,114` to absent files, `0` out-of-range) |
+| `MSLK` | `_0x00` type flags | **Verified** | **a 5-bit connection-role bitfield**: bit `0` = no geometry (`0x01`/`0x11` carry no wall window `100%` across `443,882` records; other 8 values carry one `100%` across `386,351`). Bits `1` and `2` never co-occur. Bit `4` (`0x10`) = local-only (`0` cross-tile links for `17/18/20/26/28`) |
+| `MSLK` | `_0x04` | **Verified** | **object-group id** matching `MPRL._0x04` for `176,748 / 178,588` (`98.97%`) points; reused across placements (`283,066` pairs + `250,192` singletons; `5,155` groups map to one model, `20,543` multi-model, `3,466` none) |
+| `MSLK` | `SystemFlag` | **Verified** | **constant `32768` (`0x8000`)** across `486,819+` records |
+| `MSLK` | `_0x02` | **Verified** | **constant `0`** — real padding |
+| `MSLK` | `_0x01` (`Subtype`) | **Verified** | **zero-based source-polygon edge ordinal** (`0..count-1` in `MSVI`-window order), valid across all `1,273,335` records (Spec 279 Phase 2A: `674,013` boundary matches vs `137` shifted / `96` one-based; `536,142 / 598,882` vertical-plane alignment) |
+| `MSLK` | `LinkId` (`_0x0C`) | **Verified** | **tile address** packed `0xFFFF0000 \| (second << 8) \| first` (`98.74%` off-diagonal vs `0.00%` filename order; high 16 bits `0xFFFF` in `1,273,335 / 1,273,335` records). `82.5%` same tile, `17.5%` adjacent tile, `0%` distant |
+| `MSVT` | positions | **Verified** | floor vertices (YXZ pre-subtraction order in PM4; `Pd4ResearchReader` swaps X/Y in PD4) |
+| `MSVI` | indices | **Verified** | `1,930,146` fits, `0` misses |
+| `MSUR` | `0x01`, `0x02`, `0x14`, `0x18`, `0x1C`, normal | **Verified** | see §3–§5 (`+0x1C` collides for equal-Z objects) |
+| `MSUR` | `0x10` | **Verified** | **signed plane distance**: `-dot(normal, v0)` in raw `MSVT` space (`518,080 / 518,092 = 99.998%`, median error `0`) |
+| `MSUR` | `0x00` (`GroupKey`) | **Verified** | **surface class**: `0x03` = M2 doodad walkable top (`184,356` surfaces, `100%` `_0x1C == 0`); `0x10..0x15` = placed/WMO surfaces stratified by height (`0x10` lowest, `0x11/0x12` standard, `0x13` upper, `0x14` angled/roof). Located at `+0x00` (not `+0x08`, which is `normal.y`) |
+| `MSUR` | `0x03` | **Verified** | **constant `0`** — real padding |
+| `MPRL` | position | **Verified** | **only permuted chunk**: height is `Y`, horizontal pair is `(Z, X)`, so ADT placement space is `(MapOrigin - p.Z, MapOrigin - p.X, p.Y)` (`89.38%` inside cell terrain height range, median error `0.202`) |
+| `MPRL` | `Unk02`, `Unk06` | **Verified** | **constant `-1` (`0xFFFF`) and `32768` (`0x8000`)** across all `178,588` records |
+| `MPRL` | `Unk14`, `Unk16` | **Verified** | `Unk16` is `0x0000` (`101,851`) or `0x3FFF` (`39,367`); `Unk14 == -1` (`0xFFFF`) marks the exact same `39,367` records; otherwise a small decaying counter (`0..6+`) |
+| `MPRL` | `Unk04` | **Verified** | **object-group id** equal to `MSLK._0x04` (`98.97%`); median intra-group spacing `1.62` yd vs `170.99` random. **NOT an angle** (legacy helpers in `Pm4PlacementMath.cs` / `Pm4OverlayMprlHelpers.cs` still retain deprecated angle code) |
+| `MPRL` | `Unk00` | PARTIAL | region/zone parent ID (`265` distinct corpus-wide; every `_0x04` group maps to exactly one `_0x00`) |
+| `MPRR` | entries | **Working interpretation** | `4k+3` sentinel-delimited spatial quadtree index over `MPRL` (§7) |
+| `MDSF` | both indices | **Verified** | `2,684` fits, `0` misses; links destructible `MSUR` surfaces to `MDOS` states |
+| `MDOS`, `MDBH`, `MDBI`, `MDBF` | | PARTIAL | destructible-building payload (`MDBH=502, MDBI=10, MDBF=30, MDOS=526`); present essentially on one tile in this corpus |
+| `MCRC` (PD4) | word | **Open** | `0` in the v48 reference file (`MSHD` absent/unparsed in PD4 `Pd4ResearchReader`) |
 
 ### `MSHD.0x00` and `0x08` are clamped spans, not counts
 
-Both are capped at **534**, which is `ceil(533.333)` — the tile size in world units — and they
-saturate there on 27.5% of tiles with geometry and 76.2% of empty ones. Against the tile's geometry
-extents they correlate **crossed**, in exactly the axis order PM4 uses elsewhere (`MSVT.X` pairs with
-`MDDF.rawY`):
+Both are capped at **534**, which is `ceil(533.333)` — the tile size in world units — and they saturate there on `27.5%` of tiles with geometry and `76.2%` of empty ones. Against `MDBH` / content metrics they correlate at `r = 0.7623 / 0.7946` (Phase 3 `Pm4MshdProbe`) and `r = 0.39–0.58` against raw placement spans, whereas against individual point-stream spans (`MSCN`, `MSPV`, `MSVT`) `r = 0.13–0.26` with median differences of `+42` to `+96` units. Whatever they measure is related to tile content span rather than any single geometry stream's bounding box.
 
-| | vs X extent | vs Y extent |
-|---|---|---|
-| `0x00` | +0.406 | **+0.780** |
-| `0x08` | **+0.847** | +0.385 |
+Counting fields rather than chunks, much metadata remains open: **`MSHD`'s three live fields and several `MPRL`/`MPRR` details** lack final native names, while the core polygon, adjacency, contour, portal, and placement-Z structure is solidly established.
 
-So they are world-unit spans of the tile's content, clamped to the tile. They are **not** the extent
-of any point stream in the file: against `MSCN`, `MSPV` or `MSVT` individually the median difference
-runs +42 to +96 units and only about 2.4% of tiles land within 3 units. Whatever they measure is
-related to the tile's occupied span but is not a bounding box of the geometry as stored.
+---
 
-Counting fields rather than chunks, rather more is unknown than known. In particular **`MSHD`'s three
-live fields, all six `MPRL` unknowns, and the whole of `MPRR`** have no decoded meaning, and the
-index consumer for `MSCN` is missing. A reader should treat the geometry and adjacency story as
-solid and the header and per-record metadata as open.
+## 7b. How to Render PM4 and PD4 Data
+
+PM4 and PD4 carry non-renderable collision/navmesh geometry, so any renderer should present them as an interpretable debug/curation overlay above terrain and models.
+
+### 1. Coordinate Transforms
+- **PM4 surface, portal, and contour streams (`MSVT`, `MSPV`, `MSCN`):**
+  ```text
+  rendererX = MapOrigin - raw.X     // MapOrigin = 17066.66666 (32 * 533.33333)
+  rendererY = MapOrigin - raw.Y
+  rendererZ = raw.Z                 // apply /36.0 only if source is in internal inches
+  ```
+- **PM4 terrain-contact points (`MPRL`):** `MPRL.position` is permuted `(horizY, height, horizX)`:
+  ```text
+  rendererX = MapOrigin - p.Z
+  rendererY = MapOrigin - p.X
+  rendererZ = p.Y
+  ```
+- **PD4 object-local streams:** `Pd4ResearchReader` swaps `X/Y` while reading `MSVT` (`(y, x, z) -> (x, y, z)`). Render PD4 vertices directly around `(0, 0, 0)` (or multiply by a model placement matrix)—do **not** subtract `MapOrigin`.
+- **Z-fighting prevention:** Either enable `glPolygonOffset(-1.0, -1.0)` on overlay fills/lines or apply a small `+Z` lift (e.g., `+0.5` yd) above terrain/WMO surfaces.
+
+### 2. Geometry Construction
+1. **Walkable/Structural Surfaces (`MSUR` + `MSVI` + `MSVT`):** Skip entries with `IndexCount < 3`. Fan each polygon `[MsviFirstIndex .. +IndexCount)` around `v0`: emit triangles `(v0, v_i, v_{i+1})` for `i = 1..count-2`, and emit closed perimeter wireframe lines `(v_i, v_{(i+1) % count})` deduplicated by undirected vertex-index pair. Drop long artifact edges (e.g., `length > 64` yd).
+2. **Vertical Wall/Step Portals (`MSLK` + `MSPI` + `MSPV`):** For links with `MspiFirstIndex >= 0` and `MspiIndexCount >= 3`, read `MSPI[MspiFirstIndex .. +MspiIndexCount]` into `MSPV`, fan-triangulate as vertical quads (`0%` Z-dominant), and draw perimeter edges in a distinct wall color or toggleable layer.
+3. **Boundary Contours (`MSCN`):** Draw consecutive entries as polylines (breaking segments longer than a chain threshold, or rendering points as scaled markers/cubes).
+4. **Terrain Contact Pins (`MPRL`):** Draw vertical stem+head pins at transformed `MPRL` positions, grouped by `MPRL._0x04`.
+5. **3D Envelope Extrusion (Reconstruction Aid):** Compute a 2D convex hull over a component's surface vertices, find `topZ = max(Z)` and `baseZ` (`MSUR._0x1C` → mean `MPRL.Z` → bounds fallback → `topZ - 3.0`), and emit vertical hull wall quads/wireframes. Align doodad candidate models (`MSUR._0x00 == 0x03`) to `topZ - modelTopZ * scale` and WMO candidates to `baseZ`.
+
+### 3. OpenGL Pass Ordering, State & Coloring
+- **Render Pass:** Draw PM4/PD4 in **Pass 4 (Debug Overlays)** *after* opaque terrain/WMO/M2, liquids, and transparent models.
+- **Draw Order & State:**
+  1. **Translucent Fill:** Unlit `vec3 pos + vec4 color` (`alpha ~ 0.20`), `GL_BLEND` (`SRC_ALPHA, ONE_MINUS_SRC_ALPHA`), `glDepthMask(false)`, `glDisable(GL_CULL_FACE)`, optional depth-test toggle (`GL_LEQUAL` vs X-ray).
+  2. **Markers (`MSCN`, `MSPV`, `MPRL`):** Solid cubes or pins/polylines.
+  3. **Wireframe Lines:** Unlit `vec3 pos + vec3 color`, configurable `glLineWidth`, followed by selection/compound AABB bounds. Restore `glDepthMask(true)`, `glDisable(GL_BLEND)`, `glEnable(GL_CULL_FACE)`, and `glLineWidth(1.0)`.
+- **Color Palettes & Selection Preservation:**
+  - *Semantic Category:* Key off `MSUR._0x00` (`0x03` doodad, `0x10..0x13` floor elevation tiers, `0x14` angled/roof). Preserve semantic hues on selection (`lerp(color, selectionYellow, 0.25)`) so surface tiers stay readable.
+  - *Instance Cluster:* When `_0x1C != 0`, seed HSV hues from `_0x1C`; when `_0x1C == 0`, seed from quantized world anchor `(X, Y, Z)` + topological component so adjacent doodads contrast.
+  - *Cross-Tile Compound Assembly:* Stitch elevation-sliced hulls across 533.33-yd tile borders using coincident `MSCN` (`<= 0.5` yd), `MSPV` portal vertices, and `MSLK` cross-tile `LinkId` targets so clicking any piece highlights the whole multi-tile structure.
+
+### 4. Reference Implementation Notes (`wow-viewer`)
+- **Overlay renderer & geometry:** `wow-viewer/src/viewer/WoWViewer/Terrain/Pm4/Pm4OverlayMeshRenderer.cs`, `Pm4OverlayGeometry.cs`, `Pm4OverlayCoordinates.cs`, `Pm4ColorCodingService.cs`, `Pm4CompoundObjectService.cs`; core algorithms in `WowViewer.Core.PM4` (`Pm4ColorCodingEngine.cs`, `Pm4FootprintExtruder.cs`, `Pm4CentroidCalibration.cs`, `Pm4DirectModelMatcher.cs`, `Pm4SpatialClustering.cs`).
+- **Known viewer implementation quirks:**
+  - `LoadLoosePm4File` currently routes `.pd4` through `Pm4ResearchReader` instead of `Pd4ResearchReader` and applies `MapOrigin` subtraction rather than object-local rendering.
+  - `MSCN`/`MSPV` render as capped solid cubes (`15,000`/`8,000` caps) rather than polylines; `MSPV` wall quads are merged into parent surface VBOs (inheriting surface color instead of `ColorWall` and bypassing the `64`-yd edge filter).
+  - Uses `+0.5f` Z-lift rather than `glPolygonOffset`; `obj.Center` is computed after anchor-localization (placing un-transformed centroid pins near `(0, 0, 0)`); `ComputeTileFingerprint` omits several transform/filter states; `RebuildTileMeshGpuBuffer` uses tile-level culling only.
 
 ## 8. Reproducing these figures
 
-```
-pm4 msur-window        --input <dir> [--describe]     # §3.1, §4
-pm4 adjacency-components --input <dir> [--packed] [--surface-z]   # §4, §5, §6
-pm4 placement-z        --input <dir>                  # §5
-pm4 object-library     --input <dir> --output x.json  # §5
-pm4 mprr               --input <dir>                  # §7
-pm4 merge-bias         --input <dir>                  # §6
-pm4 linkid-order       --input <dir>                  # §7a, MSLK.LinkId byte order
-pm4 mscn-chain         --input <dir> --adt-dir <dir>  # §6 correction, §6b
-pm4 mprl-anchor        --input <dir> --adt-dir <dir>  # §6c
-pm4 terrain-recovery   --input <dir> --adt-dir <dir>  # §6c terrain samples
-pm4 modf-recovery      --input <dir> --adt-dir <dir>  # §6d
-pm4 asset-scoring      --input <dir> --adt-dir <dir>  # candidate-asset matching by shape
-pm4 zero-bucket        --input <dir>                  # §5a
-pm4 stretch-locality   --input <dir> --adt-dir <dir>  # §5a
+All commands below run via `WowViewer.Tool.Inspect` (see `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/`), with measurement receipts stored under `wow-viewer/specs/270-pm4-object-association-ledger-and-placement/evidence/` and `wow-viewer/specs/279-decode-pm4-format/evidence/`:
+
+```powershell
+# Core inspection & corpus audits
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 inspect --input <file.pm4>
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 audit-directory --input <dir>
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pd4 inspect --input <file.pd4>
+
+# Structural & format probes
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 msur-window --input <dir> [--describe]
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 adjacency-components --input <dir> [--packed] [--surface-z]
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 placement-z --input <dir>
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 mshd --input <dir>
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 bounds-audit --input <dir> --by-region
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 mprr --input <dir>
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 linkid-order --input <dir>
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 mscn-chain --input <dir> --adt-dir <dir>
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 mprl-anchor --input <dir> --adt-dir <dir>
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 terrain-recovery --input <dir> --adt-dir <dir>
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 modf-recovery --input <dir> --adt-dir <dir>
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 zero-bucket --input <dir>
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 stretch-locality --input <dir> --adt-dir <dir>
 ```
 
 `--adt-dir` wants the directory holding the tiles' ADTs. Two traps there, both of which produce a

@@ -97,11 +97,11 @@ buttons).
 
 ## Release line
 
-`eng/Version.props` = `0.7.0` (release-ready, verified 2026-11-27; release notes at [`docs/releases/v0.7.0.md`](../docs/releases/v0.7.0.md); CI publishes 4 viewer ZIPs + 4 ten-tool CLI ZIPs). Previous stable: reissued `v0.6.0.1` (2026-10-14; eight split/deduplicated ZIP assets); base stable: `v0.6.0` on `main` (2026-10-11).
+`eng/Version.props` = `0.7.1` (release-ready, verified 2026-11-30; release notes at [`docs/releases/v0.7.1.md`](../docs/releases/v0.7.1.md); CI publishes 4 viewer ZIPs + 4 ten-tool CLI ZIPs). Previous stable: `v0.7.0` (2026-11-27), `v0.6.0.1` (2026-10-14), base `v0.6.0` (2026-10-11).
 The v0.6 theme — modern data access + experimental terrain formats — maps to items F-01…F-12 (Epic 248)
 and R-01, R-02, R-10 (Epic 249). Integrated Help / Image Guide follow-up remains tracked by Spec 271; current release scope is set by the active epic triage and release planning.
 
-**Version sync (2026-11-27):** `eng/Version.props` is set to `0.7.0` (no prerelease suffix) for the `v0.7.0` GitHub Actions build and release (`wowviewer-build.yml` + `wowviewer-release.yml`). Older references to `v0.6.1-dev` in Spec 271's historical Phase B planning text remain superseded.
+**Version sync (2026-11-30):** `eng/Version.props` is set to `0.7.1` (hotfix over `0.7.0`) for the `v0.7.1` GitHub Actions build and release (`wowviewer-build.yml` + `wowviewer-release.yml`). Older references to `v0.6.1-dev` in Spec 271's historical Phase B planning text remain superseded.
 
 ## Status rules
 

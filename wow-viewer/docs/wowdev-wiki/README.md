@@ -1,29 +1,42 @@
 # wowdev.wiki Drafts
 
-These files are draft upgrade notes for eventual contributions back to wowdev.wiki.
+These files are standalone, engine-agnostic format specifications and rendering guides built as deltas over public `wowdev.wiki` pages.
 
-The goal is not to fork the spec into this repo. The goal is to keep small, copyable deltas that:
+Each draft:
 
-- start from the current public wowdev pages
-- add only repo-backed findings or clearly labeled runtime observations
-- preserve the wiki's existing structure and terminology where possible
-
-Naming rule for these drafts:
-
-- if a later wowdev page already has a stable name for the same data family, reuse that existing wiki term
-- do not propose global renames just because the current tooling uses a convenient local alias
-- when semantics are still open, keep the raw wiki field names and mention tooling aliases only as supporting notes
+- Cites the baseline `wowdev.wiki` article(s) directly.
+- Compares **`wowdev.wiki` assumptions vs. empirically verified / codebase modifications** up front.
+- Documents standalone binary layouts, math, and **rendering pipelines** (`WL*`, `LIT`, `PM4`/`PD4`, `DAT`) before listing `wow-viewer`-specific **Reference Implementation Notes** at the end.
 
 Confidence labels used in these drafts:
 
-- Verified: backed by current shared parser behavior, focused validation, or native-client/Ghidra evidence already recorded in this repo
-- Working interpretation: used by the shared stack today and supported by corpus evidence, but not yet proven as the final native semantic name
-- Open: useful observation worth carrying forward, but still needs deeper native or corpus proof
+- **Verified**: backed by shared parser/rasterizer behavior, corpus measurements, or native-client/Ghidra evidence recorded in this repo.
+- **Working interpretation**: used by active rendering/reconstruction pipelines and supported by corpus evidence, but not yet proven as the final native semantic name.
+- **Open**: observed field or behavior that still needs deeper native or corpus proof.
 
-Current drafts:
+## Current Drafts
 
-- Alpha page refresh: `alpha-draft.md`
-- ADT/v18 cross-page follow-ups: `adt-v18-followups.md`
-- PM4 current evidence-based reference: [PM4 format reference](../research/pm4-format-reference.md).
-  [PM4/PD4 draft](pm4-pd4-draft.md) is historical; it requires reconciliation before wiki submission.
-- **New page DAT v26** (MediaWiki markup, ready to paste): `dat-v26.wiki`, first documentation of version 26 of the DAT raw terrain project files (the source files ADTs are built from), first seen 2026-09-16 in `wow_classic_beta`. Backed by `specs/archived/237-adt-v26-terrain/evidence/` (scripts reproduce every number). Fill in the build number before submitting.
+| Draft | Baseline `wowdev.wiki` Page(s) | Scope |
+|---|---|---|
+| [`alpha-draft.md`](alpha-draft.md) | [Alpha](https://wowdev.wiki/Alpha) · [WDT](https://wowdev.wiki/WDT) · [WMO](https://wowdev.wiki/WMO) · [M2](https://wowdev.wiki/M2) | `0.5.3`–`0.5.5` `MPHD`, `MAIN`, headerless `MCNK` subchunks, `< 15000`B budget, `0x34`B `MCSE`, WMO v14, Alpha MDX, and wiki deltas |
+| [`adt-v18-followups.md`](adt-v18-followups.md) | [ADT/v18](https://wowdev.wiki/ADT/v18) · [Alpha](https://wowdev.wiki/Alpha) · [WDT](https://wowdev.wiki/WDT) | `0x10000` 64-bit holes, `MCNK` advance quirks & sparse `MCCV`, split ADTs, `MAID`/`MDID`, `MH2O` LVF, `MCBB`/`MCDD`/WMO `MDDL`, and wiki deltas |
+| [`lit-draft.md`](lit-draft.md) | [LIT](https://wowdev.wiki/LIT) · [DB/Light](https://wowdev.wiki/DB/Light) | `v2`/`v83`/`v84`/`v85` binary layout, interleaved AoS color tracks, `1/36` XZY & `FogEnd`, 2880-clock interpolation, local-zone blending, sun/sky/scene shader pipeline, and wiki deltas |
+| [`pm4-pd4-draft.md`](pm4-pd4-draft.md) | [PM4](https://wowdev.wiki/PM4) · [PD4](https://wowdev.wiki/PD4) | Corpus-verified PM4/PD4 spec (paired with [PM4 Format Reference](../research/pm4-format-reference.md)), wiki deltas, and full overlay/compound rendering guide |
+| [`wl-draft.md`](wl-draft.md) | [WLW](https://wowdev.wiki/WLW) · [WLM](https://wowdev.wiki/WLM) · [WLQ](https://wowdev.wiki/WLQ) | `WLW`/`WLM`/`WLL`/`WLQ` binary spec, reverse `4×4` vertex grid, wiki deltas, coordinate alignment, 257×257 rasterization, `MCLQ`/`MH2O` conversion, and OpenGL rendering pipeline |
+| [`dat-draft.md`](dat-draft.md) | [ADT/v22](https://wowdev.wiki/ADT/v22) · [ADT/v23](https://wowdev.wiki/ADT/v23) · [ADT/v18](https://wowdev.wiki/ADT/v18) | Generalized DAT `v22`/`v23`/`v26` spec, wiki deltas, `÷ 36` `AVTX`/`ANRM`/`ACVT` mesh pipeline, `AMAP` blend-weight→alpha math, and `ACDO` chunk-mean placement |
+| [`dat-v26.wiki`](dat-v26.wiki) | [ADT/v22](https://wowdev.wiki/ADT/v22) · [ADT/v23](https://wowdev.wiki/ADT/v23) | Ready-to-paste MediaWiki page for DAT v26 (`wow_classic_beta` `1.60.1.69876`, backed by `specs/archived/237-adt-v26-terrain/evidence/`) |
+
+## Other Formats Implemented in `WowViewer.Core.IO` / `WowViewer.Core.PM4`
+
+| Format Family | Baseline `wowdev.wiki` | Canonical Repo Readers / Writers |
+|---|---|---|
+| **WDT (`MPHD`, `MAIN`, `MAID`)** | [WDT](https://wowdev.wiki/WDT) | `wow-viewer/src/core/WowViewer.Core.IO/Maps/WdtSummaryReader.cs`, `WdtTileIndexReader.cs`, `LkWdtWriter.cs`, `Casc/CascArchiveCatalog.cs` |
+| **WDL (`MVER`, `MAOF`, `MARE`, `MAHO`)** | [WDL](https://wowdev.wiki/WDL) | `wow-viewer/src/core/WowViewer.Core.IO/Maps/WdlSummaryReader.cs`, `WdlWriter.cs` |
+| **WL\* (`WLW`, `WLM`, `WLL`, `WLQ`)** | [WLW](https://wowdev.wiki/WLW) · [WLM](https://wowdev.wiki/WLM) · [WLQ](https://wowdev.wiki/WLQ) | `wow-viewer/src/core/WowViewer.Core.IO/Maps/WlFileReader.cs`, `WlLiquidRasterizer.cs`, `Liquids/WlFile.cs`, `Liquids/WlToLiquidConverter.cs` |
+| **PHYS (5.0.1+ `.phys` physics)** | [M2/.phys](https://wowdev.wiki/M2/.phys) | `wow-viewer/src/core/WowViewer.Core.IO/Phys/PhysReader.cs` |
+| **PM4 / PD4** | [PM4](https://wowdev.wiki/PM4) · [PD4](https://wowdev.wiki/PD4) | `wow-viewer/src/core/WowViewer.Core.PM4/Services/Pm4ResearchReader.cs`, `Pd4ResearchReader.cs`, `Pm4BinaryWriter.cs` |
+| **M2 / MDX / SKIN (`MDLX`, `1.0`–`12.x`)** | [M2](https://wowdev.wiki/M2) · [MDX](https://wowdev.wiki/MDX) | `wow-viewer/src/core/WowViewer.Core.IO/M2Chunked/M2ModelReaderDispatcher.cs`, `M2Era100/M2Era100ModelReader.cs`, `M2Era1121/M2Era1121ModelReader.cs`, `M2/M2ModelReader.cs`, `M2/M2SkinReader.cs`, `Mdx/MdxFile.cs` |
+| **WMO (`v14`–`v17+`)** | [WMO](https://wowdev.wiki/WMO) | `wow-viewer/src/core/WowViewer.Core.IO/Wmo/WmoSummaryReader.cs`, `WmoGroupSummaryReader.cs`, `Converters/WmoV14ToV17Converter.cs`, `WmoV17ToV14Converter.cs` |
+| **BLP (`BLP0`, `BLP1`, `BLP2`)** | [BLP](https://wowdev.wiki/BLP) | `wow-viewer/src/core/WowViewer.Core.IO/Blp/BlpSummaryReader.cs`, `Blp2Writer.cs`, `Wc3/Wc3Blp0Decoder.cs` |
+| **DBC / DB2 (`WDBC`, `WDB2`, `WDC*`)** | [DBC](https://wowdev.wiki/DBC) · [WDC3](https://wowdev.wiki/WDC3) | `wow-viewer/src/core/WowViewer.Core.IO/Dbc/DbcReader.cs`, `DbcTableLoader.cs`, `Files/DbClientFileReader.cs` |
+| **MPQ & CASC Archives** | [MPQ](https://wowdev.wiki/MPQ) · [CASC](https://wowdev.wiki/CASC) | `wow-viewer/src/core/WowViewer.Core.IO/Files/MpqArchiveCatalog.cs`, `AlphaArchiveReader.cs`, `Casc/CascStorage.cs` |

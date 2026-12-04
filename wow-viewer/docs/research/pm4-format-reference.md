@@ -2,9 +2,9 @@
 
 PM4 is the per-ADT-tile server-side navigation file; PD4 is the per-WMO equivalent. Both are
 chunked binary files. This document describes the container, every chunk, the record layouts, the
-measured relationships between chunks, the coordinate transforms, and the questions that remain
-open. Field names follow the current wowdev.wiki articles (`PM4`, `PD4`); proposed names are
-collected separately in §9.
+measured relationships between chunks, the coordinate transforms, the rendering recipe, and the
+questions that remain open. Field names follow the current `wowdev.wiki` articles
+([PM4](https://wowdev.wiki/PM4), [PD4](https://wowdev.wiki/PD4)); proposed names and current C# property mappings are collected separately in §9.
 
 **Corpus:** 616 PM4 files (309 non-empty) from the 4.x-era `development` map, plus 2 PD4 files
 (`6or_garrison_workshop_v3_snow`, 6.0.1). All figures below were measured on that corpus. A
@@ -26,7 +26,7 @@ struct chunk {
 - No alignment padding between chunks.
 - No enforced chunk order. The canonical order is:
   `MVER MSHD MSPV MSPI MSCN MSLK MSVT MSVI MSUR MPRL MPRR MDBH MDBI MDBF MDOS MDSF`.
-- PD4 uses `MVER MCRC MSHD MSPV MSPI MSCN MSLK MSVT MSVI MSUR`.
+- PD4 uses `MVER MCRC MSPV MSPI MSCN MSLK MSVI MSVT MSUR` (`Pd4ResearchReader.cs` does not parse `MSHD`, reads 24-byte `MSLK` records, and swaps `X/Y` when parsing object-local `MSVT`).
 - A reader must walk the file by `size`; it must not assume a fixed chunk sequence.
 - Unknown signatures are skipped by `size` and their payload retained.
 
@@ -42,7 +42,7 @@ struct chunk {
 | `MSPV` | 12 | `C3Vector` path/connection vertices |
 | `MSPI` | 4 | `uint32` indices into `MSPV` |
 | `MSCN` | 12 | `C3Vector` node positions |
-| `MSLK` | 20 | Surface-adjacency records |
+| `MSLK` | 20 (24 in PD4) | Surface-adjacency records |
 | `MSVT` | 12 | `C3Vector` surface vertices |
 | `MSVI` | 4 | `uint32` indices into `MSVT` |
 | `MSUR` | 32 | Surface records |
@@ -168,6 +168,8 @@ struct {
   scores 0.00%. The high 16 bits are `0xFFFF` in 305 of 305 files. 82.5% of links target the same
   tile, 17.5% an adjacent tile, 0% a more distant tile.
 - `_0x12` is constant `0x8000` across 486,819 records.
+
+> **PD4 (`Pd4ResearchReader.cs`) differences:** In the v48 PD4 sample (`MVER = 48`), `MSLK` records have a **24-byte stride** (`Pd4MslkEntry`: `Flags`, `Unknown01`, `Unknown02`, `Index04`, and four raw `uint32` fields `Field08..Field14`) rather than the 20-byte PM4 layout, `MSHD` is not parsed, and `ParsePd4Msvt` reads `(y, x, z)` into object-local `(x, y, z)`.
 
 ### 3.8 `MSVT`
 
@@ -375,7 +377,7 @@ record n-1      : terminator
 ```
 
 - Run lengths are `4k + 3`.
-- The first two records are ordered spatial bounds in 3,171,133 of 3,171,912 runs (99.98%).
+- The first two records are ordered spatial values in 3,171,133 of 3,171,912 runs (99.98%), though they match the exact min/max of the run's middle indices in only 0.04% (`1,186` runs — see §4.13 Q12).
 - The middle values are valid `MPRL` indices in 1,966,930 runs (62%).
 - The last record is `(0, 768)` in 1,366,697 runs (43%); the other runs use a different terminator.
 - Across all 616 files the node width/height is a power of two:
@@ -568,22 +570,37 @@ is in internal inches.
 
 ## 6. Reader and renderer recipe
 
+### 6.1 Decoding
 1. Walk chunks by `fourcc` + `size`; do not assume order.
 2. Read `MVER` and reject unknown versions only if you cannot skip unknown chunks.
-3. Read `MSVT` and `MSVI`. A surface polygon is
-   `MSVI[MSUR.MSVI_first_index .. + MSUR._0x01)` into `MSVT`.
-4. Read `MSUR`. For each surface, the adjacency window is
-   `MSLK[MSUR._0x18 .. + MSUR._0x02)`.
-5. Read `MSLK`. Resolve `msur_index` in the tile named by `_0x0c` (low byte X, next byte Y). If the
-   addressed tile is absent, keep the record unresolved; do not substitute the current file.
-6. Read `MSPV`/`MSPI`. A record with `MSPI_index_count > 0` owns
-   `MSPI[MSPI_first_index .. + MSPI_index_count)` into `MSPV`; this is the vertical connection
-   geometry. `MSPI_first_index == -1` means open passage.
+3. Read `MSVT` and `MSVI`. A surface polygon is `MSVI[MSUR.MSVI_first_index .. + MSUR._0x01)` into `MSVT`.
+4. Read `MSUR`. For each surface, the adjacency window is `MSLK[MSUR._0x18 .. + MSUR._0x02)`.
+5. Read `MSLK`. Resolve `msur_index` in the tile named by `_0x0c` (low byte X, next byte Y). If the addressed tile is absent, keep the record unresolved; do not substitute the current file.
+6. Read `MSPV`/`MSPI`. A record with `MSPI_index_count > 0` owns `MSPI[MSPI_first_index .. + MSPI_index_count)` into `MSPV`; this is the vertical connection geometry. `MSPI_first_index == -1` means open passage.
 7. Read `MPRL` and `MPRR`. Group points by `MPRL._0x04`; use `MPRR` as the spatial index.
 8. Read `MSCN` as positions, not normals.
-9. Read the destructible-building family as `MDBH` count, `MDBI` indices, `MDBF` filenames, `MDOS`
-   state, `MDSF` associations.
-10. Apply the coordinate transform in §5 before placing geometry in world space.
+9. Read the destructible-building family as `MDBH` count, `MDBI` indices, `MDBF` filenames, `MDOS` state, `MDSF` associations.
+
+### 6.2 Rendering Pipeline
+1. **Transform Coordinates (§5):** Map PM4 `MSVT`/`MSPV`/`MSCN` via `(17066.666 - x, 17066.666 - y, z)` and `MPRL` via `(17066.666 - z, 17066.666 - x, y)`. For object-local PD4 (`MSVT` read as `(y, x, z)`), render around `(0, 0, 0)` without `17066.666` subtraction. Apply `glPolygonOffset` (or a small `+Z` bias) to prevent z-fighting with terrain/WMOs.
+2. **Triangulate Surfaces & Portals:** Fan each `MSUR` (`IndexCount >= 3`) from `v0` (`(v0, v_i, v_{i+1})`), emit deduplicated perimeter edges (`length <= 64` yd), and build `MSPI`/`MSPV` wall quads separately so they can be colored/toggled independently.
+3. **Draw Overlays in Pass 4 (after opaque, liquid, and transparent passes):**
+   - Translucent unlit triangle fill (`alpha ~ 0.20`, `Blend(SrcAlpha, OneMinusSrcAlpha)`, `DepthMask(false)`, `CullFace` OFF).
+   - `MSCN` boundary polylines/markers, `MSPV` portal markers, and `MPRL` ground-contact pins.
+   - Wireframe edges + optional extruded 3D convex-hull footprints (`topZ` down to `baseZ`) + selection/compound bounding boxes, restoring `DepthMask(true)`, `Blend` OFF, and `CullFace` ON.
+4. **Coloring & Multi-Tile Compounds:** Color surfaces by `MSUR._0x00` (`0x03` doodad vs `0x10..0x14` floor/roof strata) or quantized-anchor instance cluster (`_0x1C == 0`). Stitch cross-tile hulls via coincident `MSCN` (`<= 0.5` yd), `MSPV`, and `MSLK` links, and preserve semantic hues on selection (`lerp(color, selectionYellow, 0.25)`). See [pm4-pd4-draft.md §7b](../wowdev-wiki/pm4-pd4-draft.md#7b-how-to-render-pm4-and-pd4-data) for `wow-viewer`-specific renderer caveats.
+
+---
+
+## 6a. Post-2026-10-20 Viewer & Reconstruction Findings (Specs 288–303)
+
+Implementation across Specs 288–303 added the following verified runtime and matching conventions on top of the 2026-10-20 corpus reference:
+
+1. **`MSUR.GroupKey` (`+0x00`) Semantic Classes (`Pm4ColorCodingEngine.cs`, Spec 302)**: Viewer semantic coloring keys off `MSUR.GroupKey` at offset `+0x00` (`0x03` doodad, `0x10` lowest floor, `0x11/0x12` standard floors, `0x13` upper floor, `0x14` angled/roof). *(Note: XML comments in `Pm4ColorCodingEngine.cs` and Spec 302 refer to `"MSUR.0x08"` by typo; offset `+0x08` is `Normal.Y`, while runtime code reads `MSUR.GroupKey` at `+0x00`.)*
+2. **Composite Object Identity (`Pm4ObjectIdentity`, Spec 296)**: Because `MSUR._0x1C` (`CK24`) collides whenever distinct objects sit at equal elevation `Z` and merges all doodads into `0.0f`, viewer selection and shape-matching decouple topological components and assign composite `(TileX, TileY, ComponentId)` identity instead of grouping solely by `CK24`.
+3. **Top-Surface $Z_{\text{top}}$ Alignment & 3D Footprint Extrusion (`Pm4DirectModelMatcher.cs`, `Pm4FootprintExtruder.cs`, Spec 289)**: For doodad surfaces (`MSUR.GroupKey == 0x03`), placed M2 Z aligns to the walkable top (`posZ = prism.TopZ - modelTopZ * scale`), whereas WMO hulls align to `prism.BaseZ` (`MSUR._0x1C`). Footprint extrusion resolves base Z via `PlacementZ` → mean `MPRL.Z` → bounds fallback → `TopZ - 3.0f`.
+4. **`-X` Centroid Calibration & OBB Orientation (`Pm4CentroidCalibration.cs`, Spec 295)**: Asymmetric walkable floor hulls shift `PrismCentroid.X` relative to WMO bounding boxes (measured `-0.773` yd on unrotated `GuardTower_intact.wmo`); `Pm4FootprintExtruder.ComputePrincipalOrientation` uses the 2D OBB midpoint to eliminate vertex-density centroid bias.
+5. **Whole-Object & Cross-Tile Compound Assembly (`Pm4SpatialClustering.cs`, `Pm4CompoundObjectService.cs`, Specs 300–303)**: Elevation-sliced hulls assemble into `Pm4CompoundObject` structures and stitch across adjacent tile borders using coincident `MSCN` contour points (`<= 0.5` yd), `MSPV` portal vertices, and `MSLK` cross-tile links. *(Caveat: `Pm4CompoundObjectService.StitchCrossTileCompoundObjects` does not yet populate `MslkCrossTileTargets` / `OwnedSurfaceIndices` on `Pm4CrossTileCompoundDescriptor`, and legacy `Pm4OverlayGeometry` / `Pm4PlacementMath` / `Pm4OverlayMprlHelpers` still contain older `MscnRefIndex` and `MPRL.Unk04` angle-decode fallbacks.)*
 
 ---
 
@@ -635,29 +652,29 @@ ones that remain open.
 These are suggestions for the wiki editor. They are not part of the format and are not used as
 primary names above.
 
-| Chunk | Wiki name | Proposed name | Basis |
-|---|---|---|---|
-| `MSUR` | `_0x00` | `surface_class` | measured 3 for most M2-only, 16–19 for WMO-only |
-| `MSUR` | `_0x01` | `msvi_index_count` | window length into `MSVI` |
-| `MSUR` | `_0x02` | `mslk_index_count` | window length into `MSLK` |
-| `MSUR` | `_0x03` | `padding` | always 0 |
-| `MSUR` | `_0x04`/`_0x08`/`_0x0c` | `normal` | three floats |
-| `MSUR` | `_0x10` | `plane_distance` | float |
-| `MSUR` | `_0x18` | `mslk_first_index` | window start into `MSLK` |
-| `MSUR` | `_0x1c` | `placement_z` | float, bit-exact placement Z |
-| `MSLK` | `_0x00` | `flags` | observed bits |
-| `MSLK` | `_0x01` | `source_edge_index` | zero-based source-edge ordinal |
-| `MSLK` | `_0x04` | `object_group_id` | equals `MPRL._0x04` |
-| `MSLK` | `_0x0c` | `target_tile` | low byte X, next byte Y |
-| `MSLK` | `msur_index` | `target_msur_index` | target surface in the addressed tile |
-| `MSLK` | `_0x12` | `system_flags` | `0x8000` in PD4 v48 |
-| `MPRL` | `_0x00` | `region_id` | 265 values, one per object group |
-| `MPRL` | `_0x04` | `object_group_id` | equals `MSLK._0x04` |
-| `MPRL` | `_0x14` | `point_type` | 1,603 values |
-| `MPRL` | `_0x16` | `point_flags` | 507 values |
-| `MPRR` | `_0x00`/`_0x02` | `quadtree_node_min` / `quadtree_node_max` | first two records of a run |
-| `MPRR` | `_0x00` | `mprl_index` | middle records of a run |
-| `MPRR` | `_0x00` | `run_terminator` | last record of a run |
+| Chunk | Wiki name | Proposed name | Current C# Property (`Pm4ResearchChunkModels.cs`) | Basis |
+|---|---|---|---|---|
+| `MSUR` | `_0x00` | `surface_class` | `GroupKey` | measured 3 for most M2-only, 16–19 for WMO-only |
+| `MSUR` | `_0x01` | `msvi_index_count` | `IndexCount` | window length into `MSVI` |
+| `MSUR` | `_0x02` | `mslk_index_count` | `AttributeMask` *(legacy alias)* | window length into `MSLK` |
+| `MSUR` | `_0x03` | `padding` | `Padding` | always 0 |
+| `MSUR` | `_0x04`/`_0x08`/`_0x0c` | `normal` | `Normal` (`X`, `Y`, `Z`) | three floats |
+| `MSUR` | `_0x10` | `plane_distance` | `Height` / `PlaneDistance` | float (`-dot(normal, v0)`) |
+| `MSUR` | `_0x18` | `mslk_first_index` | `_0x18` (`MscnIndex`/`MscnRefIndex` *legacy*) | window start into `MSLK` |
+| `MSUR` | `_0x1c` | `placement_z` | `PackedParams` (`Ck24*` *legacy*) | float, bit-exact placement Z |
+| `MSLK` | `_0x00` | `flags` | `TypeFlags` | observed bits |
+| `MSLK` | `_0x01` | `source_edge_index` | `Subtype` | zero-based source-edge ordinal |
+| `MSLK` | `_0x04` | `object_group_id` | `GroupObjectId` | equals `MPRL._0x04` |
+| `MSLK` | `_0x0c` | `target_tile` | `LinkId` | low byte X, next byte Y |
+| `MSLK` | `msur_index` | `target_msur_index` | `RefIndex` | target surface in the addressed tile |
+| `MSLK` | `_0x12` | `system_flags` | `SystemFlag` | `0x8000` in PM4 and PD4 v48 |
+| `MPRL` | `_0x00` | `region_id` | `Unk00` | 265 values, one per object group |
+| `MPRL` | `_0x04` | `object_group_id` | `Unk04` | equals `MSLK._0x04` |
+| `MPRL` | `_0x14` | `point_type` | `Unk14` | 1,603 values |
+| `MPRL` | `_0x16` | `point_flags` | `Unk16` | 507 values |
+| `MPRR` | `_0x00`/`_0x02` | `quadtree_node_min` / `quadtree_node_max` | `Value1`, `Value2` | first two records of a run |
+| `MPRR` | `_0x00` | `mprl_index` | `Value1` | middle records of a run |
+| `MPRR` | `_0x00` | `run_terminator` | `Value1`, `Value2` | last record of a run |
 
 ---
 
