@@ -11,19 +11,9 @@ figure it produced, so an editor can re-run it.
 (`6or_garrison_workshop_v3_snow`, WoD). Placement ground truth is the companion split `_obj0.adt`
 set. All figures measured 2026-08-23/24 through this project's canonical reader — no hand-parsing.
 
-**Provenance and dating.** These are **server-side** files: they never shipped to players and are not
-read by the game client. The PM4 corpus is understood to date from around September 2010, during the
-Cataclysm beta, and to have reached the public through the streaming beta client — which staged raw
-map data on disk and deleted it once assembly finished, with an interruption leaving part of it
-behind. That account is first-hand and second-hand testimony rather than anything verifiable from the
-files, and is recorded here only because the **dating** matters for reading them; nothing below
-depends on it. What the files themselves support is a 4.x-era origin: the companion ADTs are the
-Cataclysm split form, and the format version is consistent across all 616.
+**Scope & file basis.** These are **server-side** files: they never shipped to players and are not read by the game client. The companion ADTs in the observed development corpus are the Cataclysm 4.x split form, and the `MVER` format version word (`0x3010`) is consistent across all 616 files.
 
-Being server-side data explains a good deal of what follows. Nothing here is laid out for fast client
-consumption or for human editing — index streams are packed to tile exactly, per-record metadata is
-dense, and several fields carry more than one thing at a time. Fields that look malformed usually
-turn out to be a different reading rather than an error (see §1a).
+Being server-side data explains a good deal of what follows. Nothing here is laid out for fast client consumption or for human editing — index streams are packed to tile exactly, per-record metadata is dense, and several fields carry more than one thing at a time. Fields that look malformed usually turn out to be a different reading rather than an error (see §1a).
 
 **Scope note**: this specification explicitly documents where empirical corpus measurements and rendering requirements diverge from the baseline [PM4](https://wowdev.wiki/PM4) and [PD4](https://wowdev.wiki/PD4) `wowdev.wiki` pages.
 
@@ -36,8 +26,8 @@ turn out to be a different reading rather than an error (see §1a).
 | **`MSUR._0x00`** | Marked *"bitmask32 flags"*. | **Surface class:** `0x03` = M2 doodad top (`100%` `_0x1C == 0`), `0x10..0x15` = placed/WMO floor & roof strata. Located at `+0x00` (not `+0x08`). |
 | **`MSUR._0x02`** | Unlabeled `uint8`. | **`mslk_index_count`**: window length into `MSLK` (not an attribute bitmask). |
 | **`MSUR._0x10`** | Unlabeled `float`. | **Signed plane distance**: `-dot(normal, v0)` in raw `MSVT` space (`99.998%` exact). |
-| **`MSUR._0x18`** | Described as an index into `MSCN`. | **Falsified:** **`mslk_first_index`**, start of this surface's contiguous window in `MSLK` (`0` overruns vs `6,240` into `MSCN`). |
-| **`MSUR._0x1C`** | Unlabeled `uint32` (often misread as packed `CK24` ID). | **IEEE-754 `float` `Placement.Z`** (`93.58%` bit-exact with `MODF`/`MDDF` `Position.Z`; `0.0f` = unattributed/doodad bucket). Equal-Z objects collide on `_0x1C`. |
+| **`MSUR._0x18`** | Unlabeled `uint32_t _0x18` (PD4 leaves `_0x18` unlabeled; earlier `wow-viewer` code treated it as an index into `MSCN`). | **`mslk_first_index`:** start of this surface's contiguous window in `MSLK` (`0` overruns vs `6,240` into `MSCN`). |
+| **`MSUR._0x1C`** | Unlabeled `uint32_t _0x1c` (earlier `wow-viewer` code read it as packed `CK24`). | **IEEE-754 `float` `Placement.Z`** (`93.58%` bit-exact with `MODF`/`MDDF` `Position.Z`; `0.0f` = unattributed/doodad bucket). Equal-Z objects collide on `_0x1C`. |
 | **`MSLK._0x01`** | Unlabeled `uint8`. | **Zero-based source-polygon edge ordinal** (`0..count-1` in `MSVI`-window order, valid on `100%` of `1,273,335` links). |
 | **`MSLK._0x04`** | Called *"An index somewhere"*. | **Object-group ID** matching `MPRL._0x04` (`98.97%`); finer group reused across placements, not a unique placement ID. |
 | **`MSLK._0x0C` & `_0x10`** | `_0x0C` called *"0xffffffff"*; `_0x10` unlabeled. | `_0x0C` = packed target tile `0xFFFF0000 \| (tileY << 8) \| tileX` (reversed vs filename); `_0x10` = target `MSUR` index in that tile. |
@@ -123,8 +113,7 @@ Polygon sizes are **not** triangles. In the garrison PD4: 4×2640, 5×385, 3×25
 
 ### 3.1 Correction: `0x18` indexes `MSLK`, not `MSCN`
 
-The wiki describes `_0x18` as an index into `MSCN`. Measured over 309 non-empty files
-(`pm4 msur-window`):
+PD4/PM4 leave `_0x18` unlabeled (`uint32_t _0x18`); earlier `wow-viewer` code treated it as an index into `MSCN`. Measured over 309 non-empty files (`pm4 msur-window`):
 
 | target | chain fits | Σ window lengths | target count | out of range | coverage |
 |---|---|---|---|---|---|

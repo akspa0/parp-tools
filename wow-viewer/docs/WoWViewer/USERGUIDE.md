@@ -221,7 +221,7 @@ Open **Workspace** on the left action rail:
 Open **PM4** (`P`) on the right action rail to access the unified PM4 Cockpit and restoration suite:
 
 - **Whole-Object & Cross-Tile Compound Selection**: elevation-sliced PM4 hulls are automatically assembled into unified 3D `Pm4CompoundObject` structures and stitched across adjacent 533.33-yard tile boundaries via coincident `MSCN` contour chains, `MSPV` portal vertices, and `MSLK` topological links. Clicking any triangle selects and bounds the whole structure across all spanning tiles.
-- **Multi-Palette Color Coding**: switch overlay palettes in the sidebar legend, including `SemanticCategory` (`MSUR.0x08` mapping doodads `0x03`, floor tiers `0x10..0x13`, angled roofs `0x14`, terrain linkers, and connectors) which preserves surface colors on selection.
+- **Multi-Palette Color Coding**: switch overlay palettes in the sidebar legend, including `SemanticCategory` (`MSUR.+0x00` `GroupKey` mapping doodads `0x03`, floor tiers `0x10..0x13`, angled roofs `0x14`, terrain linkers, and connectors) which preserves surface colors on selection.
 - **Quick Action Bar & Human-in-the-Loop Pairing**:
   - **Harvest Pairings from Placed Models**: scans resident and donor objects to learn verified hull-to-model rules (`<map>.pairings.json`).
   - **Visual PM4 Shape Library & Review Queue**: dual 2D footprint + elevation cards, calibrated `-X` centroid offset, 3D viewport proposal preview, and `Accept` / `Reject` / `Replace` review with persisted audit history.

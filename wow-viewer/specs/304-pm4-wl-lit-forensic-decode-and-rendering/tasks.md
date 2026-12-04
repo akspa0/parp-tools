@@ -1,0 +1,181 @@
+---
+description: "Task breakdown for Spec 304: PM4, WL*, and LIT Forensic Decode, Rendering & WoWEdit Weld/Unweld"
+---
+
+# Tasks: PM4, WL\*, and LIT Forensic Decode, Rendering & WoWEdit Weld/Unweld
+
+**Input**: Design documents from `wow-viewer/specs/304-pm4-wl-lit-forensic-decode-and-rendering/` (`spec.md`, `research.md`, `data-model.md`, `plan.md`)
+
+**Governance Rules (`AGENTS.md §4, §9, §10, §11`)**:
+- Do NOT begin Phase 1+ code edits until the operator approves Spec 304 and Phase 0 forensic probes confirm contracts.
+- Every checked `[x]` task MUST carry a compliant `§9.2` receipt in `evidence/` with changed file paths, exact verification commands/exit codes, and criterion-to-real-output evidence.
+- Zero new members in `WorldScene` or `ViewerApp`; zero edits to frozen archive/terrain/WMO/M2 readers or `AlphaWdtWriter.cs`.
+- All UI controls MUST use `SharedUiWidgets` and pass `wow-viewer/eng/ui/Verify-UiReference.ps1`.
+
+---
+
+## Phase 0: Read-Only Forensic Probes & Evidence Baseline
+
+**Purpose**: Resolve all remaining open format anomalies (`Exp M1/M2`, `Exp L1/L2`, `Exp C1/C2`, `Exp S1/S2/P1/H1`, `Exp W1`) on real `test_data` corpora with positive + shuffled negative controls before editing any writers or UI workbenches.
+
+- [ ] T001 [P] Implement read-only `MPRR` 16-byte block probes `Exp M1` (`76,463` `e2 != 0xFFFF` blocks with `flags ∈ {0x09,0x19,0x29}`) and `Exp M2` (`MPRL[e0]` parent vs. leaf `512×512` containment / 8B footer alignment) in `wow-viewer/src/core/WowViewer.Core.PM4/Research/Pm4MprrAnalyzer.cs` and `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/`
+- [ ] T002 [P] Implement read-only `MSLK` directionality (`Exp L1`: signed `dZ`, normal dot product, `MSUR._0x00` transition matrix on `0x02/0x04/0x0A/0x0C`) and `723` non-reciprocal co-edge probes (`Exp L2`) in `wow-viewer/src/core/WowViewer.Core.PM4/Research/Pm4ResearchLinkageAnalyzer.cs`
+- [ ] T003 [P] Implement read-only `MSCN` Spearman emission-order correlation (`Exp C1`) and duplicate contour loop probe (`Exp C2`) in `wow-viewer/src/core/WowViewer.Core.PM4/Research/Pm4MscnNatureAnalyzer.cs`
+- [ ] T004 [P] Implement read-only field probes `Exp S1` (`62` joined & `100,649` nonzero `MSUR._0x1C` misses vs. cross-tile `MODF`/scale), `Exp S2` (`MSUR._0x00 ∈ {20, 21}`), `Exp P1` (`MPRL._0x14/_0x16`), and `Exp H1` (`MSHD._0x00/_0x08/_0x04`) in `wow-viewer/src/core/WowViewer.Core.PM4/Research/` and `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/`
+- [ ] T005 [P] Implement read-only `WL*` `Data[0..63]` weld-slot probe (`Exp W1`) mapping each slot `0..15` and `subIndex ∈ {0..3}` to neighbor block edges/corners across all `3,949` real blocks in `wow-viewer/tests/WowViewer.Core.Tests/` or `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/AdtLiquidConvergenceSupport.cs`
+- [ ] T006 Execute Phase 0 probes on real `wow-viewer/test_data/` corpora and record positive vs. negative control results in `wow-viewer/specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md`
+
+**Checkpoint**: `Exp W1` and PM4 open anomalies settled and recorded in `evidence/phase0-forensic-receipt.md`.
+
+---
+
+## Phase 1: Foundational Core Models & Reader/Writer Parity
+
+**Purpose**: Establish single canonical core models and fix reader/interpolation bugs shared across CLI, tests, and viewer before UI/rendering work begins.
+
+### PM4 Core Foundation
+- [ ] T007 Replace `0xFFFF` run slicing with `MprrBlock16` 16-byte block parser (`Leaf`, `InternalQuadtree`, `FlaggedVariant`) in `wow-viewer/src/core/WowViewer.Core.PM4/Models/Pm4ResearchChunkModels.cs` and `wow-viewer/src/core/WowViewer.Core.PM4/Research/Pm4MprrAnalyzer.cs`
+- [ ] T008 Add unit tests verifying `100%` ordered `512×512` leaves and `< N_blk` internal quadtree pointers on real `development` PM4 chunks in `wow-viewer/tests/WowViewer.Core.PM4.Tests/Pm4PointReferenceProbeTests.cs`
+
+### WL\* Core Consolidation & Writer
+- [ ] T009 Consolidate duplicate `WlFile` models (`wow-viewer/src/core/WowViewer.Core/Maps/WlFile.cs` and `wow-viewer/src/core/WowViewer.Core.IO/Liquids/WlFile.cs`) into canonical `WlFileDocument`, `WlBlockRecord`, and `WlWeldLink[16]`
+- [ ] T010 Upgrade `wow-viewer/src/core/WowViewer.Core.IO/Maps/WlFileReader.cs` to preserve `RawLiquidType`, `CoordX`/`CoordY`, decoded `WlWeldLink[16]` (`Data[0..63]`), `Data[64..79]`, and `4`/`5`-byte trailing footers (`Block2Count`, `Block2Entries`, `TrailingFlagByte`) across `Version == 0, 1, 2`
+- [ ] T011 Implement byte-accurate binary writer `wow-viewer/src/core/WowViewer.Core.IO/Maps/WlFileWriter.cs` and update `wow-viewer/src/core/WowViewer.Core.IO/Liquids/WlToLiquidConverter.cs`
+- [ ] T012 Add `WL*` round-trip tests across real `original_development` `.wlw`/`.wlm`/`.wll` files (`70 / 70` byte-exact round-trip + `Version 0/1/2` trailers) in `wow-viewer/tests/WowViewer.Core.Tests/LiquidConvergenceAnalyzerTests.cs`
+
+### LIT Core Reader & Math Fixes
+- [ ] T013 [P] Fix `LitLightHeaderProfile.IsDefault` (`ChunkRadius ∈ {0, -1}`), `FalloffEnd` (`Dropoff` outer radius instead of additive `Radius + Dropoff`), and `ReadVersion02PreAlphaHeader` (preserve `0x44..0x83` second local light + DataSet 1 tracks) in `wow-viewer/src/core/WowViewer.Core.IO/Lit/LitProfileModels.cs`, `LitProfileReader.cs`, and `wow-viewer/src/core/WowViewer.Core/Lit/LitListEntrySummary.cs`
+- [ ] T014 [P] Preserve negative `FogStartScalar` (`-2.0..0.0`) by removing `[0, 1]` lower clamp in `wow-viewer/src/core/WowViewer.Core/Terrain/TerrainLightingMath.cs`
+- [ ] T015 Update `wow-viewer/tests/WowViewer.Core.Tests/LitProfileReaderTests.cs` and `TerrainLightingMathTests.cs` against real `areatest.lit` and `lights.lit` fixtures (`0x44..0x83` local light, DataSet 1 RGB tracks, `56/56` `Dropoff > Radius`, negative `FogStartScalar`)
+- [ ] T016 Capture Phase 1 core validation receipt (`dotnet test` outputs + `70/70` WL\* round-trip + LIT/PM4 metrics) in `wow-viewer/specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase1-core-receipt.md`
+
+**Checkpoint**: Core readers, writers, and math tests green; user story implementation phases unlocked.
+
+---
+
+## Phase 2: User Story 1 — PM4/PD4 Viewer Decoding & Rendering Fixes (Priority: P1)
+
+**Goal**: Fix all `7` verified viewer decoding/rendering bugs so `.pd4` loose loads, cross-tile `MSLK` stitching, target-tile filtering, `MPRL._0x04` joins, separate wall geometry, world-space centroids/heights, and `ComputeTileFingerprint` work accurately without adding `WorldScene` or `ViewerApp` members.
+
+**Independent Test**: Run `WowViewer.Core.PM4.Tests` and `WowViewer.Core.Tests` covering PD4 routing, cross-tile `LinkId` filtering, `MPRL._0x04` join, wall buffer decoupling, world centroid/Z calculation, and complete fingerprint invalidation.
+
+### Tests for User Story 1
+- [ ] T017 [P] [US1] Add unit tests covering loose `.pd4` routing (`Pd4ResearchReader`), `LinkId` target-tile filtering vs. cross-tile collisions, `MPRL._0x04` join, decoupled wall buffers, world-space centroid/Z bounds, and all missing `ComputeTileFingerprint` hash terms in `wow-viewer/tests/WowViewer.Core.PM4.Tests/`
+
+### Implementation for User Story 1
+- [ ] T018 [P] [US1] Route `.pd4` files in `LoadLoosePm4File` through `Pd4ResearchReader` preserving `(y,x,z)` coordinates without subtracting `MapOrigin` in `wow-viewer/src/viewer/WoWViewer/Terrain/Pm4/Pm4OverlayScene.cs`
+- [ ] T019 [P] [US1] Populate `MslkCrossTileTargets` and `OwnedSurfaceIndices` and remove invalid `tileMscn[(int)h.DominantMscnRefIndex]` indexing in `wow-viewer/src/viewer/WoWViewer/Terrain/Pm4/Services/Pm4CompoundObjectService.cs`
+- [ ] T020 [US1] Enforce target-tile `(LinkId & 0xFF, (LinkId >> 8) & 0xFF) == (fileTileX, fileTileY)` checks on local surface matching and fix `CollectLinkedPositionRefs` to join `MSLK._0x04 == MPRL._0x04` in `wow-viewer/src/viewer/WoWViewer/Terrain/Pm4/Pm4OverlayGeometry.cs`
+- [ ] T021 [P] [US1] Retire legacy `MSUR._0x18 -> MSCN` connector indexing (`Pm4PlacementMath.BuildConnectorKeys`, `SplitSurfaceGroupByMscnRef`) and legacy `MPRL._0x04` packed-angle math (`Pm4OverlayMprlHelpers.cs`, `Pm4PlacementMath.cs`), and fix stale `MSUR.0x08` XML comment to `MSUR.+0x00` in `wow-viewer/src/core/WowViewer.Core.PM4/Services/Pm4ColorCodingEngine.cs`
+- [ ] T022 [US1] Isolate `MSLK` wall triangles/lines out of `Pm4OverlayObject` floor buffers in `Pm4OverlayGeometry.cs`, `Pm4OverlayObject.cs`, and `wow-viewer/src/viewer/WoWViewer/Terrain/Pm4/Services/Pm4OverlayMeshRenderer.cs` so walls use `ColorWall` and toggle cleanly via `Pm4ShowPathWalls`
+- [ ] T023 [US1] Fix centroid pin localization (`PlacementAnchor + Center`), world-Z `_pm4MinObjectZ`/`_pm4MaxObjectZ` (`ElevationRamp` & `ColorMode.Height`), and add all missing filter/transform/highlight/Z-range/group-key hashes to `ComputeTileFingerprint` in `Pm4OverlayMeshRenderer.cs`, `Pm4OverlayScene.cs`, and `Pm4OverlayScene.Selection.cs` / `Pm4OverlayScene.Reports.cs`
+- [ ] T024 [US1] Capture Phase 2 PM4/PD4 receipt (file paths, `0` new `WorldScene`/`ViewerApp` members check, `dotnet test` PM4 output) in `wow-viewer/specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase2-pm4-viewer-receipt.md`
+
+**Checkpoint**: User Story 1 complete and independently verified via unit/integration tests.
+
+---
+
+## Phase 3: User Story 2 — WL\* Alignment, Terrain Clipping & WoWEdit Weld/Unweld (Priority: P1)
+
+**Goal**: Place `WL*` surfaces at true WoW world coordinates matching `MH2O`/`MCLQ` elevations, fix `WlLiquidRasterizer` tile AABB overlap, expose terrain-skirt display modes and `.wll`/`.wlm`/`.wlw` materials, and build owned `WlEditService` + `WlOverlayWorkbench` for interactive Weld/Unweld editing and `.wl*` saving.
+
+**Independent Test**: Verify `>= 51/60` `original_development` `WL*` files overlap true ADT basins (`ΔZ < 0.01` yd against `MH2O`), verify `WlLiquidRasterizer.BelongsToTile` captures straddling blocks, verify `WlEditService` Weld/Unweld updates `Data[0..63]` links & snaps/frees vertices with undo/redo + binary round-trip, and run `Verify-UiReference.ps1`.
+
+### Tests for User Story 2
+- [ ] T025 [P] [US2] Add coordinate-alignment, full-AABB `BelongsToTile`, `SkirtDimmed`/`ClippedAboveTerrain`, and Weld/Unweld + undo/redo tests in `wow-viewer/tests/WowViewer.Core.Editor.Tests/` and `wow-viewer/tests/WowViewer.Core.Tests/LiquidConvergenceAnalyzerTests.cs`
+
+### Implementation for User Story 2
+- [ ] T026 [US2] Fix `WlLiquidLoader` coordinate mapping (`WowWorldAligned` default `(MapOrigin - v.Y, MapOrigin - v.X, v.Z)`, true `(tx, ty)` binning, retaining opt-in `LegacyUnswapped` diagnostic toggle), add `RawProjectPlanes` / `SkirtDimmed` / `ClippedAboveTerrain` display modes, and apply `.wll`/`.wlm`/`.wlw` liquid type styling in `wow-viewer/src/viewer/WoWViewer/Terrain/WlLiquidLoader.cs`
+- [ ] T027 [P] [US2] Fix `BelongsToTile` to test the full 16-vertex XY AABB against tile bounds in `wow-viewer/src/core/WowViewer.Core.IO/Maps/WlLiquidRasterizer.cs`
+- [ ] T028 [US2] Implement owned `WlEditService` (`WeldBlocks`, `UnweldBlocks`, `SetBlockHeight`, shared vertex snap, reciprocal `Data[0..63]` slot update per `Exp W1`, undo/redo deltas, and `WlFileWriter` export) in `wow-viewer/src/core/WowViewer.Core.Editor/Liquids/WlEditService.cs`
+- [ ] T029 [US2] Implement `WlOverlayWorkbench` panel using `SharedUiWidgets` (file load/save, display mode toggle, ADT `MH2O`/`MCLQ` height delta inspector, weld-seam visualization, Weld/Unweld actions, Z editor, Undo/Redo) in `wow-viewer/src/viewer/WoWViewer/Workbench/Services/Liquid/WlOverlayWorkbench.cs` with zero new `WorldScene` or `ViewerApp` members
+- [ ] T030 [US2] Register all new `WlOverlayWorkbench` UI controls in `wow-viewer/eng/ui/ui-controls.json` and validate with `wow-viewer/eng/ui/Verify-UiReference.ps1`
+- [ ] T031 [US2] Capture Phase 3 WL\* & Weld/Unweld receipt in `wow-viewer/specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase3-wl-edit-receipt.md`
+
+**Checkpoint**: User Story 2 complete and independently verified (alignment + Weld/Unweld + UI registry pass).
+
+---
+
+## Phase 4: User Story 3 — LIT Local Zones, Multi-Band Sky, Water/Shadow/Weather/Underwater & Solar Option (Priority: P2)
+
+**Goal**: Bring viewer LIT evaluation and rendering in line with authentic `lights.lit` / `0.5.3` client semantics (`FalloffEnd` normalized local zone blending, `Track 7/9` float keying, negative `FogStartScalar`, `5`-band sky + Sun/Halo/Cloud, `WaterLight`/`WaterDark`, `GroundShadow`, Group `1`/`2` storm/underwater switching, and optional 2-cycle `Native0533368WorldLightDirection`) via owned `LitAtmosphereBridge`.
+
+**Independent Test**: Run `LitLoader` & renderer unit tests on `lights.lit` confirming Track `7`/`9` float curves ignore trailing stale slots, negative `FogStartScalar` computes dense near fog, normalized local zone blend weights are order-independent, and `Verify-UiReference.ps1` passes with new LIT/Solar toggles registered.
+
+### Tests for User Story 3
+- [ ] T032 [P] [US3] Add tests for `Track 7`/`Track 9` timestamped `FloatBands` (stale trailing values ignored, midnight wrap), normalized order-independent local zone falloff blending, Group `1`/`2` selection fallback, and `Native0533368WorldLightDirection` switch in `wow-viewer/tests/WowViewer.Core.Tests/`
+
+### Implementation for User Story 3
+- [ ] T033 [US3] Fix `LitLoader.cs` (`FalloffEnd` outer radius, normalized radial local-zone blending, `Track 7`/`Track 9` float curve interpolation, Group `1` Storm & Group `2` ClearWater evaluation, and full 18-track output snapshot) in `wow-viewer/src/viewer/WoWViewer/Terrain/LitLoader.cs`
+- [ ] T034 [US3] Create owned service `LitAtmosphereBridge` in `wow-viewer/src/viewer/WoWViewer/Terrain/Scene/Atmosphere/LitAtmosphereBridge.cs` wired through `SceneAtmosphere.cs` (zero new `WorldScene` / `ViewerApp` members) to feed local-zone toggle, weather storm weight, camera-underwater detection, 5-band sky + Sun/Halo/Cloud tracks, `WaterLight`/`WaterDark`, `GroundShadow`, and solar curve toggle
+- [ ] T035 [P] [US3] Upgrade `wow-viewer/src/viewer/WoWViewer/Rendering/SkyDomeRenderer.cs` (and shader uniforms) to evaluate all `5` sky gradient bands (`Tracks 2..6`), `Sun`/`SunHalo` (`9, 10`), `Cloud` (`12`), `FloatBands[2..5]`, and `HighlightSky` with backwards-compatible fallback when LIT is inactive
+- [ ] T036 [P] [US3] Wire LIT `WaterLight`/`WaterDark` (`Tracks 16, 17`) into `wow-viewer/src/viewer/WoWViewer/Terrain/LiquidRenderer.cs`, `wow-viewer/src/core/WowViewer.Core.Renderer/Liquid/LiquidRenderer.cs`, and `wow-viewer/src/viewer/WoWViewer/Rendering/WmoLiquidRenderer.cs`, and wire LIT `GroundShadow` (`Tracks 8, 15`) into `wow-viewer/src/viewer/WoWViewer/Terrain/TerrainRenderer.cs`
+- [ ] T037 [US3] Add opt-in `Native0533368WorldLightDirection` toggle alongside `TerrainSolarDirection` in `wow-viewer/src/viewer/WoWViewer/Terrain/TerrainLighting.cs`, expose LIT local-zone/weather/solar toggles via `SharedUiWidgets`, register in `wow-viewer/eng/ui/ui-controls.json`, and run `Verify-UiReference.ps1`
+- [ ] T038 [US3] Capture Phase 4 LIT rendering receipt in `wow-viewer/specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4-lit-rendering-receipt.md`
+
+**Checkpoint**: User Story 3 complete and independently verified.
+
+---
+
+## Phase 4B: User Story 4 — `0.5.3.3368 WoWClient.exe` REA/Ghidra Audit & Dead-Code Archaeology (Priority: P2)
+
+**Goal**: Verify 100% Alpha reader fidelity (`Exp A1..A6`), cross-verify US2/US3 liquid and LIT math against client code (`Exp A2`, `Exp A3`), catalog historically significant dead/unreferenced engine code (`Exp A7`), and produce technical documentation backed by REA Evidence IDs — without modifying frozen working readers (`AGENTS.md §4`).
+
+**Note on Sequencing**: `T044`–`T046` (`Exp A2` LIT & `Exp A3` WL\*/liquid) may run concurrently during Phase 0B as soon as `<client-root>/WoWClient.exe` (`0.5.3.3368`) is supplied, locking US2/US3 formulas against the client binary before Phase 3/4 lock.
+
+**Independent Test**: Open `<client-root>/WoWClient.exe` via `rea:open_binary` (`provider_id: "ghidra"`), execute `Exp A1..A7`, export `evidence/rea-053-evidence-bundle.json`, close the binary (`rea:close_binary`), and audit `evidence/alpha-053-rea-ledger.md`.
+
+- [ ] T044 [US4] Open operator-supplied `<client-root>/WoWClient.exe` (`0.5.3.3368`) via `rea:open_binary` (`provider_id: "ghidra"`), pin binary SHA-256 + segments (`list_segments`, `read_binary_inventory_summary`), and verify existing anchors (`0x699000` `CMapChunk::Create`, `0x69a0c0` `CreateRefs`)
+- [ ] T045 [P] [US4] Run `Exp A2` (`LIT`, Sky, Fog, Weather, Underwater & Solar) in REA (`search_strings`, `xrefs`, `analyze_function`, `procedure_pseudo_code`) cross-verifying `areatest.lit` v2 headers, `Dropoff = FalloffEnd`, `Track 7`/`Track 9` `FloatBands`, negative `FogStartScalar`, `Tracks 0..17`, `Groups 0..3`, and 2-cycle `phiTable` against US3
+- [ ] T046 [P] [US4] Run `Exp A3` (`WL*` / Map-Water & Liquid Renderer) in REA (`search_strings`, `search_bytes`, `analyze_function`) verifying liquid vertex/depth/alpha/UV math and searching for surviving WorldEdit / `*QIL` / `WLW` remnants
+- [ ] T047 [P] [US4] Run `Exp A1` (Alpha WDT / `MCNK` / `MCVT` / `MCNR` / `MCLY` / `MCAL` / `MCSH` / `MCLQ` / `MDDF` / `MODF`) in REA and diff every read offset/bitflag against `wow-viewer/src/core/WowViewer.Core.IO/Maps/` & `AlphaTerrainAdapter`
+- [ ] T048 [P] [US4] Run `Exp A4` (`WMO v14`: `CMapObj`, `CMapObjGroup`, `MOMO`, `MOHD`, `MOMT`, `MOGP`, `MOPY`, `MOCV`, `MOLT`, `MODD`, `MFOG`, `MLIQ`, BSP/portals) in REA and diff against `WmoV14ToV17Converter.cs` & `WmoFullLoader.cs`
+- [ ] T049 [P] [US4] Run `Exp A5` (Alpha `MDX` `MDLX` chunk readers) & `Exp A6` (`BLP0`/`BLP1` & Alpha `DBC` structs) in REA and diff against `wow-viewer/src/core/WowViewer.Core.IO/M2/`, `Blp/`, and `Dbc/`
+- [ ] T050 [US4] Run `Exp A7` (Dead Code, Unreferenced Functions, Debug/Console Commands & Unused FourCCs) in REA (`list_procedures`, caller-count-0 filtering on World/Map/Light/Model/Liquid subsystems, string/FourCC xrefs) cataloging historically significant unused code with `Observed`/`Inferred`/`Unknown` tags
+- [ ] T051 [US4] Export portable REA evidence bundle to `wow-viewer/specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/rea-053-evidence-bundle.json`, call `rea:close_binary`, and record full parity/discrepancy & dead-code ledger in `wow-viewer/specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/alpha-053-rea-ledger.md`
+- [ ] T052 [US4] Author technical reference `wow-viewer/docs/research/wow-0.5.3-client-binary-audit.md` and sync validated findings into `wow-viewer/docs/wowdev-wiki/alpha-draft.md`, `lit-draft.md`, and `wl-draft.md` citing REA Evidence IDs and virtual addresses
+- [ ] T053 [US4] **[Operator Gate — Frozen Reader Review]** Review `VerifiedBug` / `UnparsedHiddenField` entries in `evidence/alpha-053-rea-ledger.md` with operator approval before opening any bounded fix to frozen Alpha readers (`AGENTS.md §4`, `§9.1`)
+
+**Checkpoint**: User Story 4 REA binary audit complete, evidence bundle archived locally, binary closed, and technical reference authored.
+
+---
+
+## Phase 4C: User Story 5 — Weak-Signal Terrain (`±2.778` / `33.333×`) & Hidden Map-Construction Residue Forensics (Priority: P2)
+
+**Goal**: Fix weak-signal detection for raw-delta `MCVT` precision and arbitrary/eraser scale factors (`33.333×` / `Z = ±2.778` in `0.5.3` and designer-configured factors later), scan `ADT`, `Alpha WDT`, and `PM4` chunks for uncleaned WoWEdit construction residue, and expose results in a sibling `MapResidueWorkbenchService` without touching frozen readers or growing `TerrainWeakSignalRestoreService.cs` past `2,000` lines.
+
+**Independent Test**: Run `Exp R1..R6` probes (`evidence/phase4c-map-residue-receipt.md`), pass `MapResidueScannerTests.cs` (`|Z| > 500` ULP raw-delta, band-free compression, `MCNR` ratio, multi-chunk residue, flat/noise null controls), and verify `Verify-UiReference.ps1` + `< 2,000`-line file budget.
+
+- [ ] T054 [P] [US5] Run read-only probe `Exp R1` (raw-delta `MCVT` level counting, `Z = ±2.778` / `33.333×` cluster spike, arbitrary designer-scale estimation, `MCNR`-vs-`MCVT` gradient mismatch, cross-tile continuity vs. flat/noise null controls) across `wow-viewer/test_data/` and optional configured client maps
+- [ ] T055 [P] [US5] Run read-only probes `Exp R2` (holed-cell & sub-liquid geometry/paint/shadow residue) and `Exp R3` (orphan `MTEX`/`MMDX`/`MWMO`, unreferenced/buried `MDDF`/`MODF` respecting split `_obj0`/`_tex0`, trailing `MCAL`, disabled-`MCLQ` `0x0F` heights, phantom `MCSH`, and `MCNK`/`Alpha WDT` header slack bytes)
+- [ ] T056 [US5] Run read-only probes `Exp R4` (`PM4 ↔ ADT` ghost-structure correlation) and `Exp R5` (check `33.33333` / `2.77778` / `100/36` / `1/36` constants in `0.5.3.3368` REA session) and capture calibrated `Exp R1..R6` metrics + negative controls in `wow-viewer/specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4c-map-residue-receipt.md`
+- [ ] T057 [P] [US5] Add unit tests for raw-delta `MCVT` ULP resilience (`|Z| > 500`), band-free `IsCompressedRange`, `InAlphaEraserBand` (`±2.778`), `MCNR`-vs-`MCVT` mismatch, orphan/trailing/disabled-`MCLQ`/header-slack detection, and flat/noise null controls in `wow-viewer/tests/WowViewer.Core.Tests/MapResidueScannerTests.cs`
+- [ ] T058 [US5] Implement `WeakSignalResidueModels.cs` (`wow-viewer/src/core/WowViewer.Core/Maps/`) and `MapResidueScanner.cs` (`wow-viewer/src/core/WowViewer.Core.IO/Maps/`) using existing read-only parsing contracts (zero edits to frozen format readers)
+- [ ] T059 [US5] Implement sibling `MapResidueWorkbenchService.cs` (`SharedUiWidgets`) in `wow-viewer/src/viewer/WoWViewer/Workbench/Services/Archaeology/MapResidueWorkbenchService.cs` wiring `WeakSignalDetector.EstimateFactorFromRanges` and typed residue reports while keeping `TerrainWeakSignalRestoreService.cs` `< 2,000` lines and adding `0` `WorldScene`/`ViewerApp` members
+- [ ] T060 [US5] Register all new `MapResidueWorkbenchService` controls in `wow-viewer/eng/ui/ui-controls.json` and pass `wow-viewer/eng/ui/Verify-UiReference.ps1`
+- [ ] T061 [US5] Author technical reference `wow-viewer/docs/research/wow-map-hidden-residue-and-weak-signals.md` and sync confirmed hidden-data/eraser findings into `wow-viewer/docs/wowdev-wiki/alpha-draft.md`, `adt-v18-followups.md`, and `pm4-pd4-draft.md`
+- [ ] T062 [US5] **[Operator Visual Proof — US5]** Inspect raw-delta weak-signal amplified terrain (`±2.778` / arbitrary factor) and chunk-residue overlays (holed geometry, orphan placements, phantom `MCSH`, `PM4` ghosts) in live `WoWViewer` Archaeology workbench; record signoff in `wow-viewer/specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/final-receipt.md`
+
+**Checkpoint**: User Story 5 weak-signal & map-residue forensics complete and verified.
+
+---
+
+## Phase 5: Docs Sync & Operator Real-Client Visual Proof Gates
+
+**Purpose**: Reconcile `wowdev-wiki` drafts and reference documentation against proven code/probe results, then complete operator-owned live runtime visual verification.
+
+- [ ] T039 Sync validated Spec 304 findings (`MPRR` 16B blocks, `Exp W1` `Data[0..63]` weld layout, `areatest.lit`/`lights.lit` header & Track 7/9 float behavior, renderer capabilities, US4 `0.5.3.3368` REA summary, and US5 `±2.778` / map-residue mechanisms) into `wow-viewer/docs/wowdev-wiki/pm4-pd4-draft.md`, `wl-draft.md`, `lit-draft.md`, `alpha-draft.md`, `adt-v18-followups.md`, `wow-viewer/docs/research/pm4-format-reference.md`, and `wow-viewer/docs/WoWViewer/USERGUIDE.md`
+- [ ] T063 Audit active `wow-viewer/docs/` against `FR-037` (zero fabricated `"the community"` / wiki / folklore attributions; every wiki delta verified verbatim against cited wiki text)
+- [ ] T040 Run full verification sweep: `dotnet build wow-viewer/WowViewer.slnx -c Debug`, `dotnet test wow-viewer/WowViewer.slnx -c Debug`, `Verify-UiReference.ps1`, file-size `< 2,000` lines check, `WorldScene`/`ViewerApp` zero-new-members check, and `AlphaWdtWriter.cs`/reader untouched check
+- [ ] T041 **[Operator Visual Proof — US1]** Launch live `WoWViewer` on staged PM4/PD4 data and confirm loose `.pd4` rendering, cross-tile `MSLK` compound selection, decoupled wall colors (`ColorWall` & toggle), and world-space centroid pins / elevation colors
+- [ ] T042 **[Operator Visual Proof — US2]** Launch live `WoWViewer` on `development` ADTs + `WL*` overlays (and optional reference WoWEdit screenshot if supplied), confirm basins align with `MH2O`/`MCLQ` heights, inspect `SkirtDimmed` vs `ClippedAboveTerrain`, and perform interactive Weld/Unweld + `.wlw` save/reload
+- [ ] T043 **[Operator Visual Proof — US3]** Launch live `WoWViewer` on `development` with `lights.lit`, confirm local zone radial transitions, `5`-band sky + Sun/Halo/Cloud, `WaterLight`/`WaterDark`, underwater `ClearWater` + negative `FogStartScalar`, storm blend, and 2-cycle `0.5.3` solar toggle; record final signoff in `wow-viewer/specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/final-receipt.md`
+
+---
+
+## Dependencies & Execution Order
+
+- **Phase 0 -> Phase 1**: Phase 0 forensic probes (`T001–T006`) settle `Exp W1` (`Data[0..63]` slot convention) and PM4 sub-anomalies before `WlEditService` (`T028`) or PM4 match/classifier rules lock down.
+- **Phase 0B / Phase 4B (US4 REA `0.5.3.3368`)**: `T044–T046` (`Exp A2` LIT & `Exp A3` WL\*/liquid) may start concurrently in Phase 0 as soon as `<client-root>/WoWClient.exe` is supplied so client formulas inform US2/US3; `T047–T053` audit WDT/WMO/MDX/BLP/DBC & dead code strictly read-only until `T053` operator approval. `Exp R5` (`T056`) also cross-checks terrain/eraser constants (`33.333`, `2.778`) inside the `0.5.3.3368` binary session.
+- **Phase 1 -> US1 / US2 / US3 / US5**: Core `MprrBlock16` (`T007`), `WlFileDocument` + `WlFileWriter` (`T009–T011`), and `LitProfileReader` (`T013–T014`) unlock Phases 2, 3, and 4; Phase 4C (`US5`, `T054–T062`) runs in parallel cleanly on its own `MapResidueScanner` / `MapResidueWorkbenchService` vertical slice.
+- **Docs & Operator Visual Proof (`Phase 5`)**: Runs after Phases 2–4, 4B & 4C gates pass.
