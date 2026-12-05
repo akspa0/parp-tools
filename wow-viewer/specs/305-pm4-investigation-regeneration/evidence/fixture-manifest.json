@@ -1,0 +1,18 @@
+{
+  "generated": "2026-12-05",
+  "root": "wow-viewer/test_data/development",
+  "map": "development",
+  "buildIdentity": "development",
+  "note": "Digests measured directly from repository fixtures on 2026-12-05. Missing companions are recorded, not substituted from alternate roots.",
+  "sources": [
+    { "tile": "33_38", "role": "Pm4Classification", "path": "World/Maps/development/development_33_38.pm4", "sha256Prefix": "BDFBCDB1B359D2FD", "bytes": 207212, "availability": "Present" },
+    { "tile": "33_38", "role": "NativeAdtHeight", "path": "World/Maps/development/development_33_38.adt", "availability": "Missing" },
+    { "tile": "14_50", "role": "Pm4Classification", "path": "World/Maps/development/development_14_50.pm4", "sha256Prefix": "C67080005777DD1F", "bytes": 576228, "availability": "Present" },
+    { "tile": "14_50", "role": "NativeAdtHeight", "path": "World/Maps/development/development_14_50.adt", "sha256Prefix": "2E78E3E088A393F2", "bytes": 337107, "availability": "Present" },
+    { "tile": "42_49", "role": "Pm4Classification", "path": "World/Maps/development/development_42_49.pm4", "sha256Prefix": "87E22EB2FBFFED5D", "bytes": 4117692, "availability": "Present" },
+    { "tile": "42_49", "role": "NativeAdtHeight", "path": "World/Maps/development/development_42_49.adt", "availability": "Missing" },
+    { "tile": "13_28", "role": "Pm4Classification", "path": "World/Maps/development/development_13_28.pm4", "sha256Prefix": "F048C3803EA58177", "bytes": 4256, "availability": "Present" },
+    { "tile": "13_28", "role": "NativeAdtHeight", "path": "World/Maps/development/development_13_28.adt", "sha256Prefix": "1039A4F4D3FA91CE", "bytes": 304256, "availability": "Present" },
+    { "tile": "map", "role": "WdlHeight", "path": "World/Maps/development/development.wdl", "sha256Prefix": "1161BC93895C6381", "bytes": 1719068, "availability": "Present" }
+  ]
+}

@@ -18,10 +18,10 @@
 
 **Purpose**: Evidence root, shared models and fixture manifest. No user-story work begins before this phase.
 
-- [ ] T001 Create evidence root `wow-viewer/specs/305-pm4-investigation-regeneration/evidence/` with receipt skeletons for phases 0–4
-- [ ] T002 [P] Add `SourceAsset`, `SourceRole`, `SourceAvailability` per `data-model.md §1.1` in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/SourceAsset.cs`
-- [ ] T003 [P] Add fixture manifest with measured sizes and SHA-256 prefixes from `research.md §1` in `wow-viewer/specs/305-pm4-investigation-regeneration/evidence/fixture-manifest.json`
-- [ ] T004 Register thin `inspect pm4-investigation` command group in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/Program.cs` and `Pm4InvestigationCommandSupport.cs`
+- [x] T001 Create evidence root `wow-viewer/specs/305-pm4-investigation-regeneration/evidence/` with receipt skeletons for phases 0–4
+- [x] T002 [P] Add `SourceAsset`, `SourceRole`, `SourceAvailability` per `data-model.md §1.1` in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/SourceAsset.cs`
+- [x] T003 [P] Add fixture manifest with measured sizes and SHA-256 prefixes from `research.md §1` in `wow-viewer/specs/305-pm4-investigation-regeneration/evidence/fixture-manifest.json`
+- [x] T004 Register thin `inspect pm4-investigation` command group in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/Program.cs` and `Pm4InvestigationCommandSupport.cs`
 
 ---
 
@@ -31,10 +31,10 @@
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T005 Implement source resolution and digest verification against `SourceAsset.Sha256` and `SourceAsset.ResolvedPath` (`data-model.md §1.1`) in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/SourceResolver.cs`
-- [ ] T006 Implement file-order ↔ viewer-order tile mapping with the `TileWitness.ViewerTileX`/`ViewerTileY` swap validation (`data-model.md §1.2`) in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/TileCoordinateMap.cs`
-- [ ] T007 [P] Implement `AvailabilityMask` and input-role assignment helpers (`data-model.md §3.1`) in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/AvailabilityMask.cs`
-- [ ] T008 Implement Markdown + JSON-sidecar receipt writer under `wow-viewer/specs/305-pm4-investigation-regeneration/evidence/` in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/ReceiptWriter.cs`
+- [x] T005 Implement source resolution and digest verification against `SourceAsset.Sha256` and `SourceAsset.ResolvedPath` (`data-model.md §1.1`) in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/SourceResolver.cs`
+- [x] T006 Implement file-order ↔ viewer-order tile mapping with the `TileWitness.ViewerTileX`/`ViewerTileY` swap validation (`data-model.md §1.2`) in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/TileCoordinateMap.cs`
+- [x] T007 [P] Implement `AvailabilityMask` and input-role assignment helpers (`data-model.md §3.1`) in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/AvailabilityMask.cs`
+- [x] T008 Implement Markdown + JSON-sidecar receipt writer under `wow-viewer/specs/305-pm4-investigation-regeneration/evidence/` in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/ReceiptWriter.cs`
 
 **Checkpoint**: Foundation ready — user story implementation can begin in priority order.
 
@@ -46,12 +46,14 @@
 
 **Independent Test**: Use `33_38` and its resolved sources, `14_50` (native ADT), `42_49` (WDL fallback) and `13_28` (no-object-geometry). Fixed-camera isolated passes identify the terrain or record a missing-input condition; native and fallback counts match the selected topology.
 
-- [ ] T009 [P] [US1] Add `TileWitness` model with `MeshTopology`, `TriangleCount`, `ClassificationCoverage`, `NativeSampleCount`, `FallbackSampleCount`, `MissingHeightMask` and `HoleMaskDigest` (`data-model.md §1.2`) in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/TileWitness.cs`
-- [ ] T010 [US1] Implement isolated-pass capture recording camera/layer state, selected path or archive member and digest for the four control tiles in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/PassCaptureService.cs`
-- [ ] T011 [US1] Implement topology identification (`NativeAdtMcnk` / `FallbackLattice` / `NoMesh`) and triangle count against the submitted mesh and hole mask in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/TopologyIdentifier.cs`
-- [ ] T012 [US1] Implement source sample-density and missing-height-mask reporting on resample/export in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/SampleDensityReporter.cs`
-- [ ] T013 [US1] Add `inspect pm4-investigation source-topology` wrapper in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/Pm4InvestigationCommandSupport.cs`
-- [ ] T014 [US1] Verify SC-001 on real fixtures and write `evidence/phase0-source-topology-receipt.md` with §9.2 criterion→evidence table
+- [x] T009 [P] [US1] Add `TileWitness` model with `MeshTopology`, `TriangleCount`, `ClassificationCoverage`, `NativeSampleCount`, `FallbackSampleCount`, `MissingHeightMask` and `HoleMaskDigest` (`data-model.md §1.2`) in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/TileWitness.cs`
+- [x] T010 [US1] Implement isolated-pass capture recording camera/layer state, selected path or archive member and digest for the four control tiles in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/PassCaptureService.cs`
+- [x] T011 [US1] Implement topology identification (`NativeAdtMcnk` / `FallbackLattice` / `NoMesh`) and triangle count against the submitted mesh and hole mask in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/TopologyIdentifier.cs`
+- [x] T012 [US1] Implement source sample-density and missing-height-mask reporting on resample/export in `wow-viewer/src/core/WowViewer.Core.IO/PM4Investigation/SampleDensityReporter.cs`
+- [x] T013 [US1] Add `inspect pm4-investigation source-topology` wrapper in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/Pm4InvestigationCommandSupport.cs`
+- [x] T014 [US1] Verify SC-001 on real fixtures and write `evidence/phase0-source-topology-receipt.md` with §9.2 criterion→evidence table
+
+**Receipt:** [`evidence/phase0-us1-receipt.md`](evidence/phase0-us1-receipt.md) — files, commands + exit status, and criterion→real-output table.
 
 **Checkpoint**: US1 independently verifiable; MVP increment complete.
 

@@ -89,6 +89,9 @@ switch (area)
 	case "phase0-forensic":
 		WowViewer.Tool.Inspect.Phase0ForensicCommandSupport.Run(tail);
 		break;
+	case "pm4-investigation":
+		WowViewer.Tool.Inspect.Pm4InvestigationCommandSupport.Run(tail);
+		break;
 	case "restore-unauthored":
 		WowViewer.Tool.Inspect.Pm4RestoreUnauthoredSupport.Run(tail);
 		break;

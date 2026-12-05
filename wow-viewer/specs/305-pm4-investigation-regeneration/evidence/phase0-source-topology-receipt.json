@@ -1,0 +1,214 @@
+﻿[
+  {
+    "TileLabel": "33_38",
+    "ViewerTileX": 38,
+    "ViewerTileY": 33,
+    "CameraState": "fixed",
+    "LayerState": "base\u002Bpm4",
+    "Sources": [
+      {
+        "LogicalName": "development_33_38.pm4",
+        "ResolvedPath": "World/Maps/development/development_33_38.pm4",
+        "Sha256": "BDFBCDB1B359D2FDCBCFC77808EF3F08508A65393381811411A2351D19C24D2A",
+        "LengthBytes": 207212,
+        "Role": 0,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      },
+      {
+        "LogicalName": "development_33_38.adt",
+        "ResolvedPath": "World/Maps/development/development_33_38.adt",
+        "Sha256": "",
+        "LengthBytes": 0,
+        "Role": 3,
+        "Availability": 1,
+        "BuildIdentity": "development"
+      },
+      {
+        "LogicalName": "development.wdl",
+        "ResolvedPath": "World/Maps/development/development.wdl",
+        "Sha256": "1161BC93895C63813D3AFD91A8DC750205DCA4A16AD079F2C486F64286E70B1B",
+        "LengthBytes": 1719068,
+        "Role": 4,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      },
+      {
+        "LogicalName": "development_33_38.png",
+        "ResolvedPath": "World/Textures/Minimap/development_33_38.png",
+        "Sha256": "FEF1F5A8958C74EDBD281140FAA3B2EABD3CB916E0C0D1065025A766F4EDD5E4",
+        "LengthBytes": 841,
+        "Role": 7,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      }
+    ],
+    "Topology": 1,
+    "TriangleCount": 1024,
+    "ClassificationCoverage": 262144,
+    "NativeSampleCount": 0,
+    "FallbackSampleCount": 545,
+    "MissingHeightMask": [
+      "NativeAdtHeight:development_33_38.adt"
+    ],
+    "HoleMaskDigest": ""
+  },
+  {
+    "TileLabel": "14_50",
+    "ViewerTileX": 50,
+    "ViewerTileY": 14,
+    "CameraState": "fixed",
+    "LayerState": "base\u002Bpm4",
+    "Sources": [
+      {
+        "LogicalName": "development_14_50.pm4",
+        "ResolvedPath": "World/Maps/development/development_14_50.pm4",
+        "Sha256": "C67080005777DD1FCEBCEC8939086CED90AD4F62B5FEB06C9C35CCC996E03B8F",
+        "LengthBytes": 576228,
+        "Role": 0,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      },
+      {
+        "LogicalName": "development_14_50.adt",
+        "ResolvedPath": "World/Maps/development/development_14_50.adt",
+        "Sha256": "2E78E3E088A393F2B88F2195AE50A3D5DC4B4267C1C1FC5F72AB7BDD02B04D7D",
+        "LengthBytes": 337107,
+        "Role": 3,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      },
+      {
+        "LogicalName": "development.wdl",
+        "ResolvedPath": "World/Maps/development/development.wdl",
+        "Sha256": "1161BC93895C63813D3AFD91A8DC750205DCA4A16AD079F2C486F64286E70B1B",
+        "LengthBytes": 1719068,
+        "Role": 4,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      },
+      {
+        "LogicalName": "development_14_50.png",
+        "ResolvedPath": "World/Textures/Minimap/development_14_50.png",
+        "Sha256": "DF618A088F8BD884F21942CB99686BF3588FA4D83B79CF4ECE584678CE7C6C8C",
+        "LengthBytes": 28807,
+        "Role": 7,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      }
+    ],
+    "Topology": 0,
+    "TriangleCount": 65536,
+    "ClassificationCoverage": 262144,
+    "NativeSampleCount": 37120,
+    "FallbackSampleCount": 0,
+    "MissingHeightMask": [],
+    "HoleMaskDigest": "2E78E3E088A393F2B88F2195AE50A3D5DC4B4267C1C1FC5F72AB7BDD02B04D7D"
+  },
+  {
+    "TileLabel": "42_49",
+    "ViewerTileX": 49,
+    "ViewerTileY": 42,
+    "CameraState": "fixed",
+    "LayerState": "base\u002Bpm4",
+    "Sources": [
+      {
+        "LogicalName": "development_42_49.pm4",
+        "ResolvedPath": "World/Maps/development/development_42_49.pm4",
+        "Sha256": "87E22EB2FBFFED5D85DCAAD05D16EB582DFD92F844F9D947C9F6C01AD70D4F4F",
+        "LengthBytes": 4117692,
+        "Role": 0,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      },
+      {
+        "LogicalName": "development_42_49.adt",
+        "ResolvedPath": "World/Maps/development/development_42_49.adt",
+        "Sha256": "",
+        "LengthBytes": 0,
+        "Role": 3,
+        "Availability": 1,
+        "BuildIdentity": "development"
+      },
+      {
+        "LogicalName": "development.wdl",
+        "ResolvedPath": "World/Maps/development/development.wdl",
+        "Sha256": "1161BC93895C63813D3AFD91A8DC750205DCA4A16AD079F2C486F64286E70B1B",
+        "LengthBytes": 1719068,
+        "Role": 4,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      },
+      {
+        "LogicalName": "development_42_49.png",
+        "ResolvedPath": "World/Textures/Minimap/development_42_49.png",
+        "Sha256": "91C0DD45D3F0DBE596EE298508A320997E76C876EA7719B50EE2332A47360B28",
+        "LengthBytes": 64679,
+        "Role": 7,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      }
+    ],
+    "Topology": 1,
+    "TriangleCount": 1024,
+    "ClassificationCoverage": 262144,
+    "NativeSampleCount": 0,
+    "FallbackSampleCount": 545,
+    "MissingHeightMask": [
+      "NativeAdtHeight:development_42_49.adt"
+    ],
+    "HoleMaskDigest": ""
+  },
+  {
+    "TileLabel": "13_28",
+    "ViewerTileX": 28,
+    "ViewerTileY": 13,
+    "CameraState": "fixed",
+    "LayerState": "base\u002Bpm4",
+    "Sources": [
+      {
+        "LogicalName": "development_13_28.pm4",
+        "ResolvedPath": "World/Maps/development/development_13_28.pm4",
+        "Sha256": "F048C3803EA58177E64DBA75FD50DFEB1D7C7D2729112134857F9B1E2DF8903E",
+        "LengthBytes": 4256,
+        "Role": 0,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      },
+      {
+        "LogicalName": "development_13_28.adt",
+        "ResolvedPath": "World/Maps/development/development_13_28.adt",
+        "Sha256": "1039A4F4D3FA91CE8EBED5AC5463E32728D3DE1BB23256C0F7CE9B6CE5BED8A9",
+        "LengthBytes": 304256,
+        "Role": 3,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      },
+      {
+        "LogicalName": "development.wdl",
+        "ResolvedPath": "World/Maps/development/development.wdl",
+        "Sha256": "1161BC93895C63813D3AFD91A8DC750205DCA4A16AD079F2C486F64286E70B1B",
+        "LengthBytes": 1719068,
+        "Role": 4,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      },
+      {
+        "LogicalName": "development_13_28.png",
+        "ResolvedPath": "World/Textures/Minimap/development_13_28.png",
+        "Sha256": "05A37ECF17DC198DC92B2188B130363F00FC27EB164A65D6633B93B9B726B953",
+        "LengthBytes": 841,
+        "Role": 7,
+        "Availability": 0,
+        "BuildIdentity": "development"
+      }
+    ],
+    "Topology": 0,
+    "TriangleCount": 65536,
+    "ClassificationCoverage": 262144,
+    "NativeSampleCount": 37120,
+    "FallbackSampleCount": 0,
+    "MissingHeightMask": [],
+    "HoleMaskDigest": "1039A4F4D3FA91CE8EBED5AC5463E32728D3DE1BB23256C0F7CE9B6CE5BED8A9"
+  }
+]
