@@ -1,5 +1,13 @@
 # Progress — wow-viewer
 
+## 2026-12-05 (Spec 304 Phase 3) — WL* Alignment, Display Modes & Weld/Unweld Editing
+
+- `WlLiquidLoader` now places WL* at WoW world coordinates `(MO - v.Y, MO - v.X, v.Z)` by default, bins tile fragments from the raw block centre, and keeps `LegacyUnswapped` as a diagnostic toggle. New `WlDisplayProcessor` (Core.IO) provides `RawProjectPlanes` / `SkirtDimmed` / `ClippedAboveTerrain` on a render copy only.
+- `WlLiquidRasterizer.BelongsToTile` now tests the full 16-vertex XY AABB so straddling blocks appear on every overlapped tile.
+- New owned `WlEditService` implements Exp W1 reciprocal weld slots (12=S, 13=E, 14=N, 15=W), vertex snapping, unweld, coupled/uncoupled Z edits, undo/redo deltas and byte-exact `WlFileWriter` save. New `WlOverlayWorkbench` (`SharedUiWidgets`, registered UI control) hosts load/save, display modes, block selection, weld seams, Weld/Unweld, Z editor, undo/redo and ADT liquid ΔZ inspection in Inspector > Scene Investigation.
+- Real corpus: `51/60` non-empty WL* files overlap ADT liquid tiles. Verification: solution build `0` errors; Core.Editor `95/95`; focused Core `10/10`; PM4 `221/221`; `Verify-UiReference.ps1` `0` errors/`0` warnings. Receipt: [`phase3-wl-edit-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase3-wl-edit-receipt.md).
+- Operator feedback handled: release workflow now bundles `data/population/{0.5.3,3.3.5a}` into viewer ZIPs so gossip/flavor text survives standalone installs; Titi's per-quadrant steepness rule and WoWEdit Pathing Tool palette/toggles recorded in `docs/wowdev-wiki/pm4-pd4-draft.md` with explicit screenshot attribution (viewer palette unchanged).
+
 ## 2026-12-05 (Spec 304 Phase 2) — PM4/PD4 Viewer Decode & Rendering Fixes
 
 - Routed loose `.pd4` through `Pd4ResearchReader` and converted to `Pm4ResearchDocument` without subtracting `MapOrigin`; the reader's `(x,y,z)` MSVT swap is preserved.

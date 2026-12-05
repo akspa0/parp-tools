@@ -30,10 +30,22 @@ public class WlLiquidLoader
         public Vector3 Translation { get; set; } = Vector3.Zero;
         public WlBodyGroupingMode GroupingMode { get; set; } = WlBodyGroupingMode.PlaneWelded;
         public float PlaneHeightTolerance { get; set; } = 0.5f;
+
+        /// <summary>WoW-aligned placement is the default; legacy swapped-XY is diagnostic only.</summary>
+        public WlCoordinateMode CoordinateMode { get; set; } = WlCoordinateMode.WowWorldAligned;
+
+        /// <summary>Non-destructive terrain-skirt display mode.</summary>
+        public WlDisplayMode DisplayMode { get; set; } = WlDisplayMode.RawProjectPlanes;
     }
 
     // Tunable WL->renderer transform (editor-only files, no client runtime reference).
     public static WlTransformSettings TransformSettings { get; } = new();
+
+    /// <summary>
+    /// Optional terrain height sampler (world X/Y -> Z) supplied by the host. Display modes fall
+    /// back to raw project planes when no terrain is loaded.
+    /// </summary>
+    public static Func<float, float, float>? TerrainHeightSampler { get; set; }
 
     private readonly IDataSource _dataSource;
     private readonly string _mapName;
@@ -202,9 +214,11 @@ public class WlLiquidLoader
         if (allVertices.Count == 0)
             return null;
 
+        ApplyDisplayMode(allVertices, allIndices, out Vector3[] renderVertices, out int[] renderIndices);
+
         var min = new Vector3(float.MaxValue);
         var max = new Vector3(float.MinValue);
-        foreach (var v in allVertices)
+        foreach (var v in renderVertices)
         {
             min = Vector3.Min(min, v);
             max = Vector3.Max(max, v);
@@ -258,8 +272,8 @@ public class WlLiquidLoader
             FileType = fileType,
             GroupingMode = TransformSettings.GroupingMode,
             GroupLabel = groupLabel,
-            Vertices = allVertices.ToArray(),
-            Indices = allIndices.ToArray(),
+            Vertices = renderVertices,
+            Indices = renderIndices,
             TileFragments = BuildTileFragments(blocks),
             BoundsMin = min,
             BoundsMax = max,
@@ -293,9 +307,13 @@ public class WlLiquidLoader
                 max = Vector3.Max(max, vertex);
             }
 
-            Vector3 center = (min + max) * 0.5f;
-            int tileX = (int)MathF.Floor((WoWConstants.MapOrigin - center.X) / WoWConstants.ChunkSize);
-            int tileY = (int)MathF.Floor((WoWConstants.MapOrigin - center.Y) / WoWConstants.ChunkSize);
+            // Bin from the raw WL* block centre so tile assignment matches WlLiquidRasterizer
+            // and the development .adt filenames (tile X derives from raw Y, tile Y from raw X).
+            Vector3 center = TransformSettings.CoordinateMode == WlCoordinateMode.WowWorldAligned
+                ? block.RawCenter
+                : (min + max) * 0.5f;
+            int tileX = (int)MathF.Floor((WoWConstants.MapOrigin - center.Y) / WoWConstants.ChunkSize);
+            int tileY = (int)MathF.Floor((WoWConstants.MapOrigin - center.X) / WoWConstants.ChunkSize);
             if ((uint)tileX >= 64u || (uint)tileY >= 64u)
             {
                 external.Add(block);
@@ -387,8 +405,29 @@ public class WlLiquidLoader
             }
         }
 
-        vertices = fragmentVertices.ToArray();
-        indices = fragmentIndices.ToArray();
+        ApplyDisplayMode(fragmentVertices, fragmentIndices, out vertices, out indices);
+    }
+
+    private static void ApplyDisplayMode(
+        List<Vector3> sourceVertices,
+        List<int> sourceIndices,
+        out Vector3[] vertices,
+        out int[] indices)
+    {
+        if (TransformSettings.DisplayMode == WlDisplayMode.RawProjectPlanes || TerrainHeightSampler is null)
+        {
+            vertices = sourceVertices.ToArray();
+            indices = sourceIndices.ToArray();
+            return;
+        }
+
+        WlDisplayProcessor.Apply(
+            sourceVertices,
+            sourceIndices,
+            TransformSettings.DisplayMode,
+            TerrainHeightSampler,
+            out vertices,
+            out indices);
     }
 
     private static List<WlBodyBlock> BuildBodyBlocks(WlFileDocument wl)
@@ -400,6 +439,12 @@ public class WlLiquidLoader
             var transformedVertices = new Vector3[source.Vertices.Length];
             for (int vertexIndex = 0; vertexIndex < source.Vertices.Length; vertexIndex++)
                 transformedVertices[vertexIndex] = ApplyWlTransform(source.Vertices[vertexIndex]);
+
+            Vector3 rawCenter = Vector3.Zero;
+            foreach (Vector3 vertex in source.Vertices)
+                rawCenter += vertex;
+            if (source.Vertices.Length > 0)
+                rawCenter /= source.Vertices.Length;
 
             float[] heights = source.GetHeights4x4();
             float minX = float.MaxValue;
@@ -436,6 +481,7 @@ public class WlLiquidLoader
                 BlockIndex = blockIndex,
                 CoordX = source.CoordX,
                 CoordY = source.CoordY,
+                RawCenter = rawCenter,
                 TransformedVertices = transformedVertices,
                 Heights4x4 = heights,
                 MinX = minX,
@@ -565,6 +611,8 @@ public class WlLiquidLoader
     private static Vector3 ApplyWlTransform(Vector3 input)
     {
         var s = TransformSettings;
+        if (s.CoordinateMode == WlCoordinateMode.WowWorldAligned)
+            return WlDisplayProcessor.ToWorld(input, WlCoordinateMode.WowWorldAligned);
         if (!s.Enabled)
             return input;
 
@@ -590,6 +638,7 @@ public class WlLiquidLoader
         public int BlockIndex { get; init; }
         public float CoordX { get; init; }
         public float CoordY { get; init; }
+        public Vector3 RawCenter { get; init; }
         public Vector3[] TransformedVertices { get; init; } = Array.Empty<Vector3>();
         public float[] Heights4x4 { get; init; } = Array.Empty<float>();
         public float MinX { get; init; }

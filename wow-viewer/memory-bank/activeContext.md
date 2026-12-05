@@ -4,22 +4,31 @@
 
 ## Next-session handoff (2026-12-05)
 
-**Done this session (all committed, `9d79ada2`..`9aa891d8`):** Spec 304 Phase 0 gate MET (MPRR cell frame + WL\* weld slots resolved); PM4 anomaly sweep (no skipped chunks, MDOS uniqueId semantics, 15.2% placement-Z drift, 30 tiles with PM4 liquid but no MH2O); viewer `Pm4TerminologyCatalog` updated with Titi's corrected semantics; `pm4-pd4-draft.md` and `wl-draft.md` rewritten clean; new `pm4-data-relationships.md` with Mermaid diagrams + flag tables.
+**Committed this session:** `ef50771e` (Spec 304 Phases 1–2: MPRR 16B parser, canonical WL\* models + byte-exact writer, LIT fixes, PM4 viewer decode/rendering fixes). Phase 3 work below is implemented and receipted but not yet committed at the time of this handoff.
+
+**Phase 3 complete (2026-12-05, operator-directed):** `WlLiquidLoader` now defaults to WoW-aligned `(MO - v.Y, MO - v.X, v.Z)` with raw-centre tile binning and a `LegacyUnswapped` diagnostic toggle; `WlDisplayProcessor` adds `RawProjectPlanes`/`SkirtDimmed`/`ClippedAboveTerrain` without mutating the document; `WlLiquidRasterizer.BelongsToTile` tests the full 16-vertex AABB; owned `WlEditService` implements Exp W1 reciprocal weld slots (12=S,13=E,14=N,15=W), unweld, coupled/uncoupled Z, undo/redo and `WlFileWriter` save; `WlOverlayWorkbench` hosts all of it in Inspector > Scene Investigation with `SharedUiWidgets` and a registered UI control. Real corpus: `51/60` non-empty WL\* files overlap ADT liquid tiles. Receipt: [`phase3-wl-edit-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase3-wl-edit-receipt.md). Solution build `0` errors; Core.Editor `95/95`; focused Core `10/10`; PM4 `221/221`; UI check `0` errors/`0` warnings.
+
+**Release packaging fix (operator feedback 2026-12-05):** `.github/workflows/wowviewer-build.yml` now copies `wow-viewer/data/population/` into `publish/<rid>/data/population/` and asserts `manifest.json` + `dialogue_flavor.json` for `0.5.3` and `3.3.5a`, so standalone release ZIPs retain gossip/quest flavor/NPC barks.
+
+**Titi reference knowledge incorporated (operator feedback 2026-12-05):** `.secrets/from_Titi/holy.png` → per-quadrant 2×2 steepness rule (`32,339 → 2,805` disagreements, `99.41% → 99.95%` on 27 tiles / 5.5M cells); `.secrets/from_Titi/rendering-toggles.png` → WoWEdit Pathing Tool toggle set, class-colour reference and tile `42_49` status readout. Both recorded in [`pm4-pd4-draft.md`](../docs/wowdev-wiki/pm4-pd4-draft.md) with explicit operator-screenshot attribution. Viewer palette unchanged (Spec 302); adopting the WoWEdit palette/toggles would be new scope needing §9.1 approval.
+
+**Earlier session context (committed `9d79ada2`..`9aa891d8`):** Spec 304 Phase 0 gate MET (MPRR cell frame + WL\* weld slots resolved); PM4 anomaly sweep (no skipped chunks, MDOS uniqueId semantics, 15.2% placement-Z drift, 30 tiles with PM4 liquid but no MH2O); viewer `Pm4TerminologyCatalog` updated with Titi's corrected semantics; `pm4-pd4-draft.md` and `wl-draft.md` rewritten clean; new `pm4-data-relationships.md` with Mermaid diagrams + flag tables.
 
 **Phase 1 complete (2026-12-05, operator-approved):** `MprrBlock16` 16-byte quadtree parser replaces `0xFFFF` run slicing (`4,287,660` blocks; `3,247,873/3,247,873` ordered 512×512 leaves; `4,159,148/4,159,148` valid internal pointers; `178,588/178,588` MPRL range partition). Duplicate `WlFile` models consolidated into `WlFileDocument`/`WlBlockRecord`/`WlWeldLink`; `WlFileReader` decodes `Data[0..63]` weld links + 4/5-byte trailers; new `WlFileWriter` round-trips all `70/70` corpus files byte-exactly. LIT pre-alpha v2 now reads the `0x44..0x83` second local light + DataSet 1; `Dropoff` is `FalloffEnd`; negative `FogStartScalar` preserved. Receipt: [`phase1-core-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase1-core-receipt.md). Focused tests `37/37` + PM4 suite `219/219` pass; solution build `0` errors.
 
 **Phase 2 complete (2026-12-05, operator-approved):** loose `.pd4` now routes through `Pd4ResearchReader`; `LinkId` target-tile filtering and `MSLK._0x04 == MPRL._0x04` joins are enforced; invalid `MSUR._0x18 -> MSCN` indexing and viewer packed-angle helpers are retired; `MSLK` wall geometry is isolated into `WallTriangles`/`WallLines` with `Pm4ColorWall` + `Pm4ShowPathWalls`; centroid pins and elevation/height bounds use world Z; `ComputeTileFingerprint` now hashes the full transform, type filters, hidden surface classes, highlighted-key identity, min/max Z, and merged group keys. Receipt: [`phase2-pm4-viewer-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase2-pm4-viewer-receipt.md). PM4 suite `221/221` passes; solution build `0` errors. Operator live-viewer visual proof (`T041`) remains owed.
 
 **What's left, in priority order:**
-1. **Phase 3 WL\* editing:** `WlEditService` Weld/Unweld using the now-known slot model, `WlOverlayWorkbench` (`SharedUiWidgets` + `ui-controls.json`), binary write-back.
+1. **Phase 4 LIT rendering (`T032`–`T040`):** `LitAtmosphereBridge` local zones, 5-band sky, water/shadow/storm/underwater, negative fog, solar toggle.
 2. **Phase 4C weak-signal UI (operator feedback 2026-12-05):** the ADT weak-signal detector/amplifier is not surfaced in the new UI; `MapResidueWorkbenchService` (`T059`–`T060`) is the owning slice.
 3. **Proposed (operator feedback 2026-12-05, needs `§9.1` approval):** render the decoded `MPRR` quadtree/leaf data in the viewer as a new PM4 overlay layer (Titi's screenshots). This is new scope beyond Phase 2's seven fixes; author a dated spec amendment before coding.
 4. **Proposed (operator feedback 2026-12-05, needs `§9.1` approval):** export working ADTs and fully baked GLB tile sets from PM4 terrain data through the existing export workbench. This is new scope; author a dated spec amendment before coding.
-5. **Donor-map WL\* overlay** (operator idea): regenerate water on the 30 PM4-liquid/no-MH2O tiles from donor maps without copying files into the main map folder.
-6. **REA/Ghidra `T044`–`T053`:** DEFERRED by operator; do not start without explicit lift + `0.5.3.3368` exe path.
-7. **Operator-owned proof:** live viewer smoke tests, screenshots, release tag pushes.
+5. **Proposed (Titi screenshot 2026-12-05, needs `§9.1` approval):** adopt the WoWEdit Pathing Tool class palette and per-layer toggles in the PM4 overlay; current Spec 302 semantic palette is intentionally different.
+6. **Donor-map WL\* overlay** (operator idea): regenerate water on the 30 PM4-liquid/no-MH2O tiles from donor maps without copying files into the main map folder.
+7. **REA/Ghidra `T044`–`T053`:** DEFERRED by operator; do not start without explicit lift + `0.5.3.3368` exe path.
+8. **Operator-owned proof:** live viewer smoke tests, screenshots, release tag pushes; verify a release ZIP actually contains `data/population/{0.5.3,3.3.5a}/dialogue_flavor.json`.
 
-**Exact next bounded step:** implement Spec 304 Phase 3 (`T025`–`T031`) WL\* alignment + `WlEditService`/`WlOverlayWorkbench`, starting with the `T025` tests.
+**Exact next bounded step:** commit the Phase 3 + release-packaging + Titi-doc changes, then start Spec 304 Phase 4 (`T032`–`T040`) with the `LitAtmosphereBridge` design already in `data-model.md` §3.2.
 
 **Worktree note:** `.gitignore` and `imgui.ini` are dirty from before this session — preserve, do not commit blindly.
 

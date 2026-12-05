@@ -4,12 +4,14 @@ using WoWViewer.Rendering;
 using WoWViewer.Terrain;
 using WoWViewer.UI;
 using WoWViewer.Workbench;
+using WoWViewer.Workbench.Services.Liquid;
 using static WoWViewer.ViewerApp;
 using static WoWViewer.ImGuiListLayout;
 namespace WoWViewer;
 internal sealed partial class WorkbenchPanelsService
 {
     private readonly IViewerAppHost _host;
+    private readonly WlOverlayWorkbench _wlOverlay = new();
     internal WorkbenchPanelsService(IViewerAppHost host) => _host = host;
     internal void DrawDestinationContent(WorkbenchTab destination)
     {
@@ -35,7 +37,12 @@ internal sealed partial class WorkbenchPanelsService
                         if (SharedUiWidgets.ActionButton("Open Model Exports..."))
                             ui.OpenViewer(ViewerPanel.Exports);
                         break;
-                    case 3: _investigation.DrawVisualInvestigationToolbox(showWorldObjectRangeControls: _worldScene != null); break;
+                    case 3:
+                        _investigation.DrawVisualInvestigationToolbox(showWorldObjectRangeControls: _worldScene != null);
+                        ImGui.Spacing();
+                        if (SharedUiWidgets.SectionHeader("WL* Overlay & Weld Editor", defaultOpen: false, id: "WlOverlayWorkbench"))
+                            _wlOverlay.Draw();
+                        break;
                     case 4: _investigation.DrawMcnkFlagOverlayControls(); break;
                     case 5: DrawInspectorWorldContextContent(); break;
                 }

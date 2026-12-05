@@ -159,6 +159,21 @@ jobs:
           fi
           echo "Bundling release notes: $notes"
           cp "$notes" "publish/${{ matrix.rid }}/CHANGES-$(basename "$notes" .md).md"
+      # Ship the population datasets inside the viewer archive. DialogueSpawnPolicy resolves
+      # data/population/{version} by walking ancestors from the app base directory, so without
+      # this copy a standalone release has no gossip, quest flavor, or NPC barks.
+      - name: Bundle population datasets
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="publish/${{ matrix.rid }}/data/population"
+          mkdir -p "$target"
+          cp -R wow-viewer/data/population/. "$target/"
+          for version in 0.5.3 3.3.5a; do
+            test -s "$target/$version/manifest.json"
+            test -s "$target/$version/dialogue_flavor.json"
+          done
+          echo "Bundled population datasets: $(find "$target" -type f | wc -l) files"
       # Both builds share the platform's main publish tree, but upload as separate ZIP assets so
       # viewers can download only the desktop app and tools can share their own dependencies once.
       - name: Upload viewer artifact

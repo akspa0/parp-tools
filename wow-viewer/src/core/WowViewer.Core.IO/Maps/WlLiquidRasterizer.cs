@@ -138,15 +138,44 @@ public static class WlLiquidRasterizer
         return retained;
     }
 
-    private static bool BelongsToTile(WlBlockRecord block, int tileX, int tileY)
+    /// <summary>
+    /// Tests the full 16-vertex XY AABB of a WL* block against the target tile bounds.
+    /// A block whose project plane straddles a tile border must be rasterized on every
+    /// overlapped tile; testing only the first vertex drops those blocks (Spec 304 FR-014).
+    /// </summary>
+    public static bool BelongsToTile(WlBlockRecord block, int tileX, int tileY)
     {
-        Vector3 position = block.WorldPosition;
-        if (!IsFinite(position))
+        ArgumentNullException.ThrowIfNull(block);
+        if (tileX is < 0 or > 63 || tileY is < 0 or > 63)
             return false;
 
-        int blockTileX = Math.Clamp((int)MathF.Floor((MapOrigin - position.Y) / TileWorldSize), 0, 63);
-        int blockTileY = Math.Clamp((int)MathF.Floor((MapOrigin - position.X) / TileWorldSize), 0, 63);
-        return blockTileX == tileX && blockTileY == tileY;
+        float minWorldX = float.MaxValue, maxWorldX = float.MinValue;
+        float minWorldY = float.MaxValue, maxWorldY = float.MinValue;
+        int finite = 0;
+        foreach (Vector3 vertex in block.Vertices)
+        {
+            if (!IsFinite(vertex))
+                continue;
+
+            // Same axis convention as ToRaster: tile X derives from world Y and tile Y from world X.
+            float tileSpaceX = MapOrigin - vertex.Y;
+            float tileSpaceY = MapOrigin - vertex.X;
+            minWorldX = MathF.Min(minWorldX, tileSpaceX);
+            maxWorldX = MathF.Max(maxWorldX, tileSpaceX);
+            minWorldY = MathF.Min(minWorldY, tileSpaceY);
+            maxWorldY = MathF.Max(maxWorldY, tileSpaceY);
+            finite++;
+        }
+
+        if (finite == 0)
+            return false;
+
+        float tileMinX = tileX * TileWorldSize;
+        float tileMaxX = tileMinX + TileWorldSize;
+        float tileMinY = tileY * TileWorldSize;
+        float tileMaxY = tileMinY + TileWorldSize;
+        return maxWorldX >= tileMinX && minWorldX <= tileMaxX
+            && maxWorldY >= tileMinY && minWorldY <= tileMaxY;
     }
 
     private static Vector3 ToRaster(Vector3 world, int tileX, int tileY, int resolution)

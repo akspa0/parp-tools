@@ -140,6 +140,8 @@ Leaf type flags: `0x03` walkable, `0x05` steep, `0x08` liquid, `0x10` object-cov
 
 Terrain types are regenerable from the ADT: a cell is steep when an ADT triangle crossing it has normal Z `< 0.6` (53°), reproducing 99.4% of cells; liquid height equals `4 × MH2O` height for `534,752 / 534,786` cells on 14 tiles. The residual 0.6% extra-steep cells near cliffs are unexplained.
 
+**Per-quadrant (2×2-cell) steepness rule (operator-supplied Titi research, 2026-12-05).** Steepness is set per `2×2`-cell square, and a square counts as steep if *either* triangle inside it is steep. Scoring this rule on all bake-matching tiles reduced disagreements from `32,339` cells to `2,805` cells (agreement `99.41% → 99.95%` across `27` tiles / `5.5M` cells); adding a `2×2` opening on top contributed nothing. This refines the per-cell rule above and is the leading explanation for the residual extra-steep cells. Source: `.secrets/from_Titi/holy.png` (operator-provided screenshot); not a wowdev.wiki claim.
+
 ### 3.7 `MSHD` (32 bytes)
 
 - `0x00`, `0x08`: clamped at `534` (`ceil(533.333)`) in 502/502 files. External research reads them as the overlap of a multi-tile rectangle with the tile. Values are shared by neighbouring tile groups (e.g. `b=974` across 13 tiles).
@@ -208,6 +210,8 @@ Draw in the debug-overlay pass after opaque terrain/WMO/M2 and liquids. Transluc
 - **Semantic colour:** key off `MSUR._0x00` flag bits (WMO / outdoor / steep / working), not elevation tiers. Preserve hues on selection.
 - **Instance colour:** seed from `_0x1C` when nonzero; otherwise from world anchor + component.
 - **Cross-tile assembly:** stitch hulls across 533.33-yd borders using coincident `MSCN`/`MSPV` points and `MSLK` cross-tile targets.
+
+**WoWEdit pathing-tool reference (operator-supplied Titi screenshot, 2026-12-05; `.secrets/from_Titi/rendering-toggles.png`).** The editor's Pathing Tool exposes independent visibility toggles for `M2 floors (class 3)`, `WMO floors (0x10..0x15)`, `Portals` (rectangles and plan), `Path graph (MSCN)`, `Ground contacts (MPRL)`, `Walkable`, `Steep`, `Liquid`, `Under objects`, `Fills`, and `Outlines`, plus a `Building state` filter (`0: intact`). Its reference palette is: blue = M2 floors (class `3`); yellow/orange = WMO indoor groups (`0x10`/`0x11`); green/magenta = WMO outdoor groups (`0x12`/`0x13`); brown = WMO steep (`0x14`/`0x15`); white = ground cells belonging to a neighbouring tile. The status readout for tile `42_49` reports `20,467` floors (1 linked to a neighbouring tile), `23,154` portals, `13,516` terrain cells (`7,197` walkable, `2,168` steep, `0` liquid, `4,151` under objects), `1,736` MPRL ground contacts, and `MSHD 0x0000018C00000000 / 0x0000001D` (meaning "open"). This is a reference for future overlay toggles and class-colour work; the viewer's existing semantic palette (Spec 302) is intentionally different and is not changed by this note.
 
 ### Viewer implementation notes
 

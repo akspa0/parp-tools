@@ -1483,6 +1483,14 @@
       "visible": true
     },
     {
+      "id": "wl-overlay-weld-editor",
+      "label": "WL* Overlay & Weld Editor",
+      "region": "Right sidebar > Inspector > Scene Investigation",
+      "shortcut": null,
+      "help": "WL* overlay display modes, block selection, WoWEdit-style Weld/Unweld, Z editing, undo/redo, and ADT liquid height delta inspection.",
+      "visible": true
+    },
+    {
       "id": "wmo-converter",
       "label": "WMO Converter",
       "region": "Editor > Converters",

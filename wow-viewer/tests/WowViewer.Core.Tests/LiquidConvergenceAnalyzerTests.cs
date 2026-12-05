@@ -266,4 +266,133 @@ public sealed class LiquidConvergenceAnalyzerTests
 
         return string.Empty;
     }
+
+    [Fact]
+    public void WlDisplayProcessor_ToWorld_UsesWowAlignedAxes()
+    {
+        var raw = new Vector3(100f, 200f, 30f);
+        Vector3 world = WlDisplayProcessor.ToWorld(raw, WlCoordinateMode.WowWorldAligned);
+
+        Assert.Equal(WlDisplayProcessor.MapOrigin - 200f, world.X, 4);
+        Assert.Equal(WlDisplayProcessor.MapOrigin - 100f, world.Y, 4);
+        Assert.Equal(30f, world.Z, 4);
+        Assert.Equal(raw, WlDisplayProcessor.ToWorld(raw, WlCoordinateMode.LegacyUnswapped));
+    }
+
+    [Fact]
+    public void WlDisplayProcessor_DisplayModes_LiftSkirtsAndDropSubmergedTriangles()
+    {
+        Vector3[] vertices =
+        [
+            new(0f, 0f, 10f),   // above terrain
+            new(1f, 0f, -5f),   // below terrain
+            new(0f, 1f, -6f),   // below terrain
+            new(10f, 10f, -7f), // fully submerged triangle
+            new(11f, 10f, -8f),
+            new(10f, 11f, -9f)
+        ];
+        int[] indices = [0, 1, 2, 3, 4, 5];
+        Vector3[] original = (Vector3[])vertices.Clone();
+        Func<float, float, float> terrain = static (_, _) => 0f;
+
+        Assert.True(WlDisplayProcessor.Apply(vertices, indices, WlDisplayMode.SkirtDimmed, terrain,
+            out Vector3[] dimmed, out int[] dimmedIndices));
+        Assert.Equal(0f, dimmed[1].Z, 4);
+        Assert.Equal(0f, dimmed[2].Z, 4);
+        Assert.Equal(indices, dimmedIndices);
+        Assert.Equal(original, vertices); // source document geometry is never mutated
+
+        Assert.True(WlDisplayProcessor.Apply(vertices, indices, WlDisplayMode.ClippedAboveTerrain, terrain,
+            out Vector3[] clipped, out int[] clippedIndices));
+        Assert.Equal(3, clippedIndices.Length); // fully submerged triangle removed
+        Assert.Equal(new[] { 0, 1, 2 }, clippedIndices);
+        Assert.Equal(0f, clipped[1].Z, 4);
+        Assert.Equal(original, vertices);
+    }
+
+    [Fact]
+    public void WlWorldAlignment_OverlapsAdtLiquidTilesOnRealDevelopmentCorpus()
+    {
+        string directory = FindOriginalDevelopmentDirectory();
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+            return; // corpus not staged in this checkout
+
+        string[] wlFiles = Directory.EnumerateFiles(directory, "*.wl*")
+            .Where(path => path.EndsWith(".wlw", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".wlm", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".wll", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(Path.GetFileName)
+            .ToArray();
+
+        var liquidTiles = new Dictionary<(int tileX, int tileY), bool>();
+        int nonEmpty = 0, aligned = 0;
+        foreach (string path in wlFiles)
+        {
+            WlFileDocument document = WlFileReader.Read(path);
+            if (document.Blocks.Count == 0)
+                continue;
+
+            nonEmpty++;
+            foreach (WlBlockRecord block in document.Blocks)
+            {
+                foreach (Vector3 rawVertex in block.Vertices)
+                {
+                    Vector3 world = WlDisplayProcessor.ToWorld(rawVertex, WlCoordinateMode.WowWorldAligned);
+                    int tileX = (int)MathF.Floor(world.X / WlLiquidRasterizer.TileWorldSize);
+                    int tileY = (int)MathF.Floor(world.Y / WlLiquidRasterizer.TileWorldSize);
+                    if ((uint)tileX >= 64u || (uint)tileY >= 64u)
+                        continue;
+
+                    var key = (tileX, tileY);
+                    if (!liquidTiles.TryGetValue(key, out bool hasLiquid))
+                    {
+                        string adtPath = Path.Combine(directory, $"development_{tileX}_{tileY}.adt");
+                        hasLiquid = false;
+                        if (File.Exists(adtPath))
+                        {
+                            try
+                            {
+                                hasLiquid = AdtLiquidReader.Read(adtPath).Chunks.Any(static chunk => chunk.Layers.Count > 0);
+                            }
+                            catch (IOException) { }
+                            catch (InvalidDataException) { }
+                        }
+
+                        liquidTiles.Add(key, hasLiquid);
+                    }
+
+                    if (!hasLiquid)
+                        continue;
+
+                    aligned++;
+                    goto nextFile;
+                }
+            }
+
+        nextFile:;
+        }
+
+        Console.WriteLine($"WL_ALIGNMENT_METRIC aligned={aligned} nonEmpty={nonEmpty}");
+        Assert.True(nonEmpty >= 60, $"Expected at least 60 non-empty WL* files, found {nonEmpty}.");
+        Assert.True(aligned >= 51,
+            $"WowWorldAligned placed {aligned}/{nonEmpty} WL* files onto ADT tiles with liquid (expected >= 51/60).");
+    }
+
+    [Fact]
+    public void WlLiquidRasterizer_BelongsToTile_TestsFullSixteenVertexAabb()
+    {
+        const float mapOrigin = WlLiquidRasterizer.MapOrigin;
+        var block = new WlBlockRecord();
+        for (int i = 0; i < block.Vertices.Length; i++)
+        {
+            // First vertex sits in tile (0,0); the rest straddle into tile (1,0).
+            float y = i == 0 ? mapOrigin - 100f : mapOrigin - 600f;
+            block.Vertices[i] = new Vector3(mapOrigin - 100f, y, 10f);
+        }
+
+        Assert.True(WlLiquidRasterizer.BelongsToTile(block, 0, 0));
+        Assert.True(WlLiquidRasterizer.BelongsToTile(block, 1, 0));
+        Assert.False(WlLiquidRasterizer.BelongsToTile(block, 2, 0));
+        Assert.False(WlLiquidRasterizer.BelongsToTile(block, 0, 1));
+    }
 }
