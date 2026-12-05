@@ -84,8 +84,9 @@ internal sealed class Pm4TerrainOverlayService
                     Vector3 c = TilePoint(tileX, tileY, gx + 1, gy + 1, tile.Heights);
                     Vector3 d = TilePoint(tileX, tileY, gx, gy + 1, tile.Heights);
                     Vector3 color = CellColor(tile.Grid[gx * 2, gy * 2]);
-                    bbRenderer.BatchTriangle(a, b, c, color, 0.55f);
-                    bbRenderer.BatchTriangle(a, c, d, color, 0.55f);
+                    // World Y decreases as gy increases, so a->d->c is counter-clockwise from above.
+                    bbRenderer.BatchTriangle(a, d, c, color, 0.55f);
+                    bbRenderer.BatchTriangle(a, c, b, color, 0.55f);
                 }
             }
         }

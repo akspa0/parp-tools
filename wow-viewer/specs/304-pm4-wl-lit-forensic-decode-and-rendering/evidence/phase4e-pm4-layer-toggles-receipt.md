@@ -65,3 +65,12 @@ dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c
 ```
 
 The earlier claim that the overlay was visible was unsupported; this correction establishes only that the service now builds real MPRR data from real PM4 files. Live visual confirmation (`T073`) is still owed.
+
+## 6. Second correction (2026-12-05) — surface invisible despite data flowing
+
+Operator confirmed PM4 Objects render but PM4 Terrain still does not. Two render-state defects were found and fixed:
+
+- Triangle winding was clockwise from above (world Y decreases as the grid row increases), so the reconstructed surface was backface-culled. Winding is now counter-clockwise (`a,d,c` and `a,c,b`).
+- The surface was depth-tested against the resident ADT terrain and could be hidden by it. The terrain pass now disables culling and depth test, enables blending, flushes the solid batch, then restores state before object rendering.
+
+Verification after fix: build `0` errors; `PM4_VIEWER_TERRAIN tiles=8 cells=2097152 paths=8 parsed=8 read=8 withMprr=8`. Live visual confirmation remains operator-owned.

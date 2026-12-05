@@ -85,9 +85,19 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
                     .Take(64)
                     .ToArray();
                 _terrainOverlay.UpdateTiles(paths, path => source.ReadFile(path));
+
+                // The reconstructed surface is an overlay: draw it regardless of the resident
+                // terrain's depth and without backface culling, then restore state for objects.
+                gl.Disable(EnableCap.CullFace);
+                gl.Disable(EnableCap.DepthTest);
+                gl.Enable(EnableCap.Blend);
                 _terrainOverlay.RenderSurface(bbRenderer);
                 bbRenderer.FlushSolidBatch(view, proj);
                 bbRenderer.ClearSolidBatch();
+                gl.Disable(EnableCap.Blend);
+                gl.Enable(EnableCap.DepthTest);
+                gl.Enable(EnableCap.CullFace);
+
                 _terrainOverlay.Render(bbRenderer);
             }
         }
