@@ -207,6 +207,52 @@ public sealed class Pm4AdtTerrainExportTests
         Assert.True(cells > 0, "Viewer terrain overlay built no MPRR cells from real PM4 files.");
     }
 
+    [Fact]
+    public void ViewerTerrainOverlayService_UsesDonorAdtHeights()
+    {
+        string? pm4Dir = FindPm4Directory();
+        string? adtDir = FindAdtDirectory();
+        if (pm4Dir is null || adtDir is null)
+            return;
+
+        Type? serviceType = typeof(WorldScene).Assembly.GetType(
+            "WoWViewer.Terrain.Pm4.Services.Pm4TerrainOverlayService");
+        Assert.NotNull(serviceType);
+
+        object service = Activator.CreateInstance(serviceType!, nonPublic: true)!;
+        MethodInfo update = serviceType!.GetMethod(
+            "UpdateTilesWithAdtHeights", BindingFlags.Instance | BindingFlags.Public)!;
+
+        string[] paths = Directory.EnumerateFiles(pm4Dir, "development_*_*.pm4").Take(8).ToArray();
+        var adtPaths = new Dictionary<(int tileX, int tileY), string>();
+        foreach (string adt in Directory.EnumerateFiles(adtDir, "development_*.adt"))
+        {
+            string stem = Path.GetFileNameWithoutExtension(adt);
+            if (stem.EndsWith("_obj0", StringComparison.OrdinalIgnoreCase)
+                || stem.EndsWith("_obj1", StringComparison.OrdinalIgnoreCase)
+                || stem.EndsWith("_tex0", StringComparison.OrdinalIgnoreCase)
+                || stem.EndsWith("_tex1", StringComparison.OrdinalIgnoreCase)
+                || stem.EndsWith("_lod", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            int last = stem.LastIndexOf('_');
+            int prev = last > 0 ? stem.LastIndexOf('_', last - 1) : -1;
+            if (prev > 0
+                && int.TryParse(stem.AsSpan(prev + 1, last - prev - 1), out int tx)
+                && int.TryParse(stem.AsSpan(last + 1), out int ty))
+                adtPaths.TryAdd((tx, ty), adt);
+        }
+
+        Func<string, byte[]?> reader = static path => File.Exists(path) ? File.ReadAllBytes(path) : null;
+        update.Invoke(service, new object[] { paths, reader, adtPaths });
+
+        string diagnostic = (string)serviceType.GetProperty("LastDiagnostic")!.GetValue(service)!;
+        Console.WriteLine($"PM4_VIEWER_TERRAIN_DONOR {diagnostic}");
+        Assert.Contains("donorZ=", diagnostic);
+        int donorZ = int.Parse(diagnostic.Split("donorZ=")[1].Split(' ')[0]);
+        Assert.True(donorZ > 0, $"No PM4 tile resolved donor ADT heights: {diagnostic}");
+    }
+
     private static string? FindPm4(int tileX, int tileY)
     {
         string? dir = FindPm4Directory();

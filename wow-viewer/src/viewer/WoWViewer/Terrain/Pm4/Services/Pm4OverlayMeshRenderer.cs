@@ -46,6 +46,14 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
     /// <summary>Owned PM4 Terrain layer (MPRR-derived cell grid).</summary>
     private readonly Pm4TerrainOverlayService _terrainOverlay = new();
 
+    // Data-source file lists can scan a 1.4M-entry listfile. Cache them and rebuild only when the
+    // source or the loaded-tile set actually changes, instead of once per frame.
+    private IDataSource? _terrainSource;
+    private HashSet<(int tileX, int tileY)> _terrainLoadedTiles = new();
+    private IReadOnlyList<string> _terrainPm4Paths = [];
+    private IReadOnlyDictionary<(int tileX, int tileY), string> _terrainAdtPaths =
+        new Dictionary<(int tileX, int tileY), string>();
+
     /// <summary>
     /// Renders all visible PM4 overlay geometry, bounds, nodes, and position references.
     /// Replaces inline WorldScene.Render PM4 block.
@@ -79,21 +87,44 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
             if (source is not null)
             {
                 var loadedTiles = overlay.LoadedPm4Tiles.ToHashSet();
-                var paths = source.GetFileList(".pm4")
+                if (!ReferenceEquals(source, _terrainSource)
+                    || !loadedTiles.SetEquals(_terrainLoadedTiles))
+                {
+                    _terrainSource = source;
+                    _terrainLoadedTiles = loadedTiles;
+                    _terrainPm4Paths = source.GetFileList(".pm4")
+                        .Where(static path => Pm4CoordinateService.TryParseTileCoordinates(path, out _, out _))
+                        .ToArray();
+                    _terrainAdtPaths = BuildAdtPathMap(source.GetFileList(".adt"));
+                }
+
+                var paths = _terrainPm4Paths
                     .Where(path => Pm4CoordinateService.TryParseTileCoordinates(path, out int tx, out int ty)
-                        && (loadedTiles.Count == 0 || loadedTiles.Contains((tx, ty))))
+                        && (_terrainLoadedTiles.Count == 0 || _terrainLoadedTiles.Contains((tx, ty))))
                     .Take(64)
                     .ToArray();
-                _terrainOverlay.UpdateTiles(paths, path => source.ReadFile(path));
+                _terrainOverlay.UpdateTilesWithAdtHeights(paths, path => source.ReadFile(path), _terrainAdtPaths);
 
-                // The reconstructed surface is an overlay: draw it regardless of the resident
-                // terrain's depth and without backface culling, then restore state for objects.
-                gl.Disable(EnableCap.CullFace);
-                gl.Disable(EnableCap.DepthTest);
+                // X-Ray (Pm4OverlayIgnoreDepth) governs whether the reconstructed surface draws
+                // through resident terrain. Without X-Ray it is depth-tested like any other layer.
                 gl.Enable(EnableCap.Blend);
+                gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+                gl.Disable(EnableCap.CullFace);
+                if (overlay._pm4OverlayIgnoreDepth)
+                {
+                    gl.Disable(EnableCap.DepthTest);
+                }
+                else
+                {
+                    gl.Enable(EnableCap.DepthTest);
+                    gl.DepthFunc(DepthFunction.Lequal);
+                }
+
+                gl.DepthMask(false);
                 _terrainOverlay.RenderSurface(bbRenderer);
                 bbRenderer.FlushSolidBatch(view, proj);
                 bbRenderer.ClearSolidBatch();
+                gl.DepthMask(true);
                 gl.Disable(EnableCap.Blend);
                 gl.Enable(EnableCap.DepthTest);
                 gl.Enable(EnableCap.CullFace);
@@ -104,6 +135,8 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
         else
         {
             _terrainOverlay.Clear();
+            _terrainSource = null;
+            _terrainLoadedTiles = new();
         }
 
         // PM4 Objects is the second independent layer; the master toggle still gates both.
@@ -907,6 +940,39 @@ void main() { FragColor = vColor; }";
             _shadersFailed = true;
             ViewerLog.Trace($"[Pm4OverlayMeshRenderer] Shader initialization failed: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Indexes root ADTs by tile coordinate so a PM4 tile can find its companion height source
+    /// without assuming the two file families share a folder or zero-padding convention.
+    /// </summary>
+    private static IReadOnlyDictionary<(int tileX, int tileY), string> BuildAdtPathMap(
+        IReadOnlyList<string> adtPaths)
+    {
+        var map = new Dictionary<(int tileX, int tileY), string>();
+        foreach (string path in adtPaths)
+        {
+            string stem = Path.GetFileNameWithoutExtension(path);
+            if (stem.EndsWith("_obj0", StringComparison.OrdinalIgnoreCase)
+                || stem.EndsWith("_obj1", StringComparison.OrdinalIgnoreCase)
+                || stem.EndsWith("_tex0", StringComparison.OrdinalIgnoreCase)
+                || stem.EndsWith("_tex1", StringComparison.OrdinalIgnoreCase)
+                || stem.EndsWith("_lod", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            int last = stem.LastIndexOf('_');
+            if (last <= 0)
+                continue;
+            int prev = stem.LastIndexOf('_', last - 1);
+            if (prev <= 0
+                || !int.TryParse(stem.AsSpan(prev + 1, last - prev - 1), out int tileX)
+                || !int.TryParse(stem.AsSpan(last + 1), out int tileY))
+                continue;
+
+            map.TryAdd((tileX, tileY), path);
+        }
+
+        return map;
     }
 
     private void ProcessPendingDeletions(GL gl)

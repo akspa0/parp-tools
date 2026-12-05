@@ -25,12 +25,23 @@ internal sealed class Pm4TerrainOverlayService
     public string LastDiagnostic { get; private set; } = "not updated";
 
     public void UpdateTiles(IEnumerable<string> pm4SourcePaths, Func<string, byte[]?> readFile)
+        => UpdateTilesWithAdtHeights(pm4SourcePaths, readFile, null);
+
+    /// <summary>
+    /// Rebuilds the per-tile MPRR grid and terrain heightfield. When <paramref name="adtPaths"/>
+    /// supplies a companion root ADT, its MCVT (plus chunk base height) is the Z source; otherwise
+    /// the sparse MPRL ground contacts are used as a diagnostic fallback.
+    /// </summary>
+    public void UpdateTilesWithAdtHeights(
+        IEnumerable<string> pm4SourcePaths,
+        Func<string, byte[]?> readFile,
+        IReadOnlyDictionary<(int tileX, int tileY), string>? adtPaths)
     {
         ArgumentNullException.ThrowIfNull(pm4SourcePaths);
         ArgumentNullException.ThrowIfNull(readFile);
 
         var wanted = new HashSet<(int tileX, int tileY)>();
-        int parsed = 0, read = 0, withMprr = 0;
+        int parsed = 0, read = 0, withMprr = 0, withDonorZ = 0;
         foreach (string path in pm4SourcePaths)
         {
             if (!Pm4CoordinateService.TryParseTileCoordinates(path, out int tileX, out int tileY))
@@ -54,15 +65,39 @@ internal sealed class Pm4TerrainOverlayService
             var mprlWorld = Pm4ResearchReader.Read(bytes, path).KnownChunks.Mprl
                 .Select(static point => Pm4CoordinateService.MprlToAdtPlacement(point.Position))
                 .ToList();
+
+            float[,] heights;
+            string zSource = "mprl-fallback";
+            if (adtPaths is not null
+                && adtPaths.TryGetValue((tileX, tileY), out string? adtPath)
+                && readFile(adtPath) is { Length: > 0 } adtBytes)
+            {
+                try
+                {
+                    HybridTerrainHeightResolver resolver =
+                        HybridTerrainHeightResolver.FromDonorBytes(adtBytes, tileX, tileY);
+                    heights = BuildHeightGridFromResolver(resolver);
+                    zSource = "adt-mcvt";
+                    withDonorZ++;
+                }
+                catch (InvalidDataException)
+                {
+                    heights = BuildHeightGrid(tileX, tileY, mprlWorld);
+                }
+            }
+            else
+            {
+                heights = BuildHeightGrid(tileX, tileY, mprlWorld);
+            }
+
             _tiles[(tileX, tileY)] = new TileTerrain(
-                MprrTerrainGrid.Build(blocks),
-                BuildHeightGrid(tileX, tileY, mprlWorld));
+                MprrTerrainGrid.Build(blocks), heights, zSource);
         }
 
         foreach ((int tileX, int tileY) in _tiles.Keys.Where(k => !wanted.Contains(k)).ToArray())
             _tiles.Remove((tileX, tileY));
 
-        LastDiagnostic = $"paths={pm4SourcePaths.Count()} parsed={parsed} read={read} withMprr={withMprr} tiles={_tiles.Count}";
+        LastDiagnostic = $"paths={pm4SourcePaths.Count()} parsed={parsed} read={read} withMprr={withMprr} donorZ={withDonorZ} tiles={_tiles.Count}";
     }
 
     public void Clear() => _tiles.Clear();
@@ -141,6 +176,25 @@ internal sealed class Pm4TerrainOverlayService
         return new Vector3(0.55f, 0.60f, 0.68f);
     }
 
+    /// <summary>
+    /// Samples the dense 257×257 donor heightfield at the 17×17 overlay grid nodes. The dense
+    /// field carries absolute world Z (MCVT + chunk base height), so the reconstructed surface
+    /// follows the real terrain instead of collapsing to the MPRL mean plane.
+    /// </summary>
+    private static float[,] BuildHeightGridFromResolver(HybridTerrainHeightResolver resolver)
+    {
+        var heights = new float[GridDivisions + 1, GridDivisions + 1];
+        for (int gy = 0; gy <= GridDivisions; gy++)
+        {
+            for (int gx = 0; gx <= GridDivisions; gx++)
+            {
+                heights[gy, gx] = resolver.SampleDense(gx * 16, gy * 16);
+            }
+        }
+
+        return heights;
+    }
+
     private static float[,] BuildHeightGrid(int tileX, int tileY, IReadOnlyList<Vector3> mprlWorld)
     {
         var heights = new float[GridDivisions + 1, GridDivisions + 1];
@@ -179,5 +233,5 @@ internal sealed class Pm4TerrainOverlayService
         return chunk is null ? [] : Pm4MprrAnalyzer.ParseBlocks(chunk.Payload);
     }
 
-    private sealed record TileTerrain(MprrTerrainGrid Grid, float[,] Heights);
+    private sealed record TileTerrain(MprrTerrainGrid Grid, float[,] Heights, string ZSource);
 }

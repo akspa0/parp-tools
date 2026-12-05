@@ -189,6 +189,14 @@ description: "Task breakdown for Spec 304: PM4, WL*, and LIT Forensic Decode, Re
 - [x] T072 [US7] Add `PM4 Layers` section with `PM4 Terrain` / `PM4 Objects` checkboxes in the PM4 panel, register all three controls in `ui-controls.json`, regenerate `UI-REFERENCE.md`, and pass `Verify-UiReference.ps1` with `0` errors/`0` warnings. Receipt: [`phase4e-pm4-layer-toggles-receipt.md`](evidence/phase4e-pm4-layer-toggles-receipt.md) §3.
 - [ ] T073 **[Operator Visual Proof — US7]** Launch live `WoWViewer` on staged development data, confirm master PM4 toggle shows/hides both layers and each sub-toggle independently hides only its own layer; record signoff in `evidence/final-receipt.md`.
 
+**Operator feedback fixes (2026-12-05, no new scope):** live smoke found the PM4 terrain surface ignored
+the X-Ray toggle, had no terrain Z (flat MPRL-mean plane), and the per-frame `.pm4`/`.adt` file-list
+scan caused sluggishness/hangs after tile moves. Fixed by honouring `Pm4OverlayIgnoreDepth` for the
+surface, sourcing Z from companion ADT MCVT via `HybridTerrainHeightResolver.FromDonorBytes` sampled
+at MPRR cell XY, and caching file lists by data source + loaded-tile set. Receipt:
+[`phase4e-fixes-receipt.md`](evidence/phase4e-fixes-receipt.md). T073 now also covers X-Ray on/off,
+terrain relief, and tile-move stability.
+
 **Checkpoint**: US7 source complete; live visual confirmation operator-owned.
 
 ---

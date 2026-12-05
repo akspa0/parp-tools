@@ -1,0 +1,47 @@
+# Receipt — Phase 4E operator feedback fixes (2026-12-05)
+
+**Scope:** Operator-reported defects on the just-landed PM4 Terrain layer:
+1. "it does not obey the x-ray option for pm4 data"
+2. "the z data is still missing" / "the mprr data encodes the z data in the xy data that it has, somehow"
+3. "seems to have a memory leak too, ever since the new ui, it gets sluggish then hangs up indefinitely after moving around a few tiles"
+
+These are bug fixes to already-approved Phase 4E scope (Amendment A2), not new features. No spec
+amendment was authored because no scope was added; the fixes make T070–T072 behave as specified.
+
+## 1. Files changed
+
+| Path | Change |
+|---|---|
+| `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/HybridTerrainHeightResolver.cs` | Added `FromDonorBytes(byte[], int, int)`; populates the dense 257×257 field with absolute world Z (`LkMcnkData.BaseHeight + MCVT`) so viewer callers can sample real terrain elevation at MPRR cell XY. `FromDonor` now delegates to it. Frozen readers untouched. |
+| `wow-viewer/src/viewer/WoWViewer/Terrain/Pm4/Services/Pm4TerrainOverlayService.cs` | Added `UpdateTilesWithAdtHeights(...)` which indexes companion root ADTs by tile coordinate and builds the 17×17 overlay heightfield from the donor MCVT dense field; MPRL mean remains the fallback. `LastDiagnostic` now reports `donorZ=N`. Kept the original 2-arg `UpdateTiles` for the existing reflection test. |
+| `wow-viewer/src/viewer/WoWViewer/Terrain/Pm4/Services/Pm4OverlayMeshRenderer.cs` | Terrain surface now honours `Pm4OverlayIgnoreDepth` (X-Ray): depth test disabled only when X-Ray is on, `Lequal` otherwise; state restored for the object pass. Cached `.pm4`/`.adt` file lists and loaded-tile set so `GetFileList` is not called every frame. Added `BuildAdtPathMap` (root ADTs only, skips `_obj0/_obj1/_tex0/_tex1/_lod`). |
+| `wow-viewer/tests/WowViewer.Core.Tests/Pm4AdtTerrainExportTests.cs` | Added `ViewerTerrainOverlayService_UsesDonorAdtHeights` regression test against the real corpus. |
+
+## 2. Verification commands and exit status
+
+All commands run from `i:/parp/parp-tools` on 2026-12-05.
+
+| Command | Exit | Result |
+|---|---|---|
+| `dotnet build wow-viewer/WowViewer.slnx -c Debug --nologo -v q` | 0 | `0 Error(s)`, 577 pre-existing warnings |
+| `dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug --nologo -v q --filter "FullyQualifiedName~Pm4AdtTerrainExportTests"` | 0 | `Failed: 0, Passed: 7, Skipped: 0, Total: 7` |
+| `dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug --no-build --nologo --filter "FullyQualifiedName~ViewerTerrainOverlayService" --logger "console;verbosity=detailed"` | 0 | `PM4_VIEWER_TERRAIN_DONOR paths=8 parsed=8 read=8 withMprr=8 donorZ=6 tiles=8`; `PM4_VIEWER_TERRAIN tiles=8 cells=2097152 paths=8 parsed=8 read=8 withMprr=8 donorZ=0 tiles=8`; 2/2 passed |
+| `dotnet test wow-viewer/tests/WowViewer.Core.PM4.Tests/WowViewer.Core.PM4.Tests.csproj -c Debug --nologo -v q` | 0 | `Failed: 0, Passed: 221, Skipped: 0, Total: 221` |
+| `powershell -NoProfile -ExecutionPolicy Bypass -Command "& 'I:/parp/parp-tools/wow-viewer/eng/ui/Verify-UiReference.ps1'"` | 0 | `UI_REFERENCE_CHECK inventory_rows=209 distinct_labels=198 registry_entries=198`; `PASSED errors=0 warnings=0` |
+
+## 3. Criterion → evidence
+
+| Criterion | Evidence | Verdict |
+|---|---|---|
+| X-Ray toggle governs PM4 terrain surface | `Pm4OverlayMeshRenderer.Render`: `if (overlay._pm4OverlayIgnoreDepth) gl.Disable(DepthTest); else { gl.Enable(DepthTest); gl.DepthFunc(Lequal); }`; previously depth test was unconditionally disabled. Source + build 0 errors. | **PASS (source)** — live visual confirmation operator-owned |
+| Terrain surface carries real Z | `HybridTerrainHeightResolver.FromDonorBytes` fills dense field with `BaseHeight + MCVT`; `Pm4TerrainOverlayService.BuildHeightGridFromResolver` samples it at 17×17 nodes. Real corpus: `donorZ=6` of 8 sampled PM4 tiles resolved companion ADT heights; `cells=2097152` MPRR cells still built. | **PASS (real data)** — live visual confirmation operator-owned |
+| MPRR XY drives Z lookup | MPRR 512×512 cell grid supplies classification; each overlay grid node maps to the corresponding dense ADT height sample. MPRR itself still supplies classification + quarter-yard liquid height only (spec premise correction retained). | **PASS** |
+| No per-frame file-list scan | `GetFileList(".pm4"/".adt")` now runs only when the `IDataSource` reference or loaded-tile set changes; cached paths reused otherwise. | **PASS (source)** — runtime hang cure operator-owned |
+| No new god-class members / frozen-reader edits | Changes confined to owned services + one core resolver overload; `WorldScene`/`ViewerApp` untouched; `LkAdtReader` untouched. | **PASS** |
+| UI registry clean | `Verify-UiReference.ps1` `0` errors / `0` warnings. | **PASS** |
+
+## 4. Residual / operator-owned
+
+- Live viewer smoke: confirm X-Ray on/off changes PM4 terrain occlusion, surface follows terrain relief, and tile-to-tile movement no longer hangs. Source/build/unit evidence cannot prove runtime behaviour (AGENTS.md §6, §9.2).
+- The 2 of 8 sampled tiles without a companion root ADT still use the MPRL-mean fallback; this is the documented Amendment A1 fallback, not a regression.
+- The reported "memory leak since the new UI" may have additional causes outside this layer; the per-frame listfile scan was the concrete defect found and fixed here.

@@ -4,7 +4,18 @@
 
 ## Next-session handoff (2026-12-05)
 
-**Committed this session:** `ef50771e` (Spec 304 Phases 1–2), `5cabee8d` (Phase 3 + release packaging + Titi docs). Phase 4D work below is implemented and receipted but not yet committed at the time of this handoff.
+**Phase 4E operator-feedback fixes (2026-12-05, uncommitted at handoff):** live smoke found three
+defects in the PM4 Terrain layer — X-Ray toggle ignored, surface had no Z (flat MPRL-mean plane),
+and sluggish/hanging tile moves. Fixed: `Pm4OverlayMeshRenderer` now honours
+`Pm4OverlayIgnoreDepth` for the surface and caches `.pm4`/`.adt` file lists by data source +
+loaded-tile set; `Pm4TerrainOverlayService.UpdateTilesWithAdtHeights` sources Z from companion ADT
+MCVT via new `HybridTerrainHeightResolver.FromDonorBytes` (absolute Z = `BaseHeight + MCVT`) sampled
+at MPRR cell XY; MPRL mean remains fallback. Real corpus `donorZ=6/8` tiles. Build `0` errors,
+focused `7/7`, PM4 `221/221`, UI check `0/0`. Receipt:
+[`phase4e-fixes-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4e-fixes-receipt.md).
+T073 now also covers X-Ray on/off, terrain relief, and tile-move stability. Live proof operator-owned.
+
+**Committed this session:** `ef50771e` (Spec 304 Phases 1–2), `5cabee8d` (Phase 3 + release packaging + Titi docs), `2a9b9d46`–`01a8da00` (Phases 4D/4E). Phase 4E fixes above are not yet committed.
 
 **Phase 4D complete (2026-12-05, Amendment A1 operator-approved):** MPRR terrain reconstruction + complete ADT export. `MprrTerrainGrid` (512×512 classification + liquid height), `HybridTerrainHeightResolver` (donor MCVT → WDL+MPRL fallback), `Pm4AdtTerrainExporter` (256 MCNKs × 145 MCVT + 448 MCNR via `LkAdtWriter`, provenance manifest), and `inspect pm4 export-adt-terrain` CLI. Real corpus `280/280` (`100%`) companion-ADT tiles resolve complete meshes; donor heights bit-identical; repeat exports byte-identical. Receipt: [`phase4d-mprr-adt-terrain-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md). MPRR has no terrain Z — the operator-selected hybrid supplies it; liquid height is recorded in flags/manifest, never written into MCVT. Fallback MCNR is currently up-normals (follow-up: derive from reconstructed slope).
 

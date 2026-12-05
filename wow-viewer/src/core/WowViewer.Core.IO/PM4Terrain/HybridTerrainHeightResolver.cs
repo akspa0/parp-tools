@@ -44,11 +44,38 @@ public sealed class HybridTerrainHeightResolver
     public static HybridTerrainHeightResolver FromDonor(string adtPath, int tileX, int tileY)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(adtPath);
-        byte[] bytes = File.ReadAllBytes(adtPath);
-        LkAdtData donor = LkAdtReader.Read(bytes, null, null, tileX, tileY);
+        return FromDonorBytes(File.ReadAllBytes(adtPath), tileX, tileY);
+    }
+
+    /// <summary>
+    /// Builds a donor resolver from already-loaded ADT bytes (viewer data-source path). In addition
+    /// to the per-chunk payload used by <see cref="ResolveChunk"/>, this populates the dense
+    /// 257×257 field with absolute world Z (MCVT + chunk <see cref="LkMcnkData.BaseHeight"/>) so
+    /// callers can sample real terrain elevation at arbitrary tile-local XY. Frozen readers are
+    /// untouched; this only consumes their output.
+    /// </summary>
+    public static HybridTerrainHeightResolver FromDonorBytes(byte[] adtBytes, int tileX, int tileY)
+    {
+        ArgumentNullException.ThrowIfNull(adtBytes);
+        LkAdtData donor = LkAdtReader.Read(adtBytes, null, null, tileX, tileY);
         if (donor.Chunks.Count == 0)
-            throw new InvalidDataException($"Donor ADT '{adtPath}' has no MCNK chunks.");
-        return new HybridTerrainHeightResolver(donor, null, TerrainHeightSource.DonorMcvt);
+            throw new InvalidDataException("Donor ADT has no MCNK chunks.");
+
+        var dense = new float[DenseSize, DenseSize];
+        for (int cy = 0; cy < 16; cy++)
+        {
+            for (int cx = 0; cx < 16; cx++)
+            {
+                LkMcnkData chunk = donor.Chunks[(cy * 16) + cx];
+                for (int i = 0; i < McvtCount && i < chunk.Heights.Length; i++)
+                {
+                    (int dx, int dy) = McvtToDense(i);
+                    dense[(cy * 16) + dy, (cx * 16) + dx] = chunk.BaseHeight + chunk.Heights[i];
+                }
+            }
+        }
+
+        return new HybridTerrainHeightResolver(donor, dense, TerrainHeightSource.DonorMcvt);
     }
 
     public static HybridTerrainHeightResolver FromFallback(

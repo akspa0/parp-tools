@@ -1,5 +1,20 @@
 # Progress — wow-viewer
 
+## 2026-12-05 — Spec 304 Phase 4E operator-feedback fixes (PM4 Terrain layer)
+
+- Live smoke found three defects: PM4 terrain surface ignored the X-Ray toggle, had no terrain Z
+  (flat MPRL-mean plane), and moving between tiles caused sluggishness/hangs.
+- `Pm4OverlayMeshRenderer` now honours `Pm4OverlayIgnoreDepth` for the surface (depth test disabled
+  only in X-Ray mode, `Lequal` otherwise) and caches `.pm4`/`.adt` file lists by data source +
+  loaded-tile set instead of scanning every frame.
+- New `HybridTerrainHeightResolver.FromDonorBytes` fills a dense 257×257 field with absolute world Z
+  (`BaseHeight + MCVT`); `Pm4TerrainOverlayService.UpdateTilesWithAdtHeights` samples it at the 17×17
+  MPRR overlay grid. Real corpus: `donorZ=6/8` tiles resolved companion ADT heights; MPRL mean kept
+  as fallback. MPRR still supplies classification + quarter-yard liquid height only.
+- Verification: solution build `0` errors; focused `7/7`; PM4 suite `221/221`; UI reference `0`
+  errors/`0` warnings. Receipt: [`phase4e-fixes-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4e-fixes-receipt.md).
+  Live visual proof (X-Ray on/off, relief, tile-move stability) remains operator-owned under T073.
+
 ## 2026-12-05 — MSUR semantics correction (operator/Titi research)
 
 - `MSUR._0x00` bit `0x04` is the **WMO liquid floor** (bottom of a WMO's water/slime), not "too steep". Classes `0x14`/`0x15` (20/21) are unplaced WMO / WMO liquid floors; steepness is an MPRR cell classification (53°, normal Z `< 0.6018`).
