@@ -759,3 +759,25 @@ relevant to PM4 terrain/liquid reconstruction:
   symptom came from `WlLiquidLoader`'s transposed XY mapping, not from a Z scale or offset.
 
 Receipt: [`phase0-forensic-receipt.md`](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md).
+
+---
+
+## 11. Anomaly sweep — data that does not match other data (2026-12-05)
+
+A read-only sweep over all `616` PM4s checked for skipped chunks and cross-data mismatches
+([`pm4-anomaly-sweep.md`](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md)):
+
+- **No skipped data.** All `502` structured files contain exactly the 16 known chunks; `0` unknown
+  signatures and `0` parse diagnostics. `114` files are zero-byte and `140` are `MSHD.b=1` stubs.
+- **Cross-tile links.** `15,773` links target another tile; `1,114` (7.1%) target a tile with no PM4
+  on disk (top: `29_47` 158, `35_40` 115, `55_23` 82). `0` out-of-range target indices, and
+  `14,356` (91.0%) have a reciprocal link back to the owning source `MSUR` index.
+- **`MDOS.word0` is a MODF uniqueId, not an MDBH index.** All `24` non-empty `MDOS` entries match an
+  `MDBI` uniqueId; `0` are `< MDBH.count`. The legacy audit's "24 invalid" is a field-semantics
+  error, not corrupt data.
+- **Placement-Z drift.** `230,280 / 271,603` (84.8%) non-zero `MSUR._0x1C` values match a placement
+  Z in the tile or its 8 neighbours within `0.001` yd. The `41,323` unmatched (15.2%) are consistent
+  with the companion ADTs being newer than the PM4 bake — objects moved or removed since generation.
+- **Queued follow-ups:** MPRR liquid-leaf heights vs `MH2O`, and MPRL contact heights vs `MCVT`.
+  Operator idea recorded: overlay WL\* from donor maps to regenerate missing development-map water
+  without copying files into the main map folder.

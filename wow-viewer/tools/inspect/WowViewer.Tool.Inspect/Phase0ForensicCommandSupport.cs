@@ -15,6 +15,33 @@ public static class Phase0ForensicCommandSupport
         string? wlDirectory = GetOption(args, "--wl-dir");
         string? output = GetOption(args, "--output", "-o");
         string? diagnoseFile = GetOption(args, "--diagnose-file");
+        bool anomalySweep = args.Any(static arg => string.Equals(arg, "--anomaly-sweep", StringComparison.OrdinalIgnoreCase));
+        int maxFiles = 0;
+        string? maxFilesValue = GetOption(args, "--max-files");
+        if (!string.IsNullOrWhiteSpace(maxFilesValue))
+            int.TryParse(maxFilesValue, out maxFiles);
+
+        if (anomalySweep)
+        {
+            if (string.IsNullOrWhiteSpace(pm4Directory))
+            {
+                Console.Error.WriteLine("--anomaly-sweep requires --pm4-dir.");
+                Environment.ExitCode = 1;
+                return;
+            }
+            Pm4AnomalyReport sweep = Pm4AnomalySweep.AnalyzeDirectory(pm4Directory, pm4Directory, maxFiles);
+            PrintAnomalySweep(sweep);
+            if (!string.IsNullOrWhiteSpace(output))
+            {
+                string sweepPath = Path.GetFullPath(output);
+                string? sweepDir = Path.GetDirectoryName(sweepPath);
+                if (!string.IsNullOrWhiteSpace(sweepDir))
+                    Directory.CreateDirectory(sweepDir);
+                File.WriteAllText(sweepPath, JsonSerializer.Serialize(sweep, new JsonSerializerOptions { WriteIndented = true }));
+                Console.WriteLine($"Wrote {sweepPath}");
+            }
+            return;
+        }
 
         if (!string.IsNullOrWhiteSpace(diagnoseFile))
         {
@@ -28,11 +55,6 @@ public static class Phase0ForensicCommandSupport
                 Console.WriteLine(line);
             return;
         }
-        int maxFiles = 0;
-        string? maxFilesValue = GetOption(args, "--max-files");
-        if (!string.IsNullOrWhiteSpace(maxFilesValue))
-            int.TryParse(maxFilesValue, out maxFiles);
-
         if (string.IsNullOrWhiteSpace(pm4Directory) && string.IsNullOrWhiteSpace(wlDirectory))
         {
             Console.Error.WriteLine("Usage: inspect phase0-forensic [--pm4-dir <dir>] [--wl-dir <dir>] [--max-files <n>] [--output <file.json>]");
@@ -92,6 +114,23 @@ public static class Phase0ForensicCommandSupport
             }
         }
         return null;
+    }
+
+    private static void PrintAnomalySweep(Pm4AnomalyReport r)
+    {
+        Console.WriteLine("PM4 anomaly sweep — data that does not match other data");
+        Console.WriteLine($"  Files: {r.FilesScanned}  zero-byte: {r.EmptyFiles.Count}  empty-stub (MSHD.b=1): {r.StubFiles.Count}");
+        Console.WriteLine($"  Chunks: {string.Join(", ", r.Chunks.Select(c => c.Signature + "=" + c.Files))}");
+        Console.WriteLine($"  Diagnostics: {r.Diagnostics.Count}");
+        Console.WriteLine($"  Cross-tile MSLK: {r.CrossTileLinks}  target missing: {r.CrossTileTargetMissing}  target empty: {r.CrossTileTargetEmpty}  index OOR: {r.CrossTileIndexOutOfRange}  reciprocal: {r.CrossTileReciprocal}");
+        Console.WriteLine($"  Missing targets: {string.Join(", ", r.MissingTargets.Take(8).Select(t => t.Value + ":" + t.Count))}");
+        Console.WriteLine($"  MDOS entries: {r.MdosEntries}  index fits: {r.MdosIndexFits}  uniqueId fits: {r.MdosUniqueIdFits}");
+        foreach (string example in r.MdosExamples.Take(4))
+            Console.WriteLine($"    {example}");
+        Console.WriteLine($"  ADT tiles: with={r.TilesWithAdt} without={r.TilesWithoutAdt}");
+        Console.WriteLine($"  MSUR placement-Z: values={r.PlacementZValues} matched={r.PlacementZMatched} unmatched={r.PlacementZUnmatched}");
+        foreach (string example in r.UnmatchedZExamples.Take(4))
+            Console.WriteLine($"    {example}");
     }
 
     private static void PrintPm4(Pm4Phase0Report r)
