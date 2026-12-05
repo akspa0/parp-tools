@@ -70,6 +70,8 @@ A surface is a polygon fan over `MSVI[0x14 .. +0x01)` → `MSVT`. Faces = Σ(cou
 
 ### 3.2 `MSLK` — surface adjacency (20 bytes PM4 / 24 bytes PD4)
 
+**Terminology correction (operator-supplied Titi research, 2026-12-05, inline screenshot, no repository path provided).** The red quads are **MSLK portals** (`MSPV`/`MSPI` geometry) — crossings between neighbouring floor polygons that the pathfinder passes through, not collision walls. Calling them "walls" was a leftover from the first session. A portal sits on the shared part of an edge between two polygons, rising `2.0` yd from the floor (about character height). Portals exist where two polygons share a full edge at the same height (`MSLK` flag `1`, about `53%` of links); flag `2` marks a partly shared edge where the quad marks the usable span; flag `+8` marks a step up (target about `1` yd higher); flag `4` marks a non-collinear target edge; bit `0x10` means only between WMO surfaces (meaning unknown). Stairs are full of portals because each tread is its own polygon and its edges rarely line up with the floor. The viewer's `WallTriangles`/`WallLines` naming and `Pm4ColorWall` palette are retained for compatibility; adopting Titi's portal terminology is a separate, unapproved scope change.
+
 | offset | type | meaning |
 |---|---|---|
 | `0x00` | u8 | connection-role flags (below) |
@@ -140,7 +142,7 @@ Leaf type flags: `0x03` walkable, `0x05` steep, `0x08` liquid, `0x10` object-cov
 
 Terrain types are regenerable from the ADT: a cell is steep when an ADT triangle crossing it has normal Z `< 0.6` (53°), reproducing 99.4% of cells; liquid height equals `4 × MH2O` height for `534,752 / 534,786` cells on 14 tiles. The residual 0.6% extra-steep cells near cliffs are unexplained.
 
-**Per-quadrant (2×2-cell) steepness rule (operator-supplied Titi research, 2026-12-05).** Steepness is set per `2×2`-cell square, and a square counts as steep if *either* triangle inside it is steep. Scoring this rule on all bake-matching tiles reduced disagreements from `32,339` cells to `2,805` cells (agreement `99.41% → 99.95%` across `27` tiles / `5.5M` cells); adding a `2×2` opening on top contributed nothing. This refines the per-cell rule above and is the leading explanation for the residual extra-steep cells. Source: `.secrets/from_Titi/holy.png` (operator-provided screenshot); not a wowdev.wiki claim.
+**Per-quadrant (2×2-cell) steepness rule (operator-supplied Titi research, 2026-12-05).** Steepness is set per `2×2`-cell square (a quarter of an ADT cell), and a square counts as steep if *either* of its two ADT triangles is steep. The limit is **53°**, i.e. normal Z `< 0.6018` (not `0.6`). Scoring this rule on the `27` tiles whose terrain has not changed since the bake reduced disagreements from `32,339` cells to `2,805` cells (agreement `99.41% → 99.95%` across `5.5M` cells); nearly all remaining disagreements sit at the limit (`normal.z 0.600–0.602`) or in squares holding liquid or objects, and the extra-steep list is now empty. The separate "Impassable" editor overlay uses a different test (Blizzard 8.1 shader: red per pixel where a face is steeper than `50°`, terrain only), so faces between `50°` and `53°` appear red in that overlay while remaining walkable in pathing data; faces near `50°` speckle because the shader's slope calculation is noisy. Sources: `.secrets/from_Titi/holy.png` and an additional operator-supplied inline screenshot (no repository path provided), 2026-12-05; these are operator-provided Titi research, not wowdev.wiki claims.
 
 ### 3.7 `MSHD` (32 bytes)
 

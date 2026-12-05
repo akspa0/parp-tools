@@ -1,5 +1,12 @@
 # Progress — wow-viewer
 
+## 2026-12-05 (Spec 304 Phase 4D, Amendment A1) — MPRR Terrain Mesh Reconstruction & Complete ADT Export
+
+- Operator requested MPRR-based terrain reconstruction and new ADTs with complete terrain meshes; selected the hybrid Z source (donor ADT MCVT, else WDL + MPRL). Amendment A1 with verbatim operator wording added to `spec.md` before coding.
+- New owned services in `WowViewer.Core.IO/PM4Terrain/`: `MprrTerrainGrid` (512×512 classification + liquid height, 53° / normal.z 0.6018 steepness constant), `HybridTerrainHeightResolver` (donor bit-identity or WDL+MPRL dense heightfield), `Pm4AdtTerrainExporter` (256 MCNKs × 145 MCVT + 448 MCNR via `LkAdtWriter`, provenance manifest). Thin `inspect pm4 export-adt-terrain` CLI wrapper added.
+- Real corpus: `280/280` PM4 tiles with usable companion ADTs resolve complete meshes (`100%`); donor heights bit-identical; repeat exports byte-identical. Focused tests `5/5`; solution build `0` errors. Receipt: [`phase4d-mprr-adt-terrain-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md).
+- Additional Titi screenshots recorded in `pm4-pd4-draft.md`: 53° per-quadrant steepness rule, MSLK portal terminology correction, terrain-cell renderer view. Viewer palette/terminology unchanged.
+
 ## 2026-12-05 (Spec 304 Phase 3) — WL* Alignment, Display Modes & Weld/Unweld Editing
 
 - `WlLiquidLoader` now places WL* at WoW world coordinates `(MO - v.Y, MO - v.X, v.Z)` by default, bins tile fragments from the raw block centre, and keeps `LegacyUnswapped` as a diagnostic toggle. New `WlDisplayProcessor` (Core.IO) provides `RawProjectPlanes` / `SkirtDimmed` / `ClippedAboveTerrain` on a render copy only.

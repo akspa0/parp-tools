@@ -4,7 +4,9 @@
 
 ## Next-session handoff (2026-12-05)
 
-**Committed this session:** `ef50771e` (Spec 304 Phases 1–2: MPRR 16B parser, canonical WL\* models + byte-exact writer, LIT fixes, PM4 viewer decode/rendering fixes). Phase 3 work below is implemented and receipted but not yet committed at the time of this handoff.
+**Committed this session:** `ef50771e` (Spec 304 Phases 1–2), `5cabee8d` (Phase 3 + release packaging + Titi docs). Phase 4D work below is implemented and receipted but not yet committed at the time of this handoff.
+
+**Phase 4D complete (2026-12-05, Amendment A1 operator-approved):** MPRR terrain reconstruction + complete ADT export. `MprrTerrainGrid` (512×512 classification + liquid height), `HybridTerrainHeightResolver` (donor MCVT → WDL+MPRL fallback), `Pm4AdtTerrainExporter` (256 MCNKs × 145 MCVT + 448 MCNR via `LkAdtWriter`, provenance manifest), and `inspect pm4 export-adt-terrain` CLI. Real corpus `280/280` (`100%`) companion-ADT tiles resolve complete meshes; donor heights bit-identical; repeat exports byte-identical. Receipt: [`phase4d-mprr-adt-terrain-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md). MPRR has no terrain Z — the operator-selected hybrid supplies it; liquid height is recorded in flags/manifest, never written into MCVT. Fallback MCNR is currently up-normals (follow-up: derive from reconstructed slope).
 
 **Phase 3 complete (2026-12-05, operator-directed):** `WlLiquidLoader` now defaults to WoW-aligned `(MO - v.Y, MO - v.X, v.Z)` with raw-centre tile binning and a `LegacyUnswapped` diagnostic toggle; `WlDisplayProcessor` adds `RawProjectPlanes`/`SkirtDimmed`/`ClippedAboveTerrain` without mutating the document; `WlLiquidRasterizer.BelongsToTile` tests the full 16-vertex AABB; owned `WlEditService` implements Exp W1 reciprocal weld slots (12=S,13=E,14=N,15=W), unweld, coupled/uncoupled Z, undo/redo and `WlFileWriter` save; `WlOverlayWorkbench` hosts all of it in Inspector > Scene Investigation with `SharedUiWidgets` and a registered UI control. Real corpus: `51/60` non-empty WL\* files overlap ADT liquid tiles. Receipt: [`phase3-wl-edit-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase3-wl-edit-receipt.md). Solution build `0` errors; Core.Editor `95/95`; focused Core `10/10`; PM4 `221/221`; UI check `0` errors/`0` warnings.
 
@@ -22,13 +24,13 @@
 1. **Phase 4 LIT rendering (`T032`–`T040`):** `LitAtmosphereBridge` local zones, 5-band sky, water/shadow/storm/underwater, negative fog, solar toggle.
 2. **Phase 4C weak-signal UI (operator feedback 2026-12-05):** the ADT weak-signal detector/amplifier is not surfaced in the new UI; `MapResidueWorkbenchService` (`T059`–`T060`) is the owning slice.
 3. **Proposed (operator feedback 2026-12-05, needs `§9.1` approval):** render the decoded `MPRR` quadtree/leaf data in the viewer as a new PM4 overlay layer (Titi's screenshots). This is new scope beyond Phase 2's seven fixes; author a dated spec amendment before coding.
-4. **Proposed (operator feedback 2026-12-05, needs `§9.1` approval):** export working ADTs and fully baked GLB tile sets from PM4 terrain data through the existing export workbench. This is new scope; author a dated spec amendment before coding.
+4. **Partially delivered (2026-12-05):** export working ADTs with complete terrain meshes from PM4 data is DONE in Phase 4D (`inspect pm4 export-adt-terrain`); fully baked GLB tile sets through the export workbench remain proposed and need a separate `§9.1` amendment.
 5. **Proposed (Titi screenshot 2026-12-05, needs `§9.1` approval):** adopt the WoWEdit Pathing Tool class palette and per-layer toggles in the PM4 overlay; current Spec 302 semantic palette is intentionally different.
 6. **Donor-map WL\* overlay** (operator idea): regenerate water on the 30 PM4-liquid/no-MH2O tiles from donor maps without copying files into the main map folder.
 7. **REA/Ghidra `T044`–`T053`:** DEFERRED by operator; do not start without explicit lift + `0.5.3.3368` exe path.
 8. **Operator-owned proof:** live viewer smoke tests, screenshots, release tag pushes; verify a release ZIP actually contains `data/population/{0.5.3,3.3.5a}/dialogue_flavor.json`.
 
-**Exact next bounded step:** commit the Phase 3 + release-packaging + Titi-doc changes, then start Spec 304 Phase 4 (`T032`–`T040`) with the `LitAtmosphereBridge` design already in `data-model.md` §3.2.
+**Exact next bounded step:** commit the Phase 4D changes, then start Spec 304 Phase 4 (`T032`–`T040`) with the `LitAtmosphereBridge` design already in `data-model.md` §3.2. Optional follow-up inside Phase 4D: derive fallback MCNR normals from the reconstructed dense heightfield instead of up-normals.
 
 **Worktree note:** `.gitignore` and `imgui.ini` are dirty from before this session — preserve, do not commit blindly.
 

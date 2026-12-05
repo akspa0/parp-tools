@@ -2319,6 +2319,9 @@ static void RunPm4(string[] args)
 	case "dump-collision":
 		Pm4CollisionDumper.Run(tail);
 		break;
+case "export-adt-terrain":
+	Pm4AdtTerrainCommandSupport.Run(tail);
+	break;
 	case "correlate-models":
 		RunPm4CorrelateModels(tail);
 		break;

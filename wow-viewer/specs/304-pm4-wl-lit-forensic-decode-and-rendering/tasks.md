@@ -165,6 +165,21 @@ description: "Task breakdown for Spec 304: PM4, WL*, and LIT Forensic Decode, Re
 
 ---
 
+## Phase 4D (Amendment A1): MPRR Terrain Mesh Reconstruction & Complete ADT Export
+
+**Purpose**: Operator-approved 2026-12-05 scope: reconstruct terrain meshes from MPRR leaf data and build new ADTs with complete terrain meshes. Z source is hybrid: donor ADT MCVT where available, WDL + MPRL ground contacts otherwise; MPRR supplies cell classification and liquid height throughout.
+
+- [x] T064 [US6] Implement `MprrTerrainGrid` in `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/`: convert `MprrBlock16` leaves into a 512×512 cell classification grid with per-cell type flags and liquid height in yards; add unit tests on real `development` PM4 leaves. Receipt: [`phase4d-mprr-adt-terrain-receipt.md`](evidence/phase4d-mprr-adt-terrain-receipt.md) §3.
+- [x] T065 [US6] Implement `HybridTerrainHeightResolver` in `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/`: prefer donor ADT MCVT/MCNR via `LkAdtReader`, fall back to WDL outer/inner heights refined by MPRL ground contacts, and record per-MCNK provenance. Add tests for both paths. Receipt: [`phase4d-mprr-adt-terrain-receipt.md`](evidence/phase4d-mprr-adt-terrain-receipt.md) §3.
+- [x] T066 [US6] Implement `Pm4AdtTerrainExporter` in `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/`: build `LkAdtData` with 256 MCNKs, 145 MCVT heights and 448 MCNR normal bytes each, apply MPRR classification to MCNK liquid flags, write via `LkAdtWriter`, and emit a provenance manifest. Zero new `WorldScene`/`ViewerApp` members. Receipt: [`phase4d-mprr-adt-terrain-receipt.md`](evidence/phase4d-mprr-adt-terrain-receipt.md) §3.
+- [x] T067 [US6] Add CLI command `inspect pm4 export-adt-terrain` (thin wrapper only) with explicit input PM4, optional donor ADT, optional WDL, output directory and map name; no hardcoded client paths. Receipt: [`phase4d-mprr-adt-terrain-receipt.md`](evidence/phase4d-mprr-adt-terrain-receipt.md) §3.
+- [x] T068 [US6] Add real-corpus tests: at least 90% of PM4 tiles with a companion ADT export with MCVT/MCNR in all 256 MCNKs, donor heights bit-identical, fallback chunks finite and non-constant, and two consecutive exports byte-identical. Measured `280/280` (`100%`). Receipt: [`phase4d-mprr-adt-terrain-receipt.md`](evidence/phase4d-mprr-adt-terrain-receipt.md) §3.
+- [x] T069 [US6] Capture `evidence/phase4d-mprr-adt-terrain-receipt.md` with §9.2 files/commands/criterion→real-output evidence. Receipt: [`phase4d-mprr-adt-terrain-receipt.md`](evidence/phase4d-mprr-adt-terrain-receipt.md).
+
+**Checkpoint**: US6 complete; new ADTs carry complete terrain meshes with recorded Z provenance.
+
+---
+
 ## Phase 5: Docs Sync & Operator Real-Client Visual Proof Gates
 
 **Purpose**: Reconcile `wowdev-wiki` drafts and reference documentation against proven code/probe results, then complete operator-owned live runtime visual verification.

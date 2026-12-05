@@ -211,3 +211,39 @@ As a WoW archaeology researcher and tool maintainer, I want weak-signal terrain 
 - If the operator provides a reference WoWEdit `WL*` screenshot path, it can be archived under `specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/` for visual comparison; Spec 304 implementation does not block on receiving it because `466` companion ADTs and `70` `WL*` files already verify geometry/heights mathematically.
 - Client path configuration remains strictly runtime/CLI/environment-supplied (`<client-root>`).
 - For US4, the operator supplies the runtime path to their local `0.5.3.3368` `WoWClient.exe` (`<client-root>/WoWClient.exe`) for REA/Ghidra analysis without hardcoding any machine-local path in source or documentation.
+
+---
+
+## Amendment A1 (2026-12-05) — MPRR Terrain Mesh Reconstruction & Complete ADT Export
+
+**Origin — operator-originated wording (verbatim, 2026-12-05):**
+> "let's get the mprr stuff working so we can reconstruct the terrain mesh from that data and build new ADT's with complete terrain meshes, at the very least."
+
+**Operator decision (2026-12-05, in response to the Z-source clarification):**
+> "Hybrid (recommended): use existing/donor ADT MCVT where available, fall back to WDL + MPRL ground contacts where no donor exists; MPRR supplies cell classification and liquid height throughout"
+
+**Additional operator evidence (2026-12-05):** an operator-supplied inline screenshot (no repository path provided) shows Titi's own renderer with MPRR leaves drawn as coloured terrain cells over the reconstructed mesh (tile `42_49`, `13,516` terrain cells: `7,197` walkable, `2,168` steep, `0` liquid, `4,151` under objects). The operator confirmed this is "Titi's screenshot of his own renderer and the pm4 data that he was able to decode, including MPRR leaves being terrain data." This corroborates the 512×512 cell-grid interpretation used below.
+
+This amendment is operator-approved scope under `AGENTS.md §9.1`. It adds US6 below; all earlier phases and criteria are unchanged.
+
+### US6 — Reconstruct terrain meshes from MPRR and export complete ADTs
+
+**Premise correction recorded for the operator:** `MPRR` leaves carry cell type flags, a quarter-yard liquid height, and an `MPRL` index range — they do **not** carry terrain Z. A complete ADT terrain mesh (145 MCVT vertices per MCNK, 256 MCNKs per tile) therefore requires a separate Z source. The operator-selected hybrid supplies it as follows.
+
+1. **Given** a PM4 tile with decoded `MPRR` leaves and an existing or donor ADT for the same tile, **when** reconstruction runs, **then** the exported ADT uses that ADT's real MCVT heights as the Z base, and `MPRR` leaf classification (walkable / steep / liquid / object-covered) plus liquid height are applied to the corresponding 512×512 cell grid without altering the donor's source files.
+2. **Given** a PM4 tile with no usable donor ADT, **when** reconstruction runs, **then** Z is derived from the map's WDL macro lattice refined by `MPRL` ground-contact heights, and every MCNK still receives all 145 MCVT samples plus MCNR normals; no chunk is left empty or fabricated from a constant plane.
+3. **Given** any reconstructed tile, **when** it is exported, **then** the result is a structurally complete LK v18 (3.3.5a) root ADT with 256 MCNKs, MCVT + MCNR in every chunk, and a provenance manifest naming the Z source used per chunk (donor MCVT / WDL+MPRL) and the MPRR leaf coverage.
+4. **Given** the same PM4 input twice, **when** exported twice, **then** the terrain mesh output is deterministic byte-for-byte and the export never writes into `test_data/` or a client root.
+
+**New functional requirements:**
+- **FR-A1.1**: An owned reconstruction service MUST convert `MPRR` leaf rectangles into a 512×512 per-cell classification grid and expose liquid height in yards for liquid leaves.
+- **FR-A1.2**: The Z resolver MUST prefer donor ADT MCVT, then WDL+MPRL, and MUST record which source supplied each MCNK.
+- **FR-A1.3**: The exporter MUST emit complete LK v18 ADT terrain meshes through the existing `LkAdtWriter` path and MUST NOT modify frozen readers or `AlphaWdtWriter.cs`.
+- **FR-A1.4**: All new behavior MUST live in owned service classes with zero new `WorldScene`/`ViewerApp` members and source files under ~2,000 lines.
+
+**New success criteria:**
+- **SC-A1.1**: On the real `development` corpus, at least 90% of PM4 tiles with a companion ADT export with MCVT/MCNR present in all 256 MCNKs and zero empty chunks.
+- **SC-A1.2**: For tiles using donor MCVT, exported heights are bit-identical to the donor's MCVT samples; for WDL+MPRL tiles, every MCNK has finite heights and normals and no constant-plane-only chunks.
+- **SC-A1.3**: Two consecutive exports of the same tile produce byte-identical ADT output, and a §9.2 receipt records files, commands/exit codes, and criterion→real-output evidence.
+
+**Scope boundaries:** Alpha 0.5.3 ADT output, GLB export, viewer overlay rendering of MPRR, and adoption of the WoWEdit palette remain out of scope unless separately approved.
