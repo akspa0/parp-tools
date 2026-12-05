@@ -778,6 +778,9 @@ A read-only sweep over all `616` PM4s checked for skipped chunks and cross-data 
 - **Placement-Z drift.** `230,280 / 271,603` (84.8%) non-zero `MSUR._0x1C` values match a placement
   Z in the tile or its 8 neighbours within `0.001` yd. The `41,323` unmatched (15.2%) are consistent
   with the companion ADTs being newer than the PM4 bake — objects moved or removed since generation.
-- **Queued follow-ups:** MPRR liquid-leaf heights vs `MH2O`, and MPRL contact heights vs `MCVT`.
+- **MPRR liquid vs MH2O.** `92,000` liquid leaves across `109` tiles; `79` tiles have companion
+  `MH2O`, `30` have none. Those 30 are a genuine cross-data mismatch consistent with the
+  operator-supplied odd-case catalogue (water removed since the PM4 bake).
+- **Queued follow-up:** MPRL contact heights vs `MCVT`.
   Operator idea recorded: overlay WL\* from donor maps to regenerate missing development-map water
   without copying files into the main map folder.

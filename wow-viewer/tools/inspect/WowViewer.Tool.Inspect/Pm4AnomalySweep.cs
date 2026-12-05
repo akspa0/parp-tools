@@ -40,6 +40,10 @@ public static class Pm4AnomalySweep
         long tilesWithAdt = 0, tilesWithoutAdt = 0;
         var unmatchedZExamples = new List<string>();
 
+        long liquidLeafTiles = 0, liquidLeafTilesWithMh2o = 0, liquidLeafTilesWithoutMh2o = 0;
+        long mh2oTilesWithoutLiquidLeaves = 0, totalLiquidLeaves = 0;
+        var liquidMismatchExamples = new List<string>();
+
         var byTile = new Dictionary<string, string>(StringComparer.Ordinal);
         var parsedCache = new Dictionary<string, Pm4ResearchDocument>(StringComparer.Ordinal);
         foreach (string path in files)
@@ -124,6 +128,47 @@ public static class Pm4AnomalySweep
 
             if (doc.KnownChunks.Mshd?.IsEmptyStubRegion == true)
                 stubFiles.Add(Path.GetFileName(path));
+
+            // MPRR liquid leaves (type byte at 0x03 has bit 0x08) vs companion MH2O.
+            Pm4ChunkRecord? mprrChunk = doc.Chunks.FirstOrDefault(static c => c.Signature == "MPRR");
+            int liquidLeaves = 0;
+            if (mprrChunk is not null)
+            {
+                byte[] payload = mprrChunk.Payload;
+                for (int offset = 3; offset + 13 < payload.Length; offset += 16)
+                {
+                    if ((payload[offset] & 0x08) != 0)
+                        liquidLeaves++;
+                }
+            }
+            totalLiquidLeaves += liquidLeaves;
+            if (liquidLeaves > 0)
+            {
+                liquidLeafTiles++;
+                string rootAdtForLiquid = Path.Combine(Path.GetDirectoryName(path) ?? string.Empty,
+                    Path.GetFileNameWithoutExtension(path) + ".adt");
+                bool hasMh2o = false;
+                if (File.Exists(rootAdtForLiquid))
+                {
+                    try
+                    {
+                        AdtLiquidFile liquid = AdtLiquidReader.Read(rootAdtForLiquid);
+                        hasMh2o = liquid.Chunks.Any(static c => c.Layers.Count > 0);
+                    }
+                    catch (Exception)
+                    {
+                        // Unreadable liquid chunk counts as absent.
+                    }
+                }
+                if (hasMh2o)
+                    liquidLeafTilesWithMh2o++;
+                else
+                {
+                    liquidLeafTilesWithoutMh2o++;
+                    if (liquidMismatchExamples.Count < 12)
+                        liquidMismatchExamples.Add($"{Path.GetFileName(path)}: {liquidLeaves} liquid leaves, no MH2O");
+                }
+            }
 
             (int tileFirst, int tileSecond) = ParseTileIndices(path);
             for (int linkIndex = 0; linkIndex < doc.KnownChunks.Mslk.Count; linkIndex++)
@@ -230,7 +275,8 @@ public static class Pm4AnomalySweep
             missingTargets.OrderByDescending(static kv => kv.Value).Take(12)
                 .Select(static kv => new Pm4ValueFrequency(kv.Key, kv.Value)).ToList(),
             mdosEntries, mdosIndexFits, mdosUniqueIdFits, mdosExamples,
-            tilesWithAdt, tilesWithoutAdt, placementZValues, placementZMatched, placementZUnmatched, unmatchedZExamples);
+            tilesWithAdt, tilesWithoutAdt, placementZValues, placementZMatched, placementZUnmatched, unmatchedZExamples,
+            liquidLeafTiles, liquidLeafTilesWithMh2o, liquidLeafTilesWithoutMh2o, totalLiquidLeaves, liquidMismatchExamples);
     }
 
     private static (int First, int Second) ParseTileIndices(string path)
@@ -278,4 +324,9 @@ public sealed record Pm4AnomalyReport(
     long PlacementZValues,
     long PlacementZMatched,
     long PlacementZUnmatched,
-    IReadOnlyList<string> UnmatchedZExamples);
+    IReadOnlyList<string> UnmatchedZExamples,
+    long LiquidLeafTiles,
+    long LiquidLeafTilesWithMh2o,
+    long LiquidLeafTilesWithoutMh2o,
+    long TotalLiquidLeaves,
+    IReadOnlyList<string> LiquidMismatchExamples);

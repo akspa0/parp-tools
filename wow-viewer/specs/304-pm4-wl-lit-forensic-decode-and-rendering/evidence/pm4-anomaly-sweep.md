@@ -57,9 +57,18 @@ So `MDOS.word0` is a **uniqueId**, not an index into `MDBH`. The legacy audit's 
 
 The unmatched population is consistent with the external research's note that the companion ADTs are **newer than the PM4 bake** — objects moved or removed since the PM4 was generated. Example: `development_00_01.pm4` has surfaces at `z=40.398` with no placement. This is a genuine cross-data mismatch, not a decode failure; it marks tiles where PM4 reconstruction cannot be validated against current ADT placements.
 
-### 3.6 Not yet investigated
+### 3.6 MPRR liquid leaves vs companion MH2O
 
-- MPRR liquid leaf heights vs companion `MH2O` water heights (needs `AdtLiquidReader` integration).
+- `92,000` liquid leaves across `109` tiles (type byte `0x03` bit `0x08`).
+- `79 / 109` tiles have at least one `MH2O` layer in the companion root ADT.
+- `30 / 109` tiles have liquid leaves but **no MH2O at all** — a genuine cross-data mismatch, matching
+  the operator-supplied odd-case catalogue ("liquid cells with no MH2O under them", e.g. tiles
+  `17_51`, `23_17`, `23_18`, `26_34`, `34_25`, `36_24`, `43_25`, `43_42`, `47_38`, `47_39`).
+- This is consistent with the ADTs being newer than the PM4 bake: water was removed or the PM4
+  liquid classification reflects a bake-time water surface no longer present in the current ADT.
+
+### 3.7 Not yet investigated
+
 - MPRL contact heights vs companion `MCVT` terrain (needs ADT terrain reader integration).
 - Operator idea (recorded, not implemented): overlay WL\* files from **donor maps** so missing development-map water can be regenerated without copying files into the main map folder.
 

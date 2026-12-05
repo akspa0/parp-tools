@@ -128,6 +128,7 @@ public static class Phase0ForensicCommandSupport
         foreach (string example in r.MdosExamples.Take(4))
             Console.WriteLine($"    {example}");
         Console.WriteLine($"  ADT tiles: with={r.TilesWithAdt} without={r.TilesWithoutAdt}");
+        Console.WriteLine($"  MPRR liquid leaves: total={r.TotalLiquidLeaves} tiles={r.LiquidLeafTiles} withMH2O={r.LiquidLeafTilesWithMh2o} withoutMH2O={r.LiquidLeafTilesWithoutMh2o}");
         Console.WriteLine($"  MSUR placement-Z: values={r.PlacementZValues} matched={r.PlacementZMatched} unmatched={r.PlacementZUnmatched}");
         foreach (string example in r.UnmatchedZExamples.Take(4))
             Console.WriteLine($"    {example}");
