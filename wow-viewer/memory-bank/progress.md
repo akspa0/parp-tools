@@ -1,5 +1,27 @@
 # Progress — wow-viewer
 
+## 2026-12-05 — MSUR class-bit semantics refined (operator research)
+
+- Operator supplied precise `MSUR._0x00` class-bit findings (inline screenshot, no repo path):
+  `0x10` WMO surface (classes 16–21 key to a `MODF` row; class 3 = key 0 / M2 doodads), `0x02`
+  outdoor (99–100% exterior `MOGP 0x8` for 18/19, interior `0x2000` 90–100% for 16/17), `0x04`
+  floor under WMO liquid, `0xa1` tracks WMO group flag `0x8000` (96%/83% vs 21%/0%; meaning unknown).
+- `0x04` triangle rule: an up-facing WMO-group triangle under that group's own liquid becomes a
+  liquid floor when its deepest vertex is >~1.5 yd below the surface (limit 1.45–1.61 yd), kept
+  even when steep; otherwise ordinary floor + walkable. Only the liquid's own group qualifies;
+  WMOs with liquid <~1 yd deep get none. Links into water are ordinary (`0x01`/`0x02`/`0x0A`).
+- Recorded in [`pm4-pd4-draft.md`](../docs/wowdev-wiki/pm4-pd4-draft.md) §3.1. No runtime behaviour changed.
+
+## 2026-12-05 — Spec 304 Phase 4E follow-up fixes (terrain coverage + hitches)
+
+- Second live smoke: 350–440 ms "Overlay" hitches (FPS 2) and terrain coverage stopping while
+  object PM4 data kept rendering.
+- Root causes: terrain paths were filtered by `LoadedPm4Tiles` (derived from `_pm4TileObjects`,
+  objects-only) instead of `LoadedPm4SourcePaths`; and PM4 files with no MPRR leaves were never
+  cached, so they were re-read/re-parsed every frame.
+- Fixed by switching to `LoadedPm4SourcePaths` and adding an `_attemptedTiles` cache in
+  `Pm4TerrainOverlayService`. Build `0` errors; focused `7/7`; UI check `0/0`. Receipt updated.
+
 ## 2026-12-05 — Spec 304 Phase 4E operator-feedback fixes (PM4 Terrain layer)
 
 - Live smoke found three defects: PM4 terrain surface ignored the X-Ray toggle, had no terrain Z

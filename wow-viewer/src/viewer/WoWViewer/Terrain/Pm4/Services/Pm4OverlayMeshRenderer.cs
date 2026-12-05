@@ -49,7 +49,7 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
     // Data-source file lists can scan a 1.4M-entry listfile. Cache them and rebuild only when the
     // source or the loaded-tile set actually changes, instead of once per frame.
     private IDataSource? _terrainSource;
-    private HashSet<(int tileX, int tileY)> _terrainLoadedTiles = new();
+    private HashSet<string> _terrainLoadedPaths = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<string> _terrainPm4Paths = [];
     private IReadOnlyDictionary<(int tileX, int tileY), string> _terrainAdtPaths =
         new Dictionary<(int tileX, int tileY), string>();
@@ -86,12 +86,14 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
             IDataSource? source = overlay.DataSourceForOverlayServices;
             if (source is not null)
             {
-                var loadedTiles = overlay.LoadedPm4Tiles.ToHashSet();
+                // Use the research source paths, not LoadedPm4Tiles: the latter is derived from
+                // _pm4TileObjects and omits PM4 tiles that carry terrain but no renderable objects.
+                var loadedPaths = overlay.LoadedPm4SourcePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
                 if (!ReferenceEquals(source, _terrainSource)
-                    || !loadedTiles.SetEquals(_terrainLoadedTiles))
+                    || !loadedPaths.SetEquals(_terrainLoadedPaths))
                 {
                     _terrainSource = source;
-                    _terrainLoadedTiles = loadedTiles;
+                    _terrainLoadedPaths = loadedPaths;
                     _terrainPm4Paths = source.GetFileList(".pm4")
                         .Where(static path => Pm4CoordinateService.TryParseTileCoordinates(path, out _, out _))
                         .ToArray();
@@ -99,8 +101,7 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
                 }
 
                 var paths = _terrainPm4Paths
-                    .Where(path => Pm4CoordinateService.TryParseTileCoordinates(path, out int tx, out int ty)
-                        && (_terrainLoadedTiles.Count == 0 || _terrainLoadedTiles.Contains((tx, ty))))
+                    .Where(path => loadedPaths.Contains(path))
                     .Take(64)
                     .ToArray();
                 _terrainOverlay.UpdateTilesWithAdtHeights(paths, path => source.ReadFile(path), _terrainAdtPaths);
@@ -136,7 +137,7 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
         {
             _terrainOverlay.Clear();
             _terrainSource = null;
-            _terrainLoadedTiles = new();
+            _terrainLoadedPaths = new();
         }
 
         // PM4 Objects is the second independent layer; the master toggle still gates both.

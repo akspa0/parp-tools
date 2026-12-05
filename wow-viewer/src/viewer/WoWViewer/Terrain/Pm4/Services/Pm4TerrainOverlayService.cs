@@ -18,6 +18,10 @@ internal sealed class Pm4TerrainOverlayService
 
     private readonly Dictionary<(int tileX, int tileY), TileTerrain> _tiles = new();
 
+    // PM4 files with no MPRR leaves produce no TileTerrain, so without this set they would be
+    // re-read and re-parsed on every frame (measured 350-440 ms "Overlay" hitches).
+    private readonly HashSet<(int tileX, int tileY)> _attemptedTiles = new();
+
     public int LoadedTileCount => _tiles.Count;
     public int CellCount => _tiles.Values.Sum(static tile => tile.Grid.CoveredCellCount);
 
@@ -48,8 +52,7 @@ internal sealed class Pm4TerrainOverlayService
                 continue;
             parsed++;
             wanted.Add((tileX, tileY));
-            if (_tiles.ContainsKey((tileX, tileY))
-                && _tiles[(tileX, tileY)].Grid.LeafCount > 0)
+            if (!_attemptedTiles.Add((tileX, tileY)))
                 continue;
 
             byte[]? bytes = readFile(path);
@@ -96,11 +99,17 @@ internal sealed class Pm4TerrainOverlayService
 
         foreach ((int tileX, int tileY) in _tiles.Keys.Where(k => !wanted.Contains(k)).ToArray())
             _tiles.Remove((tileX, tileY));
+        foreach ((int tileX, int tileY) in _attemptedTiles.Where(k => !wanted.Contains(k)).ToArray())
+            _attemptedTiles.Remove((tileX, tileY));
 
         LastDiagnostic = $"paths={pm4SourcePaths.Count()} parsed={parsed} read={read} withMprr={withMprr} donorZ={withDonorZ} tiles={_tiles.Count}";
     }
 
-    public void Clear() => _tiles.Clear();
+    public void Clear()
+    {
+        _tiles.Clear();
+        _attemptedTiles.Clear();
+    }
 
     /// <summary>
     /// Batches the reconstructed terrain surface as filled triangles. This is the full mesh

@@ -40,6 +40,19 @@ All commands run from `i:/parp/parp-tools` on 2026-12-05.
 | No new god-class members / frozen-reader edits | Changes confined to owned services + one core resolver overload; `WorldScene`/`ViewerApp` untouched; `LkAdtReader` untouched. | **PASS** |
 | UI registry clean | `Verify-UiReference.ps1` `0` errors / `0` warnings. | **PASS** |
 
+## 3b. Follow-up fixes (same session, after live smoke)
+
+Second live smoke showed 350–440 ms "Overlay" hitches (FPS 2) and terrain coverage stopping while
+object PM4 data kept rendering. Two concrete causes were found and fixed:
+
+| Defect | Root cause | Fix |
+|---|---|---|
+| Terrain stops drawing while objects continue | `Pm4OverlayMeshRenderer` filtered terrain paths by `overlay.LoadedPm4Tiles`, which is derived from `_pm4TileObjects` and omits PM4 tiles that carry terrain but no renderable objects. | Use `overlay.LoadedPm4SourcePaths` (`_pm4ResearchBySourcePath.Keys`, documented as the terrain-layer source) and cache by path set. |
+| 350–440 ms per-frame hitches | `Pm4TerrainOverlayService` only cached tiles with `Grid.LeafCount > 0`; PM4 files with no MPRR leaves were re-read and re-parsed every frame. | Added `_attemptedTiles` set; every attempted tile is cached (including empty ones) and evicted only when no longer loaded. |
+
+Re-validation after follow-up: solution build `0` errors; focused `7/7`; UI reference `0` errors /
+`0` warnings. Live runtime proof (hitches gone, terrain coverage stable) remains operator-owned.
+
 ## 4. Residual / operator-owned
 
 - Live viewer smoke: confirm X-Ray on/off changes PM4 terrain occlusion, surface follows terrain relief, and tile-to-tile movement no longer hangs. Source/build/unit evidence cannot prove runtime behaviour (AGENTS.md §6, §9.2).

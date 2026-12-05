@@ -76,6 +76,17 @@ A surface is a polygon fan over `MSVI[0x14 .. +0x01)` → `MSVT`. Faces = Σ(cou
 
 The Pathing Tool's `Unplaced WMOs` toggle exposes these floors; its palette marks class `0x14`/`0x15` violet as "unplaced — the ADT does not place a WMO here". This is distinct from the `0x04` liquid-floor bit.
 
+**Precise `MSUR._0x00` class-bit semantics (operator-supplied research, 2026-12-05, inline screenshot; no repository path provided).** Class bits use the same bit set as MPRR leaf types:
+
+| Bit | Meaning | Evidence |
+|---|---|---|
+| `0x10` | WMO surface | Every class `16..21` key matches a `MODF` row. Class `3` is key `0` (M2 doodads, including whole-tile doodad navmeshes such as `42_49`'s Tauren camp). |
+| `0x02` | Outdoor | 99–100% verified by placing surfaces into WMO groups: class `18`/`19` lie in exterior groups (`MOGP` flag `0x8`); class `16`/`17` lie in interior groups (`0x2000`) 90–100%. |
+| `0x04` | Floor under WMO liquid (bottom of a WMO's water/slime where an agent swims) | See the triangle rule below. `_0x1C` is the liquid surface height, not the `MODF` height. |
+| `0xa1` | Working; tracks WMO group flag `0x8000` | 96% (class `17`) and 83% (class `19`) with the bit, against 21% and 0% without it. Terrain cells and M2 surfaces always carry it. Meaning unknown. |
+
+**`0x04` triangle rule (verified per triangle, tracing each PM4 polygon to the WMO triangles whose vertices it uses).** An up-facing triangle of a WMO group, under that group's own liquid, becomes a `0x04` floor when its **deepest vertex is more than about 1.5 yd under the surface**; it is then kept even when steep. Otherwise it becomes an ordinary floor and the walkable bit applies. Stormwind (moonwell and canals): 705 `0x04` triangles at 1.61–9.72 yd, 97 with normal 1.61 and 1.45; step triangles 158 and 72 kept under 150. The limit lies between 1.45 and 1.61 yd. Steep triangles on the wrong side: ziggurat 150 at 1.87–3.59 yd. This matches the editor view: the moonwell's gently sloped rim under <1.5 yd of water stays an ordinary shallow floor, while the rim next to a steep drop reaches deeper and turns violet; in canals, steps along the slope run ordinary shallow water until the ramp down to the canal bottom (9.6 yd), which is a violet floor, while the canal and moonwell exit stay ordinary. Only the liquid's own group qualifies — floors of other groups under the canals (rooms and tunnels 16–25 yd down) stay ordinary. WMOs whose liquid is nowhere deeper than about 1 yd get no such floors (`ND_WinterLauren_BigWall` 1.03 yd, `ND_NerubianEntrance01` 1.00 and 0.59, `NightElfSmallHouse` 0.44), whatever the liquid type. Links: floors under liquid join the rest of the mesh with ordinary links (flags `0x01`, `0x02`, and `0x0A` climbing out, target 2.9 yd higher on average); there is no special link for entering the water. Stormwind has no `MODF` row in this corpus; `Stormwind.wmo`'s placement puts its vertices exactly on the floors (13,118 of 15,295 polygons on `15_37`).
+
 `_0x1C` is an IEEE-754 float, not a packed key. It matches `MODF`/`MDDF` `Position.Z` bit-exactly (93.58% on the paired corpus, 2.10% rotated control; 84.8% across the tile + 8 neighbours in the anomaly sweep). Equal-Z objects collide on this field, so viewer object identity uses composite `(TileX, TileY, ComponentId)`.
 
 ### 3.2 `MSLK` — surface adjacency (20 bytes PM4 / 24 bytes PD4)

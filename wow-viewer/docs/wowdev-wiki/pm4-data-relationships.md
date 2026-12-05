@@ -15,7 +15,7 @@ flowchart TD
     end
 
     subgraph Surfaces["Object navmesh"]
-        MSUR["MSUR<br/>walkable polygons<br/>32 B each"]
+        MSUR["MSUR<br/>class-flagged polygons<br/>0x10 WMO / 0x02 outdoor<br/>0x04 under-liquid floor<br/>32 B each"]
         MSVI["MSVI<br/>u32 vertex indices"]
         MSVT["MSVT<br/>floor vertices<br/>(MO-X, MO-Y, Z)"]
         MSLK["MSLK<br/>adjacency links<br/>20 B PM4 / 24 B PD4"]
@@ -52,7 +52,7 @@ flowchart TD
 
     MPRR -->|"leaf owns range"| MPRL
     MPRL -->|"0x04 = polygon index"| MSUR
-    MSUR -->|"0x1C = placement Z"| ADT
+    MSUR -->|"0x1C = placement Z (liquid surface Z on 0x04)"| ADT
 
     MDBH --> MDBI
     MDBI --> MDBF
@@ -74,7 +74,9 @@ flowchart TD
 | `MSLK` | `MSCN` | `MSCN[len(MSUR)+id]` = portal point | 68% exact centroids |
 | `MPRR` | `MPRL` | leaf owns `[first, first+count)` | 178,588 / 178,588 exactly once |
 | `MPRL` | `MSUR` | `0x04` = touched polygon index | 91.23% edge ordinal match |
-| `MSUR` | ADT placement | `0x1C` = placement Z | 84.8% match in 9-tile neighbourhood |
+| `MSUR` | ADT placement | `0x1C` = placement Z; on `0x04` under-liquid floors it is the liquid surface Z (`MODF.Z + MLIQ`) | 84.8% match in 9-tile neighbourhood; liquid Z verified on Stormwind canals / moonwell / ziggurat slime |
+| `MSUR._0x00` | WMO group | `0x10` WMO (classes 16–21 key to a `MODF` row), `0x02` outdoor (18/19 exterior `MOGP 0x8`, 16/17 interior `0x2000`), `0xa1` tracks group flag `0x8000` (meaning unknown) | 99–100% outdoor, 96%/83% `0xa1` with bit vs 21%/0% without |
+| `MSUR._0x00` | WMO liquid | `0x04` floor under a WMO's own liquid when the deepest triangle vertex is >~1.5 yd below the surface (limit 1.45–1.61 yd); kept even when steep; only the liquid's own group qualifies | 705 Stormwind triangles 1.61–9.72 yd; ziggurat steep triangles 1.87–3.59 yd on the wrong side |
 | `MDSF` | `MSUR` / `MDOS` | direct indices | 2,684 / 2,684 fit |
 
 ---
@@ -130,6 +132,7 @@ flowchart LR
 
 1. **Object polygons** come from WMO collision triangles with normal Z ≥ 0.6, merged into convex polygons of up to 24 vertices. Vertices are the WMO's own, placed by `MODF` rotation + 180°.
 2. **Plane** is the exact normal and `-dot(normal, v0)`.
+2b. **Class bits (`MSUR._0x00`, operator research 2026-12-05):** `0x10` WMO surface (classes 16–21 key to a `MODF` row; class 3 = key 0 / M2 doodads), `0x02` outdoor (18/19 exterior `MOGP 0x8`, 16/17 interior `0x2000`), `0x04` floor under WMO liquid, `0xa1` tracks WMO group flag `0x8000` (meaning unknown). An up-facing WMO-group triangle under that group's own liquid becomes a `0x04` floor when its deepest vertex is >~1.5 yd below the surface (limit 1.45–1.61 yd), kept even when steep; otherwise it stays an ordinary walkable floor. Only the liquid's own group qualifies; WMOs with liquid <~1 yd deep get none. Links into water are ordinary (`0x01`/`0x02`/`0x0A` climbing out).
 3. **Adjacency** is per edge: full share → flag bit 0; partial share → bit 1 with a 2-yard portal quad; stepped → bit 3; non-collinear → bit 2. Connection ids are shared by both directions.
 4. **Path points** are polygon centroids (68% exact area centroids) followed by portal points in connection-id order.
 5. **Terrain** is classified per 1.0417-yard cell: steep when an ADT triangle crossing it has normal Z < 0.6; liquid from MH2O depth; object-covered from collision over ground. A minimal quadtree merges aligned squares of one type.
