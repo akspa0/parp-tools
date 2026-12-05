@@ -45,10 +45,12 @@ public sealed class Pm4AdtTerrainExporter
 
         HybridTerrainHeightResolver resolver;
         bool donorUsable = false;
+        LkAdtData? donorData = null;
         if (!string.IsNullOrWhiteSpace(donorAdtPath) && File.Exists(donorAdtPath))
         {
             LkAdtData candidate = LkAdtReader.Read(File.ReadAllBytes(donorAdtPath), null, null, tileX, tileY);
             donorUsable = candidate.Chunks.Any(static chunk => chunk.Heights.Length == 145);
+            if (donorUsable) donorData = candidate;
         }
 
         if (donorUsable)
@@ -91,6 +93,26 @@ public sealed class Pm4AdtTerrainExporter
                 else
                     fallbackChunks++;
 
+                // MCVT stores offsets relative to the chunk's BaseHeight (MCNK +0x6C). Using a
+                // different BaseHeight per chunk — or writing absolute Z as offsets — breaks the
+                // shared edge between adjacent chunks and makes each chunk an isolated island.
+                // Donor heights are already relative to the donor's BaseHeight; fallback heights
+                // are absolute Z from the dense field and must be rebased onto a single datum.
+                float baseHeight;
+                float[] relativeHeights;
+                if (heights.Source == TerrainHeightSource.DonorMcvt && donorData is not null)
+                {
+                    baseHeight = donorData.Chunks[index].BaseHeight;
+                    relativeHeights = heights.Heights;
+                }
+                else
+                {
+                    baseHeight = heights.Heights.Length > 0 ? heights.Heights[0] : 0f;
+                    relativeHeights = heights.Heights.Length > 0
+                        ? heights.Heights.Select(h => h - baseHeight).ToArray()
+                        : heights.Heights;
+                }
+
                 chunks[index] = new LkMcnkData
                 {
                     IndexX = cx,
@@ -99,8 +121,8 @@ public sealed class Pm4AdtTerrainExporter
                     AreaId = source.AreaId,
                     NLayers = source.NLayers,
                     HoleMask = source.HoleMask,
-                    BaseHeight = heights.Heights.Length > 0 ? heights.Heights[0] : 0f,
-                    Heights = heights.Heights,
+                    BaseHeight = baseHeight,
+                    Heights = relativeHeights,
                     Normals = heights.Normals,
                     ShadowMap = source.ShadowMap,
                     AlphaMapData = source.AlphaMapData,
@@ -113,7 +135,7 @@ public sealed class Pm4AdtTerrainExporter
                     MclvLighting = source.MclvLighting,
                     PosX = source.PosX,
                     PosY = source.PosY,
-                    PosZ = heights.Heights.Length > 0 ? heights.Heights[0] : 0f
+                    PosZ = baseHeight
                 };
             }
         }

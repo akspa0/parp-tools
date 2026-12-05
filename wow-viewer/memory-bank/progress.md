@@ -1,5 +1,9 @@
 # Progress — wow-viewer
 
+## 2026-12-05 — Spec 305 A2 chunk seam fix
+
+- Operator reported regenerated chunks rendered as isolated islands. Root cause: `Pm4AdtTerrainExporter` wrote `BaseHeight = heights[0]` while MCVT stores offsets relative to BaseHeight, giving each chunk its own Z datum. Fixed donor chunks to keep the donor BaseHeight and fallback chunks to rebase the dense field onto one datum. Added 2 seam regression tests (donor `14_50`, inferred `33_38`), covering 2,160 horizontal seams each; both pass. Receipt: `specs/305-pm4-investigation-regeneration/evidence/amendment-a2-seam-fix.md`.
+
 ## 2026-12-05 — Spec 305 Amendment A2: PM4 → ADT/WDT/WDL folder
 
 - Operator reported PM4 tiles exist where the WDT has no tile; requested regeneration of WDT from PM4 terrain. Amendment A2 authored with verbatim wording. `Pm4TerrainFolderExporter` samples PM4 terrain into LK ADTs, patches gaps from donor ADTs, and writes WDT + WDL + provenance manifest.
