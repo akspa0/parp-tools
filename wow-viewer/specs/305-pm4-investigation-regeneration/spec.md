@@ -145,3 +145,25 @@ As a terrain researcher, I can measure how much PM4 adds to geometry reconstruct
 - Output is a copied test/regeneration folder under a project-managed root; source files are never overwritten.
 - No claim that regenerated terrain is client-authentic; provenance distinguishes measured from inferred samples.
 - The steep↔shadow correlation probe (A1.3) remains blocked on tiles whose WDT has no entry — exactly the mismatch this amendment addresses.
+
+---
+
+## Amendment A3 — Titi-derived decoder refinements (2026-12-05)
+
+**Operator-originated wording (verbatim, 2026-12-05):**
+> "let's use the research we learned from Titi to enhance our decoder and make things look perfect in the ADT writer for that PM4 terrain mesh data."
+> Titi: "working on regenerating the convex polygons, floor cuts etc"
+
+**Operator correction (2026-12-05):** the MPRL footprints are **ground contact points**, not holes. Do not flag holes for that data.
+
+### Added scope
+
+- **A3.1** Filter MPRL contacts in `HybridTerrainHeightResolver.FromFallback`: exclude liquid-surface contacts and 0x11-leaf contacts from ground Z; bound the remaining step-height residual to ±1.6 yd.
+- **A3.2** Record MPRL contacts as ground contact points in the terrain manifest — never as holes. The operator explicitly corrected this: they are reference data for where an object passes through the terrain mesh, and are likely the only data anchoring an M2 to a batch of PM4 data if the yellow-splotch → M2-bucket mapping is not yet resolved.
+- **A3.3** Record convex polygon / floor-cut regeneration as open research pending Titi's result. Do not fabricate a decode.
+
+### Boundaries
+
+- Titi-provided findings are external evidence, not Ghidra-derived. No machine-local paths in docs.
+- Walkable threshold `normal.z >= 0.601815` is already aligned; no change.
+- No runtime, visual or client-authentic claim from headless receipts.

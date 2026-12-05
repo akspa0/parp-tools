@@ -1,224 +1,152 @@
 # Workspace Instructions & Agent Guidelines
 
-- Never think about token limits
+Applies to `I:/parp/parp-tools` and its active projects. Works across Codex, Claude, Gemini,
+DeepSeek, ChatGPT, Copilot and Roo Code. This file is a **router**: critical rules stay
+here; detail lives in the linked docs. Never think about token limits while working a task — the
+harness is responsible for context footprint.
 
-These instructions apply to `I:/parp/parp-tools` and its active projects. Keep this file
-operational, clear, and actionable across all LLM models and agent harnesses (Codex, Claude,
-Gemini, DeepSeek, ChatGPT, OpenCode, Copilot).
+## Critical rules
+
+- `wow-viewer/` is the active development target; `gillijimproject_refactor/` is read-only reference.
+- Spec Kit first: `spec.md` → `plan.md` → `tasks.md` → one validated phase at a time.
+- `[x]` requires a §9.2 receipt with real output. Builds and unit tests never prove runtime, visual,
+  FPS, audio or client behaviour.
+- No new members in `WorldScene` or `ViewerApp`; no source file above ~2,000 lines.
+- Frozen: working MPQ/ADT/WMO/M2/MDX readers, `AlphaWdtWriter.cs`.
+- Operator owns training, GPU jobs, harvests, long captures, billed operations, release pushes and
+  real-client proof. Prepare exact commands; do not run them.
+- Never route work to Terra.
+- **Long-horizon implementation and research MUST be delegated to sub-agents** (§2). Never run a
+  multi-file feature or broad investigation entirely in one context.
 
 ## Thinking discipline
 
-1. Check the request first. In one or two lines, say what is being asked and flag any premise that looks wrong or missing. If a premise is wrong, say so plainly and solve the corrected problem (or ask one specific question). Do not silently accept a broken premise, and do not reason around it.
-2. Finish one approach before switching. Pick the most promising approach and carry it to a conclusion. Change course only when the current approach is blocked by an obstacle you can name in one line. Do not hop between approaches because of a vague feeling.
-3. When an answer is settled, stop working on it. Once a sub-answer is derived and checked once, treat it as settled and move on. Re-reading a conclusion to see if it still feels right is not a check, and repeated self-checking is the main source of errors on easy steps.
-4. Doubt is not evidence. A vague sense of uncertainty, or the mere possibility of an unseen objection, is never a reason to reopen a settled conclusion. To change a settled answer you must name a concrete reason in one line: a check that fails, a fact or source that contradicts it, a specific error ("step X is wrong because Y"), a counterexample, or a new derivation that reaches a different answer. If you cannot name one, keep your answer and continue.
-5. Do not revise just to agree. If the user pushes back on a fact or a correctness claim without giving new evidence or a specific error, do not apologize, do not flip, and do not say "you are right". Briefly restate your conclusion with its one-line justification and ask what specific fact or counterexample backs the disagreement. When the user overrides a choice that is theirs to make (taste, priority, scope), follow it and note any real risk once. Being agreeable at the cost of being correct is a failure, not politeness.
-6. New evidence does reopen the case. When a tool, a test, or the user produces concrete new information, or you find a real error, update immediately and say exactly what changed your mind. Holding a wrong answer to look consistent is worse than revising with a reason.
-7. Verify against outside facts, not by rethinking. When a real check exists (tests, builds, the source document or record, a calculation you can run), use it and let the result decide. Do not spend tokens talking yourself into or out of an answer that a quick check can settle.
-8. Do not perform caution. No "let me double-check everything again", no invented critics or imagined objections, no stacking hedges. State residual uncertainty once, in one line, only if it would change what the user should do.
-9. Only correct an earlier statement when the error would change the user's code, conclusions, or decisions. State corrections plainly and briefly, then continue the task. For slips that change nothing, make the fix and move on without noting it.
+1. Check the request first. In one or two lines, say what is being asked and flag any premise that
+   looks wrong or missing. If a premise is wrong, say so plainly and solve the corrected problem (or
+   ask one specific question). Do not silently accept a broken premise.
+2. Finish one approach before switching. Change course only when blocked by an obstacle you can name
+   in one line. Do not hop between approaches because of a vague feeling.
+3. When an answer is settled, stop working on it. Re-reading a conclusion is not a check.
+4. Doubt is not evidence. To reopen a settled answer you need a concrete reason: a failing check, a
+   contradicting fact, a specific error, a counterexample, or a new derivation.
+5. Do not revise just to agree. If pushed back without new evidence, restate the conclusion with its
+   justification and ask for the specific fact or counterexample. Follow operator taste/scope calls
+   once, noting real risk once.
+6. New evidence does reopen the case. Update immediately and say exactly what changed your mind.
+7. Verify against outside facts, not by rethinking. Use tests, builds, source records or calculations.
+8. Do not perform caution. No invented critics, hedges or "let me double-check everything again".
+   State residual uncertainty once, only if it changes what the operator should do.
+9. Only correct an earlier statement when the error would change code, conclusions or decisions.
 
----
+## 1. Start here
 
-## 1. Start Here
+For `wow-viewer` work, read in this order and stop as soon as the task is answerable:
 
-For `wow-viewer` work, read in this order:
+1. [`specs/STATUS.md`](wow-viewer/specs/STATUS.md) — compact registry of active work only.
+2. [`memory-bank/activeContext.md`](wow-viewer/memory-bank/activeContext.md) — one-screen handoff.
+3. The selected spec's `spec.md`, `plan.md`, `tasks.md` (active specs only; completed specs are in
+   [`specs/archived/`](wow-viewer/specs/archived/README.md)).
+4. Only the linked research/workstream file needed for the current task.
 
-1. `wow-viewer/specs/STATUS.md`
-2. `wow-viewer/memory-bank/activeContext.md`
-3. The selected spec's `spec.md`, `plan.md`, and `tasks.md`
-4. Only the linked research/workstream files needed for the current task
+Small fixes use the existing spec/checklist. New design and implementation planning uses Spec Kit
+(`speckit-specify` → `speckit-plan` → `speckit-tasks`). Plans never live in memory-bank.
 
-Use **Spec Kit / Specify** for all design and implementation planning: **specify (`spec.md`) → plan (`plan.md`) → tasks (`tasks.md`) → implement one validated phase at a time**. All feature specifications, architecture plans, and task breakdowns live under `wow-viewer/specs/<spec-id>/`, **never in memory-bank**. If the request is a small fix, use the existing spec/checklist when one applies.
+## 2. Sub-agent strategy — MANDATORY for long-horizon work
 
----
+**You MUST delegate long-horizon implementation and research tasks to sub-agents.** Do not attempt a
+multi-file feature, a multi-spec investigation, a broad codebase survey, or any task that will span
+more than a few tool calls in one context. Decompose it into bounded slices and run each slice in a
+fresh sub-agent. This applies to every model and harness; working alone on such a task violates this
+file. Use sub-agents by default also for independent discovery, analysis, focused verification and
+bounded implementation slices.
 
-## 2. Sub-Agent Strategy & General Rules
+Default model: **`deepseek/deepseek-v4.1-flash-1017` via OpenRouter at high reasoning effort**
+(`openrouter/deepseek/deepseek-v4.1-flash-1017`). Pin it on the delegate mode/agent in the harness;
+if unavailable, note the fallback in the handoff.
 
-- **Sub-Agent Strategy**: Use sub-agents at low effort thinking when possible to accomplish complex tasks.
-- **General Rule: NEVER USE TERRA**: Never route implementation, planning, exploration, or review to Terra.
+- Delegate only with a nameable deliverable, disjoint read/write scope, and file-based verification.
+- Every delegation states: TASK, CONTEXT, DELIVERABLE, CONSTRAINTS, VERIFICATION.
+- The primary agent keeps architecture, spec interpretation, conflict resolution, integration and
+  user handoffs. The checker is never the maker.
+- Never delegate operator-owned runs or real-client proof. Never delegate to Terra.
+- Long chat or context anxiety → write a handoff artifact under `wow-viewer/output/tmp/handoffs/`
+  and start a fresh agent instead of pushing through.
 
----
+Full protocol, harness config templates and handoff format:
+[`docs/agent/subagent-protocol.md`](wow-viewer/docs/agent/subagent-protocol.md).
 
-## 3. Sub-Agent Execution Guidelines
+## 3. Skills
 
-- Use sub-agents by default at low effort thinking for independent, safely parallelizable discovery, analysis, focused
-  verification, or bounded implementation slices. Look for these opportunities before starting
-  the main work, and run independent slices in parallel when that improves throughput.
-- **Disjoint Scopes**: Give each sub-agent an explicit question or deliverable and a strictly bounded
-  read/write scope. Never assign overlapping write sets or broad, unfocused repository cleanup.
-- **Critical Path**: The primary agent retains the critical path: architecture decisions, spec interpretation,
-  conflict resolution, reviewing/integrating sub-agent patches, and final user handoffs.
-- **Verification of Work**: Inspect sub-agent code and evidence before integrating or claiming completion.
-- **Operator-Owned Operations**: Never delegate training, GPU/heavy jobs, broad harvests, long captures,
-  billed operations, or real-client visual/FPS/audio proof to sub-agents. Prepare commands for the user.
+Use local skills when they match: `harness-engineering`, `writing-for-agents`, `doc-hygiene`,
+`find-skills`, `speckit-*`, plus the domain skills under `.codex/skills/`. Discover more with
+`npx -y skills find "<query>"`; install only with operator approval. Shortlist and install commands:
+[`docs/agent/skills-catalog.md`](wow-viewer/docs/agent/skills-catalog.md).
 
----
+## 4. Code ownership
 
-## 4. Code Ownership & Architectural Boundaries
+Library-first: shared models in `WowViewer.Core`, format I/O in `WowViewer.Core.IO`, runtime in
+`WowViewer.Core.Runtime`, PM4 in `WowViewer.Core.PM4`, editor in `WowViewer.Core.Editor`, viewer UI
+only in `src/viewer/WoWViewer/`, thin CLIs in `tools/`, tests in `tests/`, Python in
+`data-harvester/`. Keep UI out of core; keep Alpha and Standard terrain adapters separate. Layer new
+tooling above proven base tooling with opt-in adapters and regression tests.
 
-- **Core Library First**:
-  - Shared data models: `wow-viewer/src/core/WowViewer.Core/`
-  - Shared format I/O: `wow-viewer/src/core/WowViewer.Core.IO/`
-  - Runtime/M2/world contracts: `wow-viewer/src/core/WowViewer.Core.Runtime/`
-  - PM4 algorithms: `wow-viewer/src/core/WowViewer.Core.PM4/`
-  - Editor contracts & operations: `wow-viewer/src/core/WowViewer.Core.Editor/`
-  - Viewer shell and rendering: `wow-viewer/src/viewer/WoWViewer/`
-  - CLI tools (thin wrappers only): `wow-viewer/tools/`
-  - C# tests: `wow-viewer/tests/`
-  - Python ML/data tooling: `wow-viewer/data-harvester/`
-- **Do Not Touch Working Format Readers**:
-  - Do NOT modify or break existing MPQ readers (`MpqArchiveCatalog.cs`, `NativeMpqService.cs`), ADT readers, WMO readers, or M2/MDX readers unless explicitly instructed by the operator for a verified format bug.
-  - `gillijimproject_refactor/` is read-only reference code unless explicitly requested by the user for a bounded legacy fix.
-  - `AlphaWdtWriter.cs` remains frozen unless a proven compatibility regression requires reopening.
-- **Layer New Tooling Above Proven Base Tooling**:
-  - When building new generators, inspectors, experiments, game-mode slices, or SpecKit features on top of existing renderer/editor/format behavior, preserve the existing base implementation by default even when new evidence suggests it may be incomplete or disagree with synthetic output.
-  - Prefer opt-in adapters, writer modes, probes, manifests, and regression tests for new tooling. Do not change shared renderer, camera, terrain-loading, editor, or format-reader behavior merely to make new tooling pass.
-  - If the base implementation itself appears wrong, open or route to a separate explicit spec with evidence and user approval. Treat future player-model camera/game-mode work as a new layer beside the editor tooling, not as an implicit rewrite of the current editor base.
-- **Maintain Clear Separation**: Keep UI out of core libraries. Maintain the Alpha vs Standard terrain adapter separation.
+Full boundaries, frozen files and extraction pattern:
+[`docs/agent/code-ownership.md`](wow-viewer/docs/agent/code-ownership.md).
 
----
+## 5. Execution boundaries & environment
 
-## 5. Execution Boundaries & Environment
+- Client roots are runtime configuration. `H:\CLIENTS` is an approved local library; never hardcode
+  machine-local client paths into source, portable tests or documentation. Record exact build/root/
+  fingerprint for validation.
+- Python work belongs under `wow-viewer/data-harvester/` with its `uv` environment; do not launch it
+  from the repository root.
+- Commands handed to the operator must be PowerShell 7 compatible: backtick continuations, PowerShell
+  variables and quoting. No bash heredocs, `export`, `/tmp` or POSIX-only syntax.
+- Worktree safety: preserve unrelated dirty changes. Stage named files only; no broad resets.
 
-- **User-Owned Runs**: The operator runs training, GPU jobs, data harvests, long/heavy/billed operations, and real-client visual proof. Prepare exact commands and stop before execution.
-- **Client Roots**: Client roots are runtime configuration. `H:\CLIENTS` is an approved local library path; never hardcode machine-local client paths into source code or portable tests/documentation. Record exact build/root/fingerprint for validation.
-- **Python Environment**: Python work belongs under `wow-viewer/data-harvester/` and uses its `uv` environment. Do not launch Python from the repository root when package imports depend on that project.
-- **PowerShell 7 Syntax**: Every command handed to the user must be PowerShell 7 compatible:
-  - Use backticks (`` ` ``) for line continuation.
-  - Use PowerShell variables and parameter quoting.
-  - Do NOT use bash heredocs (`<<EOF`), `export`, `/tmp`, or POSIX-only syntax.
-- **Worktree Safety**: Preserve unrelated dirty worktree changes. Stage named files only; never use broad destructive git resets or staging.
-
----
-
-## 6. Validation Commands
-
-Preferred viewer checks:
+## 6. Validation commands
 
 ```powershell
 dotnet build I:/parp/parp-tools/wow-viewer/WowViewer.slnx -c Debug
 dotnet test I:/parp/parp-tools/wow-viewer/WowViewer.slnx -c Debug
-```
-
-Focused test checks (e.g. for Rosetta or Core):
-
-```powershell
 dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug --filter "FullyQualifiedName~Rosetta"
 ```
 
-Never claim runtime, visual, FPS, GPU, audible, or real-client proof from compilation or unit tests alone.
+Never claim runtime, visual, FPS, GPU, audible or real-client proof from compilation or unit tests
+alone.
 
----
+## 7. Documentation & continuity
 
-## 7. Documentation & Continuity
+- `memory-bank/activeContext.md`: one-screen dashboard (live lane, next action, proof owner, gap).
+- `memory-bank/progress.md`: newest-first ledger, one compact entry per session or phase.
+- `memory-bank/workstream-*.md`: durable findings only when a spec links them.
+- Superseded detail goes to `memory-bank/archive/` or `specs/archived/`, indexed by README.
+- Update the owning spec's `tasks.md` and `activeContext.md` in the same pass as non-trivial code.
 
-- **Spec Kit / Specify (`wow-viewer/specs/<spec-id>/`)**: All feature specs, technical design plans, and actionable task breakdowns are authored exclusively in Spec Kit format:
-  - `spec.md`: User requirements, user stories, acceptance criteria, and constraints.
-  - `plan.md`: Technical design, architectural decisions, file changes, and phase roadmap.
-  - `tasks.md`: Fine-grained task checklist ordered by phase with verification gates.
-  - `specs/STATUS.md`: Central registry and status ledger of all active and completed specs.
-- **Memory Bank Role (Dashboard & History Only — NOT for Implementation Plans)**:
-  - `wow-viewer/memory-bank/activeContext.md`: Compact live operational dashboard (active lanes, next task, proof owner, main gap, out-of-scope items).
-  - `wow-viewer/memory-bank/progress.md`: Newest-first historical ledger (one compact entry per completed session or phase). Move durable findings to a research or workstream file.
-- Update the relevant spec (`tasks.md`) and continuity dashboard (`activeContext.md`) in the same pass as non-trivial code changes.
-- Archive superseded detail under `wow-viewer/memory-bank/archive/` and index it in README.
+## 8. Communication style
 
----
+Lead with the result: what changed, what was validated, what remains operator-owned, and the exact
+next bounded step. Do not bury proof gaps under retrospectives. Use clickable markdown links for
+file and symbol references.
 
-## 8. Communication Style
+## 9. Governance (binding)
 
-- **Lead with the result**: State what changed, what was validated, what remains user-owned, and the exact next bounded step.
-- Do not bury unresolved proof gaps under long retrospectives.
-- Format file and symbol references as clickable markdown links (`file:///...`).
+- **Scope freeze:** the named spec/task text is the complete contract. Improvements are proposed as
+  dated amendments and await operator approval before code is written.
+- **Receipts:** `[x]` needs files changed, exact commands + exit status, and a criterion→evidence
+  table with real output. Build/test output alone never proves runtime, visual, FPS, audio or data.
+- **Write containment:** all generated files stay in the repository, a project-managed output root,
+  or an operator-supplied path. Never desktops, drive roots or OS temp.
+- **Spec-sync:** code and spec agree at session end; divergences get a dated amendment note.
+- **Weekly reconciliation:** run `speckit-weekly-reconciliation` at the start of each week (or on
+  request) to archive closed specs, compress memory, repair links and write a dated report. The
+  monthly `speckit-cleanup` remains for the deeper receipt/symbol audit.
 
----
+Full text and cleanup ledger: [`docs/agent/governance.md`](wow-viewer/docs/agent/governance.md).
 
-## 9. Governance — Scope Fidelity, Receipts & Spec Hygiene (Spec 224; added 2026-09-06)
+## 10. God-class freeze & UI standard
 
-Owner: Epic 251 (`wow-viewer/specs/251-epic-viewer-ux-and-code-health/spec.md`, item U-02); origin
-spec `wow-viewer/specs/archived/224-speckit-governance/spec.md`. These rules are **binding on every
-agent and harness**. Violating them is a process failure, not a style choice.
-
-### 9.1 Scope freeze
-- The named spec/task text is the complete implementation contract. Implement exactly what it states.
-- Believed omissions or "improvements" are **proposed** as a dated spec amendment and await operator
-  approval **before any code is written**. Never self-authorize additional scope.
-- Nothing enters a spec document without operator-originated wording or explicit operator approval.
-  Discovered fabricated scope is corrected in the same session with a dated operator-correction note.
-
-### 9.2 Receipts required
-A `tasks.md` checkbox may be set to `[x]` only with a receipt (inline or in the owning spec's
-`evidence/` directory) containing:
-1. Files changed, with paths.
-2. Exact verification commands run and their exit status.
-3. A criterion→evidence table mapping each spec acceptance criterion to **real output** (real data,
-   real client, real file). Build/test output alone never satisfies a criterion naming runtime,
-   visual, FPS, audible, or data behavior.
-
-### 9.3 Write containment
-All generated files — captures, exports, builds, datasets, temporaries — are written inside the
-repository, a project-managed output root, or an operator-supplied path. Never write to desktops,
-drive roots, OS temp directories, or other ad-hoc locations.
-
-### 9.4 Spec-sync
-When implementation diverges from its spec — including when the implementation is "better" — update
-the spec in the same change or add a dated amendment note. Code and spec agree at session end.
-
-### 9.5 Context discipline & monthly cleanup
-- **The code talks for itself.** Fully implemented and operator-closed specs are archived out of the
-  active registry; implemented-spec detail is not reloaded into session context.
-- Run the `speckit-cleanup` skill on the first session of each month (or on operator request): audit
-  tasks against real code, un-check receipt-less tasks, archive closed specs, compress memory banks,
-  update the ledger below, and write a dated report under
-  `specs/251-epic-viewer-ux-and-code-health/evidence/` (reports before 2026-09-23 live under
-  `specs/archived/224-speckit-governance/evidence/`).
-
-**Cleanup ledger**
-- Last cleanup: 2026-11-05 — monthly active-registry audit: 46 epic/spec entries audited; 37
-  receipt-less or unsupported checks reset; 0 specs archived. Receipt:
-  `wow-viewer/specs/251-epic-viewer-ux-and-code-health/evidence/cleanup-2026-11-05.md`.
-- Previous: 2026-09-23 — full reconciliation (operator-directed): 137 specs audited against code;
-  16 complete, 104 folded, 13 superseded, 4 cold; all archived to `specs/archived/` and replaced by
-  Epics 248–254; backlog awaiting operator triage in `specs/TRIAGE.md`. Receipt:
-  `specs/archived/reconciliation-2026-09-23/README.md`.
-- Previous: 2026-09-11 (224-T201 receipt/symbol audit **COMPLETE** — all 5 active specs carrying
-  checked tasks audited). 227 clean (2026-09-10); 232 had 8 stale checks corrected to `[ ]`
-  (2026-09-10); 233 clean (3/3 receipts, 14 checks verified); 231 clean (0 un-checked — T001
-  contradiction resolved to PASS via `inventory-v3-baseline.md`, T074 flagged as
-  "receipt not in evidence/"); **223 had 16 receipt-less pre-§9.2 checks un-checked** (T101–T107,
-  Gate A, T201, T202, T301, T302, Gate B, T401, T501, T502) and listed for operator decision.
-  See `specs/archived/224-speckit-governance/evidence/cleanup-2026-09-11.md`.
-- Next cleanup due: 2026-12-01 (monthly cadence)
-
----
-
-## 10. Source Decomposition — God-Class Freeze (Spec 228; added 2026-09-06)
-
-Owner: Epic 251 item U-01 (origin spec `wow-viewer/specs/archived/228-source-decomposition/spec.md`;
-measured 2026-09-23: `WorldScene.cs` 17,153 lines, `ViewerApp.cs` 16,746 lines; re-measured 2026-09-25 after
-U-01 E1/E3 and the ViewerApp campaign: `WorldScene.cs` 8,326, whole `ViewerApp` partial class 2,512 lines in 6 files;
-2026-09-26 after E4: `WorldScene.cs` 8,275;
-2026-09-27 after Spec 255 W0–W7: `WorldScene.cs` 4,922). The `ViewerApp_*` partial-class
-split FAILED to contain growth: partial classes share one state space, so every session still loads
-~33k lines of god-class context. Binding rules:
-
-- **No new members in `WorldScene` or `ViewerApp`.** New features live in owned service classes
-  that receive state via constructors/parameters — never in a new `ViewerApp_*.cs` partial file.
-- **File budget:** no source file grows past ~2,000 lines; a change that would exceed it splits the
-  file in the same change or opens a spec task for the split.
-- **Extraction pattern:** move a cohesive feature (state + methods) into a service class; the
-  god-class keeps one field + delegation; extracted classes never reach back into god-class
-  internals.
-- Extraction is behavior-preserving; receipts (§9.2) apply to every extraction phase.
-
----
-
-## 11. UI Standardization (Spec 227; added 2026-09-06; owner now Epic 251 items U-10–U-19)
-
-- Every sidebar/workbench surface uses the `SharedUiWidgets` primitives — no bespoke section
-  styling. A styling mismatch (e.g., Archaeology) is a defect, not a theme.
-- Every data surface has exactly one authoritative home (Spec 223 FR-3); the
-  [UI re-audit](wow-viewer/specs/archived/227-ui-reaudit/spec.md) inventory v2 is the enforcement artifact.
-- New UI features must register a row in the inventory (Spec 223 FR-9) AND follow §10 (owned
-  service class) in the same change.
+No new members in `WorldScene`/`ViewerApp`; extract cohesive services instead. No file above ~2,000
+lines. Every sidebar uses `SharedUiWidgets`; every data surface has one authoritative home; new UI
+features register an inventory row. Detail:
+[`docs/agent/code-ownership.md`](wow-viewer/docs/agent/code-ownership.md).

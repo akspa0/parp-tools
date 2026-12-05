@@ -1,10 +1,16 @@
 # wow-viewer Agent Guide
 
-> **Canonical Instructions**: The primary workspace instructions and multi-LLM routing guide are located at [../AGENTS.md](../AGENTS.md). Refer to that document as the single source of truth for all workflows, model routing, safety boundaries, and code ownership rules.
+> **Canonical instructions:** [repo-root `AGENTS.md`](../AGENTS.md) is the single source of truth for
+> workflows, model routing, safety boundaries and code ownership. Read it first.
 
-## Quick Links
+## Quick links
 
-1. Workspace Instructions: [../AGENTS.md](../AGENTS.md)
-2. Spec Status: [specs/STATUS.md](specs/STATUS.md)
-3. Active Context: [memory-bank/activeContext.md](memory-bank/activeContext.md)
-4. Progress Ledger: [memory-bank/progress.md](memory-bank/progress.md)
+1. [Workspace instructions](../AGENTS.md)
+2. [Spec status router](specs/STATUS.md) — active work only
+3. [Archived specs index](specs/archived/README.md)
+4. [Active context](memory-bank/activeContext.md) — one-screen handoff
+5. [Progress ledger](memory-bank/progress.md) — newest-first, compact
+6. [Sub-agent protocol](docs/agent/subagent-protocol.md) — OpenRouter DeepSeek delegation
+7. [Governance](docs/agent/governance.md) — scope freeze, receipts, weekly reconciliation
+8. [Code ownership](docs/agent/code-ownership.md) — library boundaries, god-class freeze, UI standard
+9. [Skills catalog](docs/agent/skills-catalog.md) — local skills + skills.sh shortlist

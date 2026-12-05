@@ -188,13 +188,13 @@ client, choose a map/spawn, open/close a tool window, adjust/reset scale and fin
 - Exposing existing visual settings does not authorize new renderer features, camera behavior,
   converter changes, or completion of Explore.
 - Update the existing user guide; do not add a help engine or release/version bump as implied scope.
-  Broader integrated help remains owned by [Spec 271](../271-v060-release-and-integrated-help/spec.md).
+  Broader integrated help remains owned by [Spec 271](../archived/271-v060-release-and-integrated-help/spec.md).
 - The operator owns real-client/GPU/visual runs and screenshot capture. Agents can prepare bounded
   capture instructions and integrate approved images, but tests/builds cannot close visual criteria.
 - No game data is bundled. Client roots remain runtime configuration; portable documentation must
   not hardcode machine-local client paths.
 
-## Operator amendment — contextual status and selection (2026-10-22)
+## Operator amendment â€” contextual status and selection (2026-10-22)
 
 **Origin:** operator: "the bottom bar should not be a scrollbar, ever"; clipped "Pending" and
 other debug text "needs to be hidden in a tooltip that pops up when you hover over the fps";
@@ -227,7 +227,7 @@ fidelity remains with [Epic 249](../249-epic-renderer-performance-and-correctnes
 - **SC-010**: FPS/object hover reveals the appropriate context without off-screen content or
   input leakage. Runtime/screenshots remain operator-owned proof.
 
-## Operator amendment — docked right panel and collapsed chat (2026-10-22)
+## Operator amendment â€” docked right panel and collapsed chat (2026-10-22)
 
 **Origin:** operator: "the inspector and any right-sided stuff should fit under the minimap and
 above the bottom bars, neatly tucked in that spot. resizeable by the user, if they want it to be
@@ -245,22 +245,22 @@ resized. Simple and neat. The chat should start collapsed."
   the minimap and above the bottom bars; dragging its left edge resizes it; the width survives a
   restart; the chat starts collapsed. Runtime/visual proof remains operator-owned.
 
-## Operator amendment — first real run: dock content and footer (2026-10-22)
+## Operator amendment â€” first real run: dock content and footer (2026-10-22)
 
-**Origin:** operator, after the first run of the U0/U0b build (3440×1392 window): "none of the
-inspector or model buttons do anything … and the bottom bar is STILL CUT OFF! There's no reason
+**Origin:** operator, after the first run of the U0/U0b build (3440Ã—1392 window): "none of the
+inspector or model buttons do anything â€¦ and the bottom bar is STILL CUT OFF! There's no reason
 for the buttons for Left Bar or Right Bar, as Tab hides both, on the keyboard, just like noggit.
 The buttons can be smaller, too."
 
 - **FR-022**: Each right-dock panel (Inspector, World, Model, PM4) MUST show its full content
   below the page selector and MUST scroll vertically when the content is taller than the dock.
   Opening a panel from the right rail MUST NOT leave an empty dock.
-- **FR-023**: Both footer bars MUST be sized from the measured control row (font size × text scale
+- **FR-023**: Both footer bars MUST be sized from the measured control row (font size Ã— text scale
   + frame padding) so their buttons and text are never clipped at any text size; the status bar
   MUST be fully visible at the bottom edge of the window.
 - **FR-024**: The bottom action bar MUST NOT contain Left Bar / Right Bar buttons: Tab already
   hides all chrome and `[` / `]` toggle the rails. Its buttons use the standard button height,
   sized to their labels.
-- **SC-012**: At the operator's 3440×1392 window and at 1080p/1440p/4K, every dock panel shows
+- **SC-012**: At the operator's 3440Ã—1392 window and at 1080p/1440p/4K, every dock panel shows
   content, the status bar text and the audio button are fully inside the window, and the bottom
   bar holds no bar-toggle buttons. Runtime/visual proof remains operator-owned.

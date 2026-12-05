@@ -222,5 +222,4 @@ This implementation opens the door to analyzing **22+ years** of World of Warcra
 ---
 
 **Created:** 2025-10-05  
-**Author:** Windsurf + Cascade  
 **Tags:** #lk-parsing #adt #multi-version #architecture

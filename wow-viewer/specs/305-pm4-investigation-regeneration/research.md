@@ -203,6 +203,31 @@ Recommendation: remove the standalone MSCN/MSPV node toggles from the default UI
 - Removed the "Mirror PM4 N/S" toggle (`Pm4FlipAllObjectsY`) — decode is verified, no longer needed.
 - MSCN/MSPV node toggles retained pending operator confirmation of this assessment; no data path removed.
 
+## 8f. Titi findings → concrete decoder/writer changes (2026-12-05)
+
+**Operator directives:** "let's use the research we learned from Titi to enhance our decoder and make things look perfect in the ADT writer for that PM4 terrain mesh data." and "the MPRL footprints are 'holes' for the map chunks to be flagged properly". Titi: "working on regenerating the convex polygons, floor cuts etc".
+
+### Mapping
+
+| Titi finding | Current code | Required change |
+|---|---|---|
+| MPRL contacts are step-height samples within about −1.6..+1.5 yd of ground, one per (polygon, MPRR leaf) | `HybridTerrainHeightResolver.FromFallback` treats every MPRL point as a ground sample with a 24-yard influence radius | Filter liquid-surface contacts and 0x11-leaf contacts; bound residual to ±1.6 yd |
+| Liquid leaves → water-surface points, never ground Z | Same resolver treats them as ground | Exclude liquid-leaf contacts from ground Z |
+| Never on 0x11 leaves | Same resolver treats them as ground | Exclude 0x11-leaf contacts |
+| MPRR 0x11 footprint follows WMO collision triangles 0–2.5 yd over ground | `Pm4AdtTerrainExporter` writes `HoleMask = source.HoleMask` (always 0 from blank) | **No hole flagging.** Operator corrected: MPRL contacts are ground contact points where an object passes through the mesh, not holes. Record as reference data in the manifest. |
+| Walkable = normal.z ≥ cos(53°) = 0.601815 | `MprrTerrainGrid.SteepNormalZThreshold = 0.6018f` | Already aligned; no change |
+| MSCN = centroids on final trimmed polygon; convex polygon / floor-cut regeneration | Not implemented | Titi is working on it; record as open research, do not fabricate |
+
+### Bounded first slice
+
+Implement the MPRL contact filtering and the 0x11 hole flagging. Leave convex polygon / floor-cut regeneration open pending Titi's result — it is a separate decode problem and must not be guessed.
+
+## 8g. MPRL footprints as object bounding boxes (2026-12-05, operator hypothesis)
+
+**Operator wording:** "you can build an m2 object bounding box selection from the mprl footprint and the m2 data nearest the center of the footprint data, pretty reliably, I think, and perhaps there's something that indexes the two together so the m2 data is matched to mprl footprint data, as its 'object bounding box' for m2 data, at the least. I did see that footprint data exists for WMO's as well, so this may be part of the same 'object selection' or 'object outline' system for storing the collections of surfaces as objects."
+
+Hypothesis: MPRL footprint centroid + nearest M2 placement gives a reliable object bounding-box selection; the same mechanism may cover WMOs, suggesting a shared object-selection/outline system. This is a research direction, not an established decode. It connects to the yellow-splotch → M2-bucket question in §8b and the M2 anchoring work in US3. Record for a future bounded probe; do not implement without a spec amendment.
+
 ## 9. Operator-Owned Gates
 
 Live viewer visual proof, real-client witnessing, GPU/training runs, broad harvests and release actions remain operator-owned (spec assumptions and boundaries; AGENTS.md §5, §9.2). Spec 304 retains T073 live timing ownership; this spec references that receipt rather than duplicating it.

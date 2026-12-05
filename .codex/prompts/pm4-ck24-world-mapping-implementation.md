@@ -14,7 +14,6 @@ Implement the next PM4 support slice in `gillijimproject_refactor` using CK24 ob
 3. `gillijimproject_refactor/WoWRollback/WoWRollback.PM4Module/PipelineCoordinateService.cs`
 4. `gillijimproject_refactor/WoWRollback/WoWRollback.PM4Module/Decoding/Pm4Decoder.cs`
 5. `gillijimproject_refactor/WoWRollback/WoWRollback.PM4Module/Decoding/Pm4ChunkTypes.cs`
-6. `gillijimproject_refactor/.windsurf/rules/data-paths.md`
 
 ## Goal
 

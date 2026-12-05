@@ -2,7 +2,7 @@
 
 How to write code that fits into this codebase, ships without breaking neighbors, and stays maintainable for the next contributor.
 
-For repository-wide guardrails (read-only legacy code, one-phase-at-a-time, doc hygiene), see `wow-viewer/AGENTS.md`. This document is the day-to-day companion: the rules you apply on every commit.
+For repository-wide guardrails (read-only legacy code, one-phase-at-a-time, doc hygiene), see the repo-root `AGENTS.md` and [`docs/agent/`](../docs/agent/). This document is the day-to-day companion: the rules you apply on every commit.
 
 ## Languages and Stack
 
@@ -159,7 +159,7 @@ Rules that keep it from regrowing:
 
 ## Guardrails in One Place
 
-The most important repository rules, in distilled form. The full versions live in `wow-viewer/AGENTS.md`.
+The most important repository rules, in distilled form. The full versions live in the repo-root `AGENTS.md` and [`docs/agent/`](../docs/agent/).
 
 - **All new code goes in `wow-viewer/`.** The `gillijimproject_refactor/` codebase is read-only reference.
 - **One phase at a time.** Finish and validate the current phase before starting the next.

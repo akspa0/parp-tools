@@ -1,4 +1,4 @@
-# Renderer fidelity research — 2026-10-22
+# Renderer fidelity research â€” 2026-10-22
 
 Read-only bounded inspection. Facts below are source behavior, not runtime confirmation. Covers
 the operator's plan refresh only; no archive audit or claim that all epic backlog is current.
@@ -27,10 +27,10 @@ the operator's plan refresh only; no archive audit or claim that all epic backlo
   chunk surface/type with magma/slime/water/ocean precedence. Terrain appearance is also
   [procedural](../../src/viewer/WoWViewer/Terrain/LiquidRenderer.cs:403).
 - **Observed:** [vertex-format chain](../../src/core/WowViewer.Core.IO/Dbc/LiquidVertexFormatChain.cs:35)
-  resolves direct values or LiquidObject → LiquidType → LiquidMaterial layout; this is not the
+  resolves direct values or LiquidObject â†’ LiquidType â†’ LiquidMaterial layout; this is not the
   visual material. [Harvest reader](../../src/core/WowViewer.Core.IO/Maps/AdtLiquidReader.cs:305)
   has a separate family fallback path; do not confuse it with the live adapter.
-- **Decision:** trace identity → exact row → family/layout → submitted material; locate mismatch
+- **Decision:** trace identity â†’ exact row â†’ family/layout â†’ submitted material; locate mismatch
   before deciding a policy/service change. Leave readers frozen absent a verified, approved bug.
 - **Existing tests:** [DBC family](../../tests/WowViewer.Core.Tests/Dbc/DbcLiquidTypeTableTests.cs:38),
   [ADT resolution](../../tests/WowViewer.Core.Tests/AdtLiquidReaderTests.cs:96),
@@ -57,7 +57,7 @@ the operator's plan refresh only; no archive audit or claim that all epic backlo
 | [LiquidType schema](../../libs/wowdev/WoWDBDefs/definitions/LiquidType.dbd:105), [material schema](../../libs/wowdev/WoWDBDefs/definitions/LiquidMaterial.dbd:9), [LightSkybox](../../libs/wowdev/WoWDBDefs/definitions/LightSkybox.dbd:16), [Light](../../libs/wowdev/WoWDBDefs/definitions/Light.dbd:22) | Repo-local, covers 3.3.5 and 4.3.4 | Layouts, not actual client rows or decomp algorithms |
 | [LiquidObject schema](../../libs/wowdev/WoWDBDefs/definitions/LiquidObject.dbd:11) | Repo-local 4.3.4 definitions | Separate from direct 3.3.5 vertex formats |
 | [3.3.5 decomp pointer](../273-client-ground-truth-renderer-performance/plan.md:5) | Repo documentation points to an external checkout | Exact root is in cited document; checkout/revision not inspected or assumed installed |
-| [4.3.4 DetailDoodad pointer](../276-trinitycore-population-pipeline-and-ground-effect-fidelity/tasks.md:11) | Repo documentation cites external client source | Verify source/build/symbol before parity claims; not a new task to reapply shipped threshold |
+| [4.3.4 DetailDoodad pointer](../archived/276-trinitycore-population-pipeline-and-ground-effect-fidelity/tasks.md:11) | Repo documentation cites external client source | Verify source/build/symbol before parity claims; not a new task to reapply shipped threshold |
 
 No repo-local decomp checkout was observed in bounded directory inspection; this is not an
 exhaustive filesystem absence claim. No external executable or analysis-tool installation was

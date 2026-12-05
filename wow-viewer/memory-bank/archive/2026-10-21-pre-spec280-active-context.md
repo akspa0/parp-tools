@@ -14,9 +14,9 @@ authority for each item is the linked spec receipt, not this file.
   `279-decode-pm4-format`. **2A:** raw MSLK +0x01 is a source-edge ordinal (674,013 boundary matches
   vs shifted control 137). **2B:** +0x04 is not a unique edge ID (889,594 reused values); type-1
   reciprocal records share it 98.92%, type 17 100%. **MSHD:** five of eight words always zero;
-  Field00/08 correlate with Mdbh ~0.76–0.79. **M2 partition found:** authored `_obj0.adt` placements
+  Field00/08 correlate with Mdbh ~0.76â€“0.79. **M2 partition found:** authored `_obj0.adt` placements
   show `Ck24Type == 0` / `GroupKey == 3` selects 14,489 M2-only surfaces vs 57 WMO-only; WMO is
-  64–67 / 16–19. The zero bucket is the M2 class, not a per-object identity (only 12.8% of zero
+  64â€“67 / 16â€“19. The zero bucket is the M2 class, not a per-object identity (only 12.8% of zero
   surfaces cover an authored M2 origin). Receipts: [2A](../specs/279-decode-pm4-format/evidence/phase-2a-edge-ordinal-2026-10-20.md),
   [2B](../specs/279-decode-pm4-format/evidence/phase-2b-edge-identity-2026-10-20.md),
   [MSHD](../specs/279-decode-pm4-format/evidence/phase-3-mshd-2026-10-20.md),
@@ -48,7 +48,7 @@ authority for each item is the linked spec receipt, not this file.
   identity remains unknown. Operator wants checkpoints committed. **Reference consolidated
   (2026-10-20):** [pm4-format-reference.md](../docs/research/pm4-format-reference.md) rewritten top to
   bottom as a standalone reader/renderer specification using the current wowdev.wiki field names
-  (`PM4`, `PD4`) as primary names; proposed names live only in §9. No commentary about earlier names
+  (`PM4`, `PD4`) as primary names; proposed names live only in Â§9. No commentary about earlier names
   remains. **Opt-in model prior:** `Pm4AssetMatchScorer` accepts an optional
   `modelPriors` map (exact path, then filename, clamped 0-1) and adds at most +0.10 to the overall
   score; `priorBonus` is 0 and the default path is unchanged when no map is supplied. 5/5 scorer
@@ -80,7 +80,7 @@ authority for each item is the linked spec receipt, not this file.
 
 ## Older release and regression notes
 
-**WC3 file support unified in main browser (2026-10-15):** [Spec 272](../specs/272-wc2-wc3-viewer-support/spec.md) WC3 loose folders and MPQs now load as first-class `IDataSource` instances directly into the main File Browser (`Wc3DataSource`). Textures (BLP, BLP0 with external mips, TGA, PNG) render directly in the main viewer scene viewport (`TextureViewRenderer`) with transparency checkerboard, pan, and zoom, instead of cramped sidebar previews. Models (`.mdx`) render through the main MDX viewport renderer. Arbitrary text/binary files can be browsed with the new "All files" (`*`) filter. Multiple BLP0 mip levels (`.b00` through `.b15`) are grouped into a single `<texture>.blp [N mips]` row with level 0 as the full-resolution primary. Added PNG batch/single export via `TextureExportService` with an option to write all companion mip levels. Viewer build passes 0 errors; focused core tests pass 70/70.
+**WC3 file support unified in main browser (2026-10-15):** [Spec 272](../specs/archived/272-wc2-wc3-viewer-support/spec.md) WC3 loose folders and MPQs now load as first-class `IDataSource` instances directly into the main File Browser (`Wc3DataSource`). Textures (BLP, BLP0 with external mips, TGA, PNG) render directly in the main viewer scene viewport (`TextureViewRenderer`) with transparency checkerboard, pan, and zoom, instead of cramped sidebar previews. Models (`.mdx`) render through the main MDX viewport renderer. Arbitrary text/binary files can be browsed with the new "All files" (`*`) filter. Multiple BLP0 mip levels (`.b00` through `.b15`) are grouped into a single `<texture>.blp [N mips]` row with level 0 as the full-resolution primary. Added PNG batch/single export via `TextureExportService` with an option to write all companion mip levels. Viewer build passes 0 errors; focused core tests pass 70/70.
 
 **Immediate release fix:** the release workflow previously published only the viewer `.csproj`. All nine `wow-viewer/tools/**/*.csproj` projects now publish into one shared `publish/<rid>/tools/` directory inside the platform's main build tree; common DBDs, listfiles, runtime DLLs and libraries are emitted once. Viewer and CLI tools are separate ZIPs. `V22Enrich` and `WmoMinimap` are registered in `WowViewer.slnx`. The packaging matrix passed in `38506799386`; the final baseline replacement passed in `38512662293` and release `38513490254`. The replacement is eight assets. Downloaded Windows tool bundle verification from the first split release found nine apphosts, 1,342 DBDs, one common `WowViewer.Core.dll`, and Inspector `--help` exit 0.
 

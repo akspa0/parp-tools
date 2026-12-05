@@ -432,9 +432,6 @@ FodyWeavers.xsd
 # 3d object outputs
 *.obj
 
-# Cursor Rules
-.cursorrules
-
 # Listfiles
 community-listfile-withcapitals.csv
 community-listfile.csv
@@ -444,7 +441,6 @@ community-listfile.csv
 .context/*.md
 
 # Other Projects
-.cursor/*
 docs/apps/*
 memory-bank/*
 
@@ -630,7 +626,6 @@ wow-viewer/data-harvester/*.png
 wow-viewer/data-harvester/*.npz
 wow-viewer/data-harvester/*.lock
 .mcp.json
-opencode.jsonc
 wow-viewer/data-harvester/checkpoints/*
 wow-viewer/data-harvester/*.zip
 wow-viewer/data-harvester/test_zarr_api/zarr.json
@@ -649,7 +644,6 @@ __pycache__/
 wow-viewer/data-harvester/models/*
 wow-viewer/from_cloud/*
 *.npz
-.omo/*
 wow-viewer/data-harvester/tmp/*
 wow-viewer/.hf-cache/hub/CACHEDIR.TAG
 wow-viewer/.hf-cache/*

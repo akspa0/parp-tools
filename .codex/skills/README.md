@@ -27,5 +27,5 @@ Codex-oriented skill docs live here. They are reusable workflow playbooks conver
 
 ## Notes
 
-- These skill docs are shared workflow assets for Codex, Copilot, and OpenCode.
-- Keep this registry aligned with `AGENTS.md`, `OPENCODE.md`, `.codex/README.md`, and the underlying skill files when the workflow surface changes.
+- These skill docs are shared workflow assets for Codex and Copilot.
+- Keep this registry aligned with `AGENTS.md`, `.codex/README.md`, and the underlying skill files when the workflow surface changes.

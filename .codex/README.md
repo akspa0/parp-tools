@@ -1,6 +1,6 @@
 # Codex Workflow Surface
 
-This directory is a Codex-oriented conversion of the workspace's Cursor memory-bank rules and GitHub Copilot workflow assets, rewritten for Codex.
+This directory holds Codex-oriented prompt and skill playbooks normalized from the workspace's GitHub Copilot workflow assets.
 
 ## What maps cleanly
 
@@ -11,7 +11,7 @@ This directory is a Codex-oriented conversion of the workspace's Cursor memory-b
 ## What does not map 1:1
 
 - In this workspace, Codex auto-discovers `AGENTS.md`, but repo-local prompts and skills are still documentation assets unless the host explicitly wires them into tools.
-- The original Cursor `memory-bank.mdc` behavior is converted into written guidance, not a separate runtime rule engine.
+- Memory-bank behavior is written guidance in `AGENTS.md` and `wow-viewer/memory-bank/`, not a separate runtime rule engine.
 - The original prompt frontmatter was retained where useful, but names and references were rewritten so the Codex copies read naturally in this workspace.
 
 ## Conversion sources
@@ -21,7 +21,6 @@ This directory is a Codex-oriented conversion of the workspace's Cursor memory-b
 - `.github/skills/*/SKILL.md`
 - `gillijimproject_refactor/memory-bank/*`
 - `parpToolbox/.rules/memory-bank.mdc`
-- `PM4Tool/.cursor/rules/memory-bank.mdc`
 
 ## Working rule
 

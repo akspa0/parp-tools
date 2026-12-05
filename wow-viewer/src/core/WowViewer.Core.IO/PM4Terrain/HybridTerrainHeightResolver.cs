@@ -23,6 +23,10 @@ public sealed class HybridTerrainHeightResolver
     private const int McvtCount = 145;
     private const int McnrByteCount = 448;
     private const float MprlInfluenceRadius = 24f;
+    // Titi-provided: MPRL contacts are step-height samples within about -1.6..+1.5 yd of ground,
+    // not arbitrary ground samples. Bound the residual so a contact cannot drag the whole field.
+    private const float MprlMinResidual = -1.6f;
+    private const float MprlMaxResidual = 1.5f;
 
     private readonly LkAdtData? _donor;
     private readonly float[,]? _dense;
@@ -125,7 +129,8 @@ public sealed class HybridTerrainHeightResolver
                                 ? fallbackBase
                                 : SampleWdlAtWorld(wdl, contact.X, contact.Y, tileX, tileY, fallbackBase);
                             float weight = 1f - (distance / MprlInfluenceRadius);
-                            weightedResidual += (contact.Z - contactBase) * weight;
+                            float residual = Math.Clamp(contact.Z - contactBase, MprlMinResidual, MprlMaxResidual);
+                            weightedResidual += residual * weight;
                             weightSum += weight;
                         }
                     }
