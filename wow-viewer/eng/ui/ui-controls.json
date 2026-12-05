@@ -979,6 +979,30 @@
       "visible": true
     },
     {
+      "id": "pm4-layers-section",
+      "label": "PM4 Layers",
+      "region": "Right sidebar > PM4",
+      "shortcut": null,
+      "help": "Collapsible section containing the PM4 Terrain and PM4 Objects layer toggles.",
+      "visible": true
+    },
+    {
+      "id": "pm4-layer-terrain",
+      "label": "PM4 Terrain",
+      "region": "Right sidebar > PM4 > Display & Geometry Layers",
+      "shortcut": null,
+      "help": "Show the MPRR-derived terrain cell grid for loaded PM4 tiles; gated by the master PM4 toggle.",
+      "visible": true
+    },
+    {
+      "id": "pm4-layer-objects",
+      "label": "PM4 Objects",
+      "region": "Right sidebar > PM4 > Display & Geometry Layers",
+      "shortcut": null,
+      "help": "Show PM4 navmesh surfaces, walls and nodes; gated by the master PM4 toggle.",
+      "visible": true
+    },
+    {
       "id": "pm4-rail-icon",
       "label": "PM4",
       "region": "Bottom toolbar / Right action bar",

@@ -1,5 +1,11 @@
 # Progress — wow-viewer
 
+## 2026-12-05 (Spec 304 Phase 4E, Amendment A2) — Viewer PM4 Terrain / PM4 Objects Layers
+
+- Operator asked whether the viewer shows the reconstructed MPRR data and specified PM4 Terrain / PM4 Objects layers under the existing master PM4 toggle. Amendment A2 with verbatim wording added before coding.
+- `Pm4OverlayScene` gained independent terrain/objects layer flags; `Pm4OverlayMeshRenderer` draws the MPRR cell grid via new owned `Pm4TerrainOverlayService` and skips object geometry when the objects layer is off. Master toggle still gates both.
+- PM4 panel gained `PM4 Layers` / `PM4 Terrain` / `PM4 Objects` controls; registry regenerated. Build `0` errors; UI check `0` errors/`0` warnings; focused Core tests `5/5`. Receipt: [`phase4e-pm4-layer-toggles-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4e-pm4-layer-toggles-receipt.md). Live visual confirmation remains operator-owned (`T073`).
+
 ## 2026-12-05 (Spec 304 Phase 4D, Amendment A1) — MPRR Terrain Mesh Reconstruction & Complete ADT Export
 
 - Operator requested MPRR-based terrain reconstruction and new ADTs with complete terrain meshes; selected the hybrid Z source (donor ADT MCVT, else WDL + MPRL). Amendment A1 with verbatim operator wording added to `spec.md` before coding.

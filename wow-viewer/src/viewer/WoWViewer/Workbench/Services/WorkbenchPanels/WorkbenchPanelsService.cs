@@ -79,7 +79,26 @@ internal sealed partial class WorkbenchPanelsService
 
                 break;
             case ViewerPanel.PM4:
-                if (_worldScene != null) _pm4Workbench.DrawPm4WorkbenchInspector();
+                if (_worldScene != null)
+                {
+                    if (SharedUiWidgets.SectionHeader("PM4 Layers", defaultOpen: true, id: "Pm4LayerToggles"))
+                    {
+                        bool showTerrain = _worldScene.Pm4Overlay.ShowPm4TerrainLayer;
+                        if (ImGui.Checkbox("PM4 Terrain", ref showTerrain))
+                            _worldScene.Pm4Overlay.ShowPm4TerrainLayer = showTerrain;
+                        if (ImGui.IsItemHovered())
+                            ImGui.SetTooltip("Show the MPRR-derived terrain cell grid for loaded PM4 tiles.");
+
+                        ImGui.SameLine();
+                        bool showObjects = _worldScene.Pm4Overlay.ShowPm4ObjectsLayer;
+                        if (ImGui.Checkbox("PM4 Objects", ref showObjects))
+                            _worldScene.Pm4Overlay.ShowPm4ObjectsLayer = showObjects;
+                        if (ImGui.IsItemHovered())
+                            ImGui.SetTooltip("Show PM4 navmesh surfaces, walls and nodes.");
+                    }
+
+                    _pm4Workbench.DrawPm4WorkbenchInspector();
+                }
                 else SharedUiWidgets.DrawEmptyState("No world loaded", "Load a world to inspect its PM4 navigation surface overlay.");
                 break;
             case ViewerPanel.Exports:

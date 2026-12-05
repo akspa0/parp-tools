@@ -110,6 +110,9 @@ public sealed partial class Pm4OverlayScene
     // Host bridge. These keep the names the moved code used when it lived in WorldScene, so
     // the move needed no body edits; each one reads through IPm4OverlayHost.
     private IDataSource? _dataSource => _host.DataSource;
+
+    /// <summary>Read accessor for owned PM4 services that need loose-file bytes.</summary>
+    internal IDataSource? DataSourceForOverlayServices => _dataSource;
     private TerrainManager _terrainManager => _host.TerrainManager;
     private WorldAssetManager _assets => _host.Assets;
     private bool _instancesDirty => _host.InstancesDirty;
@@ -198,6 +201,8 @@ public sealed partial class Pm4OverlayScene
     private const long Pm4ProgressStatusIntervalMs = 1000;
     private const long Pm4ProgressLogIntervalMs = 5000;
     internal bool _showPm4Overlay;
+    internal bool _showPm4TerrainLayer = true;
+    internal bool _showPm4ObjectsLayer = true;
     internal bool _showPm4SolidOverlay = true;
     internal bool _showPm4ObjectBounds;
     internal bool _showPm4Ck24Bounds;
@@ -403,6 +408,15 @@ public sealed partial class Pm4OverlayScene
                 BeginPm4OverlayLoad();
         }
     }
+
+    /// <summary>PM4 Terrain layer (MPRR-derived cells). Gated by <see cref="ShowPm4Overlay"/>.</summary>
+    public bool ShowPm4TerrainLayer { get => _showPm4TerrainLayer; set => _showPm4TerrainLayer = value; }
+
+    /// <summary>PM4 Objects layer (navmesh surfaces, walls, nodes). Gated by <see cref="ShowPm4Overlay"/>.</summary>
+    public bool ShowPm4ObjectsLayer { get => _showPm4ObjectsLayer; set => _showPm4ObjectsLayer = value; }
+
+    /// <summary>Source paths of loaded PM4 tiles, for the PM4 Terrain layer.</summary>
+    internal IEnumerable<string> LoadedPm4SourcePaths => _pm4ResearchBySourcePath.Keys;
 
     public bool Pm4LoadAttempted => _pm4LoadAttempted;
     public bool IsPm4Loading => _pm4LoadTask != null && !_pm4LoadTask.IsCompleted;

@@ -180,6 +180,19 @@ description: "Task breakdown for Spec 304: PM4, WL*, and LIT Forensic Decode, Re
 
 ---
 
+## Phase 4E (Amendment A2): Viewer PM4 Terrain / PM4 Objects Layers
+
+**Purpose**: Operator-originated 2026-12-05 request: expose the reconstructed MPRR terrain in the viewer as a PM4 Terrain layer alongside PM4 Objects, with the existing master PM4 toggle gating both.
+
+- [x] T070 [US7] Add `ShowPm4TerrainLayer` / `ShowPm4ObjectsLayer` to `Pm4OverlayScene` and gate object rendering in `Pm4OverlayMeshRenderer`; master `ShowPm4Overlay` still gates both. Receipt: [`phase4e-pm4-layer-toggles-receipt.md`](evidence/phase4e-pm4-layer-toggles-receipt.md) §3.
+- [x] T071 [US7] Implement owned `Pm4TerrainOverlayService` that builds an MPRR classification grid per loaded PM4 tile and draws a coloured cell grid over the tile surface. Receipt: [`phase4e-pm4-layer-toggles-receipt.md`](evidence/phase4e-pm4-layer-toggles-receipt.md) §3.
+- [x] T072 [US7] Add `PM4 Layers` section with `PM4 Terrain` / `PM4 Objects` checkboxes in the PM4 panel, register all three controls in `ui-controls.json`, regenerate `UI-REFERENCE.md`, and pass `Verify-UiReference.ps1` with `0` errors/`0` warnings. Receipt: [`phase4e-pm4-layer-toggles-receipt.md`](evidence/phase4e-pm4-layer-toggles-receipt.md) §3.
+- [ ] T073 **[Operator Visual Proof — US7]** Launch live `WoWViewer` on staged development data, confirm master PM4 toggle shows/hides both layers and each sub-toggle independently hides only its own layer; record signoff in `evidence/final-receipt.md`.
+
+**Checkpoint**: US7 source complete; live visual confirmation operator-owned.
+
+---
+
 ## Phase 5: Docs Sync & Operator Real-Client Visual Proof Gates
 
 **Purpose**: Reconcile `wowdev-wiki` drafts and reference documentation against proven code/probe results, then complete operator-owned live runtime visual verification.

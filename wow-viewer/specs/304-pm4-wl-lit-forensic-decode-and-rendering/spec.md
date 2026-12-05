@@ -246,4 +246,27 @@ This amendment is operator-approved scope under `AGENTS.md §9.1`. It adds US6 b
 - **SC-A1.2**: For tiles using donor MCVT, exported heights are bit-identical to the donor's MCVT samples; for WDL+MPRL tiles, every MCNK has finite heights and normals and no constant-plane-only chunks.
 - **SC-A1.3**: Two consecutive exports of the same tile produce byte-identical ADT output, and a §9.2 receipt records files, commands/exit codes, and criterion→real-output evidence.
 
-**Scope boundaries:** Alpha 0.5.3 ADT output, GLB export, viewer overlay rendering of MPRR, and adoption of the WoWEdit palette remain out of scope unless separately approved.
+## Amendment A2 (2026-12-05) — Viewer PM4 Terrain / PM4 Objects Layers
+
+**Origin — operator-originated wording (verbatim, 2026-12-05):**
+> "ok, does the viewer work and show this data now? it needs to exist as PM4 Terrain/PM4 Objects, like we have terrain layers setup today, the PM4 toggle will turn them all on or off, as it does today."
+
+This amendment is operator-approved scope under `AGENTS.md §9.1`. It adds US7 below; earlier phases and Amendment A1 are unchanged.
+
+### US7 — PM4 Terrain and PM4 Objects as independently toggleable viewer layers
+
+1. **Given** a loaded world with PM4 data, **when** the master PM4 toggle is enabled, **then** both PM4 Terrain and PM4 Objects layers are visible, and disabling the master toggle hides both — preserving today's single-toggle behaviour.
+2. **Given** the master PM4 toggle is on, **when** the operator disables only PM4 Terrain or only PM4 Objects, **then** that layer's geometry disappears while the other remains, exactly like resident terrain layer visibility.
+3. **Given** PM4 Terrain is enabled, **when** a PM4 tile is loaded, **then** the reconstructed MPRR cell classification is drawn over that tile's terrain surface with distinct colours for walkable, steep, liquid and object-covered cells.
+4. **Given** either layer is toggled, **when** the UI registry is validated, **then** `Verify-UiReference.ps1` reports `0` errors and `0` warnings.
+
+**Functional requirements:**
+- **FR-A2.1**: PM4 overlay visibility MUST be split into `PM4 Terrain` and `PM4 Objects` layer flags under the existing master PM4 toggle.
+- **FR-A2.2**: The PM4 Terrain layer MUST render MPRR-derived classification for loaded PM4 tiles without mutating source PM4/ADT data.
+- **FR-A2.3**: All new controls MUST use `SharedUiWidgets` and be registered in `ui-controls.json`.
+- **FR-A2.4**: No new `WorldScene` or `ViewerApp` members; new behaviour lives in owned PM4 services.
+
+**Success criteria:**
+- **SC-A2.1**: Master toggle on shows both layers; each sub-toggle independently hides only its own layer.
+- **SC-A2.2**: PM4 Terrain draws coloured MPRR cells on loaded tiles; build/tests/UI registry pass with `0` errors.
+- **SC-A2.3**: Operator live-viewer visual confirmation remains a separate gate.

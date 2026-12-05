@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
 using Silk.NET.OpenGL;
+using WoWViewer.DataSources;
 using WoWViewer.Logging;
 using WoWViewer.Rendering;
 using static WoWViewer.Terrain.Pm4OverlayColors;
@@ -41,6 +42,9 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
 
     private bool _disposed;
 
+    /// <summary>Owned PM4 Terrain layer (MPRR-derived cell grid).</summary>
+    private readonly Pm4TerrainOverlayService _terrainOverlay = new();
+
     /// <summary>
     /// Renders all visible PM4 overlay geometry, bounds, nodes, and position references.
     /// Replaces inline WorldScene.Render PM4 block.
@@ -61,7 +65,28 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
         overlay._pm4VisibleTriangleCount = 0;
         overlay._pm4VisiblePositionRefCount = 0;
 
-        if (_disposed || !overlay._showPm4Overlay || overlay._pm4TileObjects.Count == 0)
+        if (_disposed || !overlay._showPm4Overlay)
+        {
+            stats = default;
+            return;
+        }
+
+        // PM4 Terrain is an independent layer under the master PM4 toggle.
+        if (overlay._showPm4TerrainLayer)
+        {
+            IDataSource? source = overlay.DataSourceForOverlayServices;
+            _terrainOverlay.UpdateTiles(
+                overlay.LoadedPm4SourcePaths,
+                path => source?.ReadFile(path));
+            _terrainOverlay.Render(bbRenderer);
+        }
+        else
+        {
+            _terrainOverlay.Clear();
+        }
+
+        // PM4 Objects is the second independent layer; the master toggle still gates both.
+        if (!overlay._showPm4ObjectsLayer || overlay._pm4TileObjects.Count == 0)
         {
             stats = default;
             return;
