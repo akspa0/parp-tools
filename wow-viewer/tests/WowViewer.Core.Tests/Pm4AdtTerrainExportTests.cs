@@ -1,3 +1,5 @@
+using System.Reflection;
+using WoWViewer.Terrain;
 using WowViewer.Core.IO.Maps;
 using WowViewer.Core.IO.PM4Terrain;
 using WowViewer.Core.Maps;
@@ -178,6 +180,31 @@ public sealed class Pm4AdtTerrainExportTests
         double rate = (double)complete / checkedTiles;
         Console.WriteLine($"MPRR_ADT_CORPUS checked={checkedTiles} complete={complete} rate={rate:P2}");
         Assert.True(rate >= 0.90, $"Only {complete}/{checkedTiles} ({rate:P2}) companion-ADT tiles resolved complete meshes.");
+    }
+
+    [Fact]
+    public void ViewerTerrainOverlayService_BuildsTilesFromRealPm4Files()
+    {
+        string? pm4Dir = FindPm4Directory();
+        if (pm4Dir is null)
+            return;
+
+        Type? serviceType = typeof(WorldScene).Assembly.GetType(
+            "WoWViewer.Terrain.Pm4.Services.Pm4TerrainOverlayService");
+        Assert.NotNull(serviceType);
+
+        object service = Activator.CreateInstance(serviceType!, nonPublic: true)!;
+        MethodInfo update = serviceType!.GetMethod("UpdateTiles", BindingFlags.Instance | BindingFlags.Public)!;
+        string[] paths = Directory.EnumerateFiles(pm4Dir, "development_*_*.pm4").Take(8).ToArray();
+        Func<string, byte[]?> reader = static path => File.ReadAllBytes(path);
+        update.Invoke(service, new object[] { paths, reader });
+
+        int tiles = (int)serviceType.GetProperty("LoadedTileCount")!.GetValue(service)!;
+        int cells = (int)serviceType.GetProperty("CellCount")!.GetValue(service)!;
+        string diagnostic = (string)serviceType.GetProperty("LastDiagnostic")!.GetValue(service)!;
+        Console.WriteLine($"PM4_VIEWER_TERRAIN tiles={tiles} cells={cells} {diagnostic}");
+        Assert.True(tiles > 0, "Viewer terrain overlay built no tiles from real PM4 files.");
+        Assert.True(cells > 0, "Viewer terrain overlay built no MPRR cells from real PM4 files.");
     }
 
     private static string? FindPm4(int tileX, int tileY)

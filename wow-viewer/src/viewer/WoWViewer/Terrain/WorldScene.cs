@@ -4017,7 +4017,9 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                     }
                 });
 
-                if (_pm4Overlay._showPm4Overlay && _pm4Overlay._pm4TileObjects.Count > 0 && _bbRenderer != null)
+                if (_pm4Overlay._showPm4Overlay
+                    && (_pm4Overlay._pm4TileObjects.Count > 0 || _pm4Overlay._showPm4TerrainLayer)
+                    && _bbRenderer != null)
                 {
                     _pm4Overlay.MeshRenderer.Render(
                         _gl,

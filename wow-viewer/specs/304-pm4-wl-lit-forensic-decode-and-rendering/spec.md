@@ -257,16 +257,16 @@ This amendment is operator-approved scope under `AGENTS.md §9.1`. It adds US7 b
 
 1. **Given** a loaded world with PM4 data, **when** the master PM4 toggle is enabled, **then** both PM4 Terrain and PM4 Objects layers are visible, and disabling the master toggle hides both — preserving today's single-toggle behaviour.
 2. **Given** the master PM4 toggle is on, **when** the operator disables only PM4 Terrain or only PM4 Objects, **then** that layer's geometry disappears while the other remains, exactly like resident terrain layer visibility.
-3. **Given** PM4 Terrain is enabled, **when** a PM4 tile is loaded, **then** the reconstructed MPRR cell classification is drawn over that tile's terrain surface with distinct colours for walkable, steep, liquid and object-covered cells.
+3. **Given** PM4 Terrain is enabled, **when** a PM4 tile is loaded, **then** a reconstructed terrain surface mesh is drawn for that tile from the hybrid heightfield, coloured by MPRR cell classification (walkable, steep, liquid, object-covered), with the cell grid drawn on top.
 4. **Given** either layer is toggled, **when** the UI registry is validated, **then** `Verify-UiReference.ps1` reports `0` errors and `0` warnings.
 
 **Functional requirements:**
 - **FR-A2.1**: PM4 overlay visibility MUST be split into `PM4 Terrain` and `PM4 Objects` layer flags under the existing master PM4 toggle.
-- **FR-A2.2**: The PM4 Terrain layer MUST render MPRR-derived classification for loaded PM4 tiles without mutating source PM4/ADT data.
+- **FR-A2.2**: The PM4 Terrain layer MUST render a reconstructed triangle surface mesh for loaded PM4 tiles, coloured by MPRR-derived classification, without mutating source PM4/ADT data.
 - **FR-A2.3**: All new controls MUST use `SharedUiWidgets` and be registered in `ui-controls.json`.
 - **FR-A2.4**: No new `WorldScene` or `ViewerApp` members; new behaviour lives in owned PM4 services.
 
 **Success criteria:**
 - **SC-A2.1**: Master toggle on shows both layers; each sub-toggle independently hides only its own layer.
-- **SC-A2.2**: PM4 Terrain draws coloured MPRR cells on loaded tiles; build/tests/UI registry pass with `0` errors.
+- **SC-A2.2**: PM4 Terrain draws a coloured reconstructed surface mesh plus MPRR cell grid on loaded tiles; build/tests/UI registry pass with `0` errors.
 - **SC-A2.3**: Operator live-viewer visual confirmation remains a separate gate.

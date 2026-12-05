@@ -9,6 +9,7 @@ using WoWViewer.Logging;
 using WoWViewer.Rendering;
 using static WoWViewer.Terrain.Pm4OverlayColors;
 using WowViewer.Core.PM4.Footprint;
+using WowViewer.Core.PM4.Services;
 
 namespace WoWViewer.Terrain.Pm4.Services;
 
@@ -75,10 +76,20 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
         if (overlay._showPm4TerrainLayer)
         {
             IDataSource? source = overlay.DataSourceForOverlayServices;
-            _terrainOverlay.UpdateTiles(
-                overlay.LoadedPm4SourcePaths,
-                path => source?.ReadFile(path));
-            _terrainOverlay.Render(bbRenderer);
+            if (source is not null)
+            {
+                var loadedTiles = overlay.LoadedPm4Tiles.ToHashSet();
+                var paths = source.GetFileList(".pm4")
+                    .Where(path => Pm4CoordinateService.TryParseTileCoordinates(path, out int tx, out int ty)
+                        && (loadedTiles.Count == 0 || loadedTiles.Contains((tx, ty))))
+                    .Take(64)
+                    .ToArray();
+                _terrainOverlay.UpdateTiles(paths, path => source.ReadFile(path));
+                _terrainOverlay.RenderSurface(bbRenderer);
+                bbRenderer.FlushSolidBatch(view, proj);
+                bbRenderer.ClearSolidBatch();
+                _terrainOverlay.Render(bbRenderer);
+            }
         }
         else
         {

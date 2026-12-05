@@ -21,27 +21,35 @@ internal sealed class Pm4TerrainOverlayService
     public int LoadedTileCount => _tiles.Count;
     public int CellCount => _tiles.Values.Sum(static tile => tile.Grid.CoveredCellCount);
 
+    /// <summary>Last update diagnostic, exposed for headless verification.</summary>
+    public string LastDiagnostic { get; private set; } = "not updated";
+
     public void UpdateTiles(IEnumerable<string> pm4SourcePaths, Func<string, byte[]?> readFile)
     {
         ArgumentNullException.ThrowIfNull(pm4SourcePaths);
         ArgumentNullException.ThrowIfNull(readFile);
 
         var wanted = new HashSet<(int tileX, int tileY)>();
+        int parsed = 0, read = 0, withMprr = 0;
         foreach (string path in pm4SourcePaths)
         {
             if (!Pm4CoordinateService.TryParseTileCoordinates(path, out int tileX, out int tileY))
                 continue;
+            parsed++;
             wanted.Add((tileX, tileY));
-            if (_tiles.ContainsKey((tileX, tileY)))
+            if (_tiles.ContainsKey((tileX, tileY))
+                && _tiles[(tileX, tileY)].Grid.LeafCount > 0)
                 continue;
 
             byte[]? bytes = readFile(path);
             if (bytes is null)
                 continue;
+            read++;
 
             IReadOnlyList<MprrBlock16> blocks = ParseMprrBlocks(bytes);
             if (blocks.Count == 0)
                 continue;
+            withMprr++;
 
             var mprlWorld = Pm4ResearchReader.Read(bytes, path).KnownChunks.Mprl
                 .Select(static point => Pm4CoordinateService.MprlToAdtPlacement(point.Position))
@@ -53,9 +61,35 @@ internal sealed class Pm4TerrainOverlayService
 
         foreach ((int tileX, int tileY) in _tiles.Keys.Where(k => !wanted.Contains(k)).ToArray())
             _tiles.Remove((tileX, tileY));
+
+        LastDiagnostic = $"paths={pm4SourcePaths.Count()} parsed={parsed} read={read} withMprr={withMprr} tiles={_tiles.Count}";
     }
 
     public void Clear() => _tiles.Clear();
+
+    /// <summary>
+    /// Batches the reconstructed terrain surface as filled triangles. This is the full mesh
+    /// reconstruction view (not just the classification grid) driven by the hybrid heightfield.
+    /// </summary>
+    public void RenderSurface(BoundingBoxRenderer bbRenderer)
+    {
+        foreach (((int tileX, int tileY), TileTerrain tile) in _tiles)
+        {
+            for (int gy = 0; gy < GridDivisions; gy++)
+            {
+                for (int gx = 0; gx < GridDivisions; gx++)
+                {
+                    Vector3 a = TilePoint(tileX, tileY, gx, gy, tile.Heights);
+                    Vector3 b = TilePoint(tileX, tileY, gx + 1, gy, tile.Heights);
+                    Vector3 c = TilePoint(tileX, tileY, gx + 1, gy + 1, tile.Heights);
+                    Vector3 d = TilePoint(tileX, tileY, gx, gy + 1, tile.Heights);
+                    Vector3 color = CellColor(tile.Grid[gx * 2, gy * 2]);
+                    bbRenderer.BatchTriangle(a, b, c, color, 0.55f);
+                    bbRenderer.BatchTriangle(a, c, d, color, 0.55f);
+                }
+            }
+        }
+    }
 
     public void Render(BoundingBoxRenderer bbRenderer)
     {
@@ -88,7 +122,9 @@ internal sealed class Pm4TerrainOverlayService
     {
         float worldX = (tileX * TileSize) + (gx * TileSize / GridDivisions);
         float worldY = (MapOrigin - (tileY * TileSize)) - (gy * TileSize / GridDivisions);
-        return new Vector3(worldX, worldY, heights[gy, gx]);
+        // Small lift keeps the reconstructed surface above the resident ADT terrain and avoids
+        // z-fighting while preserving the real height differences between samples.
+        return new Vector3(worldX, worldY, heights[gy, gx] + 0.12f);
     }
 
     private static Vector3 CellColor(MprrTerrainCell cell)
@@ -136,19 +172,10 @@ internal sealed class Pm4TerrainOverlayService
 
     private static IReadOnlyList<MprrBlock16> ParseMprrBlocks(byte[] bytes)
     {
-        const uint signature = 0x5252504D; // "MPRR" little-endian
-        for (int offset = 0; offset + 8 <= bytes.Length; offset++)
-        {
-            if (System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset, 4)) != signature)
-                continue;
-
-            int size = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(offset + 4, 4));
-            if (size <= 0 || offset + 8 + size > bytes.Length)
-                return [];
-            return Pm4MprrAnalyzer.ParseBlocks(bytes.AsSpan(offset + 8, size));
-        }
-
-        return [];
+        // Use the proven research reader for chunk framing (PM4 tags are byte-reversed on disk).
+        Pm4ChunkRecord? chunk = Pm4ResearchReader.Read(bytes).Chunks
+            .FirstOrDefault(static c => string.Equals(c.Signature, "MPRR", StringComparison.Ordinal));
+        return chunk is null ? [] : Pm4MprrAnalyzer.ParseBlocks(chunk.Payload);
     }
 
     private sealed record TileTerrain(MprrTerrainGrid Grid, float[,] Heights);

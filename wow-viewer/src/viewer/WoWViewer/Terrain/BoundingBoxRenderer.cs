@@ -597,6 +597,9 @@ void main() { FragColor = vColor; }";
         _gl.BindVertexArray(0);
     }
 
+    /// <summary>Discards queued solid triangles after a flush, so a later flush does not redraw them.</summary>
+    public void ClearSolidBatch() => _solidBatchVertexCount = 0;
+
     /// <summary>
     /// Upload and draw all batched solid triangles in a single draw call.
     /// Caller is responsible for blend/depth state configuration.
