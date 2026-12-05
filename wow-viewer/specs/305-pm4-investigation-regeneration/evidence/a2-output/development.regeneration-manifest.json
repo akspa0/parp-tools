@@ -1,0 +1,48 @@
+{
+  "spec": "305-A2",
+  "mapName": "development",
+  "sourcePm4Directory": "wow-viewer/specs/305-pm4-investigation-regeneration/evidence/a2-input",
+  "donorDirectory": "wow-viewer/test_data/development/World/Maps/development",
+  "sourceWdl": "wow-viewer/test_data/development/World/Maps/development/development.wdl",
+  "tilesExported": 4,
+  "tilesPatched": 2,
+  "tilesInferred": 2,
+  "tiles": [
+    {
+      "tileX": 13,
+      "tileY": 28,
+      "sourcePm4": "development_13_28.pm4",
+      "donorAdt": "development_13_28.adt",
+      "zSource": "DonorMcvt",
+      "adt": "development_13_28.adt",
+      "manifest": "development_13_28.terrain-manifest.json"
+    },
+    {
+      "tileX": 14,
+      "tileY": 50,
+      "sourcePm4": "development_14_50.pm4",
+      "donorAdt": "development_14_50.adt",
+      "zSource": "DonorMcvt",
+      "adt": "development_14_50.adt",
+      "manifest": "development_14_50.terrain-manifest.json"
+    },
+    {
+      "tileX": 33,
+      "tileY": 38,
+      "sourcePm4": "development_33_38.pm4",
+      "donorAdt": null,
+      "zSource": "Pm4Fallback",
+      "adt": "development_33_38.adt",
+      "manifest": "development_33_38.terrain-manifest.json"
+    },
+    {
+      "tileX": 42,
+      "tileY": 49,
+      "sourcePm4": "development_42_49.pm4",
+      "donorAdt": null,
+      "zSource": "Pm4Fallback",
+      "adt": "development_42_49.adt",
+      "manifest": "development_42_49.terrain-manifest.json"
+    }
+  ]
+}

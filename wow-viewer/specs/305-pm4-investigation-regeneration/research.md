@@ -140,6 +140,35 @@ The operator observed yellow MPRR splotches directly beneath placed M2 objects i
 
 So the yellow cells are the visible MPRR object-covered leaves whose MPRL contacts anchor the M2 doodad to the terrain. This is operator-originated visual evidence for the anchoring relationship; the byte-level chain was already measured in Spec 304. It does **not** by itself prove a new decode — the format claim ledger remains Spec 279's ownership.
 
+## 8c. Model design analysis — WDL/PM4 signals and the steep↔shading hypothesis (2026-12-05)
+
+**Operator prompt (verbatim):** "we now have competing signals, WDL and PM4 seems to be similar data if not the very same, unless we can figure out the direct correlation mapping - minimaps and shading and steep levels seem to correlate to my eye. That's a huge thing, I think."
+
+### Premise correction
+
+WDL and MPRR are not the same data. WDL is 545 absolute height samples (17×17 outer + 16×16 inner). MPRR is a 512×512 classification grid with a steep bit (`normal.z < 0.6018`, ~53°) and quarter-yard liquid height, and **no ground Z** (Spec 304 Phase 4D). Both are functions of the same authored terrain `H(x,y)`: WDL samples `H` coarsely; MPRR classifies `∇H` and object/liquid coverage. The only elevation PM4 carries is MPRL contact Z. Mapping MPRL contacts onto the WDL lattice is the real "direct correlation" question.
+
+### Why the steep↔shading observation is plausible
+
+- MPRR steep is a slope classification from `∇H`.
+- Minimap shading is a Lambert term from MCNR normals × `(1 − MCSH_shadow × strength)` — also a function of `∇H`.
+- [`terrain_augment.py`](../../data-harvester/src/harvester/terrain_augment.py) records that baked minimap RGB has fixed-direction lighting/shadows, so D4 augmentation is not shadow-safe. A gradient-derived channel like MPRR steep is orientation-free where the minimap is not.
+- [`synthesize_authored_height_shadow`](../../data-harvester/src/harvester/spec103/terrain_lighting.py) already bakes a deterministic height-ray shadow from `height_257`.
+
+Refined hypothesis: MPRR steep cells should correlate with minimap shadow **edges / hillshade gradients**, not necessarily shadow interiors. Raw overlap would likely understate the signal.
+
+### Confound to resolve first
+
+Four grids describe one tile: MPRR 512×512, minimap 256×256, MCSH 64×64 per MCNK, WDL 17×17+16×16. Spec 304 established the MPRR cell frame (`cellX = (MPRL.X − firstIndex×533.333)/1.041667`), but MPRR-steep → minimap alignment has not been measured. It must be measured before any correlation claim.
+
+### Proposed bounded probe (A1.3, no training)
+
+1. Align MPRR steep cells to the 256×256 minimap grid on real `development` tiles with both PM4 and minimap fixtures.
+2. Compare against (a) MCSH shadow, (b) authored height-ray shadow, (c) minimap luminance gradient — with shuffled-steep and tile-flip controls.
+3. Report correlation separately for shadow edges vs interiors.
+
+If that holds, the refiner input contract is: cleaned minimap RGB + upsampled WDL 545 + MPRR class/steep grid → detrended `height_257`, with the absolute datum handled by the existing H0 offset model (V25 established the datum is not learnable from a top-down minimap). This fits the existing V25/LapNet architecture rather than requiring a new one. Training and GPU runs remain operator-owned (FR-007).
+
 ## 9. Operator-Owned Gates
 
 Live viewer visual proof, real-client witnessing, GPU/training runs, broad harvests and release actions remain operator-owned (spec assumptions and boundaries; AGENTS.md §5, §9.2). Spec 304 retains T073 live timing ownership; this spec references that receipt rather than duplicating it.

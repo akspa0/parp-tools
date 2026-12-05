@@ -1,5 +1,10 @@
 # Progress — wow-viewer
 
+## 2026-12-05 — Spec 305 Amendment A2: PM4 → ADT/WDT/WDL folder
+
+- Operator reported PM4 tiles exist where the WDT has no tile; requested regeneration of WDT from PM4 terrain. Amendment A2 authored with verbatim wording. `Pm4TerrainFolderExporter` samples PM4 terrain into LK ADTs, patches gaps from donor ADTs, and writes WDT + WDL + provenance manifest.
+- Real run: 4 tiles exported (2 patched, 2 inferred), including `33_38`/`42_49` absent from the source WDT. Focused test 1/1; Core.IO build 0 errors. Receipt: `specs/305-pm4-investigation-regeneration/evidence/amendment-a2-receipt.md`. The A1.3 steep↔shadow probe remains blocked on tiles the source WDT lacks.
+
 ## 2026-12-05 — Spec 305 Amendment A1: overlay + MPRR refiner baseline
 
 - Operator requested always-on-top translucent PM4 overlay, MPRR-driven mesh interpolation, and a steep↔shadow refiner. Amendment A1 authored with verbatim wording. `Pm4TerrainOverlayRenderer` now disables depth test and lowers alpha to 0.28–0.45; deterministic `MprrHeightRefiner` upsamples the 257×257 donor field to 512×512 with a steep-cell relief prior (2/2 tests).

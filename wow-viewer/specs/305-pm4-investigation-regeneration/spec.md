@@ -124,3 +124,24 @@ As a terrain researcher, I can measure how much PM4 adds to geometry reconstruct
 - No frozen reader changes; no new `WorldScene`/`ViewerApp` members; no source file above ~2,000 lines.
 - Format claims remain Spec 279's ownership; this amendment records operator evidence, not a new decode.
 - Live visual proof remains operator-owned; headless receipts never claim visual or runtime behaviour.
+
+---
+
+## Amendment A2 — Regenerate WDT/ADT/WDL from PM4 terrain (2026-12-05)
+
+**Operator-originated wording (verbatim, 2026-12-05):**
+> "we have pm4 tiles for tiles the WDT does not have tiles for, there are mis-matches, which is why we want to regen the WDT based on the terrain that the PM4 provides/has data for. We need something that samples the PM4 terrain data and converts it into xyz terrain mesh data and exports that to a proper LK ADT + WDT + WDL folder, with any existing data we have to patch the gaps"
+
+### Added scope
+
+- **A2.1** Sample PM4 terrain (MPRR classification + steep + MPRL contacts + donor/WDL fallback) into XYZ terrain mesh data for every PM4 tile, including tiles absent from the source WDT.
+- **A2.2** Export a proper LK ADT + WDT + WDL folder from that sampled mesh. Reuse the existing `Pm4AdtTerrainExporter` and `LkAdtWriter` for ADTs; add WDT tile registration and WDL lattice synthesis.
+- **A2.3** Patch gaps from existing data: where a companion ADT/WDL/WDT tile exists, prefer its real heights and carry its provenance; where it does not, use the PM4-derived mesh and label the sample inferred.
+- **A2.4** Record a manifest of source roles, digests, and which tiles were regenerated vs patched.
+
+### Boundaries
+
+- Existing readers stay read-only; `LkAdtWriter` and `AlphaWdtWriter` are reused, not modified unless a proven compatibility bug is opened separately.
+- Output is a copied test/regeneration folder under a project-managed root; source files are never overwritten.
+- No claim that regenerated terrain is client-authentic; provenance distinguishes measured from inferred samples.
+- The steep↔shadow correlation probe (A1.3) remains blocked on tiles whose WDT has no entry — exactly the mismatch this amendment addresses.
