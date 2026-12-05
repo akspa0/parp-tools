@@ -130,6 +130,16 @@ Training and GPU runs are operator-owned; this research authorizes design only, 
 
 ---
 
+## 8b. Operator visual evidence — M2 anchoring (2026-12-05)
+
+The operator observed yellow MPRR splotches directly beneath placed M2 objects in the live viewer and asked whether this answers how the M2 bucket data is anchored to objects. It does, and is consistent with the decoded chain:
+
+- The overlay palette maps class 4 to `MprrTerrainCell.IsObjectCovered`, i.e. MPRR `HighFlags` bit `0x10` (`Pm4TerrainTileMesh.BuildClassification`).
+- Each MPRR leaf carries an MPRL range (`MprlFirstIndex`, `MprlCount`); MPRL records reference MSUR polygons and edge ordinals.
+- Spec 304 Phase 0 measured `MSUR._0x1C` matching `MODF/MDDF.Position.Z` bit-exact for `904/966` joined objects, and class `3` as the merged M2 bucket.
+
+So the yellow cells are the visible MPRR object-covered leaves whose MPRL contacts anchor the M2 doodad to the terrain. This is operator-originated visual evidence for the anchoring relationship; the byte-level chain was already measured in Spec 304. It does **not** by itself prove a new decode — the format claim ledger remains Spec 279's ownership.
+
 ## 9. Operator-Owned Gates
 
 Live viewer visual proof, real-client witnessing, GPU/training runs, broad harvests and release actions remain operator-owned (spec assumptions and boundaries; AGENTS.md §5, §9.2). Spec 304 retains T073 live timing ownership; this spec references that receipt rather than duplicating it.

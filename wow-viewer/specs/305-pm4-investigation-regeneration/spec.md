@@ -100,3 +100,27 @@ As a terrain researcher, I can measure how much PM4 adds to geometry reconstruct
 - Spec 304 retains rendering and format-fix ownership. Spec 279 retains the format claim ledger, Spec 270 owns placement matching and restoration, and Epic 254 owns production dataset and model integration.
 - Terrain regeneration is the training target here. M2 results feed an offline proposal evaluation and can ground a later placement-model decision. Asset creation, authored placement writes, whole-map propagation and runtime deployment are outside this spec.
 - Existing readers and archive inputs remain read-only. Preserve the standard and Alpha terrain adapters and use the existing writer for copied test output.
+
+---
+
+## Amendment A1 — Non-clipping overlay, MPRR interpolation and steep/shadow refiner (2026-12-05)
+
+**Operator-originated wording (verbatim, 2026-12-05):**
+> "Let's improve the overlay so it doesnt clip the terrain data, just overlays it. Also, it's pretty obvious that we need to further interpolate the mesh data, if we can, from the raw mprr data, and, the 'steep' data is a great bit of data that we didn't have before that correlates with the terrain shadow data signal that we've been trying to isolate. That's this data, literally. We should be able to build a refiner model that upscales the mesh data from this point, and reconstructs what is missing, fully."
+
+**Operator clarification (2026-12-05):** the overlay must be "always-on-top translucent classification: disable depth test so the MPRR grid draws over every surface regardless of depth, with lower alpha so terrain detail stays visible".
+
+**Operator visual evidence (2026-12-05):** yellow MPRR splotches appear under placed M2 objects; these are `IsObjectCovered` cells (bit `0x10`) whose MPRL contacts anchor the doodad. Recorded in [`research.md §8b`](research.md).
+
+### Added scope
+
+- **A1.1 Non-clipping overlay.** The PM4 Terrain classification draws on top of the base terrain with depth test disabled and low alpha. It annotates rather than replaces the surface. Rendering ownership stays with Spec 304; this amendment records the operator-selected behaviour.
+- **A1.2 MPRR-driven interpolation.** Register and test interpolation of the reconstructed height field from raw MPRR classification and steep cells. MPRR has no ground Z; any interpolated elevation is inferred and must be labelled as such against native ADT heights.
+- **A1.3 Steep↔shadow hypothesis.** Register the operator's claim that MPRR steep cells are the terrain-shadow signal previously sought. Test correlation against the existing minimap shadow / MCCV shadow corpora with held-out tiles and shuffled controls. A claim is promoted only with held-out evidence.
+- **A1.4 Bounded refiner.** Design a refiner that upsamples the coarse mesh using MPRR class + steep channels and reconstructs unsupported regions. Training and GPU runs remain operator-owned (FR-007); this amendment authorizes design and deterministic baselines only.
+
+### Boundaries
+
+- No frozen reader changes; no new `WorldScene`/`ViewerApp` members; no source file above ~2,000 lines.
+- Format claims remain Spec 279's ownership; this amendment records operator evidence, not a new decode.
+- Live visual proof remains operator-owned; headless receipts never claim visual or runtime behaviour.

@@ -1,5 +1,10 @@
 # Progress — wow-viewer
 
+## 2026-12-05 — Spec 305 Amendment A1: overlay + MPRR refiner baseline
+
+- Operator requested always-on-top translucent PM4 overlay, MPRR-driven mesh interpolation, and a steep↔shadow refiner. Amendment A1 authored with verbatim wording. `Pm4TerrainOverlayRenderer` now disables depth test and lowers alpha to 0.28–0.45; deterministic `MprrHeightRefiner` upsamples the 257×257 donor field to 512×512 with a steep-cell relief prior (2/2 tests).
+- Recorded operator visual evidence: yellow splotches under M2 objects are `IsObjectCovered` MPRR cells anchored by MPRL contacts (`research.md §8b`). No trained refiner or correlation claim made. Receipt: `specs/305-pm4-investigation-regeneration/evidence/amendment-a1-receipt.md`. Full viewer build blocked by running process; compile-only target passed.
+
 ## 2026-12-05 — Spec 305 US3 M2 footprints complete
 
 - Implemented T021–T026: `PlacementEvidence` model, MPRR object-covered mask alignment, cell precision/recall/IoU, instance metrics with separate denominators, stratified controls and an abstaining staged proposal evaluator. Existing footprint services and placement pipeline owners untouched.

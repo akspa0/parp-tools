@@ -48,19 +48,14 @@ internal sealed class Pm4TerrainOverlayRenderer : IDisposable
         gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
         gl.Disable(EnableCap.CullFace);
         gl.DepthMask(false);
-        if (xRay)
-        {
-            gl.Disable(EnableCap.DepthTest);
-        }
-        else
-        {
-            gl.Enable(EnableCap.DepthTest);
-            gl.DepthFunc(DepthFunction.Lequal);
-            // Companion triangles coincide with the ADT. Bias the depth of the overlay
-            // without moving the reconstructed surface away from its measured heights.
-            gl.Enable(EnableCap.PolygonOffsetFill);
-            gl.PolygonOffset(-1f, -1f);
-        }
+        // The MPRR grid is an annotation overlay, not a replacement surface. Never depth-test it
+        // against the terrain: a separate donor/fallback lattice otherwise clips cells where the
+        // two meshes disagree. xRay is retained for call-site compatibility but no longer gates
+        // visibility — the classification always draws on top, translucently.
+        _ = xRay;
+        gl.Disable(EnableCap.DepthTest);
+        gl.Disable(EnableCap.PolygonOffsetFill);
+        gl.PolygonOffset(0f, 0f);
 
         try
         {
@@ -180,7 +175,9 @@ internal sealed class Pm4TerrainOverlayRenderer : IDisposable
             vec2 edge = min(fract(cell), 1.0 - fract(cell));
             vec2 lines = 1.0 - smoothstep(vec2(0.0), derivative, edge);
             float grid = max(lines.x, lines.y) * (1.0 - smoothstep(0.20, 0.65, max(derivative.x, derivative.y)));
-            fragColor = vec4(mix(color, color * 0.4, grid), mix(0.55, 0.75, grid));
+            // Low alpha keeps the underlying terrain readable; the grid lines are only slightly
+            // stronger than the class fill so the overlay annotates rather than replaces.
+            fragColor = vec4(mix(color, color * 0.4, grid), mix(0.28, 0.45, grid));
         }
         """;
 }
