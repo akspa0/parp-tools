@@ -102,6 +102,57 @@ public sealed class Pm4AdtTerrainSeamTests
         Directory.Delete(work, recursive: true);
     }
 
+    [Fact]
+    public void CommittedRegenerationFolderHasContiguousSeams()
+    {
+        string? root = FindRoot();
+        if (root is null) return;
+
+        string folder = Path.Combine(root, "specs", "305-pm4-investigation-regeneration", "evidence", "a2-output");
+        if (!Directory.Exists(folder)) return;
+
+        string sourceDir = Path.Combine(root, "test_data", "development", "World", "Maps", "development");
+        foreach (string adt in Directory.EnumerateFiles(folder, "development_*.adt"))
+        {
+            var data = LkAdtReader.Read(File.ReadAllBytes(adt), null, null, 0, 0);
+            Assert.Equal(256, data.Chunks.Count);
+
+            string donorPath = Path.Combine(sourceDir, Path.GetFileName(adt));
+            var donor = File.Exists(donorPath)
+                ? LkAdtReader.Read(File.ReadAllBytes(donorPath), null, null, 0, 0)
+                : null;
+
+            for (int cy = 0; cy < 16; cy++)
+            {
+                for (int cx = 0; cx < 15; cx++)
+                {
+                    LkMcnkData left = data.Chunks[(cy * 16) + cx];
+                    LkMcnkData right = data.Chunks[(cy * 16) + cx + 1];
+                    for (int row = 0; row < 9; row++)
+                    {
+                        float leftEdge = left.BaseHeight + left.Heights[(row * 9) + 8];
+                        float rightEdge = right.BaseHeight + right.Heights[row * 9];
+                        float seam = MathF.Abs(leftEdge - rightEdge);
+
+                        // Patched tiles keep the donor's authored seam; inferred tiles must be
+                        // contiguous within 0.01 yd.
+                        float tolerance = 0.01f;
+                        if (donor is not null)
+                        {
+                            LkMcnkData dl = donor.Chunks[(cy * 16) + cx];
+                            LkMcnkData dr = donor.Chunks[(cy * 16) + cx + 1];
+                            tolerance += MathF.Abs(
+                                (dl.BaseHeight + dl.Heights[(row * 9) + 8]) - (dr.BaseHeight + dr.Heights[row * 9]));
+                        }
+
+                        Assert.True(seam <= tolerance,
+                            $"{Path.GetFileName(adt)} chunk ({cx},{cy}) row {row} seam={seam} tolerance={tolerance}");
+                    }
+                }
+            }
+        }
+    }
+
     private static string? FindRoot()
     {
         DirectoryInfo? current = new(AppContext.BaseDirectory);
