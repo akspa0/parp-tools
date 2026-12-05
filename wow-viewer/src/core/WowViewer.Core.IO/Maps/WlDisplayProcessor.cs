@@ -5,7 +5,7 @@ namespace WowViewer.Core.IO.Maps;
 /// <summary>World placement convention for WL* project planes.</summary>
 public enum WlCoordinateMode
 {
-/// <summary>Place at renderer coordinates <c>(v.Y, v.X, v.Z)</c> — a pure axis swap.</summary>
+/// <summary>Place at renderer coordinates <c>(v.X, v.Y, v.Z)</c> — raw WL* X/Y are already viewer-ordered.</summary>
 WowWorldAligned,
 
     /// <summary>Legacy diagnostic mode: keep raw X/Y (and any viewer rotation/translation).</summary>
@@ -35,15 +35,12 @@ public static class WlDisplayProcessor
 
     /// <summary>
     /// Maps a raw WL* vertex into renderer space for the selected coordinate mode.
-    /// Raw WL* X/Y are already WoW world coordinates in [-MapOrigin, +MapOrigin]; the renderer
-    /// terrain uses the same range. Only the axes are swapped — subtracting MapOrigin here would
-    /// push every body outside the map (the 2026-12-05 "buried water" regression).
+    /// Raw WL* X/Y are already viewer-ordered renderer coordinates in [-MapOrigin, +MapOrigin]:
+    /// tile X derives from raw X and tile Y from raw Y, matching the terrain adapter and the
+    /// development_{viewerY}_{viewerX}.adt filenames. Neither subtracting MapOrigin nor swapping
+    /// axes is correct — both were tried on 2026-12-05 and both misplaced every body.
     /// </summary>
-    public static Vector3 ToWorld(Vector3 raw, WlCoordinateMode mode) => mode switch
-    {
-        WlCoordinateMode.WowWorldAligned => new Vector3(raw.Y, raw.X, raw.Z),
-        _ => raw
-    };
+    public static Vector3 ToWorld(Vector3 raw, WlCoordinateMode mode) => raw;
 
     /// <summary>
     /// Applies a display mode to a render copy of WL* geometry.

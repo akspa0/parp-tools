@@ -5,9 +5,9 @@ using WowViewer.Core.Maps;
 namespace WowViewer.Core.Tests;
 
 /// <summary>
-/// Regression guard for the 2026-12-05 "buried water" fix: raw WL* X/Y are already renderer-range
-/// WoW coordinates, so the aligned transform must only swap axes. Subtracting MapOrigin pushes
-/// every body outside the map and makes WL* rendering disappear.
+/// Regression guard for the 2026-12-05 WL* alignment fixes: raw WL* X/Y are already viewer-ordered
+/// renderer coordinates. Neither subtracting MapOrigin nor swapping axes is valid — both push
+/// bodies off-map or onto the transposed tile (e.g. 16_18 rendered as 18_16).
 /// </summary>
 public sealed class WlWorldAlignmentRegressionTests
 {
@@ -63,9 +63,9 @@ public sealed class WlWorldAlignmentRegressionTests
         Vector3 raw = doc.Blocks[0].Vertices[0];
         Vector3 world = WlDisplayProcessor.ToWorld(raw, WlCoordinateMode.WowWorldAligned);
 
-        // Loader bins from raw centre with (MapOrigin - raw.Y, MapOrigin - raw.X).
-        int loaderX = (int)MathF.Floor((WlDisplayProcessor.MapOrigin - raw.Y) / 533.33333f);
-        int loaderY = (int)MathF.Floor((WlDisplayProcessor.MapOrigin - raw.X) / 533.33333f);
+        // Loader bins from raw centre in viewer order: tile X from raw X, tile Y from raw Y.
+        int loaderX = (int)MathF.Floor((WlDisplayProcessor.MapOrigin - raw.X) / 533.33333f);
+        int loaderY = (int)MathF.Floor((WlDisplayProcessor.MapOrigin - raw.Y) / 533.33333f);
 
         // Renderer tile from the transformed vertex uses the same convention.
         int worldX = (int)MathF.Floor((WlDisplayProcessor.MapOrigin - world.X) / 533.33333f);
@@ -73,7 +73,8 @@ public sealed class WlWorldAlignmentRegressionTests
 
         Assert.Equal(loaderX, worldX);
         Assert.Equal(loaderY, worldY);
-        Assert.Equal((62, 1), (loaderX, loaderY));
+        // development_62_1.adt is the liquid tile; its viewer coordinates are (1, 62).
+        Assert.Equal((1, 62), (loaderX, loaderY));
     }
 
     private static string? FindRoot()

@@ -307,13 +307,13 @@ public class WlLiquidLoader
                 max = Vector3.Max(max, vertex);
             }
 
-            // Bin from the raw WL* block centre so tile assignment matches WlLiquidRasterizer
-            // and the development .adt filenames (tile X derives from raw Y, tile Y from raw X).
+            // Bin from the raw WL* block centre in viewer order: tile X derives from raw X and
+            // tile Y from raw Y, matching the terrain adapter and development_{Y}_{X}.adt names.
             Vector3 center = TransformSettings.CoordinateMode == WlCoordinateMode.WowWorldAligned
                 ? block.RawCenter
                 : (min + max) * 0.5f;
-            int tileX = (int)MathF.Floor((WoWConstants.MapOrigin - center.Y) / WoWConstants.ChunkSize);
-            int tileY = (int)MathF.Floor((WoWConstants.MapOrigin - center.X) / WoWConstants.ChunkSize);
+            int tileX = (int)MathF.Floor((WoWConstants.MapOrigin - center.X) / WoWConstants.ChunkSize);
+            int tileY = (int)MathF.Floor((WoWConstants.MapOrigin - center.Y) / WoWConstants.ChunkSize);
             if ((uint)tileX >= 64u || (uint)tileY >= 64u)
             {
                 external.Add(block);
