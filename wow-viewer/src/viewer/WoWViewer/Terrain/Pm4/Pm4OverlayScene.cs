@@ -214,7 +214,6 @@ public sealed partial class Pm4OverlayScene
     internal bool _showPm4PlacementZPlane;
     internal bool _showPm4PlacementZForAllObjects;
     internal bool _pm4OverlayIgnoreDepth;
-    private bool _pm4FlipAllObjectsY;
     internal bool _showPm4PositionRefs;
     internal bool _showPm4ObjectCentroids;
     internal bool _showPm4MscnNodes;
@@ -588,21 +587,6 @@ public sealed partial class Pm4OverlayScene
     /// </remarks>
     public bool ShowPm4PlacementZForAllObjects { get => _showPm4PlacementZForAllObjects; set => _showPm4PlacementZForAllObjects = value; }
     public bool Pm4OverlayIgnoreDepth { get => _pm4OverlayIgnoreDepth; set => _pm4OverlayIgnoreDepth = value; }
-    public bool Pm4FlipAllObjectsY
-    {
-        get => _pm4FlipAllObjectsY;
-        set
-        {
-            if (_pm4FlipAllObjectsY == value)
-                return;
-
-            _pm4FlipAllObjectsY = value;
-
-            // Bake global Y-flip at PM4 decode time to avoid per-frame vertex transform cost.
-            if (_pm4LoadAttempted)
-                ReloadPm4Overlay();
-        }
-    }
     public bool ShowPm4PositionRefs { get => _showPm4PositionRefs; set => _showPm4PositionRefs = value; }
     public bool ShowPm4ObjectCentroids { get => _showPm4ObjectCentroids; set => _showPm4ObjectCentroids = value; }
     public bool ShowPm4MscnNodes { get => _showPm4MscnNodes; set => _showPm4MscnNodes = value; }

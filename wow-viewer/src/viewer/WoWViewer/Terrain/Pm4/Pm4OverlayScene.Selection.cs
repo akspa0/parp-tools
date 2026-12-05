@@ -1278,7 +1278,6 @@ public sealed partial class Pm4OverlayScene
         bool hasLayerScale = _pm4TileCk24Scales.TryGetValue(tileCk24Key, out Vector3 layerScale)
             && !IsNearOneVector(layerScale);
 
-        bool hasGlobalFlip = _pm4FlipAllObjectsY;
         bool hasObjectTranslation = _pm4ObjectTranslations.TryGetValue(objectGroupKey, out Vector3 objectTranslation)
             && !IsNearZeroVector(objectTranslation);
         bool hasObjectRotation = _pm4ObjectRotationsDegrees.TryGetValue(objectGroupKey, out Vector3 objectRotationDegrees)
@@ -1329,7 +1328,7 @@ public sealed partial class Pm4OverlayScene
             applyObjectTransform = true;
         }
 
-        if (hasGlobalFlip || hasObjectRotation || hasObjectScale)
+        if (hasObjectRotation || hasObjectScale)
         {
             Vector3 pivot = Vector3.Zero;
             if (!TryComputePm4ObjectGroupPivot(objectGroupKey, applyPm4Transform, pm4Transform, out pivot)
@@ -1341,11 +1340,6 @@ public sealed partial class Pm4OverlayScene
             }
 
             Matrix4x4 rotationScale = Matrix4x4.Identity;
-            if (hasGlobalFlip)
-            {
-                rotationScale *= Matrix4x4.CreateScale(1f, -1f, 1f);
-            }
-
             if (hasObjectScale)
                 rotationScale *= Matrix4x4.CreateScale(SanitizeScale(objectScale));
 

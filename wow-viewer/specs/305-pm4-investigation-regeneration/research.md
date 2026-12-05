@@ -169,7 +169,7 @@ Four grids describe one tile: MPRR 512×512, minimap 256×256, MCSH 64×64 per M
 
 If that holds, the refiner input contract is: cleaned minimap RGB + upsampled WDL 545 + MPRR class/steep grid → detrended `height_257`, with the absolute datum handled by the existing H0 offset model (V25 established the datum is not learnable from a top-down minimap). This fits the existing V25/LapNet architecture rather than requiring a new one. Training and GPU runs remain operator-owned (FR-007).
 
-## 8d. Ghidra-derived PM4 decode findings (2026-12-05, operator-relayed)
+## 8d. Titi-provided PM4 decode findings (2026-12-05, operator-relayed)
 
 Operator relayed verified or strong findings from Titi. Recorded as external evidence; format-claim ownership stays Spec 279.
 
@@ -182,6 +182,26 @@ Operator relayed verified or strong findings from Titi. Recorded as external evi
 - **MPRR 0x11 footprint**: follows raw WMO collision triangles 0–2.5 yd over ground (98–100%), not PM4 polygons.
 
 Relevance to A2: the MPRL contact rule explains why fallback Z is noisy — contacts are step-height samples, not a dense height field. The explicit edge-snap pass is therefore necessary for inferred tiles.
+
+## 8e. MSCN/MSPV node visualization assessment (2026-12-05)
+
+**Operator prompt:** "figure out how the visual 'nodes' we have for MSCN and MSVI tie in to this knowledge, and whether or not they should even be a visual toggle in the ui at all" and "consolidate and only show the different leaf types as colors, maybe?"
+
+### What the nodes actually are (Titi-provided, §8d)
+
+- **MSCN**: polygon centroids for triangles, area centroids for larger polygons, computed on the final trimmed polygon. Also carries connection-id portal points. It is not a mysterious scene-graph node — it is derived geometry from the same surfaces the overlay already draws.
+- **MSPV**: wall/step vertices reached via MSPI from MSLK links. Also derived geometry from the same surfaces.
+
+### Assessment
+
+Both node streams are **derivable from the PM4 surface data already drawn**. They are not independent observations. As standalone cube toggles they produce a field of identical markers that hides the geometry underneath — the same problem already documented for `ShowPm4PlacementZForAllObjects` in `Pm4OverlayScene.cs`.
+
+Recommendation: remove the standalone MSCN/MSPV node toggles from the default UI. Keep the underlying data available for selection and cross-tile stitching (Spec 301/303), but do not render it as a separate cube layer. The operator's "consolidate and only show the different leaf types as colors" direction is the better visual: the MPRR leaf classification already encodes walkable / steep / object-covered / liquid, and the overlay shader already does this.
+
+### UI change made
+
+- Removed the "Mirror PM4 N/S" toggle (`Pm4FlipAllObjectsY`) — decode is verified, no longer needed.
+- MSCN/MSPV node toggles retained pending operator confirmation of this assessment; no data path removed.
 
 ## 9. Operator-Owned Gates
 

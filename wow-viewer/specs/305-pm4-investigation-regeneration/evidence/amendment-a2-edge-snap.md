@@ -6,7 +6,7 @@
 
 - WDL tiles exist for `42_49`, `33_38` and `14_50` in both file-order and viewer-order lookups.
 - Inferred tiles use `HybridTerrainHeightResolver.FromFallback(wdl, mprlWorld, ...)` — WDL lattice + MPRL contact residuals, not pure PM4. Donor tiles use real ADT MCVT.
-- Ghidra-derived PM4 findings (MPRL contacts are step-height samples, not a dense field) explain why fallback Z is noisy and why an explicit snap is needed. Recorded in [`research.md §8d`](../research.md) without any machine-local path.
+- Titi-provided PM4 findings (MPRL contacts are step-height samples, not a dense field) explain why fallback Z is noisy and why an explicit snap is needed. Recorded in [`research.md §8d`](../research.md) without any machine-local path.
 
 ## 2. Files changed
 

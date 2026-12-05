@@ -191,11 +191,6 @@ internal sealed class Pm4WorkbenchSidebarService
             if (ImGui.Checkbox("Nodes as Solid Cubes", ref renderNodesAsCubes))
                 overlay.Pm4RenderNodesAsCubes = renderNodesAsCubes;
 
-            ImGui.SameLine();
-            bool pm4FlipAllObjY = overlay.Pm4FlipAllObjectsY;
-            if (ImGui.Checkbox("Mirror PM4 N/S", ref pm4FlipAllObjY))
-                overlay.Pm4FlipAllObjectsY = pm4FlipAllObjY;
-
             float mscnSize = overlay.Pm4MscnCubeSize;
             WoWViewer.UI.SharedUiWidgets.SetNextItemWidth(110f);
             if (ImGui.SliderFloat("MSCN size", ref mscnSize, 0.2f, 4f))
