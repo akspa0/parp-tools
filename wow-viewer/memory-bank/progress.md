@@ -1,5 +1,16 @@
 # Progress — wow-viewer
 
+## 2026-12-05 — PM4 terrain-path regression hotfix
+
+- The 64-entry research-cache cap from the memory-leak commit cleared `_pm4ResearchBySourcePath`,
+  which also backed `LoadedPm4SourcePaths`. That invalidated the terrain layer's cached path set
+  every time the cap fired, causing per-frame rescans, tile eviction/re-read loops, and terrain
+  that never rendered (objects loaded slowly).
+- Reverted the cap. Decoupled `LoadedPm4SourcePaths` into a dedicated
+  `ConcurrentDictionary<string, byte> _pm4LoadedSourcePaths`, cleared at `BeginPm4OverlayLoad` and
+  populated from `loadCandidates` in `LoadPm4OverlayAsync`. Research cache is inspection-only again.
+- Build `0` errors; focused `7/7`. Receipt §3d updated. Live re-smoke operator-owned.
+
 ## 2026-12-05 — PM4 memory-leak audit and fixes
 
 - Audited PM4 overlay for unbounded stores. Fixed four concrete leaks:

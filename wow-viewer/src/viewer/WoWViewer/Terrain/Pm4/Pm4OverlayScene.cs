@@ -340,6 +340,9 @@ public sealed partial class Pm4OverlayScene
     internal readonly Dictionary<(int tileX, int tileY), List<Vector3>> _pm4TilePositionRefs = new();
     internal readonly Dictionary<string, Pm4ResearchContext> _pm4ResearchBySourcePath = new(StringComparer.OrdinalIgnoreCase);
     internal readonly HashSet<string> _pm4ResearchUnavailablePaths = new(StringComparer.OrdinalIgnoreCase);
+    // Stable set of PM4 source paths selected by the async load. The terrain layer reads this;
+    // it must not be tied to the on-demand research cache (which is inspection-driven).
+    private readonly ConcurrentDictionary<string, byte> _pm4LoadedSourcePaths = new(StringComparer.OrdinalIgnoreCase);
     internal readonly Dictionary<(int tileX, int tileY, uint ck24, int objectPart), Pm4OverlayObject> _pm4ObjectLookup = new();
     internal readonly HashSet<(int tileX, int tileY, uint ck24, int objectPart)> _highlightedPm4ObjectKeys = new();
     internal readonly Dictionary<(int tileX, int tileY, uint ck24), (int tileX, int tileY, uint ck24)> _pm4MergedObjectGroupKeys = new();
@@ -415,8 +418,11 @@ public sealed partial class Pm4OverlayScene
     /// <summary>PM4 Objects layer (navmesh surfaces, walls, nodes). Gated by <see cref="ShowPm4Overlay"/>.</summary>
     public bool ShowPm4ObjectsLayer { get => _showPm4ObjectsLayer; set => _showPm4ObjectsLayer = value; }
 
-    /// <summary>Source paths of loaded PM4 tiles, for the PM4 Terrain layer.</summary>
-    internal IEnumerable<string> LoadedPm4SourcePaths => _pm4ResearchBySourcePath.Keys;
+    /// <summary>
+    /// Source paths of loaded PM4 tiles, for the PM4 Terrain layer. Kept independent of the
+    /// on-demand research cache so inspection/capping cannot silently drop terrain tile paths.
+    /// </summary>
+    internal IEnumerable<string> LoadedPm4SourcePaths => _pm4LoadedSourcePaths.Keys;
 
     public bool Pm4LoadAttempted => _pm4LoadAttempted;
     public bool IsPm4Loading => _pm4LoadTask != null && !_pm4LoadTask.IsCompleted;
@@ -865,6 +871,7 @@ public sealed partial class Pm4OverlayScene
             return;
 
         ReleasePm4LoadCancellation(cancelPendingLoad: true);
+        _pm4LoadedSourcePaths.Clear();
 
         _pm4LoadAttempted = true;
         int requestId = ++_pm4LoadRequestId;
@@ -1053,6 +1060,11 @@ public sealed partial class Pm4OverlayScene
             List<(string path, int tileX, int tileY)> loadCandidates = pm4Candidates
                 .Where(candidate => IsPm4TileInsideCameraWindow(candidate.tileX, candidate.tileY, cameraWindow))
                 .ToList();
+
+            // Publish the selected source paths for the terrain layer. This is done on the load
+            // thread into a concurrent set; the render thread reads it via LoadedPm4SourcePaths.
+            foreach ((string path, int _, int _) in loadCandidates)
+                _pm4LoadedSourcePaths.TryAdd(path, 0);
 
             if (loadCandidates.Count == 0)
             {

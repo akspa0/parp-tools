@@ -67,6 +67,19 @@ Audit of the PM4 overlay pipeline found four unbounded/leaking stores:
 Re-validation: solution build `0` errors; focused `7/7`; UI reference `0` errors / `0` warnings.
 Runtime memory-growth proof remains operator-owned (live camera movement across many tiles).
 
+## 3d. Hotfix — terrain-path regression from research-cache cap
+
+The 64-entry cap added in §3c cleared `_pm4ResearchBySourcePath`, which also backed
+`LoadedPm4SourcePaths`. Every cap clear invalidated the terrain layer's cached path set, causing
+per-frame `GetFileList` rescans, tile eviction/re-read loops, and terrain that never rendered.
+
+Fix: reverted the cap and decoupled the two concerns. `LoadedPm4SourcePaths` now reads a dedicated
+`ConcurrentDictionary<string, byte> _pm4LoadedSourcePaths`, cleared at the start of
+`BeginPm4OverlayLoad` and populated from `loadCandidates` inside `LoadPm4OverlayAsync`. The research
+cache remains inspection-driven and no longer affects terrain visibility.
+
+Re-validation: solution build `0` errors; focused `7/7`. Live re-smoke operator-owned.
+
 ## 4. Residual / operator-owned
 
 - Live viewer smoke: confirm X-Ray on/off changes PM4 terrain occlusion, surface follows terrain relief, and tile-to-tile movement no longer hangs. Source/build/unit evidence cannot prove runtime behaviour (AGENTS.md §6, §9.2).
