@@ -1,0 +1,135 @@
+# Phase 0 Research Ledger — PM4 Field Investigation and Terrain Regeneration
+
+**Spec:** [`spec.md`](spec.md) | **Plan:** [`plan.md`](plan.md)
+**Date:** 2026-12-05
+**Status:** Design research complete. Fixture inventory and digests below were measured directly from the repository on 2026-12-05; all other entries are design decisions and control plans, not measured results. No implementation or §9.2 receipt is claimed.
+
+---
+
+## 1. Fixture Inventory (measured 2026-12-05)
+
+Primary corpus root: `wow-viewer/test_data/development/World/Maps/development/`. Digests are the first 16 hex characters of SHA-256; sizes are bytes.
+
+| Tile | File | Size | SHA-256 (16) | Role in Spec 305 |
+|---|---|---:|---|---|
+| `33_38` | `development_33_38.pm4` | 207,212 | `BDFBCDB1B359D2FD` | Screenshot tile; viewer tile `(38,33)` |
+| `33_38` | root `development_33_38.adt` | — | — | **Absent in primary corpus**; see alternate roots below |
+| `14_50` | `development_14_50.pm4` | 576,228 | `C67080005777DD1F` | Native ADT control |
+| `14_50` | `development_14_50.adt` | 337,107 | `2E78E3E088A393F2` | Native ADT control companion |
+| `42_49` | `development_42_49.pm4` | 4,117,692 | `87E22EB2FBFFED5D` | WDL fallback control |
+| `42_49` | root `development_42_49.adt` | — | — | **Absent in primary corpus**; only `_obj0.adt` present |
+| `13_28` | `development_13_28.pm4` | 4,256 | `F048C3803EA58177` | No-object-geometry / terrain-only control |
+| `13_28` | `development_13_28.adt` | 304,256 | `1039A4F4D3FA91CE` | Terrain-only companion |
+| map | `development.wdl` | 1,719,068 | `1161BC93895C6381` | WDL fallback source |
+
+Alternate roots holding the missing companions (all repo-relative, no machine-local paths):
+
+- `wow-viewer/test_data/development/WDT-ADT/` — root ADTs plus `_obj0`, `_obj1`, `_tex0`, `_tex1` for all four tiles.
+- `wow-viewer/test_data/development/painted/` — root ADTs for all four tiles.
+- `wow-viewer/test_data/original_development/World/Maps/development/` — PM4s and companions for all four tiles.
+- `wow-viewer/test_data/WoWMuseum/335-dev/`, `335-pm4/`, `orig-pm4/` — additional PM4/ADT variants for all four tiles.
+- `wow-viewer/test_data/development/World/Textures/Minimap/` and `original_development/.../Minimap/` — `development_{33_38,14_50,42_49,13_28}.png` for camera/scene reference.
+
+**Decision:** Phase 0 uses the primary corpus root as the default and records the exact alternate root whenever a companion is resolved from elsewhere. A missing companion is a recorded condition, never silently substituted.
+**Rationale:** The spec requires source custody and a missing-input condition that explains a pass with no mesh; the four controls deliberately span present/absent companions.
+**Alternatives considered:** Treating all roots as interchangeable (rejected — loses build/lineage provenance); copying companions into the primary root (rejected — violates read-only source rule and §9.3 write containment).
+
+---
+
+## 2. Coordinate Frames and Tile Mapping
+
+Established by Spec 304 Phase 0 and retained unchanged:
+
+- Viewer tile `(tx, ty)` maps to filename `development_{ty}_{tx}`; the screenshot label `33_38` is file-order `(33,38)` and viewer-order `(38,33)`.
+- World placement uses `533.33333` yd per tile; `StandardTerrainAdapter` places tile `(tx,ty)` at `worldX = MapOrigin - tx * 533.33333`, `worldY = MapOrigin - ty * 533.33333` (swapped relative to WoW `MCNK.posX/posY`).
+- MPRR is a `512 × 512` classification grid at `1.041667` yd per cell; the confirmed optional MPRR height is for liquid surfaces only.
+- The overlay can draw the 512×512 class grid over native companion ADT geometry or over the 17×17 outer plus 16×16 inner fallback lattice; the recorded fallback case publishes 1,024 triangles ([Spec 304 Phase 4E receipt](../304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4e-independent-terrain-receipt.md)).
+
+**Decision:** Every Phase 0 receipt records both file-order and viewer-order coordinates, the selected path or archive member, and the digest from §1, alongside the mesh topology actually drawn.
+**Rationale:** FR-001 and SC-001 require a fixed-camera pair of isolated passes to identify the visible terrain, or a recorded missing-input condition.
+**Alternatives considered:** Reporting only the HUD label (rejected — the `33_38` vs `(38,33)` swap is a known defect source); reporting only vertex counts (rejected — does not identify source or topology).
+
+---
+
+## 3. Terrain Source and Topology Decisions
+
+### 3.1 Classification versus height
+
+**Decision:** MPRR supplies classification and quarter-yard liquid height only. Ground elevation comes from native companion ADT `MCVT`, else WDL, else MPRL mean as last fallback; each sample retains its source and the missing-height mask.
+**Rationale:** Spec 304 Phase 4D proved MPRR has no terrain Z and that the operator-selected hybrid supplies it; 280/280 companion-ADT tiles resolved complete meshes ([Phase 4D receipt](../304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md)).
+**Alternatives considered:** Treating MPRR liquid height as ground Z (rejected — conflates liquid surface with terrain); discarding classification when a native ADT exists (rejected — the 512×512 grid is the investigation subject).
+
+### 3.2 Native topology versus fallback lattice
+
+**Decision:** Prefer native companion ADT MCNK topology when the companion is present; use the 17×17/16×16 lattice only when it is absent, and record which was drawn plus its triangle count.
+**Rationale:** SC-001 requires native and fallback counts to match the selected topology against the actual submitted mesh and hole mask.
+**Alternatives considered:** Always using the fallback lattice for uniform comparison (rejected — hides the native/fallback distinction the spec asks to identify); always using native (rejected — `33_38` and `42_49` lack primary-root companions).
+
+### 3.3 Independent ground detail recovery
+
+**Decision:** Open. Phase 1 tests whether any registered PM4 field or nested record carries repeatable ground elevation beyond WDL/MPRL fallback; no decode is assumed.
+**Rationale:** FR-004 requires direct PM4 elevation support to be measured separately from incremental value over source WDL or admissible MPRL contacts.
+**Alternatives considered:** Assuming packed detail exists from the coarse appearance (rejected — appearance is not evidence); assuming none exists (rejected — would foreclose the registered hypotheses).
+
+---
+
+## 4. Field Hypothesis and Control Design
+
+Each registered hypothesis is recorded with exact byte/bit ranges, owning records, candidate interpretation, positive signal, and a falsifying control. The frozen validation set is held out by tile and by lineage group before any candidate is examined.
+
+| ID | Candidate | Owning record | Positive signal | Negative / falsifying control |
+|---|---|---|---|---|
+| `H-01` | MPRR leaf high flags (`0x08` family) as ground-class modifier | `MPRR` 16B leaf | Repeatable class-to-slope agreement on held-out tiles with native ADT heights | Shuffled flags within the same tile; flat/noise height control |
+| `H-02` | MPRR quadtree leaf bounds as sub-cell elevation support | `MPRR` leaf `min/max` | Held-out absolute-Z agreement with untouched `MCVT` at cell centres | Permuted leaf-to-cell assignment; parent-box control |
+| `H-03` | MPRL contact Z / edge ordinal as ground anchor | `MPRL` | Repeatable Z and position agreement on held-out contacts | Location-shifted and water/object-stratified controls |
+| `H-04` | MSLK step/ledge flags (`0x08`) as terrain step evidence | `MSLK._0x00` | Held-out dZ agreement with native ADT slope | Mirrored reversed edges; random same-tile surface pairs |
+| `H-05` | MSCN contour points as ground contact samples | `MSCN` | Held-out Z agreement with `MCVT` at coincident XY | Shuffled MSCN point array within tile |
+
+**Decision:** A claim is promoted to decode only with repeatable units, position and absolute Z on held-out heights; otherwise it is tracked as a predictive feature or retired.
+**Rationale:** SC-002 and FR-003 require explicit disposition including unresolved outcomes.
+**Alternatives considered:** Promoting on in-sample correlation (rejected — no held-out evidence); dropping inconclusive results (rejected — spec requires them retained).
+
+---
+
+## 5. M2 Footprint Evidence Design
+
+**Decision:** Cell overlap and instance correspondence use separate denominators. Eligible labeled placements are authenticated MDDF/MODF records; controls cover WMO coverage, local density, asset size, isolated/overlapping/changed/absent-M2 cases.
+**Rationale:** SC-003 requires cell-level precision/recall/overlap and instance-level precision/recall/abstention coverage, with transform and identity errors only where a verified match exists.
+**Alternatives considered:** A single combined accuracy number (rejected — hides abstention and unmatched placements); evaluating proposals on the same cohort used for terrain fitting (rejected — FR-005 requires independent evaluation).
+
+Existing owners reused without modification: `Pm4FootprintExtruder`, `Pm4GeometricShapeDescriptor`, `Pm4AssetMatchScorer`, `Pm4ObjectSegmentBuilder`, `Pm4ShapeMatchAnalysisService` (all under `wow-viewer/src/core/WowViewer.Core.PM4/`).
+
+---
+
+## 6. Dataset and Split Design
+
+**Decision:** Sample IDs are content-derived from source digest plus tile and coordinate; group, halo and lineage assignments are frozen before feature selection, fitting or retrieval. Availability masks record which channels exist on a tile with missing terrain.
+**Rationale:** SC-004 requires reproducible IDs, ordered split manifests, zero forbidden target dependencies, and separate counts for missing/stale targets.
+**Alternatives considered:** Random row splits (rejected — spatial and lineage leakage); deriving groups after feature selection (rejected — leakage through selection).
+
+---
+
+## 7. Regeneration Baseline and Model Design
+
+**Decision:** Compare source WDL, WDL plus admissible PM4 contacts, and one bounded PM4-conditioned residual on common grouped holdouts with companion terrain withheld. Score at identical valid native sample positions in world yards. Require improvement over the strongest applicable deterministic method and the matched PM4-free model, with no gain retained by the shuffled-PM4 control.
+**Rationale:** FR-007 and SC-005 define the comparison, the control and the promotion rule.
+**Alternatives considered:** Training before deterministic baselines (rejected — explicit gate); using all tiles including missing targets for scoring (rejected — errors scored only where a verified target exists).
+
+Training and GPU runs are operator-owned; this research authorizes design only, not execution.
+
+---
+
+## 8. Open Questions (resolved to design decisions, not left as NEEDS CLARIFICATION)
+
+| Question | Resolution |
+|---|---|
+| Which mesh was drawn at `33_38`? | Phase 0 receipt determines it from camera/layer state, path, digest and topology; not assumed here. |
+| Does PM4 carry independent ground Z? | Open hypothesis set `H-01`..`H-05`; no claim until held-out evidence exists. |
+| Which M2 placements leave measurable footprints? | Phase 2 measurement against authenticated MDDF/MODF with abstention. |
+| Can a staged export be produced? | Only for a supported candidate with admissible input roles; native ADT readback and seam checks required. |
+
+---
+
+## 9. Operator-Owned Gates
+
+Live viewer visual proof, real-client witnessing, GPU/training runs, broad harvests and release actions remain operator-owned (spec assumptions and boundaries; AGENTS.md §5, §9.2). Spec 304 retains T073 live timing ownership; this spec references that receipt rather than duplicating it.
