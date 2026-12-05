@@ -1474,9 +1474,17 @@ public sealed partial class Pm4OverlayScene
         _pm4ResearchBySourcePath.Clear();
         _pm4ResearchUnavailablePaths.Clear();
         _pm4ObjectLookup.Clear();
+        _highlightedPm4ObjectKeys.Clear();
         _pm4MergedObjectGroupKeys.Clear();
         _pm4GroupToObjectKeys.Clear();
         _pm4ObjectGroupBounds.Clear();
+        _pm4TileCk24Bounds.Clear();
+        _pm4ObjectTranslations.Clear();
+        _pm4ObjectRotationsDegrees.Clear();
+        _pm4ObjectScales.Clear();
+        _pm4TileCk24Translations.Clear();
+        _pm4TileCk24RotationsDegrees.Clear();
+        _pm4TileCk24Scales.Clear();
         _pm4TotalFiles = 0;
         _pm4LoadedFiles = 0;
         _pm4ObjectCount = 0;

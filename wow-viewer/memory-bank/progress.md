@@ -1,5 +1,20 @@
 # Progress — wow-viewer
 
+## 2026-12-05 — PM4 memory-leak audit and fixes
+
+- Audited PM4 overlay for unbounded stores. Fixed four concrete leaks:
+  - `Pm4OverlayMeshRenderer._tileBuffers`: stale tile VAO/VBOs now pruned each render pass and
+    enqueued for deletion (previously only cleared on full reload).
+  - `Pm4OverlayScene.ClearPm4OverlayRuntimeState`: now also clears transform/highlight dictionaries
+    (`_pm4ObjectTranslations`, `_pm4ObjectRotationsDegrees`, `_pm4ObjectScales`, `_pm4TileCk24*`,
+    `_highlightedPm4ObjectKeys`, `_pm4TileCk24Bounds`) that accumulated across loads.
+  - `_pm4ResearchBySourcePath`: capped at 64 contexts (each holds a full parsed `Pm4File`); overflow
+    clears the research caches.
+  - `Pm4TerrainOverlayService`: stores only the 17×17 sampled MPRR cells instead of the full
+    512×512 grid — per-tile managed memory drops from ~3 MB to ~4 KB.
+- Build `0` errors; focused `7/7`; UI check `0/0`. Receipt updated in `phase4e-fixes-receipt.md` §3c.
+  Live memory-growth proof remains operator-owned.
+
 ## 2026-12-05 — MSUR class-bit semantics refined (operator research)
 
 - Operator supplied precise `MSUR._0x00` class-bit findings (inline screenshot, no repo path):

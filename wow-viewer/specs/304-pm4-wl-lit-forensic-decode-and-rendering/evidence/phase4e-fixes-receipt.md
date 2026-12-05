@@ -53,6 +53,20 @@ object PM4 data kept rendering. Two concrete causes were found and fixed:
 Re-validation after follow-up: solution build `0` errors; focused `7/7`; UI reference `0` errors /
 `0` warnings. Live runtime proof (hitches gone, terrain coverage stable) remains operator-owned.
 
+## 3c. Memory-leak audit and fixes (same session)
+
+Audit of the PM4 overlay pipeline found four unbounded/leaking stores:
+
+| Store | Leak | Fix |
+|---|---|---|
+| `Pm4OverlayMeshRenderer._tileBuffers` | GPU VAO/VBO per tile was never released when a tile left the loaded set; only `InvalidateAll()` on full reload cleared them. | Added `PruneStaleTileBuffers(overlay)` called each render pass; enqueues stale VAO/VBO for deletion via the existing `ProcessPendingDeletions` path. |
+| `Pm4OverlayScene` transform/highlight dictionaries | `_pm4ObjectTranslations`, `_pm4ObjectRotationsDegrees`, `_pm4ObjectScales`, `_pm4TileCk24*`, `_highlightedPm4ObjectKeys`, `_pm4TileCk24Bounds` were not cleared in `ClearPm4OverlayRuntimeState()`. | Added all to the clear list. |
+| `Pm4OverlayScene._pm4ResearchBySourcePath` | Each `Pm4ResearchContext` retains a full parsed `Pm4File` plus lazy reports; no cap. | Capped at 64 contexts; on overflow the research/unavailable caches are cleared (a miss simply re-reads the file). |
+| `Pm4TerrainOverlayService._tiles` | Each tile retained a full 512×512 `MprrTerrainGrid` (~3 MB) while the renderer samples only 17×17 cells. | Store only the 17×17 sampled cells plus the original `CoveredCellCount`; full grid is built, sampled, and discarded. Reduces per-tile managed memory from ~3 MB to ~4 KB. |
+
+Re-validation: solution build `0` errors; focused `7/7`; UI reference `0` errors / `0` warnings.
+Runtime memory-growth proof remains operator-owned (live camera movement across many tiles).
+
 ## 4. Residual / operator-owned
 
 - Live viewer smoke: confirm X-Ray on/off changes PM4 terrain occlusion, surface follows terrain relief, and tile-to-tile movement no longer hangs. Source/build/unit evidence cannot prove runtime behaviour (AGENTS.md §6, §9.2).

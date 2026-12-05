@@ -23,7 +23,7 @@ internal sealed class Pm4TerrainOverlayService
     private readonly HashSet<(int tileX, int tileY)> _attemptedTiles = new();
 
     public int LoadedTileCount => _tiles.Count;
-    public int CellCount => _tiles.Values.Sum(static tile => tile.Grid.CoveredCellCount);
+    public int CellCount => _tiles.Values.Sum(static tile => tile.CoveredCellCount);
 
     /// <summary>Last update diagnostic, exposed for headless verification.</summary>
     public string LastDiagnostic { get; private set; } = "not updated";
@@ -93,8 +93,18 @@ internal sealed class Pm4TerrainOverlayService
                 heights = BuildHeightGrid(tileX, tileY, mprlWorld);
             }
 
+            // The renderer samples only a 17x17 grid. Retaining the full 512x512 MPRR grid
+            // (~3 MB/tile) just to read 289 cells was the dominant managed-memory cost.
+            MprrTerrainGrid fullGrid = MprrTerrainGrid.Build(blocks);
+            var sampledCells = new MprrTerrainCell[GridDivisions + 1, GridDivisions + 1];
+            for (int gy = 0; gy <= GridDivisions; gy++)
+            {
+                for (int gx = 0; gx <= GridDivisions; gx++)
+                    sampledCells[gy, gx] = fullGrid[gx * 2, gy * 2];
+            }
+
             _tiles[(tileX, tileY)] = new TileTerrain(
-                MprrTerrainGrid.Build(blocks), heights, zSource);
+                sampledCells, heights, zSource, fullGrid.CoveredCellCount);
         }
 
         foreach ((int tileX, int tileY) in _tiles.Keys.Where(k => !wanted.Contains(k)).ToArray())
@@ -127,7 +137,7 @@ internal sealed class Pm4TerrainOverlayService
                     Vector3 b = TilePoint(tileX, tileY, gx + 1, gy, tile.Heights);
                     Vector3 c = TilePoint(tileX, tileY, gx + 1, gy + 1, tile.Heights);
                     Vector3 d = TilePoint(tileX, tileY, gx, gy + 1, tile.Heights);
-                    Vector3 color = CellColor(tile.Grid[gx * 2, gy * 2]);
+                    Vector3 color = CellColor(tile.Cells[gx, gy]);
                     // World Y decreases as gy increases, so a->d->c is counter-clockwise from above.
                     bbRenderer.BatchTriangle(a, d, c, color, 0.55f);
                     bbRenderer.BatchTriangle(a, c, b, color, 0.55f);
@@ -147,7 +157,7 @@ internal sealed class Pm4TerrainOverlayService
                 {
                     Vector3 a = TilePoint(tileX, tileY, x, y, tile.Heights);
                     Vector3 b = TilePoint(tileX, tileY, x + 1, y, tile.Heights);
-                    bbRenderer.BatchLine(a, b, CellColor(tile.Grid[x * 2, y * 2]));
+                    bbRenderer.BatchLine(a, b, CellColor(tile.Cells[x, y]));
                 }
             }
 
@@ -157,7 +167,7 @@ internal sealed class Pm4TerrainOverlayService
                 {
                     Vector3 a = TilePoint(tileX, tileY, x, y, tile.Heights);
                     Vector3 b = TilePoint(tileX, tileY, x, y + 1, tile.Heights);
-                    bbRenderer.BatchLine(a, b, CellColor(tile.Grid[x * 2, y * 2]));
+                    bbRenderer.BatchLine(a, b, CellColor(tile.Cells[x, y]));
                 }
             }
         }
@@ -242,5 +252,9 @@ internal sealed class Pm4TerrainOverlayService
         return chunk is null ? [] : Pm4MprrAnalyzer.ParseBlocks(chunk.Payload);
     }
 
-    private sealed record TileTerrain(MprrTerrainGrid Grid, float[,] Heights, string ZSource);
+    private sealed record TileTerrain(
+        MprrTerrainCell[,] Cells,
+        float[,] Heights,
+        string ZSource,
+        int CoveredCellCount);
 }

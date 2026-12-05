@@ -584,6 +584,15 @@ public sealed partial class Pm4OverlayScene
                 () => CorePm4ResearchAuditAnalyzer.Analyze(researchFile),
                 () => CorePm4ResearchHierarchyAnalyzer.Analyze(researchFile),
                 researchFile);
+            // Each context retains a full parsed Pm4File plus lazy reports. Cap the cache so
+            // inspecting many tiles cannot grow it without bound; a miss simply re-reads the file.
+            const int MaxResearchContexts = 64;
+            if (_pm4ResearchBySourcePath.Count >= MaxResearchContexts)
+            {
+                _pm4ResearchBySourcePath.Clear();
+                _pm4ResearchUnavailablePaths.Clear();
+            }
+
             _pm4ResearchBySourcePath[sourcePath] = context;
             return true;
         }

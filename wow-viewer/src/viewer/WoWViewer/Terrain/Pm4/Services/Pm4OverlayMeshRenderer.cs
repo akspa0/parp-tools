@@ -148,6 +148,7 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
         }
 
         ProcessPendingDeletions(gl);
+        PruneStaleTileBuffers(overlay);
         EnsureShaders(gl);
 
         double boundsMs = 0;
@@ -985,6 +986,30 @@ void main() { FragColor = vColor; }";
         while (_vbosToDelete.TryDequeue(out uint vbo))
         {
             if (vbo != 0) gl.DeleteBuffer(vbo);
+        }
+    }
+
+    /// <summary>
+    /// Releases GPU buffers for tiles that are no longer loaded. Without this, every tile visited
+    /// during camera movement keeps its VAO/VBO alive for the lifetime of the renderer.
+    /// </summary>
+    private void PruneStaleTileBuffers(Pm4OverlayScene overlay)
+    {
+        if (_tileBuffers.Count == 0)
+            return;
+
+        foreach ((int tileX, int tileY) in _tileBuffers.Keys.ToArray())
+        {
+            if (overlay._pm4TileObjects.ContainsKey((tileX, tileY)))
+                continue;
+
+            if (!_tileBuffers.Remove((tileX, tileY), out TileMeshGpuBuffer? buffer))
+                continue;
+
+            if (buffer.LineVao != 0) _vaosToDelete.Enqueue(buffer.LineVao);
+            if (buffer.LineVbo != 0) _vbosToDelete.Enqueue(buffer.LineVbo);
+            if (buffer.SolidVao != 0) _vaosToDelete.Enqueue(buffer.SolidVao);
+            if (buffer.SolidVbo != 0) _vbosToDelete.Enqueue(buffer.SolidVbo);
         }
     }
 
