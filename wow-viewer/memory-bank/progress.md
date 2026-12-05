@@ -1,5 +1,10 @@
 # Progress — wow-viewer
 
+## 2026-12-05 — Spec 305 US3 M2 footprints complete
+
+- Implemented T021–T026: `PlacementEvidence` model, MPRR object-covered mask alignment, cell precision/recall/IoU, instance metrics with separate denominators, stratified controls and an abstaining staged proposal evaluator. Existing footprint services and placement pipeline owners untouched.
+- Real fixtures: `development_14_50.pm4` mask + `development_14_50_obj0.adt` authenticated placements. Focused tests 4/4; Core.PM4 build 0 errors. Receipt: `specs/305-pm4-investigation-regeneration/evidence/phase2-m2-footprint-receipt.md`.
+
 ## 2026-12-05 — Spec 305 US2 field hypotheses complete
 
 - Implemented T015–T020: owned `WowViewer.Core.PM4/Research/` models and services for byte/bit tracing, deterministic held-out + shuffled controls, and a disposition gate requiring held-out units/position/Z before `Decoded`. Added `inspect pm4-investigation field-trace` and registered H-01..H-05.

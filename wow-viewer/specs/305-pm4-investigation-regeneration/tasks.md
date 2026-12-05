@@ -84,12 +84,14 @@
 
 **Independent Test**: Compare exact class masks, class-3 surfaces and contact geometry to authenticated ADT placements, including isolated, overlapping, changed and absent-M2 examples.
 
-- [ ] T021 [P] [US3] Add `PlacementEvidence` model with `PlacementCase`, separate cell/instance metrics and nullable transform/identity errors (`data-model.md §3.2`) in `wow-viewer/src/core/WowViewer.Core.PM4/Footprint/PlacementEvidence.cs`
-- [ ] T022 [US3] Implement authenticated MDDF/MODF alignment to PM4 in `wow-viewer/src/core/WowViewer.Core.PM4/Footprint/PlacementAlignmentService.cs`, reusing `Pm4FootprintExtruder` and `Pm4GeometricShapeDescriptor` without modification
-- [ ] T023 [US3] Implement cell-level precision, recall and overlap with WMO/density/asset-size controls in `wow-viewer/src/core/WowViewer.Core.PM4/Footprint/CellOverlapMetrics.cs`
-- [ ] T024 [US3] Implement instance-level precision, recall and abstention coverage with separate denominators in `wow-viewer/src/core/WowViewer.Core.PM4/Footprint/InstanceAssociationMetrics.cs`
-- [ ] T025 [US3] Implement staged placement-proposal evaluation with authorized inputs and separate footprint/anchor/asset/transform evidence in `wow-viewer/src/core/WowViewer.Core.PM4/Matching/PlacementProposalEvaluator.cs`
-- [ ] T026 [US3] Verify SC-003 on real fixtures and write `evidence/phase2-m2-footprint-receipt.md` with §9.2 criterion→evidence table
+- [x] T021 [P] [US3] Add `PlacementEvidence` model with `PlacementCase`, separate cell/instance metrics and nullable transform/identity errors (`data-model.md §3.2`) in `wow-viewer/src/core/WowViewer.Core.PM4/Footprint/PlacementEvidence.cs`
+- [x] T022 [US3] Implement authenticated MDDF/MODF alignment to PM4 in `wow-viewer/src/core/WowViewer.Core.PM4/Footprint/PlacementAlignmentService.cs`, reusing `Pm4FootprintExtruder` and `Pm4GeometricShapeDescriptor` without modification
+- [x] T023 [US3] Implement cell-level precision, recall and overlap with WMO/density/asset-size controls in `wow-viewer/src/core/WowViewer.Core.PM4/Footprint/CellOverlapMetrics.cs`
+- [x] T024 [US3] Implement instance-level precision, recall and abstention coverage with separate denominators in `wow-viewer/src/core/WowViewer.Core.PM4/Footprint/InstanceAssociationMetrics.cs`
+- [x] T025 [US3] Implement staged placement-proposal evaluation with authorized inputs and separate footprint/anchor/asset/transform evidence in `wow-viewer/src/core/WowViewer.Core.PM4/Matching/PlacementProposalEvaluator.cs`
+- [x] T026 [US3] Verify SC-003 on real fixtures and write `evidence/phase2-m2-footprint-receipt.md` with §9.2 criterion→evidence table
+
+**Receipt:** [`evidence/phase2-m2-footprint-receipt.md`](evidence/phase2-m2-footprint-receipt.md) — files, commands + exit status, and criterion→real-output table.
 
 **Checkpoint**: US1–US3 independently verifiable; existing placement pipeline owners unchanged.
 
