@@ -120,6 +120,9 @@ internal static class Pm4OverlayColors
     /// <summary>Medium pastel — MPRL position reference pin.</summary>
     internal static readonly Vector3 Pm4ColorMprl = new(0.40f, 0.80f, 0.85f);
 
+    /// <summary>Saturated — MSLK wall/step geometry, distinct from floor surfaces.</summary>
+    internal static readonly Vector3 Pm4ColorWall = new(1.00f, 0.45f, 0.15f);
+
     /// <summary>Saturated — search/highlight match (eyecatching on pastel mesh).</summary>
     internal static readonly Vector3 Pm4ColorHighlight = new(0.20f, 1.00f, 0.95f);
 

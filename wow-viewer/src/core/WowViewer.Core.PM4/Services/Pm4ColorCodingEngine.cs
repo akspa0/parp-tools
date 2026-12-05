@@ -81,7 +81,7 @@ public sealed class Pm4ColorCodingEngine
     }
 
     /// <summary>
-    /// Returns the semantic color based on surface class (MSUR.0x08 dominantGroupKey) and fallback Ck24Type.
+    /// Returns the semantic color based on surface class (MSUR.+0x00 dominantGroupKey) and fallback Ck24Type.
     /// Maps 0x03 to doodads, 0x10 to lowest floor, 0x11/0x12 to standard floors, 0x13 to upper floors,
     /// 0x14 to roofs, 0x01 to terrain linkers, and 0x02 to connectors (Spec 302).
     /// </summary>

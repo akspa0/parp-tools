@@ -178,9 +178,9 @@ public sealed class AdtTensorPackLiquidTests
             }
         }
 
-        var file = new WlFile
+        var file = new WlFileDocument
         {
-            Blocks = [new WlBlock { Vertices = vertices }]
+            Blocks = { new WlBlockRecord { Vertices = vertices } }
         };
 
         bool success = WlLiquidRasterizer.TryRasterize(
@@ -250,10 +250,11 @@ public sealed class AdtTensorPackLiquidTests
             }
         }
 
-        var file = new WlFile
+        var file = new WlFileDocument
         {
-            Header = new WlHeader { FileType = WlFileType.WLW, LiquidType = WlLiquidType.StillWater },
-            Blocks = [new WlBlock { Vertices = vertices }]
+            Format = WlFileType.WLW,
+            RawLiquidType = 0,
+            Blocks = { new WlBlockRecord { Vertices = vertices } }
         };
 
         Assert.True(WlLiquidRasterizer.TryRasterize(
@@ -282,10 +283,11 @@ public sealed class AdtTensorPackLiquidTests
     public void WlLiquidRasterizer_UsesHeaderTypeAndLavaFamilyFallback()
     {
         Vector3[] vertices = CreateWlVertices();
-        var slime = new WlFile
+        var slime = new WlFileDocument
         {
-            Header = new WlHeader { FileType = WlFileType.WLW, LiquidType = WlLiquidType.Slime },
-            Blocks = [new WlBlock { Vertices = vertices }]
+            Format = WlFileType.WLW,
+            RawLiquidType = 3,
+            Blocks = { new WlBlockRecord { Vertices = vertices } }
         };
 
         Assert.True(WlLiquidRasterizer.TryRasterize(
@@ -293,11 +295,12 @@ public sealed class AdtTensorPackLiquidTests
         Assert.NotNull(slimeTypes);
         Assert.Equal((byte)AdtLiquidBasicType.Slime, slimeTypes![0, 0]);
 
-        var lava = new WlFile
+        var lava = new WlFileDocument
         {
             // WLL is lava even if the shared header's raw class is water.
-            Header = new WlHeader { FileType = WlFileType.WLL, LiquidType = WlLiquidType.StillWater },
-            Blocks = [new WlBlock { Vertices = vertices }]
+            Format = WlFileType.WLL,
+            RawLiquidType = 0,
+            Blocks = { new WlBlockRecord { Vertices = vertices } }
         };
 
         Assert.True(WlLiquidRasterizer.TryRasterize(
@@ -309,13 +312,13 @@ public sealed class AdtTensorPackLiquidTests
     [Fact]
     public void WlFileReader_UsesWlwHeaderAndWllFamilyForLiquidType()
     {
-        WlFile slime = ReadWlHeader(3, "liquid.wlw");
-        WlFile lava = ReadWlHeader(0, "liquid.wll");
+        WlFileDocument slime = ReadWlHeader(3, "liquid.wlw");
+        WlFileDocument lava = ReadWlHeader(0, "liquid.wll");
 
-        Assert.Equal(WlLiquidType.Slime, slime.Header.LiquidType);
-        Assert.Equal((ushort)3, slime.Header.RawLiquidType);
-        Assert.Equal(WlLiquidType.Magma, lava.Header.LiquidType);
-        Assert.Equal((ushort)0, lava.Header.RawLiquidType);
+        Assert.Equal(WlLiquidType.Slime, slime.LiquidType);
+        Assert.Equal((ushort)3, slime.RawLiquidType);
+        Assert.Equal(WlLiquidType.Magma, lava.LiquidType);
+        Assert.Equal((ushort)0, lava.RawLiquidType);
     }
 
     [Fact]
@@ -373,7 +376,7 @@ public sealed class AdtTensorPackLiquidTests
         return vertices;
     }
 
-    private static WlFile ReadWlHeader(ushort rawLiquidType, string fileName)
+    private static WlFileDocument ReadWlHeader(ushort rawLiquidType, string fileName)
     {
         using var stream = new MemoryStream();
         using (var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true))

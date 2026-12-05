@@ -45,6 +45,9 @@ using CorePm4PlacementMath = WowViewer.Core.PM4.Services.Pm4PlacementMath;
 using CorePm4PlacementSolution = WowViewer.Core.PM4.Models.Pm4PlacementSolution;
 using Pm4PlanarTransform = WowViewer.Core.PM4.Models.Pm4PlanarTransform;
 using CorePm4DocumentReader = WowViewer.Core.PM4.Services.Pm4ResearchReader;
+using CorePm4Pd4Reader = WowViewer.Core.PM4.Services.Pd4ResearchReader;
+using CorePm4Pd4Document = WowViewer.Core.PM4.Models.Pd4ResearchDocument;
+using CorePm4KnownChunkSet = WowViewer.Core.PM4.Models.Pm4KnownChunkSet;
 using CorePm4DecodeAuditReport = WowViewer.Core.PM4.Models.Pm4DecodeAuditReport;
 using CorePm4ExplorationSnapshot = WowViewer.Core.PM4.Models.Pm4ExplorationSnapshot;
 using Pm4CoordinateService = WowViewer.Core.PM4.Services.Pm4CoordinateService;
@@ -420,7 +423,7 @@ public sealed partial class Pm4OverlayScene
         try
         {
             byte[] bytes = File.ReadAllBytes(filePath);
-            Pm4File pm4 = CorePm4DocumentReader.Read(bytes, filePath);
+            Pm4File pm4 = ReadPm4OrPd4(bytes, filePath);
 
             Pm4CoordinateService.TryParseTileCoordinates(filePath, out int tileX, out int tileY);
 
@@ -463,6 +466,58 @@ public sealed partial class Pm4OverlayScene
             return false;
         }
     }
+    private static Pm4File ReadPm4OrPd4(byte[] bytes, string filePath)
+    {
+        if (filePath.EndsWith(".pd4", StringComparison.OrdinalIgnoreCase))
+            return ConvertPd4ToPm4(CorePm4Pd4Reader.Read(bytes, filePath));
+
+        return CorePm4DocumentReader.Read(bytes, filePath);
+    }
+
+    private static Pm4File ConvertPd4ToPm4(CorePm4Pd4Document pd4)
+    {
+        var mslk = pd4.KnownChunks.Mslk.Select(static entry => new MslkEntry(
+            entry.Flags,
+            entry.Unknown01,
+            entry.Unknown02,
+            entry.Index04,
+            (int)entry.Field08,
+            (byte)entry.Field0C,
+            entry.Field10,
+            (ushort)entry.Field14,
+            (ushort)(entry.Field14 >> 16))).ToList();
+
+        var msur = pd4.KnownChunks.Msur.Select(static entry => new MsurEntry(
+            entry.Flags,
+            entry.IndexCount,
+            entry.Unknown02,
+            entry.Padding,
+            entry.Normal,
+            entry.Height,
+            entry.FirstIndex,
+            entry.RefIndex,
+            entry.Zero)).ToList();
+
+        var knownChunks = new CorePm4KnownChunkSet(
+            null,
+            mslk,
+            pd4.KnownChunks.Mspv,
+            pd4.KnownChunks.Mspi,
+            pd4.KnownChunks.Msvt,
+            pd4.KnownChunks.Msvi,
+            msur,
+            pd4.KnownChunks.Mscn,
+            [],
+            [],
+            null,
+            [],
+            [],
+            [],
+            []);
+
+        return new Pm4File(pd4.SourcePath, pd4.Version, pd4.Chunks, knownChunks, pd4.Diagnostics);
+    }
+
     public int Pm4LineCount => _pm4LineCount;
     public int Pm4TriangleCount => _pm4TriangleCount;
     public int Pm4RejectedLongEdges => _pm4RejectedLongEdges;
@@ -1878,8 +1933,9 @@ public sealed partial class Pm4OverlayScene
 
             for (int i = 0; i < objects.Count; i++)
             {
-                _pm4MinObjectZ = MathF.Min(_pm4MinObjectZ, objects[i].Center.Z);
-                _pm4MaxObjectZ = MathF.Max(_pm4MaxObjectZ, objects[i].Center.Z);
+                float worldZ = objects[i].PlacementAnchor.Z + objects[i].Center.Z;
+                _pm4MinObjectZ = MathF.Min(_pm4MinObjectZ, worldZ);
+                _pm4MaxObjectZ = MathF.Max(_pm4MaxObjectZ, worldZ);
             }
         }
 

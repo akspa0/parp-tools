@@ -44,7 +44,7 @@ internal static class AdtLiquidConvergenceSupport
         Console.WriteLine($"Catalog bootstrapped: {bootstrap.AllFiles.Count} known files loaded.");
 
         // 1. Discover and parse all WL* files for this map from catalog and disk
-        List<WlFile> wlFiles = DiscoverAndLoadWlFiles(catalog, clientRoot, mapName);
+        List<WlFileDocument> wlFiles = DiscoverAndLoadWlFiles(catalog, clientRoot, mapName);
         Console.WriteLine($"WL* discovery: {wlFiles.Count} readable WL* files loaded for {mapName}.");
 
         // 2. Discover tiles for the map
@@ -71,9 +71,9 @@ internal static class AdtLiquidConvergenceSupport
         PrintReport(mapName, reports);
     }
 
-    private static List<WlFile> DiscoverAndLoadWlFiles(IArchiveCatalog catalog, string clientRoot, string mapName)
+    private static List<WlFileDocument> DiscoverAndLoadWlFiles(IArchiveCatalog catalog, string clientRoot, string mapName)
     {
-        List<WlFile> loaded = [];
+        List<WlFileDocument> loaded = [];
         HashSet<string> seenPaths = new(StringComparer.OrdinalIgnoreCase);
 
         string mapPrefixWin = $"World\\Maps\\{mapName}\\";
@@ -97,7 +97,7 @@ internal static class AdtLiquidConvergenceSupport
             try
             {
                 using MemoryStream ms = new(data, writable: false);
-                WlFile wl = WlFileReader.Read(ms, path);
+                WlFileDocument wl = WlFileReader.Read(ms, path);
                 loaded.Add(wl);
             }
             catch (Exception ex)
@@ -132,7 +132,7 @@ internal static class AdtLiquidConvergenceSupport
 
                 try
                 {
-                    WlFile wl = WlFileReader.Read(file);
+                    WlFileDocument wl = WlFileReader.Read(file);
                     loaded.Add(wl);
                 }
                 catch (Exception ex)
@@ -149,7 +149,7 @@ internal static class AdtLiquidConvergenceSupport
         byte[] wdtBytes,
         string wdtPath,
         string mapName,
-        List<WlFile> wlFiles,
+        List<WlFileDocument> wlFiles,
         int? filterX,
         int? filterY,
         int limit)
@@ -216,7 +216,7 @@ internal static class AdtLiquidConvergenceSupport
     private static List<LiquidConvergenceTileReport> AnalyzeStandardAdtTiles(
         IArchiveCatalog catalog,
         string mapName,
-        List<WlFile> wlFiles,
+        List<WlFileDocument> wlFiles,
         int? filterX,
         int? filterY,
         int limit)

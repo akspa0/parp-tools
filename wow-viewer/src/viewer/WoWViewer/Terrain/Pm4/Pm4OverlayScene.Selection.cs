@@ -955,6 +955,65 @@ public sealed partial class Pm4OverlayScene
             * Matrix4x4.CreateTranslation(_pm4OverlayTranslation);
     }
 
+    /// <summary>
+    /// Hashes every render-state input that changes the tile VBO contents. The per-tile
+    /// fingerprint combines this with tile identity, the overlay transform, and selection state.
+    /// </summary>
+    internal ulong ComputePm4RenderStateFingerprint()
+    {
+        unchecked
+        {
+            ulong hash = 14695981039346656037UL;
+            hash = (hash ^ (ulong)Pm4ColorMode) * 1099511628211UL;
+            hash = (hash ^ (ulong)(_showPm4Type40 ? 1 : 0)) * 1099511628211UL;
+            hash = (hash ^ (ulong)(_showPm4Type80 ? 1 : 0)) * 1099511628211UL;
+            hash = (hash ^ (ulong)(_showPm4TypeOther ? 1 : 0)) * 1099511628211UL;
+            hash = (hash ^ (ulong)(Pm4ShowPathWalls ? 1 : 0)) * 1099511628211UL;
+
+            foreach (byte surfaceClass in _pm4HiddenSurfaceClasses.OrderBy(static value => value))
+                hash = (hash ^ surfaceClass) * 1099511628211UL;
+
+            foreach (var key in _highlightedPm4ObjectKeys
+                .OrderBy(static value => value.tileX)
+                .ThenBy(static value => value.tileY)
+                .ThenBy(static value => value.ck24)
+                .ThenBy(static value => value.objectPart))
+            {
+                hash = (hash ^ (ulong)key.tileX) * 1099511628211UL;
+                hash = (hash ^ (ulong)key.tileY) * 1099511628211UL;
+                hash = (hash ^ (ulong)key.ck24) * 1099511628211UL;
+                hash = (hash ^ (ulong)key.objectPart) * 1099511628211UL;
+            }
+
+            hash = (hash ^ (ulong)_pm4MinObjectZ.GetHashCode()) * 1099511628211UL;
+            hash = (hash ^ (ulong)_pm4MaxObjectZ.GetHashCode()) * 1099511628211UL;
+
+            foreach (var kv in _pm4MergedObjectGroupKeys
+                .OrderBy(static value => value.Key.tileX)
+                .ThenBy(static value => value.Key.tileY)
+                .ThenBy(static value => value.Key.ck24))
+            {
+                hash = (hash ^ (ulong)kv.Key.tileX) * 1099511628211UL;
+                hash = (hash ^ (ulong)kv.Key.tileY) * 1099511628211UL;
+                hash = (hash ^ (ulong)kv.Key.ck24) * 1099511628211UL;
+                hash = (hash ^ (ulong)kv.Value.tileX) * 1099511628211UL;
+                hash = (hash ^ (ulong)kv.Value.tileY) * 1099511628211UL;
+                hash = (hash ^ (ulong)kv.Value.ck24) * 1099511628211UL;
+            }
+
+            hash = (hash ^ (ulong)_pm4OverlayTranslation.X.GetHashCode()) * 1099511628211UL;
+            hash = (hash ^ (ulong)_pm4OverlayTranslation.Y.GetHashCode()) * 1099511628211UL;
+            hash = (hash ^ (ulong)_pm4OverlayTranslation.Z.GetHashCode()) * 1099511628211UL;
+            hash = (hash ^ (ulong)_pm4OverlayRotationDegrees.X.GetHashCode()) * 1099511628211UL;
+            hash = (hash ^ (ulong)_pm4OverlayRotationDegrees.Y.GetHashCode()) * 1099511628211UL;
+            hash = (hash ^ (ulong)_pm4OverlayRotationDegrees.Z.GetHashCode()) * 1099511628211UL;
+            hash = (hash ^ (ulong)_pm4OverlayScale.X.GetHashCode()) * 1099511628211UL;
+            hash = (hash ^ (ulong)_pm4OverlayScale.Y.GetHashCode()) * 1099511628211UL;
+            hash = (hash ^ (ulong)_pm4OverlayScale.Z.GetHashCode()) * 1099511628211UL;
+            return hash;
+        }
+    }
+
     internal static Vector3 ApplyPm4OverlayTransform(Vector3 position, in Matrix4x4 transform)
     {
         return Vector3.Transform(position, transform);

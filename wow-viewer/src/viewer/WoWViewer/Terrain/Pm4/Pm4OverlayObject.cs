@@ -314,6 +314,10 @@ internal sealed class Pm4OverlayObject
     public Pm4LinkedPositionRefSummary LinkedPositionRefSummary { get; }
     public List<Pm4LineSegment> Lines { get; }
     public List<Pm4Triangle> Triangles { get; }
+    /// <summary>MSLK wall/step triangles, kept out of the floor buffer so they can use ColorWall.</summary>
+    public List<Pm4Triangle> WallTriangles { get; set; } = [];
+    /// <summary>MSLK wall/step outlines, kept out of the floor buffer.</summary>
+    public List<Pm4LineSegment> WallLines { get; set; } = [];
     public int SurfaceCount { get; }
     public int TotalIndexCount { get; }
     public byte DominantGroupKey { get; }
@@ -322,6 +326,10 @@ internal sealed class Pm4OverlayObject
     public float AverageSurfaceHeight { get; }
     public Pm4PlanarTransform PlanarTransform { get; }
     public IReadOnlyList<Pm4ConnectorKey> ConnectorKeys { get; }
+    /// <summary>MSUR surface indices owned by this hull (populated during tile build).</summary>
+    public IReadOnlySet<int> OwnedSurfaceIndices { get; set; } = new HashSet<int>();
+    /// <summary>MSLK links from this hull to surfaces on other tiles (populated during tile build).</summary>
+    public IReadOnlyList<WowViewer.Core.PM4.Models.Pm4CrossTileLinkTarget> MslkCrossTileTargets { get; set; } = [];
     public Matrix4x4 BaseTransform { get; }
     public Vector3 BoundsMin { get; }
     public Vector3 BoundsMax { get; }

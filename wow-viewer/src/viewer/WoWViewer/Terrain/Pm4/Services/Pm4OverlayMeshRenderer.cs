@@ -241,7 +241,7 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
                         {
                             var obj = objects[o];
                             if (overlay.ShouldRenderPm4Object(obj))
-                                bbRenderer.BatchPin(obj.Center, 22f, 4f, Pm4ColorCentroid);
+                                bbRenderer.BatchPin(obj.PlacementAnchor + obj.Center, 22f, 4f, Pm4ColorCentroid);
                         }
                     }
                 }
@@ -577,15 +577,28 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
     {
         unchecked
         {
-            ulong hash = 14695981039346656037UL;
-            hash = (hash ^ (ulong)overlay.Pm4ColorMode) * 1099511628211UL;
+            ulong hash = overlay.ComputePm4RenderStateFingerprint();
             hash = (hash ^ (ulong)tileKey.tileX) * 1099511628211UL;
             hash = (hash ^ (ulong)tileKey.tileY) * 1099511628211UL;
             hash = (hash ^ (ulong)(applyPm4Transform ? 1 : 0)) * 1099511628211UL;
             if (applyPm4Transform)
             {
                 hash = (hash ^ (ulong)pm4Transform.M11.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M12.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M13.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M14.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M21.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M22.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M23.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M24.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M31.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M32.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M33.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M34.GetHashCode()) * 1099511628211UL;
                 hash = (hash ^ (ulong)pm4Transform.M41.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M42.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M43.GetHashCode()) * 1099511628211UL;
+                hash = (hash ^ (ulong)pm4Transform.M44.GetHashCode()) * 1099511628211UL;
             }
             if (overlay.SelectedCompoundObject != null)
             {
@@ -605,8 +618,6 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
                 if (sel.tileX == tileKey.tileX && sel.tileY == tileKey.tileY)
                     hash = (hash ^ (ulong)sel.ck24) * 1099511628211UL;
             }
-            hash = (hash ^ (ulong)overlay._highlightedPm4ObjectKeys.Count) * 1099511628211UL;
-            hash = (hash ^ (ulong)(overlay.Pm4ShowPathWalls ? 1 : 0)) * 1099511628211UL;
             return hash;
         }
     }
@@ -701,6 +712,47 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
 
                     lineFloats.Add(to.X); lineFloats.Add(to.Y); lineFloats.Add(to.Z);
                     lineFloats.Add(color.X); lineFloats.Add(color.Y); lineFloats.Add(color.Z);
+                }
+            }
+
+            // MSLK wall/step geometry uses its own color and toggles with Pm4ShowPathWalls.
+            if (overlay.Pm4ShowPathWalls)
+            {
+                Vector3 wallColor = Pm4ColorWall;
+                if (obj.WallTriangles.Count > 0)
+                {
+                    for (int i = 0; i < obj.WallTriangles.Count; i++)
+                    {
+                        Pm4Triangle tri = obj.WallTriangles[i];
+                        Vector3 a = Pm4OverlayScene.ApplyPm4OverlayTransform(tri.A, geometryTransform);
+                        Vector3 b = Pm4OverlayScene.ApplyPm4OverlayTransform(tri.B, geometryTransform);
+                        Vector3 c = Pm4OverlayScene.ApplyPm4OverlayTransform(tri.C, geometryTransform);
+
+                        solidFloats.Add(a.X); solidFloats.Add(a.Y); solidFloats.Add(a.Z);
+                        solidFloats.Add(wallColor.X); solidFloats.Add(wallColor.Y); solidFloats.Add(wallColor.Z); solidFloats.Add(0.35f);
+
+                        solidFloats.Add(b.X); solidFloats.Add(b.Y); solidFloats.Add(b.Z);
+                        solidFloats.Add(wallColor.X); solidFloats.Add(wallColor.Y); solidFloats.Add(wallColor.Z); solidFloats.Add(0.35f);
+
+                        solidFloats.Add(c.X); solidFloats.Add(c.Y); solidFloats.Add(c.Z);
+                        solidFloats.Add(wallColor.X); solidFloats.Add(wallColor.Y); solidFloats.Add(wallColor.Z); solidFloats.Add(0.35f);
+                    }
+                }
+
+                if (obj.WallLines.Count > 0)
+                {
+                    for (int i = 0; i < obj.WallLines.Count; i++)
+                    {
+                        Pm4LineSegment line = obj.WallLines[i];
+                        Vector3 from = Pm4OverlayScene.ApplyPm4OverlayTransform(line.From, geometryTransform);
+                        Vector3 to = Pm4OverlayScene.ApplyPm4OverlayTransform(line.To, geometryTransform);
+
+                        lineFloats.Add(from.X); lineFloats.Add(from.Y); lineFloats.Add(from.Z);
+                        lineFloats.Add(wallColor.X); lineFloats.Add(wallColor.Y); lineFloats.Add(wallColor.Z);
+
+                        lineFloats.Add(to.X); lineFloats.Add(to.Y); lineFloats.Add(to.Z);
+                        lineFloats.Add(wallColor.X); lineFloats.Add(wallColor.Y); lineFloats.Add(wallColor.Z);
+                    }
                 }
             }
         }

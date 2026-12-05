@@ -1153,7 +1153,7 @@ public sealed partial class Pm4OverlayScene
             Pm4OverlayColorMode.MshdRegionId => ColorFromSeed(obj.MshdRegionId),
             Pm4OverlayColorMode.SurfaceCount => ColorFromSeed((uint)obj.SurfaceCount),
             Pm4OverlayColorMode.GroupKey => ColorFromSeed(obj.DominantGroupKey),
-            Pm4OverlayColorMode.Height => ColorFromHeight(obj.Center.Z),
+            Pm4OverlayColorMode.Height => ColorFromHeight(obj.PlacementAnchor.Z + obj.Center.Z),
             Pm4OverlayColorMode.TypeFlags => BlendTypeFlagColors(obj.DistinctTypeFlags),
             _ => GetPm4TypeColor(obj.Ck24Type)
         };

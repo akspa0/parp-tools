@@ -37,7 +37,7 @@ public static class WlWeldSlotProbe
 
         foreach (string path in files)
         {
-            WlFile file;
+            WlFileDocument file;
             try
             {
                 file = WlFileReader.Read(path);
@@ -48,22 +48,22 @@ public static class WlWeldSlotProbe
             }
 
             filesRead++;
-            AddCount(versionCounts, file.Header.Version);
+            AddCount(versionCounts, file.Version);
             blocks += file.Blocks.Count;
 
             for (int i = 0; i < file.Blocks.Count; i++)
             {
-                WlBlock block = file.Blocks[i];
-                for (int d = 64; d < 80; d++)
+                WlBlockRecord block = file.Blocks[i];
+                foreach (ushort padding in block.TailPadding)
                 {
-                    if (block.Data[d] != 0)
+                    if (padding != 0)
                         trailingPaddingNonZero++;
                 }
 
                 for (int slot = 0; slot < 16; slot++)
                 {
-                    int neighbor = DecodeNeighbor(block.Data, slot);
-                    int subIndex = block.Data[slot * 4 + 2];
+                    int neighbor = block.WeldLinks[slot].NeighborBlockIndex;
+                    int subIndex = (int)block.WeldLinks[slot].SubIndex;
                     links++;
                     AddCount(subIndexCounts, subIndex);
                     if (subIndex is < 0 or > 3)
@@ -80,7 +80,7 @@ public static class WlWeldSlotProbe
                     }
 
                     validNeighbors++;
-                    WlBlock other = file.Blocks[neighbor];
+                    WlBlockRecord other = file.Blocks[neighbor];
                     slotAccumulators[slot].Observe(block, other, subIndex);
 
                     // Negative control: substitute a different block from the same file.
@@ -117,12 +117,6 @@ public static class WlWeldSlotProbe
                 new WlValueFrequency(kv.Key.ToString(), kv.Value)).ToList());
     }
 
-    private static int DecodeNeighbor(ushort[] data, int slot)
-    {
-        uint raw = (uint)data[slot * 4] | ((uint)data[slot * 4 + 1] << 16);
-        return unchecked((int)raw);
-    }
-
     private static void AddCount(Dictionary<int, int> counts, int key)
     {
         counts.TryGetValue(key, out int existing);
@@ -141,7 +135,7 @@ public static class WlWeldSlotProbe
 
     private static int OppositeEdge(int edge) => (edge + 2) % 4;
 
-    private static Vector3 Center(WlBlock block)
+    private static Vector3 Center(WlBlockRecord block)
     {
         Vector3 sum = Vector3.Zero;
         foreach (Vector3 vertex in block.Vertices)
@@ -162,7 +156,7 @@ public static class WlWeldSlotProbe
         private readonly Dictionary<(int, int), int> _centerOffsets = [];
         private readonly Dictionary<int, int> _sharedSourceVertices = [];
 
-        public void Observe(WlBlock source, WlBlock neighbor, int subIndex)
+        public void Observe(WlBlockRecord source, WlBlockRecord neighbor, int subIndex)
         {
             _links++;
             bool shared = false;
@@ -208,7 +202,7 @@ public static class WlWeldSlotProbe
             }
         }
 
-        public void ObserveControl(WlBlock source, WlBlock neighbor, int subIndex)
+        public void ObserveControl(WlBlockRecord source, WlBlockRecord neighbor, int subIndex)
         {
             _controlSharedSamples++;
             foreach (Vector3 a in source.Vertices)

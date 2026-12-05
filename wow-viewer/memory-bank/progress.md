@@ -1,5 +1,23 @@
 # Progress — wow-viewer
 
+## 2026-12-05 (Spec 304 Phase 2) — PM4/PD4 Viewer Decode & Rendering Fixes
+
+- Routed loose `.pd4` through `Pd4ResearchReader` and converted to `Pm4ResearchDocument` without subtracting `MapOrigin`; the reader's `(x,y,z)` MSVT swap is preserved.
+- Enforced `(LinkId & 0xFF, (LinkId >> 8) & 0xFF) == (tileX, tileY)` on local surface matching and joined `MSLK._0x04 == MPRL._0x04` for position refs. Removed invalid `tileMscn[(int)h.DominantMscnRefIndex]` indexing and populated `MslkCrossTileTargets`/`OwnedSurfaceIndices`.
+- Retired viewer-side `MSUR._0x18 -> MSCN` splitting and `MPRL._0x04` packed-angle helpers; corrected the `MSUR.+0x00` color doc.
+- Isolated `MSLK` wall geometry into `WallTriangles`/`WallLines`, rendered with `Pm4ColorWall` and toggled by `Pm4ShowPathWalls`.
+- Centroid pins and elevation/height bounds now use world Z (`PlacementAnchor + Center`); `ComputeTileFingerprint` hashes the full transform, type filters, hidden surface classes, highlighted-key identity, min/max Z, and merged group keys.
+- Verification: solution build `0` errors; PM4 focused `9/9`; full PM4 suite `221/221`. Receipt: [`phase2-pm4-viewer-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase2-pm4-viewer-receipt.md). Operator live-viewer visual proof (`T041`) remains owed.
+- Operator feedback captured for next scope: export working ADTs and fully baked GLB tile sets from PM4 terrain data through the export workbench (new scope; needs a dated spec amendment before coding).
+
+## 2026-12-05 (Spec 304 Phase 1) — Core Models, WL* Reader/Writer & LIT Parity
+
+- Replaced `MPRR` `0xFFFF` run slicing with `MprrBlock16` fixed 16-byte quadtree parsing (`Leaf`, `InternalQuadtree`, `FlaggedVariant`). Real `development` corpus: `4,287,660` blocks (`3,247,873` leaves, `1,039,787` internal, `76,463` flagged, `0` unclassified); `3,247,873/3,247,873` ordered 512×512 leaves; `4,159,148/4,159,148` valid internal child pointers; `178,588/178,588` MPRL records covered exactly once.
+- Consolidated duplicate `WlFile` models into canonical `WlFileDocument` / `WlBlockRecord` / `WlWeldLink`; deleted `WowViewer.Core.IO/Liquids/WlFile.cs`. `WlFileReader` now decodes `Data[0..63]` weld links, `Data[64..79]` padding, and 4/5-byte trailers; new `WlFileWriter` round-trips all `70/70` real `.wlw`/`.wlm`/`.wll` files byte-exactly (versions `0/1/2`).
+- Fixed LIT pre-alpha v2 parsing: 60-byte header 0 + 64-byte header 1 (`0x44..0x83`) are two real lights; DataSet 1 tracks/FB0..1 preserved. `IsDefault` accepts `ChunkRadius == 0`; `Dropoff` is the outer `FalloffEnd` radius (`56/56` local lights); `ComputeFogRange` preserves negative `FogStartScalar`.
+- Verification: solution build `0` errors; focused Core tests `37/37`; full PM4 suite `219/219`; full Core suite `2,014` passed with `21` pre-existing unrelated failures (external client/scratch paths, untouched subsystems). Receipt: [`phase1-core-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase1-core-receipt.md).
+- Operator feedback captured for next scope: ADT weak-signal detector/amplifier is not surfaced in the new UI (Phase 4C `MapResidueWorkbenchService`), and the decoded `MPRR` quadtree should be rendered in the viewer (new scope; needs a dated spec amendment before coding).
+
 ## 2026-12-04 (Spec 304 Phase 0 follow-up) — Both Open Criteria Resolved
 
 - Added `phase0-forensic --diagnose-file` per-file MPRR frame dump; tested candidate mappings on tile `14_50` and found the tile-origin axes were swapped. Correct frame: `cellX = (MPRL.X - firstIndex*533.333)/1.041667`, `cellY = (MPRL.Z - secondIndex*533.333)/1.041667`. Corpus re-run: M2 containment `3.95%` at 0-cell, `53.73%` at 1-cell, **`98.37%` at 3-cell, `100.00%` at 8-cell**.

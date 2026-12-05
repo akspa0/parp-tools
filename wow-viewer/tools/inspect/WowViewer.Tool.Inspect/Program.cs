@@ -5960,40 +5960,35 @@ static void RunPm4Mprr(string[] args)
 		return;
 	}
 
-	Console.WriteLine("WowViewer.Tool.Inspect PM4 MPRR analysis");
+	Console.WriteLine("WowViewer.Tool.Inspect PM4 MPRR analysis (16-byte quadtree blocks)");
 	Console.WriteLine($"Input: {report.InputDirectory}");
 	Console.WriteLine($"Files with MPRR: {report.FilesWithMprr}");
-	Console.WriteLine($"Entries: {report.TotalEntries}  sentinels: {report.SentinelEntries}  non-sentinel: {report.NonSentinelEntries}");
-	Console.WriteLine($"Sentinel-delimited runs: {report.TotalRuns}");
+	Console.WriteLine($"Blocks: {report.TotalBlocks}  leaves: {report.LeafBlocks}  internal: {report.InternalQuadtreeBlocks}  flagged: {report.FlaggedVariantBlocks}  unclassified: {report.UnclassifiedBlocks}");
 	Console.WriteLine();
 
-	Console.WriteLine("STRUCTURAL — files where run count == chunk entry count:");
-	foreach (Pm4MprrRunCountMatch match in report.RunCountMatches)
-		Console.WriteLine($"  {match.Domain,-6} {match.FilesMatching,5}/{match.FilesTotal,-5} ({match.MatchFraction:P1})");
+	Console.WriteLine("Leaf bounds:");
+	Console.WriteLine($"  ordered 512x512: {report.OrderedLeafBounds}/{report.LeafBlocks}");
+	Console.WriteLine($"  inside 0..511  : {report.LeafBoundsIn512Grid}/{report.LeafBlocks}");
+	Console.WriteLine($"  liquid leaves  : {report.LiquidLeaves}  with height: {report.LiquidLeavesWithHeight}");
 	Console.WriteLine();
 
-	Console.WriteLine("Value1 bound fits by domain:");
-	foreach (Pm4MprrDomainFit fit in report.Value1DomainFits)
-		Console.WriteLine($"  {fit.Domain,-6} fits={fit.Fits,12} misses={fit.Misses,12} ({fit.FitFraction:P1})");
+	Console.WriteLine("MPRL range partition:");
+	Console.WriteLine($"  covered exactly once: {report.MprlRangeCovered}/{report.MprlRangeTotal}");
+	Console.WriteLine($"  overlaps: {report.MprlRangeOverlaps}  out-of-range: {report.MprlRangeOutOfRange}");
 	Console.WriteLine();
 
-	Console.WriteLine("Value2 bound fits by domain:");
-	foreach (Pm4MprrDomainFit fit in report.Value2DomainFits)
-		Console.WriteLine($"  {fit.Domain,-6} fits={fit.Fits,12} misses={fit.Misses,12} ({fit.FitFraction:P1})");
+	Console.WriteLine("Internal quadtree pointers:");
+	Console.WriteLine($"  valid: {report.InternalPointerValid}/{report.InternalPointerTotal}");
 	Console.WriteLine();
 
-	Console.WriteLine($"Value1 < its own run length : {report.Value1WithinRunLengthFraction:P1}");
-	Console.WriteLine($"Value1 < its own run index  : {report.Value1WithinRunIndexFraction:P1}");
+	Console.WriteLine("Leaf type histogram:");
+	foreach (Pm4ValueFrequency bucket in report.LeafTypeHistogram)
+		Console.WriteLine($"  type={bucket.Value,-6} leaves={bucket.Count}");
 	Console.WriteLine();
 
-	Console.WriteLine("Run length histogram (top):");
-	foreach (Pm4ValueFrequency bucket in report.RunLengthHistogram)
-		Console.WriteLine($"  len={bucket.Value,-6} runs={bucket.Count}");
-	Console.WriteLine();
-
-	Console.WriteLine($"Run length mod 4 (all {report.DistinctRunLengths} distinct lengths, max={report.MaxRunLength}):");
-	foreach (Pm4MprrRunLengthResidue residue in report.RunLengthResidues)
-		Console.WriteLine($"  len%4=={residue.Residue}  runs={residue.Runs,-12} {residue.Fraction:P4}");
+	Console.WriteLine("Block kind histogram:");
+	foreach (Pm4ValueFrequency bucket in report.BlockKindHistogram)
+		Console.WriteLine($"  {bucket.Value,-18} blocks={bucket.Count}");
 	Console.WriteLine();
 
 	foreach (string note in report.Notes)

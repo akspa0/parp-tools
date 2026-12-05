@@ -303,15 +303,24 @@ public static class TerrainLightingMath
     /// The scalar describes how much of the range is fogged, so 0.25 starts
     /// fog at 75 percent of FogEnd rather than at 25 percent.
     /// </summary>
+    /// <remarks>
+    /// Negative scalars are authentic client data (measured in <c>lights.lit</c> Clear and
+    /// ClearWater groups). They are preserved rather than clamped to zero: a negative scalar
+    /// places <c>FogStart</c> beyond <c>FogEnd</c>, which the client's fog blend evaluates as
+    /// dense near-camera / underwater haze. Only the upper bound is clamped, so a malformed
+    /// scalar above 1 still collapses to a zero start.
+    /// </remarks>
     public static (float FogStart, float FogEnd) ComputeFogRange(
         float fogEnd,
         float fogStartScalar)
     {
         float end = float.IsFinite(fogEnd) && fogEnd > MinimumFogRangeSpan ? fogEnd : DefaultFogEnd;
         float scalar = float.IsFinite(fogStartScalar)
-            ? Math.Clamp(fogStartScalar, 0f, 1f)
+            ? Math.Min(fogStartScalar, 1f)
             : 0.25f;
-        float start = Math.Clamp(end * (1f - scalar), 0f, end - MinimumFogRangeSpan);
+        float start = end * (1f - scalar);
+        if (scalar >= 0f)
+            start = Math.Clamp(start, 0f, end - MinimumFogRangeSpan);
         return (start, end);
     }
 

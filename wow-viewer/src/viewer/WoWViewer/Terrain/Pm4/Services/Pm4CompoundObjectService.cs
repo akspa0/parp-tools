@@ -215,25 +215,28 @@ internal static class Pm4CompoundObjectService
             var comp = candidateList[i];
             var mscnPoints = new List<Vector3>();
             var connectorKeys = new HashSet<CorePm4ConnectorKey>();
+            var ownedSurfaceIndices = new HashSet<int>();
+            var crossTileTargets = new List<WowViewer.Core.PM4.Models.Pm4CrossTileLinkTarget>();
 
-            if (tileMscnPoints != null && tileMscnPoints.TryGetValue((comp.TileX, comp.TileY), out var tileMscn) && tileMscn.Count > 0)
+            for (int hIdx = 0; hIdx < comp.ConstituentHulls.Count; hIdx++)
             {
-                for (int hIdx = 0; hIdx < comp.ConstituentHulls.Count; hIdx++)
+                var h = comp.ConstituentHulls[hIdx];
+                // MSUR._0x18 is the MSLK window start, not an MSCN index. Use the hull's
+                // placement anchor and connector keys instead of indexing MSCN by it.
+                mscnPoints.Add(h.PlacementAnchor);
+                if (h.ConnectorKeys != null)
                 {
-                    var h = comp.ConstituentHulls[hIdx];
-                    if (h.DominantMscnRefIndex < tileMscn.Count)
+                    for (int k = 0; k < h.ConnectorKeys.Count; k++)
                     {
-                        mscnPoints.Add(tileMscn[(int)h.DominantMscnRefIndex]);
-                    }
-                    if (h.ConnectorKeys != null)
-                    {
-                        for (int k = 0; k < h.ConnectorKeys.Count; k++)
-                        {
-                            var ck = h.ConnectorKeys[k];
-                            connectorKeys.Add(new CorePm4ConnectorKey(ck.X, ck.Y, ck.Z));
-                        }
+                        var ck = h.ConnectorKeys[k];
+                        connectorKeys.Add(new CorePm4ConnectorKey(ck.X, ck.Y, ck.Z));
                     }
                 }
+
+                foreach (int surfaceIndex in h.OwnedSurfaceIndices)
+                    ownedSurfaceIndices.Add(surfaceIndex);
+                foreach (var target in h.MslkCrossTileTargets)
+                    crossTileTargets.Add(target);
             }
 
             var mspvPoints = new List<Vector3>();
@@ -261,7 +264,9 @@ internal static class Pm4CompoundObjectService
                 BoundsMax: comp.WorldBoundsMax,
                 MscnWorldPoints: mscnPoints,
                 ConnectorKeys: connectorKeys,
-                MspvWorldPoints: mspvPoints));
+                MspvWorldPoints: mspvPoints,
+                MslkCrossTileTargets: crossTileTargets,
+                OwnedSurfaceIndices: ownedSurfaceIndices));
         }
 
         // Cluster candidate compounds

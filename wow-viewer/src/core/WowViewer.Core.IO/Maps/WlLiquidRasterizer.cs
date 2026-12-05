@@ -21,7 +21,7 @@ public static class WlLiquidRasterizer
     public const string BasicTypeSignal = "wl_liquid_basic_type_header_v1";
 
     public static bool TryRasterize(
-        IEnumerable<WlFile> files,
+        IEnumerable<WlFileDocument> files,
         int targetTileX,
         int targetTileY,
         out float[,]? mask,
@@ -47,10 +47,10 @@ public static class WlLiquidRasterizer
         }
         bool any = false;
 
-        foreach (WlFile file in files)
+        foreach (WlFileDocument file in files)
         {
-            byte basicType = ResolveBasicType(file.Header);
-            foreach (WlBlock block in file.Blocks)
+            byte basicType = ResolveBasicType(file);
+            foreach (WlBlockRecord block in file.Blocks)
             {
                 if (!BelongsToTile(block, targetTileX, targetTileY) || block.Vertices.Length < 16)
                     continue;
@@ -138,7 +138,7 @@ public static class WlLiquidRasterizer
         return retained;
     }
 
-    private static bool BelongsToTile(WlBlock block, int tileX, int tileY)
+    private static bool BelongsToTile(WlBlockRecord block, int tileX, int tileY)
     {
         Vector3 position = block.WorldPosition;
         if (!IsFinite(position))
@@ -216,15 +216,15 @@ public static class WlLiquidRasterizer
 
     private static float Cross(Vector2 left, Vector2 right) => (left.X * right.Y) - (left.Y * right.X);
 
-    private static byte ResolveBasicType(WlHeader header)
+    private static byte ResolveBasicType(WlFileDocument document)
     {
         // WLM is magma and WLL is lava. The renderer's canonical four-type
         // palette deliberately represents lava as Magma; WLW/WLQ use their
         // parsed header liquid type for water/ocean/slime classification.
-        if (header.FileType is WlFileType.WLM or WlFileType.WLL)
+        if (document.Format is WlFileType.WLM or WlFileType.WLL)
             return (byte)AdtLiquidBasicType.Magma;
 
-        return header.LiquidType switch
+        return document.LiquidType switch
         {
             WlLiquidType.Ocean => (byte)AdtLiquidBasicType.Ocean,
             WlLiquidType.Magma => (byte)AdtLiquidBasicType.Magma,

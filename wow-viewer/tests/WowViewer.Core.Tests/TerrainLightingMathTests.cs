@@ -51,6 +51,18 @@ public sealed class TerrainLightingMathTests
     }
 
     [Fact]
+    public void ComputeFogRange_PreservesNegativeFogStartScalar()
+    {
+        (float start, float end) = TerrainLightingMath.ComputeFogRange(2000f, -0.5f);
+        Assert.Equal(3000f, start, 3);
+        Assert.Equal(2000f, end);
+
+        (float denseStart, float denseEnd) = TerrainLightingMath.ComputeFogRange(2000f, -2f);
+        Assert.Equal(6000f, denseStart, 3);
+        Assert.Equal(2000f, denseEnd);
+    }
+
+    [Fact]
     public void NormalizeFogRange_CollapsedOrReversedSource_UsesVisibleFallback()
     {
         Assert.Equal((200f, 1500f), TerrainLightingMath.NormalizeFogRange(0f, 0f));

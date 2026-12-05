@@ -70,7 +70,7 @@ public sealed record LitLightHeaderProfile(
     float Dropoff,
     string Name)
 {
-    public bool IsDefault => ChunkX == -1 && ChunkY == -1 && ChunkRadius == -1;
+    public bool IsDefault => ChunkX == -1 && ChunkY == -1 && (ChunkRadius == -1 || ChunkRadius == 0);
 
     /// <summary>Light centre in semantic game-world XYZ units.</summary>
     public Vector3 WorldPosition => LitCoordinateTransform.ToGameWorldPosition(Position);
@@ -85,8 +85,11 @@ public sealed record LitLightHeaderProfile(
     /// <summary>Falloff distance in renderer world units.</summary>
     public float WorldDropoff => Dropoff / TerrainLightingMath.ClientFixedUnitsPerWorldUnit;
 
-    /// <summary>Outer influence radius in renderer world units.</summary>
-    public float WorldOuterRadius => MathF.Max(WorldRadius, WorldRadius + MathF.Max(WorldDropoff, 0f));
+    /// <summary>
+    /// Outer influence radius in renderer world units. <c>Dropoff</c> is the outer
+    /// <c>FalloffEnd</c> radius, not an additive distance.
+    /// </summary>
+    public float WorldOuterRadius => MathF.Max(WorldRadius, WorldDropoff);
 }
 
 /// <summary>

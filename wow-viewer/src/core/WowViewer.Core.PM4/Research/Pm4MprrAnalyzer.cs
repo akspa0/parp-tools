@@ -1,185 +1,204 @@
+using System.Buffers.Binary;
 using WowViewer.Core.PM4.Models;
 using WowViewer.Core.PM4.Services;
 
 namespace WowViewer.Core.PM4.Research;
 
 /// <summary>
-/// Sweeps MPRR against every chunk domain and tests its sentinel-delimited run structure.
+/// Parses <c>MPRR</c> as the fixed 16-byte quadtree it is, instead of slicing it on
+/// <c>Value1 == 0xFFFF</c>.
 /// </summary>
 /// <remarks>
-/// The existing unknowns analyzer tests MPRR.Value1 against MPRL and MSVT only, and neither
-/// explains it. It also skips sentinels rather than using them: <c>Value1 == 0xFFFF</c> is already
-/// modelled as <see cref="Pm4MprrEntry.IsSentinel"/>, and a sentinel scattered through a large flat
-/// array is the classic shape of a run-delimited list. If MPRR is a list of runs, a global bound
-/// test is asking the wrong question — the target may be local to the run.
-///
-/// The most decisive cheap test is structural rather than numeric: if the run count equals another
-/// chunk's entry count file after file, MPRR is a per-entry list for that chunk, and that identifies
-/// the owner without decoding a single value.
+/// The previous analyzer treated <c>MPRR</c> as a sentinel-delimited run list. That framing cut
+/// through the middle of 16-byte blocks (<c>0xFFFF</c> sits at word pair <c>[1]</c>, index
+/// <c>% 4 == 1</c>) and fused leaf bounds, child pointers, and leaf ranges into illusory
+/// <c>4k + 3</c> runs. Phase 0 measured every <c>MPRR</c> chunk as an exact multiple of 16 bytes:
+/// leaves carry an <c>MPRL</c> range plus a 512x512 cell rectangle, and internal nodes carry four
+/// 16-byte block indices. This analyzer reports that structure directly.
 /// </remarks>
 public static class Pm4MprrAnalyzer
 {
-    private static readonly string[] DomainNames =
-        ["MSLK", "MSPI", "MSPV", "MSVI", "MSVT", "MSUR", "MSCN", "MPRL", "MPRR"];
+    /// <summary>Parses a raw <c>MPRR</c> payload into fixed 16-byte blocks.</summary>
+    public static IReadOnlyList<MprrBlock16> ParseBlocks(ReadOnlySpan<byte> payload)
+    {
+        int blockCount = payload.Length / 16;
+        var blocks = new List<MprrBlock16>(blockCount);
+        for (int index = 0; index < blockCount; index++)
+        {
+            int offset = index * 16;
+            ushort pair0Low = BinaryPrimitives.ReadUInt16LittleEndian(payload[offset..(offset + 2)]);
+            ushort pair0High = BinaryPrimitives.ReadUInt16LittleEndian(payload[(offset + 2)..(offset + 4)]);
+            ushort pair1Low = BinaryPrimitives.ReadUInt16LittleEndian(payload[(offset + 4)..(offset + 6)]);
+            ushort pair1High = BinaryPrimitives.ReadUInt16LittleEndian(payload[(offset + 6)..(offset + 8)]);
+            ushort pair2Low = BinaryPrimitives.ReadUInt16LittleEndian(payload[(offset + 8)..(offset + 10)]);
+            ushort pair2High = BinaryPrimitives.ReadUInt16LittleEndian(payload[(offset + 10)..(offset + 12)]);
+            ushort pair3Low = BinaryPrimitives.ReadUInt16LittleEndian(payload[(offset + 12)..(offset + 14)]);
+            ushort pair3High = BinaryPrimitives.ReadUInt16LittleEndian(payload[(offset + 14)..(offset + 16)]);
+
+            MprrBlockKind kind = MprrBlock16.Classify(
+                pair0Low, pair0High,
+                pair1Low, pair1High,
+                pair2Low, pair2High,
+                pair3Low, pair3High,
+                blockCount);
+
+            blocks.Add(new MprrBlock16(
+                index,
+                pair0Low, pair0High,
+                pair1Low, pair1High,
+                pair2Low, pair2High,
+                pair3Low, pair3High,
+                kind));
+        }
+
+        return blocks;
+    }
+
+    /// <summary>Parses one PM4 file's <c>MPRR</c> chunk into fixed 16-byte blocks.</summary>
+    public static IReadOnlyList<MprrBlock16> ParseFile(string path)
+    {
+        Pm4ResearchDocument document = Pm4ResearchReader.ReadFile(path);
+        Pm4ChunkRecord? chunk = document.Chunks.FirstOrDefault(static c => c.Signature == "MPRR");
+        return chunk is null ? [] : ParseBlocks(chunk.Payload);
+    }
 
     public static Pm4MprrReport AnalyzeDirectory(string inputDirectory)
     {
         string resolvedDirectory = Pm4CoordinateService.ResolveMapDirectory(inputDirectory);
 
         int filesWithMprr = 0;
-        long entries = 0, sentinels = 0, nonSentinel = 0;
-        long runs = 0;
-
-        Dictionary<string, long> value1Fits = DomainNames.ToDictionary(static n => n, static _ => 0L, StringComparer.Ordinal);
-        Dictionary<string, long> value2Fits = DomainNames.ToDictionary(static n => n, static _ => 0L, StringComparer.Ordinal);
-        Dictionary<string, int> runCountMatches = DomainNames.ToDictionary(static n => n, static _ => 0, StringComparer.Ordinal);
-        Dictionary<int, int> runLengths = [];
-        long runsWhereValue1FitsRunLength = 0;
-        long runsWhereValue1FitsRunIndex = 0;
+        long totalBlocks = 0;
+        long leafBlocks = 0, internalBlocks = 0, flaggedVariantBlocks = 0, unclassifiedBlocks = 0;
+        long orderedLeafBounds = 0, leafBoundsIn512Grid = 0;
+        long liquidLeaves = 0, liquidLeavesWithHeight = 0;
+        long mprlRangeCovered = 0, mprlRangeTotal = 0, mprlRangeOverlaps = 0, mprlRangeOutOfRange = 0;
+        long internalPointerValid = 0, internalPointerTotal = 0;
+        var leafTypes = new Dictionary<byte, int>();
+        var blockKinds = new Dictionary<MprrBlockKind, int>();
 
         foreach (string path in Directory
             .EnumerateFiles(resolvedDirectory, "*.pm4", SearchOption.TopDirectoryOnly)
             .OrderBy(Path.GetFileName))
         {
-            Pm4KnownChunkSet chunks = Pm4ResearchReader.ReadFile(path).KnownChunks;
-            IReadOnlyList<Pm4MprrEntry> mprr = chunks.Mprr;
-            if (mprr.Count == 0)
+            Pm4ResearchDocument document = Pm4ResearchReader.ReadFile(path);
+            Pm4ChunkRecord? chunk = document.Chunks.FirstOrDefault(static c => c.Signature == "MPRR");
+            if (chunk is null || chunk.Payload.Length == 0)
                 continue;
 
             filesWithMprr++;
-            entries += mprr.Count;
+            IReadOnlyList<MprrBlock16> blocks = ParseBlocks(chunk.Payload);
+            totalBlocks += blocks.Count;
 
-            Dictionary<string, int> counts = new(StringComparer.Ordinal)
+            int mprlCount = document.KnownChunks.Mprl.Count;
+            mprlRangeTotal += mprlCount;
+            var coverage = new int[mprlCount];
+
+            foreach (MprrBlock16 block in blocks)
             {
-                ["MSLK"] = chunks.Mslk.Count,
-                ["MSPI"] = chunks.Mspi.Count,
-                ["MSPV"] = chunks.Mspv.Count,
-                ["MSVI"] = chunks.Msvi.Count,
-                ["MSVT"] = chunks.Msvt.Count,
-                ["MSUR"] = chunks.Msur.Count,
-                ["MSCN"] = chunks.Mscn.Count,
-                ["MPRL"] = chunks.Mprl.Count,
-                ["MPRR"] = mprr.Count,
-            };
-
-            int fileRuns = 0;
-            int runStart = 0;
-            for (int i = 0; i < mprr.Count; i++)
-            {
-                if (mprr[i].IsSentinel)
+                AddCount(blockKinds, block.Kind);
+                switch (block.Kind)
                 {
-                    sentinels++;
-                    int length = i - runStart;
-                    AddCount(runLengths, length);
-                    fileRuns++;
+                    case MprrBlockKind.Leaf:
+                    case MprrBlockKind.FlaggedVariant:
+                        leafBlocks++;
+                        AddCount(leafTypes, block.HighFlags);
+                        if (block.BoundsOrdered)
+                            orderedLeafBounds++;
+                        if (block.MaxX < 512 && block.MaxY < 512)
+                            leafBoundsIn512Grid++;
+                        if (block.IsLiquid)
+                        {
+                            liquidLeaves++;
+                            if (block.LiquidHeightQuarterYards != -1)
+                                liquidLeavesWithHeight++;
+                        }
 
-                    for (int j = runStart; j < i; j++)
-                    {
-                        if (mprr[j].Value1 < length)
-                            runsWhereValue1FitsRunLength++;
-                        if (mprr[j].Value1 < fileRuns)
-                            runsWhereValue1FitsRunIndex++;
-                    }
+                        if (block.MprlCount > 0)
+                        {
+                            int first = block.MprlFirstIndex;
+                            int end = first + block.MprlCount;
+                            if (first < 0 || end > mprlCount)
+                            {
+                                mprlRangeOutOfRange++;
+                            }
+                            else
+                            {
+                                for (int i = first; i < end; i++)
+                                    coverage[i]++;
+                            }
+                        }
 
-                    runStart = i + 1;
-                    continue;
-                }
+                        if (block.Kind == MprrBlockKind.FlaggedVariant)
+                            flaggedVariantBlocks++;
+                        break;
 
-                nonSentinel++;
-                foreach (string domain in DomainNames)
-                {
-                    if (mprr[i].Value1 < counts[domain])
-                        value1Fits[domain]++;
-                    if (mprr[i].Value2 < counts[domain])
-                        value2Fits[domain]++;
+                    case MprrBlockKind.InternalQuadtree:
+                        internalBlocks++;
+                        foreach (int child in block.ChildBlockIndices)
+                        {
+                            internalPointerTotal++;
+                            if (child >= 0 && child < blocks.Count)
+                                internalPointerValid++;
+                        }
+                        break;
+
+                    default:
+                        unclassifiedBlocks++;
+                        break;
                 }
             }
 
-            runs += fileRuns;
-
-            // The structural test: does the run count equal some chunk's entry count?
-            foreach (string domain in DomainNames)
+            foreach (int count in coverage)
             {
-                if (fileRuns == counts[domain])
-                    runCountMatches[domain]++;
+                if (count == 1)
+                    mprlRangeCovered++;
+                else if (count > 1)
+                    mprlRangeOverlaps++;
             }
         }
 
-        IReadOnlyList<Pm4MprrDomainFit> value1 = DomainNames
-            .Select(name => new Pm4MprrDomainFit(name, value1Fits[name], nonSentinel - value1Fits[name],
-                nonSentinel == 0 ? 0d : (double)value1Fits[name] / nonSentinel))
-            .OrderByDescending(static fit => fit.Fits)
-            .ToList();
-
-        IReadOnlyList<Pm4MprrDomainFit> value2 = DomainNames
-            .Select(name => new Pm4MprrDomainFit(name, value2Fits[name], nonSentinel - value2Fits[name],
-                nonSentinel == 0 ? 0d : (double)value2Fits[name] / nonSentinel))
-            .OrderByDescending(static fit => fit.Fits)
-            .ToList();
-
-        IReadOnlyList<Pm4MprrRunCountMatch> structural = DomainNames
-            .Select(name => new Pm4MprrRunCountMatch(name, runCountMatches[name], filesWithMprr,
-                filesWithMprr == 0 ? 0d : (double)runCountMatches[name] / filesWithMprr))
-            .OrderByDescending(static match => match.FilesMatching)
-            .ToList();
-
-        IReadOnlyList<Pm4ValueFrequency> lengths = runLengths
+        IReadOnlyList<Pm4ValueFrequency> leafTypeHistogram = leafTypes
             .OrderByDescending(static kv => kv.Value)
             .ThenBy(static kv => kv.Key)
-            .Take(16)
-            .Select(static kv => new Pm4ValueFrequency(kv.Key.ToString(), kv.Value))
+            .Select(static kv => new Pm4ValueFrequency($"0x{kv.Key:X2}", kv.Value))
             .ToList();
 
-        // Residue of the run length modulo 4. The truncated top-16 histogram shows only
-        // 3, 7, 11, 15, 19, ... — i.e. length == 3 (mod 4), which means run + its terminating
-        // sentinel occupies a whole number of 4-entry (16-byte) blocks. Truncating the histogram
-        // hides whether that holds across every distinct length, so the residue is summarised over
-        // ALL of them here rather than eyeballed from the visible rows.
-        var residueTotals = new long[4];
-        long distinctLengths = 0;
-        int maxRunLength = 0;
-        foreach ((int length, int count) in runLengths)
-        {
-            distinctLengths++;
-            residueTotals[((length % 4) + 4) % 4] += count;
-            if (length > maxRunLength)
-                maxRunLength = length;
-        }
-
-        long residueTotal = residueTotals[0] + residueTotals[1] + residueTotals[2] + residueTotals[3];
-        IReadOnlyList<Pm4MprrRunLengthResidue> residues = Enumerable
-            .Range(0, 4)
-            .Select(r => new Pm4MprrRunLengthResidue(
-                r,
-                residueTotals[r],
-                residueTotal == 0 ? 0d : (double)residueTotals[r] / residueTotal))
+        IReadOnlyList<Pm4ValueFrequency> blockKindHistogram = blockKinds
+            .OrderBy(static kv => kv.Key)
+            .Select(static kv => new Pm4ValueFrequency(kv.Key.ToString(), kv.Value))
             .ToList();
 
         return new Pm4MprrReport(
             resolvedDirectory,
             filesWithMprr,
-            entries,
-            sentinels,
-            nonSentinel,
-            runs,
-            nonSentinel == 0 ? 0d : (double)runsWhereValue1FitsRunLength / nonSentinel,
-            nonSentinel == 0 ? 0d : (double)runsWhereValue1FitsRunIndex / nonSentinel,
-            value1,
-            value2,
-            structural,
-            lengths,
-            residues,
-            distinctLengths,
-            maxRunLength,
+            totalBlocks,
+            leafBlocks,
+            internalBlocks,
+            flaggedVariantBlocks,
+            unclassifiedBlocks,
+            orderedLeafBounds,
+            leafBoundsIn512Grid,
+            liquidLeaves,
+            liquidLeavesWithHeight,
+            mprlRangeCovered,
+            mprlRangeTotal,
+            mprlRangeOverlaps,
+            mprlRangeOutOfRange,
+            internalPointerValid,
+            internalPointerTotal,
+            leafTypeHistogram,
+            blockKindHistogram,
             [
-                "Run length mod 4 is summarised over ALL distinct lengths, not just the top-16 rows.",
-                "Value1/Value2 fits are BOUND tests only: a value in range does not prove the domain owns it.",
-                "The run-count match is structural — if the sentinel-delimited run count equals a chunk's entry count file after file, MPRR is a per-entry list for that chunk.",
-                "Sentinel is Value1 == 0xFFFF, already modelled by Pm4MprrEntry.IsSentinel."
+                "MPRR is parsed as fixed 16-byte blocks; no 0xFFFF run slicing is performed.",
+                "Leaf type is the byte at +0x03 (high byte of Pair0High); 0 marks an internal quadtree node.",
+                "Leaf Pair[1] == (0xFFFF, 0x0000) is a non-liquid leaf; liquid leaves carry type bit 0x08 and a quarter-yard height at +0x04.",
+                "Internal nodes store four 16-byte block indices in the low words of each pair.",
+                "Leaf rectangles are 512x512 tile-grid cells (0..511), not 768x768."
             ]);
     }
 
-    private static void AddCount(Dictionary<int, int> counts, int key)
+    private static void AddCount<TKey>(Dictionary<TKey, int> counts, TKey key)
+        where TKey : notnull
     {
         counts.TryGetValue(key, out int existing);
         counts[key] = existing + 1;

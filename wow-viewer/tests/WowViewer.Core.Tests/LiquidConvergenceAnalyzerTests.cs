@@ -1,4 +1,5 @@
 using System.Numerics;
+using WowViewer.Core.IO.Maps;
 using WowViewer.Core.Maps;
 
 namespace WowViewer.Core.Tests;
@@ -141,6 +142,93 @@ public sealed class LiquidConvergenceAnalyzerTests
     }
 
     [Fact]
+    public void WlFileReaderWriter_RoundTripsAllRealWlFilesByteForByte()
+    {
+        string directory = FindOriginalDevelopmentDirectory();
+        if (!Directory.Exists(directory))
+            return;
+
+        string[] files = Directory.EnumerateFiles(directory)
+            .Where(static path =>
+                path.EndsWith(".wlw", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".wlm", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".wll", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(static path => path, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Equal(70, files.Length);
+
+        var versions = new HashSet<ushort>();
+        foreach (string path in files)
+        {
+            byte[] original = File.ReadAllBytes(path);
+            WlFileDocument document = WlFileReader.Read(path);
+            versions.Add(document.Version);
+
+            using var output = new MemoryStream();
+            WlFileWriter.Write(output, document);
+            byte[] roundTripped = output.ToArray();
+
+            Assert.Equal(original.Length, roundTripped.Length);
+            Assert.True(
+                original.AsSpan().SequenceEqual(roundTripped),
+                $"WL* round-trip mismatch for {Path.GetFileName(path)}.");
+        }
+
+        Assert.Contains((ushort)0, versions);
+        Assert.Contains((ushort)1, versions);
+        Assert.Contains((ushort)2, versions);
+    }
+
+    [Fact]
+    public void WlFileReader_DecodesWeldLinksAndTrailingFooter()
+    {
+        string directory = FindOriginalDevelopmentDirectory();
+        if (!Directory.Exists(directory))
+            return;
+
+        string[] files = Directory.EnumerateFiles(directory)
+            .Where(static path =>
+                path.EndsWith(".wlw", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".wlm", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".wll", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(static path => path, StringComparer.Ordinal)
+            .ToArray();
+
+        int weldedSlots = 0;
+        bool sawVersion0 = false;
+        bool sawVersion1Or2 = false;
+
+        foreach (string path in files)
+        {
+            WlFileDocument document = WlFileReader.Read(path);
+            if (document.Version == 0)
+                sawVersion0 = true;
+            else
+                sawVersion1Or2 = true;
+
+            foreach (WlBlockRecord block in document.Blocks)
+            {
+                Assert.Equal(16, block.WeldLinks.Length);
+                Assert.Equal(16, block.TailPadding.Length);
+                foreach (WlWeldLink link in block.WeldLinks)
+                {
+                    Assert.InRange(link.SubIndex, 0u, 3u);
+                    if (!link.IsUnwelded)
+                    {
+                        Assert.InRange(link.NeighborBlockIndex, 0, document.Blocks.Count - 1);
+                        weldedSlots++;
+                    }
+                }
+            }
+        }
+
+        Assert.True(weldedSlots > 0, "Expected at least one welded slot in the corpus.");
+        Assert.True(sawVersion0, "Expected at least one version 0 WL* file.");
+        Assert.True(sawVersion1Or2, "Expected at least one version 1/2 WL* file.");
+    }
+
+    [Fact]
     public void HeightDifferenceDistribution_CalculatesQuartilesAndBuckets()
     {
         float[] diffs = [0.005f, 0.05f, 0.25f, 0.75f, 2.5f, 10.0f];
@@ -155,5 +243,27 @@ public sealed class LiquidConvergenceAnalyzerTests
         Assert.Equal(1, dist.HistogramBuckets[3]); // 0.50 .. 1.00
         Assert.Equal(1, dist.HistogramBuckets[4]); // 1.00 .. 5.00
         Assert.Equal(1, dist.HistogramBuckets[5]); // >= 5.00
+    }
+
+    private static string FindOriginalDevelopmentDirectory()
+    {
+        DirectoryInfo? current = new(AppContext.BaseDirectory);
+        while (current is not null)
+        {
+            if (File.Exists(Path.Combine(current.FullName, "WowViewer.slnx")))
+            {
+                return Path.Combine(
+                    current.FullName,
+                    "test_data",
+                    "original_development",
+                    "World",
+                    "Maps",
+                    "development");
+            }
+
+            current = current.Parent;
+        }
+
+        return string.Empty;
     }
 }

@@ -24,7 +24,7 @@ public static class LitProfileReader
     private const int ParameterBandSampleCount = 10;
     private const int Version02PreAlphaTrackCount = 9;
     private const int Version02PreAlphaGroupStride = 0x1484;
-    private const int Version02PreAlphaPrefixSize = 0x3C;
+    private const int Version02PreAlphaHeader0Size = 0x3C;
     private const int Version02PreAlphaDataSetSize = 0xA24;
 
     public static LitFileProfile Read(string path)
@@ -58,19 +58,25 @@ public static class LitProfileReader
             if (rawLightCount < -1)
                 throw new InvalidDataException($"Unsupported LIT light count {rawLightCount}; only -1 or a non-negative count is valid.");
 
-            bool hasEmbeddedVersion02Header = layout.IsPreAlphaVersion02;
-            int headerCount = hasEmbeddedVersion02Header ? 1 : Math.Max(rawLightCount, 0);
+            bool isPreAlphaVersion02 = layout.IsPreAlphaVersion02;
+            int headerCount = isPreAlphaVersion02 ? 2 : Math.Max(rawLightCount, 0);
             int dataLightCount = rawLightCount == -1 ? 1 : rawLightCount;
             int groupsPerLight = rawLightCount == -1 ? 1 : 4;
             long expectedLength;
             try
             {
-                expectedLength = rawLightCount == -1
-                    ? checked(FileHeaderSize + ((long)headerCount * LightHeaderSize) + layout.GroupStride)
-                    : checked(
+                expectedLength = isPreAlphaVersion02
+                    ? checked(
                         FileHeaderSize
-                        + ((long)headerCount * LightHeaderSize)
-                        + ((long)dataLightCount * groupsPerLight * layout.GroupStride));
+                        + Version02PreAlphaHeader0Size
+                        + LightHeaderSize
+                        + (2L * Version02PreAlphaDataSetSize))
+                    : rawLightCount == -1
+                        ? checked(FileHeaderSize + ((long)headerCount * LightHeaderSize) + layout.GroupStride)
+                        : checked(
+                            FileHeaderSize
+                            + ((long)headerCount * LightHeaderSize)
+                            + ((long)dataLightCount * groupsPerLight * layout.GroupStride));
             }
             catch (OverflowException ex)
             {
@@ -92,7 +98,7 @@ public static class LitProfileReader
             var headers = new List<LitLightHeaderProfile>(headerCount);
             for (int lightIndex = 0; lightIndex < headerCount; lightIndex++)
             {
-                headers.Add(layout.IsPreAlphaVersion02
+                headers.Add(isPreAlphaVersion02 && lightIndex == 0
                     ? ReadVersion02PreAlphaHeader(reader, lightIndex)
                     : ReadLightHeader(reader, lightIndex));
             }
@@ -100,12 +106,8 @@ public static class LitProfileReader
             var lights = new List<LitLightProfile>(dataLightCount);
             if (rawLightCount == -1)
             {
-                if (layout.IsPreAlphaVersion02)
+                if (isPreAlphaVersion02)
                 {
-                    byte[] prefix = reader.ReadBytes(Version02PreAlphaPrefixSize);
-                    if (prefix.Length != Version02PreAlphaPrefixSize)
-                        throw new EndOfStreamException();
-
                     LitLightGroupProfile primary = ReadVersion02PreAlphaDataSet(
                         reader,
                         groupIndex: 0,
@@ -117,7 +119,12 @@ public static class LitProfileReader
                     lights.Add(new LitLightProfile(
                         0,
                         headers[0],
-                        [primary, alternate],
+                        [primary],
+                        isPartial: true));
+                    lights.Add(new LitLightProfile(
+                        1,
+                        headers[1],
+                        [alternate],
                         isPartial: true));
                 }
                 else
@@ -191,6 +198,9 @@ public static class LitProfileReader
 
     private static LitLightHeaderProfile ReadVersion02PreAlphaHeader(BinaryReader reader, int lightIndex)
     {
+        // Header 0 is 60 bytes: chunkX/Y/radius, position, radius, and a 32-byte
+        // name. It has no Dropoff field. The 64-byte header that follows at
+        // 0x44..0x83 is a real second local light, not a zero prefix.
         int chunkX = reader.ReadInt32();
         int chunkY = reader.ReadInt32();
         int chunkRadius = reader.ReadInt32();
@@ -199,10 +209,6 @@ public static class LitProfileReader
         byte[] nameBytes = reader.ReadBytes(32);
         if (nameBytes.Length != 32)
             throw new EndOfStreamException();
-
-        // The pre-alpha header has no separate dropoff field. The final four
-        // bytes are reserved and must still be consumed to preserve alignment.
-        _ = reader.ReadUInt32();
 
         return new LitLightHeaderProfile(
             lightIndex,

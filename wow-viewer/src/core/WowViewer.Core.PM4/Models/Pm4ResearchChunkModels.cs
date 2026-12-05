@@ -101,6 +101,116 @@ public sealed record Pm4MprrEntry(
     public bool IsSentinel => Value1 == 0xFFFF;
 }
 
+/// <summary>
+/// Classification of one fixed 16-byte <c>MPRR</c> block.
+/// </summary>
+/// <remarks>
+/// <c>MPRR</c> is a 16-byte quadtree, not a <c>0xFFFF</c>-delimited run list. The byte at
+/// <c>+0x03</c> (the high byte of <see cref="MprrBlock16.Pair0High"/>) is the node type:
+/// <c>0</c> marks an internal quadtree node, any non-zero value marks a leaf. Liquid leaves
+/// carry bit <c>0x08</c> and a quarter-yard height at <c>+0x04</c>; non-liquid leaves store
+/// <c>0xFFFF</c> there. Internal nodes hold four 16-byte block indices in the low words of
+/// each pair.
+/// </remarks>
+public enum MprrBlockKind : byte
+{
+    /// <summary>Non-liquid leaf: <c>Pair[1] == (0xFFFF, 0x0000)</c>; <c>Pair[2..3]</c> are 512x512 bounds.</summary>
+    Leaf = 0,
+
+    /// <summary>Internal quadtree node: four child block indices, all below the block count.</summary>
+    InternalQuadtree = 1,
+
+    /// <summary>Liquid leaf variant: <c>Pair[1].Low != 0xFFFF</c> and type bit <c>0x08</c> set.</summary>
+    FlaggedVariant = 2,
+
+    /// <summary>Block that matches none of the verified shapes.</summary>
+    Unclassified = 3
+}
+
+/// <summary>
+/// One fixed 16-byte <c>MPRR</c> block (<c>4 x (ushort, ushort)</c>).
+/// </summary>
+public readonly record struct MprrBlock16(
+    int BlockIndex,
+    ushort Pair0Low,
+    ushort Pair0High,
+    ushort Pair1Low,
+    ushort Pair1High,
+    ushort MinX,
+    ushort MinY,
+    ushort MaxX,
+    ushort MaxY,
+    MprrBlockKind Kind)
+{
+    /// <summary>First <c>MPRL</c> index owned by a leaf.</summary>
+    public ushort MprlFirstIndex => Pair0Low;
+
+    /// <summary>Number of <c>MPRL</c> records owned by a leaf (low byte of <c>Pair0High</c>).</summary>
+    public byte MprlCount => (byte)(Pair0High & 0x00FF);
+
+    /// <summary>High flag byte at <c>+0x03</c> (the node type byte).</summary>
+    public byte HighFlags => (byte)(Pair0High >> 8);
+
+    /// <summary>True when the leaf type carries the liquid bit (<c>0x08</c>).</summary>
+    public bool IsLiquid => (HighFlags & 0x08) != 0;
+
+    /// <summary>Quarter-yard liquid height stored at <c>+0x04</c> (<c>-1</c> when absent).</summary>
+    public short LiquidHeightQuarterYards => unchecked((short)Pair1Low);
+
+    /// <summary>True when the leaf rectangle is ordered and inside the 512x512 tile grid.</summary>
+    public bool BoundsOrdered => MinX <= MaxX && MinY <= MaxY && MaxX < 512 && MaxY < 512;
+
+    /// <summary>True for both leaf shapes.</summary>
+    public bool IsLeaf => Kind is MprrBlockKind.Leaf or MprrBlockKind.FlaggedVariant;
+
+    /// <summary>True for an internal quadtree node.</summary>
+    public bool IsInternalQuadtree => Kind == MprrBlockKind.InternalQuadtree;
+
+    /// <summary>Four child block indices stored in the low words of each pair.</summary>
+    public IReadOnlyList<int> ChildBlockIndices => [Pair0Low, Pair1Low, MinX, MaxX];
+
+    /// <summary>
+    /// Classifies a raw 16-byte block. <paramref name="blockCount"/> is the number of 16-byte
+    /// blocks in the chunk and is required to validate internal child pointers.
+    /// </summary>
+    public static MprrBlockKind Classify(
+        ushort pair0Low,
+        ushort pair0High,
+        ushort pair1Low,
+        ushort pair1High,
+        ushort pair2Low,
+        ushort pair2High,
+        ushort pair3Low,
+        ushort pair3High,
+        int blockCount)
+    {
+        bool hasLeafType = (pair0High >> 8) != 0;
+        if (hasLeafType)
+        {
+            if (pair1Low == 0xFFFF && pair1High == 0)
+                return MprrBlockKind.Leaf;
+
+            if (pair1Low != 0xFFFF && ((pair0High >> 8) & 0x08) != 0)
+                return MprrBlockKind.FlaggedVariant;
+
+            return MprrBlockKind.Unclassified;
+        }
+
+        if (pair1High == 0
+            && pair2High == 0
+            && pair3High == 0
+            && pair0Low < blockCount
+            && pair1Low < blockCount
+            && pair2Low < blockCount
+            && pair3Low < blockCount)
+        {
+            return MprrBlockKind.InternalQuadtree;
+        }
+
+        return MprrBlockKind.Unclassified;
+    }
+}
+
 public sealed record Pm4MdbhEntry(uint DestructibleBuildingCount);
 
 public sealed record Pm4MdbiEntry(uint DestructibleBuildingIndex);

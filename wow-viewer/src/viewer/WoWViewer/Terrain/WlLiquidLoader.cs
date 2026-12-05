@@ -2,7 +2,8 @@ using System.Numerics;
 using WoWViewer.DataSources;
 using WoWViewer.Logging;
 using WoWViewer.Rendering;
-using WowViewer.Core.IO.Liquids;
+using WowViewer.Core.IO.Maps;
+using WowViewer.Core.Maps;
 
 namespace WoWViewer.Terrain;
 
@@ -82,7 +83,7 @@ public class WlLiquidLoader
 
                     using var ms = new MemoryStream(data);
                     using var br = new BinaryReader(ms);
-                    var wl = WlFile.Read(br, path);
+                    var wl = WlFileReader.Read(br, path);
 
                     if (wl.Blocks.Count == 0) continue;
 
@@ -110,7 +111,7 @@ public class WlLiquidLoader
     /// <summary>
     /// Convert a parsed WlFile into one or more renderable WlLiquidBody entries.
     /// </summary>
-    private static List<WlLiquidBody> ConvertToLiquidBodies(WlFile wl, string sourcePath)
+    private static List<WlLiquidBody> ConvertToLiquidBodies(WlFileDocument wl, string sourcePath)
     {
         var bodies = new List<WlLiquidBody>();
         if (wl.Blocks.Count == 0)
@@ -119,7 +120,7 @@ public class WlLiquidLoader
         string name = Path.GetFileNameWithoutExtension(sourcePath);
 
         // Map WL liquid type to our LiquidType enum
-        LiquidType liquidType = wl.Header.LiquidType switch
+        LiquidType liquidType = wl.LiquidType switch
         {
             WlLiquidType.Ocean => LiquidType.Ocean,
             WlLiquidType.Magma => LiquidType.Magma,
@@ -144,7 +145,7 @@ public class WlLiquidLoader
                 name,
                 sourcePath,
                 liquidType,
-                wl.Header.FileType,
+                wl.Format,
                 groupedBlocks[bodyIndex],
                 bodyIndex,
                 groupedBlocks.Count);
@@ -390,12 +391,12 @@ public class WlLiquidLoader
         indices = fragmentIndices.ToArray();
     }
 
-    private static List<WlBodyBlock> BuildBodyBlocks(WlFile wl)
+    private static List<WlBodyBlock> BuildBodyBlocks(WlFileDocument wl)
     {
         var blocks = new List<WlBodyBlock>(wl.Blocks.Count);
         for (int blockIndex = 0; blockIndex < wl.Blocks.Count; blockIndex++)
         {
-            WlBlock source = wl.Blocks[blockIndex];
+            WlBlockRecord source = wl.Blocks[blockIndex];
             var transformedVertices = new Vector3[source.Vertices.Length];
             for (int vertexIndex = 0; vertexIndex < source.Vertices.Length; vertexIndex++)
                 transformedVertices[vertexIndex] = ApplyWlTransform(source.Vertices[vertexIndex]);
@@ -422,10 +423,11 @@ public class WlLiquidLoader
 
             var hash = new HashCode();
             int nonZeroMetadataWords = 0;
-            for (int i = 0; i < source.Data.Length; i++)
+            ushort[] dataWords = source.ToDataWords();
+            for (int i = 0; i < dataWords.Length; i++)
             {
-                hash.Add(source.Data[i]);
-                if (source.Data[i] != 0)
+                hash.Add(dataWords[i]);
+                if (dataWords[i] != 0)
                     nonZeroMetadataWords++;
             }
 

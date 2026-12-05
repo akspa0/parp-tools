@@ -1801,11 +1801,11 @@ public static class AdtTensorPackBuilder
             return (null, null, null, false);
 
         bool readFailed = false;
-        var readableFiles = new List<WlFile>();
+        var readableFiles = new List<WlFileDocument>();
 
         foreach (string wlPath in wlFiles)
         {
-            WlFile wl;
+            WlFileDocument wl;
             try
             {
                 wl = WlFileReader.Read(wlPath);

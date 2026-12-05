@@ -82,6 +82,9 @@ public sealed class LitListEntrySummary
 
     public bool HasName => !string.IsNullOrWhiteSpace(Name);
 
-    /// <summary>Outer influence radius in renderer world units.</summary>
-    public float OuterRadius => MathF.Max(LightRadius, LightRadius + MathF.Max(LightDropoff, 0f));
+    /// <summary>
+    /// Outer influence radius in renderer world units. <c>Dropoff</c> is the outer
+    /// <c>FalloffEnd</c> radius, not an additive distance.
+    /// </summary>
+    public float OuterRadius => MathF.Max(LightRadius, LightDropoff);
 }

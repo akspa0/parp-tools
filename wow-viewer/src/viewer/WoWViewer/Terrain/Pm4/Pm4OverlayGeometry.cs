@@ -306,7 +306,7 @@ internal static class Pm4OverlayGeometry
             List<Pm4IndexedSurface> surfaceGroup = seedGroup.Surfaces;
             Pm4AxisConvention ck24AxisConvention = fileAxisConvention;
             List<MsurEntry> ck24Surfaces = surfaceGroup.Select(static entry => entry.Surface).ToList();
-            List<MprlEntry> ck24PositionRefs = CollectLinkedPositionRefs(pm4, surfaceGroup);
+            List<MprlEntry> ck24PositionRefs = CollectLinkedPositionRefs(pm4, surfaceGroup, tileX, tileY);
             CorePm4CoordinateModeResolution seedCoordinateModeResolution = ResolveCk24CoordinateModeResolution(
                 pm4,
                 ck24Surfaces,
@@ -339,9 +339,9 @@ internal static class Pm4OverlayGeometry
                 if (linkedGroup.Count == 0 || tileLineBudget <= 0)
                     continue;
 
-                uint dominantLinkGroupObjectId = SelectDominantMslkGroupObjectId(pm4, linkedGroup);
+                uint dominantLinkGroupObjectId = SelectDominantMslkGroupObjectId(pm4, linkedGroup, tileX, tileY);
                 List<MsurEntry> linkedSurfaces = linkedGroup.Select(static entry => entry.Surface).ToList();
-                List<MprlEntry> linkedPositionRefs = CollectLinkedPositionRefs(pm4, linkedGroup);
+                List<MprlEntry> linkedPositionRefs = CollectLinkedPositionRefs(pm4, linkedGroup, tileX, tileY);
                 Pm4LinkedPositionRefSummary linkedPositionRefSummary = SummarizeLinkedPositionRefs(linkedPositionRefs);
 
                 CorePm4CoordinateModeResolution linkedCoordinateModeResolution = ResolveCk24CoordinateModeResolution(
@@ -382,16 +382,11 @@ internal static class Pm4OverlayGeometry
                 // MSUR.MsviFirstIndex is the surface's window start, so it recovers the surface
                 // index after the split helpers have reduced indexed surfaces to bare entries.
                 Dictionary<uint, int> surfaceIndexByMsviFirst = [];
-                if (includePathWalls)
-                {
-                    foreach (Pm4IndexedSurface indexed in linkedGroup)
-                        surfaceIndexByMsviFirst[indexed.Surface.MsviFirstIndex] = indexed.SurfaceIndex;
-                }
+                foreach (Pm4IndexedSurface indexed in linkedGroup)
+                    surfaceIndexByMsviFirst[indexed.Surface.MsviFirstIndex] = indexed.SurfaceIndex;
 
-                bool allowNestedSeedSplits = !seedGroup.RequiresConnectivitySeedSplit;
-                List<List<MsurEntry>> anchorGroups = splitCk24ByMscnRef && allowNestedSeedSplits
-                    ? SplitSurfaceGroupByMscnRef(linkedSurfaces)
-                    : new List<List<MsurEntry>> { linkedSurfaces };
+                // MSUR._0x18 is the MSLK window start, not an MSCN index. Do not split by it.
+                List<List<MsurEntry>> anchorGroups = new List<List<MsurEntry>> { linkedSurfaces };
 
                 foreach (List<MsurEntry> anchorGroup in anchorGroups)
                 {
@@ -416,21 +411,22 @@ internal static class Pm4OverlayGeometry
 
                         diagnostics.DroppedOutOfRangeMsviCount += componentRejectedOutOfRange;
 
-                        // Append this component's wall faces to the same mesh, so they render,
-                        // pick and select as part of the object they stand on.
+                        HashSet<int> componentSurfaceIndices = [];
+                        foreach (MsurEntry componentSurface in component)
+                        {
+                            if (surfaceIndexByMsviFirst.TryGetValue(componentSurface.MsviFirstIndex, out int surfaceIndex))
+                                componentSurfaceIndices.Add(surfaceIndex);
+                        }
+
+                        // Keep MSLK wall/step geometry in dedicated buffers so it can use
+                        // ColorWall and toggle independently via Pm4ShowPathWalls.
+                        var componentWallLines = new List<Pm4LineSegment>();
+                        var componentWallTriangles = new List<Pm4Triangle>();
                         if (includePathWalls && mslkWindowsBySurface.Count > 0 && tileTriangleBudget > 0)
                         {
-                            HashSet<int> componentSurfaceIndices = [];
-                            foreach (MsurEntry componentSurface in component)
-                            {
-                                if (surfaceIndexByMsviFirst.TryGetValue(componentSurface.MsviFirstIndex, out int surfaceIndex))
-                                    componentSurfaceIndices.Add(surfaceIndex);
-                            }
-
                             if (componentSurfaceIndices.Count > 0)
                             {
-                                var wallLines = new List<Pm4LineSegment>();
-                                List<Pm4Triangle> wallTriangles = BuildMslkWallTriangles(
+                                componentWallTriangles = BuildMslkWallTriangles(
                                     pm4,
                                     componentSurfaceIndices,
                                     mslkWindowsBySurface,
@@ -440,17 +436,16 @@ internal static class Pm4OverlayGeometry
                                     ck24AxisConvention,
                                     linkedPlanarTransform,
                                     Math.Max(0, tileTriangleBudget - triangles.Count),
-                                    wallLines,
+                                    componentWallLines,
                                     Math.Max(0, tileLineBudget - lines.Count),
                                     out int componentWallFaces);
 
                                 diagnostics.WallFaceCount += componentWallFaces;
-                                triangles.AddRange(wallTriangles);
-                                lines.AddRange(wallLines);
                             }
                         }
 
-                        if (lines.Count == 0 && triangles.Count == 0)
+                        if (lines.Count == 0 && triangles.Count == 0
+                            && componentWallLines.Count == 0 && componentWallTriangles.Count == 0)
                         {
                             diagnostics.DroppedEmptyComponentCount++;
                             continue;
@@ -473,7 +468,7 @@ internal static class Pm4OverlayGeometry
                             linkedWorldPivot,
                             linkedWorldYawCorrection);
 
-                        objects.Add(new Pm4OverlayObject(
+                        var overlayObject = new Pm4OverlayObject(
                             sourcePath,
                             mshdGrouping.Field00,
                             mshdGrouping.RegionId,
@@ -495,7 +490,17 @@ internal static class Pm4OverlayGeometry
                             componentPlacementAnchor,
                             linkedRendererFrameRotationRadians,
                             linkedPlanarTransform,
-                            linkedConnectorKeys));
+                            linkedConnectorKeys);
+                        overlayObject.OwnedSurfaceIndices = componentSurfaceIndices;
+                        overlayObject.MslkCrossTileTargets = BuildCrossTileTargets(
+                            pm4,
+                            mslkWindowsBySurface,
+                            componentSurfaceIndices,
+                            tileX,
+                            tileY);
+                        overlayObject.WallTriangles = componentWallTriangles;
+                        overlayObject.WallLines = componentWallLines;
+                        objects.Add(overlayObject);
 
                         // Collect MSLK.TypeFlags from surfaces in this component.
                         // Match MSLK.RefIndex against the MSUR entry at that index position.
@@ -829,7 +834,7 @@ internal static class Pm4OverlayGeometry
         return components;
     }
 
-    internal static uint SelectDominantMslkGroupObjectId(Pm4File pm4, IReadOnlyList<Pm4IndexedSurface> surfaces)
+    internal static uint SelectDominantMslkGroupObjectId(Pm4File pm4, IReadOnlyList<Pm4IndexedSurface> surfaces, int tileX, int tileY)
     {
         IReadOnlyList<CorePm4MslkEntry> linkEntries = pm4.KnownChunks.Mslk;
         if (surfaces.Count == 0 || linkEntries.Count == 0)
@@ -847,7 +852,7 @@ internal static class Pm4OverlayGeometry
             if (link.GroupObjectId == 0)
                 continue;
 
-            if (!LinkReferencesSurface(link, surfaceIndices, surfaceCount))
+            if (!LinkReferencesSurface(link, surfaceIndices, surfaceCount, tileX, tileY))
                 continue;
 
             int nextCount = 1;
@@ -865,7 +870,7 @@ internal static class Pm4OverlayGeometry
         return bestGroupObjectId;
     }
 
-    internal static List<MprlEntry> CollectLinkedPositionRefs(Pm4File pm4, IReadOnlyList<Pm4IndexedSurface> surfaces)
+    internal static List<MprlEntry> CollectLinkedPositionRefs(Pm4File pm4, IReadOnlyList<Pm4IndexedSurface> surfaces, int tileX, int tileY)
     {
         var refs = new List<MprlEntry>();
         IReadOnlyList<CorePm4MslkEntry> linkEntries = pm4.KnownChunks.Mslk;
@@ -875,68 +880,56 @@ internal static class Pm4OverlayGeometry
 
         int surfaceCount = pm4.KnownChunks.Msur.Count;
         var surfaceIndices = new HashSet<int>(surfaces.Select(static surface => surface.SurfaceIndex));
-        var seenRefIndices = new HashSet<int>();
-        HashSet<uint> groupObjectIds = CollectMslkGroupObjectIds(linkEntries, surfaceIndices, surfaceCount);
 
-        if (groupObjectIds.Count > 0)
+        // MPRL._0x04 is the touched MSUR polygon index, not an MSLK.RefIndex. Join the
+        // position refs to the link's dense connection id (MSLK._0x04) instead.
+        var positionRefsByConnectionId = new Dictionary<uint, List<MprlEntry>>();
+        for (int i = 0; i < positionRefs.Count; i++)
         {
-            for (int i = 0; i < linkEntries.Count; i++)
+            MprlEntry positionRef = positionRefs[i];
+            if (!positionRefsByConnectionId.TryGetValue(positionRef.Unk04, out List<MprlEntry>? matches))
             {
-                CorePm4MslkEntry link = linkEntries[i];
-                if (link.GroupObjectId == 0 || !groupObjectIds.Contains(link.GroupObjectId))
-                    continue;
-                if ((uint)link.RefIndex >= (uint)positionRefs.Count)
-                    continue;
-                if (!seenRefIndices.Add(link.RefIndex))
-                    continue;
-
-                refs.Add(positionRefs[link.RefIndex]);
+                matches = new List<MprlEntry>();
+                positionRefsByConnectionId[positionRef.Unk04] = matches;
             }
 
-            if (refs.Count > 0)
-                return refs;
+            matches.Add(positionRef);
         }
 
-        for (int i = 0; i < linkEntries.Count; i++)
-        {
-            CorePm4MslkEntry link = linkEntries[i];
-            if ((uint)link.RefIndex >= (uint)positionRefs.Count)
-                continue;
-
-            if (!LinkReferencesSurface(link, surfaceIndices, surfaceCount))
-                continue;
-
-            if (!seenRefIndices.Add(link.RefIndex))
-                continue;
-
-            refs.Add(positionRefs[link.RefIndex]);
-        }
-
-        return refs;
-    }
-
-    internal static HashSet<uint> CollectMslkGroupObjectIds(
-        IReadOnlyList<CorePm4MslkEntry> linkEntries,
-        HashSet<int> surfaceIndices,
-        int surfaceCount)
-    {
-        var groupObjectIds = new HashSet<uint>();
+        var seen = new HashSet<MprlEntry>();
         for (int i = 0; i < linkEntries.Count; i++)
         {
             CorePm4MslkEntry link = linkEntries[i];
             if (link.GroupObjectId == 0)
                 continue;
-            if (!LinkReferencesSurface(link, surfaceIndices, surfaceCount))
+            if (!LinkReferencesSurface(link, surfaceIndices, surfaceCount, tileX, tileY))
+                continue;
+            if (!positionRefsByConnectionId.TryGetValue(link.GroupObjectId, out List<MprlEntry>? matches))
                 continue;
 
-            groupObjectIds.Add(link.GroupObjectId);
+            for (int m = 0; m < matches.Count; m++)
+            {
+                if (seen.Add(matches[m]))
+                    refs.Add(matches[m]);
+            }
         }
 
-        return groupObjectIds;
+        return refs;
     }
 
     internal static bool LinkReferencesSurface(MslkEntry link, HashSet<int> surfaceIndices, int surfaceCount)
+        => LinkReferencesSurface(link, surfaceIndices, surfaceCount, tileX: null, tileY: null);
+
+    internal static bool LinkReferencesSurface(MslkEntry link, HashSet<int> surfaceIndices, int surfaceCount, int? tileX, int? tileY)
     {
+        if (tileX.HasValue && tileY.HasValue)
+        {
+            int targetTileX = (int)(link.LinkId & 0xFF);
+            int targetTileY = (int)((link.LinkId >> 8) & 0xFF);
+            if (targetTileX != tileX.Value || targetTileY != tileY.Value)
+                return false;
+        }
+
         // The current shared PM4 reader exposes surface linkage through RefIndex.
         if (link.RefIndex < surfaceCount && surfaceIndices.Contains(link.RefIndex))
             return true;
@@ -1272,6 +1265,45 @@ internal static class Pm4OverlayGeometry
         return windowsBySurface;
     }
 
+    /// <summary>
+    /// Collects MSLK links from the component's surfaces that target a different tile.
+    /// </summary>
+    internal static List<WowViewer.Core.PM4.Models.Pm4CrossTileLinkTarget> BuildCrossTileTargets(
+        Pm4File pm4,
+        IReadOnlyDictionary<int, List<int>> mslkWindowsBySurface,
+        IReadOnlySet<int> surfaceIndices,
+        int tileX,
+        int tileY)
+    {
+        var targets = new List<WowViewer.Core.PM4.Models.Pm4CrossTileLinkTarget>();
+        if (surfaceIndices.Count == 0 || mslkWindowsBySurface.Count == 0)
+            return targets;
+
+        var seen = new HashSet<(int TileX, int TileY, int SurfaceIndex)>();
+        foreach (int surfaceIndex in surfaceIndices)
+        {
+            if (!mslkWindowsBySurface.TryGetValue(surfaceIndex, out List<int>? linkIndices))
+                continue;
+
+            foreach (int linkIndex in linkIndices)
+            {
+                if ((uint)linkIndex >= (uint)pm4.KnownChunks.Mslk.Count)
+                    continue;
+
+                MslkEntry link = pm4.KnownChunks.Mslk[linkIndex];
+                int targetTileX = (int)(link.LinkId & 0xFF);
+                int targetTileY = (int)((link.LinkId >> 8) & 0xFF);
+                if (targetTileX == tileX && targetTileY == tileY)
+                    continue;
+
+                if (seen.Add((targetTileX, targetTileY, link.RefIndex)))
+                    targets.Add(new WowViewer.Core.PM4.Models.Pm4CrossTileLinkTarget(targetTileX, targetTileY, link.RefIndex));
+            }
+        }
+
+        return targets;
+    }
+
     internal static List<Pm4LineSegment> BuildFallbackMeshLines(
         Pm4File pm4,
         int tileX,
@@ -1416,20 +1448,6 @@ internal static class Pm4OverlayGeometry
         }
 
         return components;
-    }
-
-    internal static List<List<MsurEntry>> SplitSurfaceGroupByMscnRef(IReadOnlyList<MsurEntry> surfaces)
-    {
-        if (surfaces.Count <= 1)
-            return new List<List<MsurEntry>> { surfaces.ToList() };
-
-        var groups = surfaces
-            .GroupBy(static surface => surface.MscnRefIndex)
-            .Select(static group => group.ToList())
-            .Where(static group => group.Count > 0)
-            .ToList();
-
-        return groups.Count > 0 ? groups : new List<List<MsurEntry>> { surfaces.ToList() };
     }
 
     internal static IReadOnlyList<Pm4ConnectorKey> BuildCk24ConnectorKeys(

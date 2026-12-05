@@ -94,7 +94,7 @@ public sealed class LitProfileReaderTests
     public void Read_NegativeCountVersion02_ProducesObservedPreAlphaPartialShape()
     {
         byte[] bytes = CreateVersion02PreAlphaPartialFixture();
-        Assert.Equal(8 + 64 + 0x1484, bytes.Length);
+        Assert.Equal(8 + 60 + 64 + (2 * 0xA24), bytes.Length);
         using var stream = new MemoryStream(bytes, writable: false);
 
         LitFileProfile profile = LitProfileReader.Read(stream, "legacy.lit");
@@ -105,12 +105,14 @@ public sealed class LitProfileReaderTests
         Assert.Equal(9, profile.TrackCount);
         Assert.Equal(0x1484, profile.GroupStride);
 
-        LitLightProfile light = Assert.Single(profile.Lights);
-        Assert.True(light.IsPartial);
-        Assert.Equal("Global Light", light.Header!.Name);
-        Assert.True(light.Header.IsDefault);
-        Assert.Equal(2, light.Groups.Count);
-        LitLightGroupProfile group = light.Groups[0];
+        Assert.Equal(2, profile.Lights.Count);
+
+        LitLightProfile global = profile.Lights[0];
+        Assert.True(global.IsPartial);
+        Assert.Equal("Global Light", global.Header!.Name);
+        Assert.True(global.Header.IsDefault);
+        Assert.Single(global.Groups);
+        LitLightGroupProfile group = global.Groups[0];
         Assert.Equal(LitLightGroupKind.Partial, group.Kind);
         Assert.Equal(0xA24, group.EncodedSize);
         Assert.Equal(9, group.Tracks.Count);
@@ -124,8 +126,77 @@ public sealed class LitProfileReaderTests
         Assert.Equal(4, group.Tracks[0].DeclaredLength);
         Assert.Equal(3, group.Tracks[8].DeclaredLength);
         Assert.Equal(new Vector3(0x0C / 255f, 0x3E / 255f, 0xFB / 255f), group.Tracks[0].Evaluate(0f));
-        Assert.Equal(LitLightGroupKind.LegacyPartialAlternate, light.Groups[1].Kind);
-        Assert.Equal(9, light.Groups[1].Tracks.Count);
+
+        LitLightProfile local = profile.Lights[1];
+        Assert.True(local.IsPartial);
+        Assert.Equal("a", local.Header!.Name);
+        Assert.False(local.Header.IsDefault);
+        Assert.Equal(7920f, local.Header.Radius);
+        Assert.Equal(12000f, local.Header.Dropoff);
+        Assert.Single(local.Groups);
+        Assert.Equal(LitLightGroupKind.LegacyPartialAlternate, local.Groups[0].Kind);
+        Assert.Equal(9, local.Groups[0].Tracks.Count);
+        Assert.Equal(12000f, local.Groups[0].FloatBands[0].Samples[0]);
+        Assert.Equal(0.5f, local.Groups[0].FloatBands[1].Samples[0]);
+    }
+
+    [Fact]
+    public void Read_RealAreatestLit_DecodesSecondLocalHeaderAndDataSetOne()
+    {
+        string path = FindLitFile("areatest.lit");
+        if (!File.Exists(path))
+            return;
+
+        LitFileProfile profile = LitProfileReader.Read(path);
+
+        Assert.Equal(LitProfileReader.Version02, profile.VersionNumber);
+        Assert.Equal(-1, profile.RawLightCount);
+        Assert.Equal(2, profile.Lights.Count);
+
+        LitLightProfile global = profile.Lights[0];
+        Assert.True(global.Header!.IsDefault);
+        Assert.Equal("Global Light", global.Header.Name);
+        Assert.Equal(LitLightGroupKind.Partial, global.Groups[0].Kind);
+
+        LitLightProfile local = profile.Lights[1];
+        Assert.False(local.Header!.IsDefault);
+        Assert.Equal("a", local.Header.Name);
+        Assert.Equal(7920f, local.Header.Radius);
+        Assert.Equal(12000f, local.Header.Dropoff);
+        Assert.Equal(LitLightGroupKind.LegacyPartialAlternate, local.Groups[0].Kind);
+        Assert.Equal(9, local.Groups[0].Tracks.Count);
+        Assert.All(local.Groups[0].Tracks, track => Assert.Equal(1, track.DeclaredLength));
+        Assert.Equal(1440, local.Groups[0].Tracks[0].Keyframes[0].TimeOfDay);
+        Assert.Equal(12000f, local.Groups[0].FloatBands[0].Samples[0]);
+        Assert.Equal(0.5f, local.Groups[0].FloatBands[1].Samples[0]);
+    }
+
+    [Fact]
+    public void Read_RealLightsLit_TreatsDropoffAsOuterFalloffEnd()
+    {
+        string path = FindLitFile("lights.lit");
+        if (!File.Exists(path))
+            return;
+
+        LitFileProfile profile = LitProfileReader.Read(path);
+
+        Assert.Equal(LitProfileReader.Version84, profile.VersionNumber);
+        Assert.Equal(57, profile.RawLightCount);
+
+        int localLights = 0;
+        foreach (LitLightProfile light in profile.Lights)
+        {
+            if (light.Header is null || light.Header.IsDefault)
+                continue;
+
+            localLights++;
+            Assert.True(
+                light.Header.Dropoff >= light.Header.Radius,
+                $"Light {light.Index} has Dropoff {light.Header.Dropoff} < Radius {light.Header.Radius}.");
+            Assert.Equal(light.Header.WorldDropoff, light.Header.WorldOuterRadius, 5);
+        }
+
+        Assert.Equal(56, localLights);
     }
 
     [Fact]
@@ -228,9 +299,10 @@ public sealed class LitProfileReaderTests
         writer.Write(LitProfileReader.Version02);
         writer.Write(-1);
 
+        // Header 0: 60 bytes, no Dropoff.
         writer.Write(-1);
         writer.Write(-1);
-        writer.Write(-1);
+        writer.Write(0);
         writer.Write(0f);
         writer.Write(0f);
         writer.Write(0f);
@@ -238,10 +310,9 @@ public sealed class LitProfileReaderTests
         byte[] nameBytes = new byte[32];
         Encoding.UTF8.GetBytes("Global Light").CopyTo(nameBytes, 0);
         writer.Write(nameBytes);
-        writer.Write(0);
 
-        for (int index = 0; index < 15; index++)
-            writer.Write(0);
+        // Header 1: 64 bytes, with Dropoff.
+        WriteLightHeader(writer, 0, 0, 0, new Vector3(588000f, 0f, 1116000f), 7920f, 12000f, "a");
 
         WriteVersion02PreAlphaDataSet(
             writer,
@@ -271,6 +342,30 @@ public sealed class LitProfileReaderTests
             secondFloatBandValue: 0.5f);
 
         return stream.ToArray();
+    }
+
+    private static string FindLitFile(string fileName)
+    {
+        DirectoryInfo? current = new(AppContext.BaseDirectory);
+        while (current is not null)
+        {
+            if (File.Exists(Path.Combine(current.FullName, "WowViewer.slnx")))
+            {
+                return Path.Combine(
+                    current.FullName,
+                    "test_data",
+                    "WoWMuseum",
+                    "335-dev",
+                    "World",
+                    "Maps",
+                    "development",
+                    fileName);
+            }
+
+            current = current.Parent;
+        }
+
+        return string.Empty;
     }
 
     private static void WriteVersion02PreAlphaDataSet(

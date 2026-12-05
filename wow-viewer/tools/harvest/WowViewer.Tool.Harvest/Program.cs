@@ -52,7 +52,7 @@ static class Program
     private sealed class WlLooseFileEntry
     {
         public required string Path { get; init; }
-        public required WlFile File { get; init; }
+        public required WlFileDocument File { get; init; }
     }
 
     private readonly record struct HarvestTileJob(int Order, int TileX, int TileY);

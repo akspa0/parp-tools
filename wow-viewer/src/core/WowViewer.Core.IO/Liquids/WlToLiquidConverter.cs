@@ -1,4 +1,5 @@
 using System.Numerics;
+using WowViewer.Core.Maps;
 
 namespace WowViewer.Core.IO.Liquids;
 
@@ -17,14 +18,14 @@ public static class WlToLiquidConverter
     /// <summary>
     /// Converts a WL file to MCLQ chunks grouped by ADT tile.
     /// </summary>
-    public static WlToMclqResult ConvertToMclq(WlFile wlFile)
+    public static WlToMclqResult ConvertToMclq(WlFileDocument wlFile)
     {
         var result = new WlToMclqResult
         {
-            LiquidType = wlFile.Header.LiquidType
+            LiquidType = wlFile.LiquidType
         };
 
-        var mclqType = MapWlTypeToMclqType(wlFile.Header.LiquidType);
+        var mclqType = MapWlTypeToMclqType(wlFile.LiquidType);
 
         foreach (var block in wlFile.Blocks)
         {
@@ -46,7 +47,7 @@ public static class WlToLiquidConverter
     /// Generates MCLQ chunk data from a WL block.
     /// Upscales 4x4 vertex grid to 9x9 MCLQ height grid using bilinear interpolation.
     /// </summary>
-    private static WlMclqChunkData GenerateMclqFromBlock(WlBlock block, MclqLiquidType liquidType, int chunkX, int chunkY)
+    private static WlMclqChunkData GenerateMclqFromBlock(WlBlockRecord block, MclqLiquidType liquidType, int chunkX, int chunkY)
     {
         var mclq = new WlMclqChunkData
         {
@@ -138,14 +139,14 @@ public static class WlToLiquidConverter
     /// <summary>
     /// Converts a WL file to MH2O instances grouped by ADT tile.
     /// </summary>
-    public static WlToMh2oResult ConvertToMh2o(WlFile wlFile)
+    public static WlToMh2oResult ConvertToMh2o(WlFileDocument wlFile)
     {
         var result = new WlToMh2oResult
         {
-            LiquidType = wlFile.Header.LiquidType
+            LiquidType = wlFile.LiquidType
         };
 
-        ushort liquidTypeId = MapWlTypeToMh2oTypeId(wlFile.Header.LiquidType);
+        ushort liquidTypeId = MapWlTypeToMh2oTypeId(wlFile.LiquidType);
 
         foreach (var block in wlFile.Blocks)
         {
@@ -171,7 +172,7 @@ public static class WlToLiquidConverter
         return result;
     }
 
-    private static WlMh2oChunkData GenerateMh2oFromBlock(WlBlock block, ushort liquidTypeId)
+    private static WlMh2oChunkData GenerateMh2oFromBlock(WlBlockRecord block, ushort liquidTypeId)
     {
         var chunk = new WlMh2oChunkData
         {
@@ -214,7 +215,7 @@ public static class WlToLiquidConverter
         return chunk;
     }
 
-    private static void MergeMh2oChunk(WlMh2oChunkData existing, WlBlock newBlock)
+    private static void MergeMh2oChunk(WlMh2oChunkData existing, WlBlockRecord newBlock)
     {
         var heights4x4 = newBlock.GetHeights4x4();
 
