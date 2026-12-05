@@ -5,8 +5,8 @@ namespace WowViewer.Core.IO.Maps;
 /// <summary>World placement convention for WL* project planes.</summary>
 public enum WlCoordinateMode
 {
-    /// <summary>Place at WoW world coordinates <c>(MapOrigin - v.Y, MapOrigin - v.X, v.Z)</c>.</summary>
-    WowWorldAligned,
+/// <summary>Place at renderer coordinates <c>(v.Y, v.X, v.Z)</c> — a pure axis swap.</summary>
+WowWorldAligned,
 
     /// <summary>Legacy diagnostic mode: keep raw X/Y (and any viewer rotation/translation).</summary>
     LegacyUnswapped
@@ -33,10 +33,15 @@ public static class WlDisplayProcessor
 {
     public const float MapOrigin = 17066.666f;
 
-    /// <summary>Maps a raw WL* vertex into viewer world space for the selected coordinate mode.</summary>
+    /// <summary>
+    /// Maps a raw WL* vertex into renderer space for the selected coordinate mode.
+    /// Raw WL* X/Y are already WoW world coordinates in [-MapOrigin, +MapOrigin]; the renderer
+    /// terrain uses the same range. Only the axes are swapped — subtracting MapOrigin here would
+    /// push every body outside the map (the 2026-12-05 "buried water" regression).
+    /// </summary>
     public static Vector3 ToWorld(Vector3 raw, WlCoordinateMode mode) => mode switch
     {
-        WlCoordinateMode.WowWorldAligned => new Vector3(MapOrigin - raw.Y, MapOrigin - raw.X, raw.Z),
+        WlCoordinateMode.WowWorldAligned => new Vector3(raw.Y, raw.X, raw.Z),
         _ => raw
     };
 

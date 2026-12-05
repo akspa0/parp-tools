@@ -273,8 +273,9 @@ public sealed class LiquidConvergenceAnalyzerTests
         var raw = new Vector3(100f, 200f, 30f);
         Vector3 world = WlDisplayProcessor.ToWorld(raw, WlCoordinateMode.WowWorldAligned);
 
-        Assert.Equal(WlDisplayProcessor.MapOrigin - 200f, world.X, 4);
-        Assert.Equal(WlDisplayProcessor.MapOrigin - 100f, world.Y, 4);
+        // Raw WL* X/Y are already renderer-range WoW coordinates; only the axes swap.
+        Assert.Equal(200f, world.X, 4);
+        Assert.Equal(100f, world.Y, 4);
         Assert.Equal(30f, world.Z, 4);
         Assert.Equal(raw, WlDisplayProcessor.ToWorld(raw, WlCoordinateMode.LegacyUnswapped));
     }
@@ -338,8 +339,8 @@ public sealed class LiquidConvergenceAnalyzerTests
                 foreach (Vector3 rawVertex in block.Vertices)
                 {
                     Vector3 world = WlDisplayProcessor.ToWorld(rawVertex, WlCoordinateMode.WowWorldAligned);
-                    int tileX = (int)MathF.Floor(world.X / WlLiquidRasterizer.TileWorldSize);
-                    int tileY = (int)MathF.Floor(world.Y / WlLiquidRasterizer.TileWorldSize);
+                    int tileX = (int)MathF.Floor((WlDisplayProcessor.MapOrigin - world.X) / WlLiquidRasterizer.TileWorldSize);
+                    int tileY = (int)MathF.Floor((WlDisplayProcessor.MapOrigin - world.Y) / WlLiquidRasterizer.TileWorldSize);
                     if ((uint)tileX >= 64u || (uint)tileY >= 64u)
                         continue;
 
