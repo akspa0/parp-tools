@@ -610,7 +610,9 @@ public static class Pm4Phase0ForensicProbe
                     s2.M2ZeroHeight++;
             }
 
-            // Titi: class 20 is the "too steep" class (normal z ~0.3); others >= 0.6.
+            // Historical Titi note: class 20 was called "too steep" (normal z ~0.3).
+            // Refuted 2026-12-05: class 20/21 are unplaced WMO / WMO liquid floors;
+            // steepness is an MPRR cell classification (53°, normal Z < 0.6018).
             if (type == 20)
             {
                 s2.SteepClassSurfaces++;

@@ -54,7 +54,7 @@ Apply `/36.0` to Z only when the source is in internal inches; this corpus is in
 
 | offset | type | meaning |
 |---|---|---|
-| `0x00` | u8 | **class flags**: `0x10` WMO, `0x02` outdoor, `0x04` too steep, `0x01` working. Classes `16..21` are WMO surfaces; class `3` is M2 doodads (100% `_0x1C == 0`). Not at `+0x08` (that is `normal.y`). |
+| `0x00` | u8 | **class flags**: `0x10` WMO, `0x02` outdoor, `0x04` **WMO liquid floor** (bottom of a WMO's water/slime where you swim — NOT "too steep"), `0x01` working. Classes `16..21` are WMO surfaces; class `3` is M2 doodads (100% `_0x1C == 0`); classes `0x14`/`0x15` (20/21) are unplaced WMO / WMO liquid floors. Not at `+0x08` (that is `normal.y`). |
 | `0x01` | u8 | vertex count, **3–24** |
 | `0x02` | u8 | count of this surface's `MSLK` entries |
 | `0x03` | u8 | padding, always `0` |
@@ -62,9 +62,19 @@ Apply `/36.0` to Z only when the source is in internal inches; this corpus is in
 | `0x10` | f32 | signed plane distance `-dot(normal, v0)` in raw `MSVT` space (99.998% exact) |
 | `0x14` | u32 | first index into `MSVI`, window length `0x01` |
 | `0x18` | u32 | first index into `MSLK`, window length `0x02` |
-| `0x1C` | f32 | **Z of the producing ADT placement**; `0.0f` = unattributed/doodad bucket |
+| `0x1C` | f32 | **Z of the producing ADT placement** for ordinary floors; `0.0f` = unattributed/doodad bucket. On `0x04` WMO liquid floors it is instead the **liquid surface height** (placement height + WMO liquid height). |
 
-A surface is a polygon fan over `MSVI[0x14 .. +0x01)` → `MSVT`. Faces = Σ(count − 2). Class `20` is the "too steep" class: mean normal Z `0.590` vs `0.887` for non-steep classes.
+A surface is a polygon fan over `MSVI[0x14 .. +0x01)` → `MSVT`. Faces = Σ(count − 2). The earlier reading of class `20` as "too steep" is **refuted** (operator-supplied Titi research, 2026-12-05): class `20`/`21` floors are unplaced WMO liquid floors, and steepness is a **MPRR cell** classification (53°, normal Z `< 0.6018`), not an MSUR class.
+
+**WMO liquid-floor height arithmetic (operator-supplied Titi research, 2026-12-05, inline screenshots, no repository path provided).** On floors with bit `0x04`, `MSUR._0x1C` stores the liquid surface height, verified against the client's WMO liquid data (MLIQ) to the last digit:
+
+| Floor | Liquid in WMO | Sum | Value stored in floors |
+|---|---|---|---|
+| Stormwind canals (class 21, `14_37`–`16_37`) | canal water at `−6.483` | `101.957 − 6.483` | `95.474` |
+| Moonwell (class 21, `14_37`) | 5×5-tile water group (21 yd) at `−7.636` | `101.957 − 7.636` | `94.321` |
+| Class 20, five times | Undead Ziggurat slime pool at `+4.709` | each ziggurat's height `+ 4.709` | all five values |
+
+The Pathing Tool's `Unplaced WMOs` toggle exposes these floors; its palette marks class `0x14`/`0x15` violet as "unplaced — the ADT does not place a WMO here". This is distinct from the `0x04` liquid-floor bit.
 
 `_0x1C` is an IEEE-754 float, not a packed key. It matches `MODF`/`MDDF` `Position.Z` bit-exactly (93.58% on the paired corpus, 2.10% rotated control; 84.8% across the tile + 8 neighbours in the anomaly sweep). Equal-Z objects collide on this field, so viewer object identity uses composite `(TileX, TileY, ComponentId)`.
 

@@ -1,5 +1,11 @@
 # Progress — wow-viewer
 
+## 2026-12-05 — MSUR semantics correction (operator/Titi research)
+
+- `MSUR._0x00` bit `0x04` is the **WMO liquid floor** (bottom of a WMO's water/slime), not "too steep". Classes `0x14`/`0x15` (20/21) are unplaced WMO / WMO liquid floors; steepness is an MPRR cell classification (53°, normal Z `< 0.6018`).
+- On `0x04` floors, `MSUR._0x1C` is the **liquid surface height** (placement height + WMO liquid height), verified against MLIQ: Stormwind canals `101.957 − 6.483 = 95.474`; Moonwell `101.957 − 7.636 = 94.321`; Undead Ziggurat slime `+4.709`.
+- Corrected `pm4-pd4-draft.md` §3.1, `Pm4TerminologyCatalog` entries, and the stale Phase 0 probe comment. No runtime behaviour changed.
+
 ## 2026-12-05 (Spec 304 Phase 4E, Amendment A2) — Viewer PM4 Terrain / PM4 Objects Layers
 
 - Operator asked whether the viewer shows the reconstructed MPRR data and specified PM4 Terrain / PM4 Objects layers under the existing master PM4 toggle. Amendment A2 with verbatim wording added before coding.
