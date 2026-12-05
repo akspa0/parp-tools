@@ -1,6 +1,6 @@
 # PM4 / PD4 — Format Reference
 
-**Status:** current reference, reconciled 2026-12-05. Baseline articles: [PM4](https://wowdev.wiki/PM4) · [PD4](https://wowdev.wiki/PD4).
+**Status:** current reference, reconciled 2026-12-05. Baseline articles: [PM4](https://wowdev.wiki/PM4) · [PD4](https://wowdev.wiki/PD4). For Mermaid diagrams of chunk relationships, build-out, cross-tile topology, and query flow — plus consolidated flag tables — see [`pm4-data-relationships.md`](pm4-data-relationships.md).
 
 **Sources:** local corpus measurements (`616` PM4 files, `502` structured, `309` with geometry; `2` PD4 v48 files), [Spec 304 Phase 0 receipt](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md), [anomaly sweep](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md), and operator-supplied external PM4 research (Titi, 2026-12-04). Claims are attributed to these sources, not to `wowdev.wiki` or unnamed groups.
 
