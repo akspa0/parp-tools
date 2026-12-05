@@ -65,12 +65,14 @@
 
 **Independent Test**: Evaluate the registered hypothesis set using known PM4 fields and geometry, untouched ADT elevations as reference, and matched negative controls on held-out regions.
 
-- [ ] T015 [P] [US2] Add `FieldHypothesis` and `FieldObservation` models with `HypothesisDisposition` and `ObservationKind` (`data-model.md §2.1`, `§2.2`) in `wow-viewer/src/core/WowViewer.Core.PM4/Research/FieldHypothesisModels.cs`
-- [ ] T016 [US2] Implement byte/bit trace service over `MPRR`, `MPRL`, `MSLK` and `MSCN` in `wow-viewer/src/core/WowViewer.Core.PM4/Research/FieldTraceService.cs`
-- [ ] T017 [US2] Implement held-out sampling and negative/shuffled controls for location, water, object geometry and spatial structure in `wow-viewer/src/core/WowViewer.Core.PM4/Research/FieldControlSampler.cs`
-- [ ] T018 [US2] Register hypotheses `H-01`..`H-05` from `research.md §4` with positive signals and falsifying controls in `wow-viewer/specs/305-pm4-investigation-regeneration/evidence/hypothesis-register.json`
-- [ ] T019 [US2] Implement disposition logic requiring held-out units, position and absolute Z before `Decoded` (`data-model.md §2.1`, `§2.2`) in `wow-viewer/src/core/WowViewer.Core.PM4/Research/HypothesisDispositionService.cs`
-- [ ] T020 [US2] Verify SC-002 on real fixtures and write `evidence/phase1-field-hypotheses-receipt.md` with §9.2 criterion→evidence table
+- [x] T015 [P] [US2] Add `FieldHypothesis` and `FieldObservation` models with `HypothesisDisposition` and `ObservationKind` (`data-model.md §2.1`, `§2.2`) in `wow-viewer/src/core/WowViewer.Core.PM4/Research/FieldHypothesisModels.cs`
+- [x] T016 [US2] Implement byte/bit trace service over `MPRR`, `MPRL`, `MSLK` and `MSCN` in `wow-viewer/src/core/WowViewer.Core.PM4/Research/FieldTraceService.cs`
+- [x] T017 [US2] Implement held-out sampling and negative/shuffled controls for location, water, object geometry and spatial structure in `wow-viewer/src/core/WowViewer.Core.PM4/Research/FieldControlSampler.cs`
+- [x] T018 [US2] Register hypotheses `H-01`..`H-05` from `research.md §4` with positive signals and falsifying controls in `wow-viewer/specs/305-pm4-investigation-regeneration/evidence/hypothesis-register.json`
+- [x] T019 [US2] Implement disposition logic requiring held-out units, position and absolute Z before `Decoded` (`data-model.md §2.1`, `§2.2`) in `wow-viewer/src/core/WowViewer.Core.PM4/Research/HypothesisDispositionService.cs`
+- [x] T020 [US2] Verify SC-002 on real fixtures and write `evidence/phase1-field-hypotheses-receipt.md` with §9.2 criterion→evidence table
+
+**Receipt:** [`evidence/phase1-field-hypotheses-receipt.md`](evidence/phase1-field-hypotheses-receipt.md) — files, commands + exit status, and criterion→real-output table.
 
 **Checkpoint**: US1 and US2 independently verifiable.
 

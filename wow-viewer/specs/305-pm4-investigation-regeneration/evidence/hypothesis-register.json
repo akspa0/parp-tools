@@ -1,0 +1,56 @@
+{
+  "frozenValidationSetId": "dev-2026-12-05-holdout",
+  "note": "Registered before any disposition. Held-out and shuffled controls are generated deterministically by FieldControlSampler with seed 305.",
+  "hypotheses": [
+    {
+      "id": "H-01",
+      "candidateName": "MPRR leaf high flags as ground-class modifier",
+      "byteBitRange": "MPRR block +0x03 (HighFlags bits 0..7)",
+      "owningRecord": "MPRR 16-byte leaf",
+      "candidateInterpretation": "Type flags modify ground class and slope",
+      "positiveSignal": "Repeatable class-to-slope agreement on held-out tiles with native ADT heights",
+      "falsifyingControl": "Shuffled flags within the same tile; flat/noise height control",
+      "disposition": "Registered"
+    },
+    {
+      "id": "H-02",
+      "candidateName": "MPRR quadtree leaf bounds as sub-cell elevation support",
+      "byteBitRange": "MPRR block +0x08..+0x0F (MinX,MinY,MaxX,MaxY) and +0x04 liquid quarter-yards",
+      "owningRecord": "MPRR leaf",
+      "candidateInterpretation": "Leaf rectangles carry spatial support; liquid height is a surface, not ground Z",
+      "positiveSignal": "Held-out absolute-Z agreement with untouched MCVT at cell centres",
+      "falsifyingControl": "Permuted leaf-to-cell assignment; parent-box control",
+      "disposition": "Registered"
+    },
+    {
+      "id": "H-03",
+      "candidateName": "MPRL contact fields as ground anchor",
+      "byteBitRange": "MPRL record bytes (exact record framing owned by Spec 279)",
+      "owningRecord": "MPRL",
+      "candidateInterpretation": "Contact Z and edge ordinal anchor ground elevation",
+      "positiveSignal": "Repeatable Z and position agreement on held-out contacts",
+      "falsifyingControl": "Location-shifted and water/object-stratified controls",
+      "disposition": "Registered"
+    },
+    {
+      "id": "H-04",
+      "candidateName": "MSLK step/ledge flags as terrain step evidence",
+      "byteBitRange": "MSLK +0x00 TypeFlags bit 0x08",
+      "owningRecord": "MSLK",
+      "candidateInterpretation": "Step links encode terrain elevation changes",
+      "positiveSignal": "Held-out dZ agreement with native ADT slope",
+      "falsifyingControl": "Mirrored reversed edges; random same-tile surface pairs",
+      "disposition": "Registered"
+    },
+    {
+      "id": "H-05",
+      "candidateName": "MSCN contour points as ground contact samples",
+      "byteBitRange": "MSCN point XYZ (12 bytes per point)",
+      "owningRecord": "MSCN",
+      "candidateInterpretation": "Contour points sample ground at coincident XY",
+      "positiveSignal": "Held-out Z agreement with MCVT at coincident XY",
+      "falsifyingControl": "Shuffled MSCN point array within tile",
+      "disposition": "Registered"
+    }
+  ]
+}

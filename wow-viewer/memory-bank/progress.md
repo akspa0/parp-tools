@@ -1,5 +1,10 @@
 # Progress — wow-viewer
 
+## 2026-12-05 — Spec 305 US2 field hypotheses complete
+
+- Implemented T015–T020: owned `WowViewer.Core.PM4/Research/` models and services for byte/bit tracing, deterministic held-out + shuffled controls, and a disposition gate requiring held-out units/position/Z before `Decoded`. Added `inspect pm4-investigation field-trace` and registered H-01..H-05.
+- Real `14_50` trace produced 767 observations (H-01 256, H-02 463, H-03/04/05 16 each). Focused tests 3/3; Core.PM4 build 0 errors. No decode claimed without held-out ADT-Z evidence. Receipt: `specs/305-pm4-investigation-regeneration/evidence/phase1-field-hypotheses-receipt.md`.
+
 ## 2026-12-05 — WL* world-alignment regression fixed
 
 - Operator reported all WL* bodies coalescing/rendering off-map after the Phase 3 "buried water" fix. Root cause: `WlDisplayProcessor.ToWorld` subtracted `MapOrigin` from raw WL* X/Y, which are already renderer-range `[-17066, +17066]`; bodies were pushed outside the map. Fixed to a pure axis swap `(raw.Y, raw.X, raw.Z)`.
