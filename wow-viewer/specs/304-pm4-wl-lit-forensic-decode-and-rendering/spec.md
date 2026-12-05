@@ -270,3 +270,13 @@ This amendment is operator-approved scope under `AGENTS.md §9.1`. It adds US7 b
 - **SC-A2.1**: Master toggle on shows both layers; each sub-toggle independently hides only its own layer.
 - **SC-A2.2**: PM4 Terrain draws a coloured reconstructed surface mesh plus MPRR cell grid on loaded tiles; build/tests/UI registry pass with `0` errors.
 - **SC-A2.3**: Operator live-viewer visual confirmation remains a separate gate.
+
+**Operator correction (2026-12-05):**
+> We still have no pm4 terrain rendered, so something is very wrong in how that works. We need it to be an overlay layer that is separate from the objects
+
+US7 remains open for visual acceptance. The terrain layer needs its own tile residency and draw submission so hiding objects or debug bounds cannot suppress the MPRR surface.
+
+**Operator performance report (2026-12-05):**
+> it also gets stuck in up to 30 second SceneMaintainance hitches now.
+
+PM4 camera-window loading needs to preserve interactive frame delivery. The render thread should publish prepared PM4 object data and keep each merged hull associated with its source tile as additional windows load.

@@ -77,6 +77,7 @@ using WowViewer.Core.World;
 using static WoWViewer.Terrain.Pm4OverlayMatching;
 using static WoWViewer.Terrain.Pm4OverlayCacheCodec;
 using static WoWViewer.Terrain.Pm4OverlayGeometry;
+using static WoWViewer.Terrain.Pm4.Pm4ObjectOverlaySet;
 using static WoWViewer.Terrain.Pm4OverlayCoordinates;
 using static WoWViewer.Terrain.Pm4OverlayColors;
 
@@ -155,7 +156,7 @@ public sealed partial class Pm4OverlayScene
         long beforeTicks = profile ? sw.ElapsedTicks : 0;
         int aabbHits = 0;
 
-        if (!_showPm4Overlay || _pm4TileObjects.Count == 0)
+        if (!_showPm4Overlay || !_showPm4ObjectsLayer || _pm4TileObjects.Count == 0)
             return false;
 
         Matrix4x4 pm4Transform = BuildPm4OverlayTransformMatrix();
@@ -584,8 +585,6 @@ public sealed partial class Pm4OverlayScene
                 () => CorePm4ResearchAuditAnalyzer.Analyze(researchFile),
                 () => CorePm4ResearchHierarchyAnalyzer.Analyze(researchFile),
                 researchFile);
-            // NOTE: this dictionary also backs LoadedPm4SourcePaths for the terrain layer, so it
-            // must not be capped/cleared here — doing so silently drops every terrain tile path.
             _pm4ResearchBySourcePath[sourcePath] = context;
             return true;
         }

@@ -1,5 +1,32 @@
 # Progress — wow-viewer
 
+## 2026-12-05 — WL* world-alignment regression fixed
+
+- Operator reported all WL* bodies coalescing/rendering off-map after the Phase 3 "buried water" fix. Root cause: `WlDisplayProcessor.ToWorld` subtracted `MapOrigin` from raw WL* X/Y, which are already renderer-range `[-17066, +17066]`; bodies were pushed outside the map. Fixed to a pure axis swap `(raw.Y, raw.X, raw.Z)`.
+- Corrected the two Phase 3 tests that encoded the bug, added `WlWorldAlignmentRegressionTests` on real fixtures. Focused WL tests 10/10; full Core suite 2040 passed / 21 pre-existing failures. Receipt: `specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/wl-world-alignment-regression-fix.md`. Live visual confirmation operator-owned.
+
+## 2026-12-05 — Spec 305 US1/MVP complete
+
+- Implemented T001–T014: owned `PM4Investigation` services in `WowViewer.Core.IO`, thin `inspect pm4-investigation source-topology` CLI, and 11 focused tests. Real fixtures identify `33_38`/`42_49` as fallback lattice (1,024 triangles) and `14_50`/`13_28` as native ADT (65,536 triangles), all with 262,144 MPRR cells; missing companions recorded, not substituted.
+- Verification: Core.IO build 0 errors, inspect build 0 errors, focused tests 11/11. Receipt: `specs/305-pm4-investigation-regeneration/evidence/phase0-us1-receipt.md`. US2–US5 await operator selection; live visual proof remains Spec 304 T073.
+
+## 2026-12-05 — Spec 305 plan authored and registered
+
+- Filled the Spec 305 `plan.md` from the completed spec: technical context, constitution check, real source file map, and a six-phase roadmap with §9.2 receipts. First slice is the `33_38` screenshot tile plus `14_50`/`42_49`/`13_28` controls, distinguishing the 512×512 MPRR class grid from the 1,024-triangle fallback lattice.
+- Authored `research.md` with measured fixture inventory (sizes + SHA-256 prefixes for the four PM4s, companions and `development.wdl`), coordinate-frame decisions, five registered field hypotheses with controls, and dataset/regeneration design. Authored `data-model.md` with contracts for the eight spec entities, availability masks, validation rules and receipt layout.
+- Authored `tasks.md`: 42 tasks across 8 phases (Setup, Foundational, US1–US5, Polish), dependency graph, parallel opportunities and MVP scope (US1 source/topology receipt). All tasks unchecked; each phase gated on operator selection and §9.2 receipts.
+- Registered the complete Spec Kit package in `specs/STATUS.md` and added a handoff entry to `activeContext.md`. No code or receipts yet; implementation awaits operator selection per §9.1.
+
+## 2026-12-05 — Spec 304 Scene Maintenance hitch
+
+- Moved PM4 object restoration, selection indexes and seam stitching to the load worker. Candidate discovery visits neighboring tiles, and later windows stitch from the original tile-local compounds.
+- Three real PM4 tiles retained 2,028 hulls through overlapping windows. The frame-side publish reused the prepared state in 2.21 ms in the headless test. Build and 9 focused tests passed. T073 live timing remains open. [Receipt](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4e-scene-maintenance-receipt.md).
+
+## 2026-12-05 — Spec 304 independent PM4 Terrain draw pass
+
+- Moved PM4 Terrain out of the object and debug-bounds draw path. Its own worker loads the current map's camera window and reuses overlapping tiles. The GPU pass draws the full 512×512 MPRR classification over companion ADT geometry, with WDL/MPRL fallback.
+- Verified a real PM4 with zero object vertices, camera travel and return, a loose terrain-only file, and all 37,120 ADT vertex heights for `development_14_50`. Build passed, terrain/export tests `7/7`, PM4 suite `221/221`, UI check `0/0`. T073 live visual proof remains open. [Receipt](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4e-independent-terrain-receipt.md).
+
 ## 2026-12-05 — PM4 terrain-path regression hotfix
 
 - The 64-entry research-cache cap from the memory-leak commit cleared `_pm4ResearchBySourcePath`,
@@ -80,7 +107,7 @@
 - Operator requested MPRR-based terrain reconstruction and new ADTs with complete terrain meshes; selected the hybrid Z source (donor ADT MCVT, else WDL + MPRL). Amendment A1 with verbatim operator wording added to `spec.md` before coding.
 - New owned services in `WowViewer.Core.IO/PM4Terrain/`: `MprrTerrainGrid` (512×512 classification + liquid height, 53° / normal.z 0.6018 steepness constant), `HybridTerrainHeightResolver` (donor bit-identity or WDL+MPRL dense heightfield), `Pm4AdtTerrainExporter` (256 MCNKs × 145 MCVT + 448 MCNR via `LkAdtWriter`, provenance manifest). Thin `inspect pm4 export-adt-terrain` CLI wrapper added.
 - Real corpus: `280/280` PM4 tiles with usable companion ADTs resolve complete meshes (`100%`); donor heights bit-identical; repeat exports byte-identical. Focused tests `5/5`; solution build `0` errors. Receipt: [`phase4d-mprr-adt-terrain-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md).
-- Additional Titi screenshots recorded in `pm4-pd4-draft.md`: 53° per-quadrant steepness rule, MSLK portal terminology correction, terrain-cell renderer view. Viewer palette/terminology unchanged.
+- `pm4-pd4-draft.md` records Titi's research on the 53° per-quadrant steepness rule and MSLK portals alongside terrain-cell output from Titi's own renderer.
 
 ## 2026-12-05 (Spec 304 Phase 3) — WL* Alignment, Display Modes & Weld/Unweld Editing
 
@@ -88,7 +115,7 @@
 - `WlLiquidRasterizer.BelongsToTile` now tests the full 16-vertex XY AABB so straddling blocks appear on every overlapped tile.
 - New owned `WlEditService` implements Exp W1 reciprocal weld slots (12=S, 13=E, 14=N, 15=W), vertex snapping, unweld, coupled/uncoupled Z edits, undo/redo deltas and byte-exact `WlFileWriter` save. New `WlOverlayWorkbench` (`SharedUiWidgets`, registered UI control) hosts load/save, display modes, block selection, weld seams, Weld/Unweld, Z editor, undo/redo and ADT liquid ΔZ inspection in Inspector > Scene Investigation.
 - Real corpus: `51/60` non-empty WL* files overlap ADT liquid tiles. Verification: solution build `0` errors; Core.Editor `95/95`; focused Core `10/10`; PM4 `221/221`; `Verify-UiReference.ps1` `0` errors/`0` warnings. Receipt: [`phase3-wl-edit-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase3-wl-edit-receipt.md).
-- Operator feedback handled: release workflow now bundles `data/population/{0.5.3,3.3.5a}` into viewer ZIPs so gossip/flavor text survives standalone installs; Titi's per-quadrant steepness rule and WoWEdit Pathing Tool palette/toggles recorded in `docs/wowdev-wiki/pm4-pd4-draft.md` with explicit screenshot attribution (viewer palette unchanged).
+- The release workflow now bundles `data/population/{0.5.3,3.3.5a}` into viewer ZIPs so gossip/flavor text survives standalone installs. The PM4 reference records Titi's per-quadrant steepness rule and the palette and toggles shown in Titi's own renderer.
 
 ## 2026-12-05 (Spec 304 Phase 2) — PM4/PD4 Viewer Decode & Rendering Fixes
 

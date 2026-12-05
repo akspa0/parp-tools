@@ -1,33 +1,26 @@
 # Active Context — wow-viewer
 
-**Updated:** 2026-12-04. Registry: [`specs/STATUS.md`](../specs/STATUS.md); release notes: [`docs/releases/v0.7.1.md`](../docs/releases/v0.7.1.md).
+**Updated 2026-12-05.** [Spec registry](../specs/STATUS.md) and [v0.7.1 release notes](../docs/releases/v0.7.1.md).
+
+## Spec 305 planning complete (2026-12-05)
+
+Spec 305 (PM4 Field Investigation and Terrain Regeneration) has a complete Spec Kit package and its **US1/MVP is complete** (2026-12-05, T001–T014). Owned `WowViewer.Core.IO/PM4Investigation/` services plus `inspect pm4-investigation source-topology` produce a real-fixture source/topology receipt: `33_38` and `42_49` resolve to the fallback lattice (1,024 triangles, 545 WDL samples), `14_50` and `13_28` to native ADT (65,536 triangles, 37,120 MCVT samples), all with 262,144 MPRR cells. Missing companions are recorded, not substituted. Build 0 errors; focused tests 11/11. Receipt: [`phase0-us1-receipt.md`](../specs/305-pm4-investigation-regeneration/evidence/phase0-us1-receipt.md). US2–US5 await operator selection per §9.1. Live visual proof of which surface is drawn remains Spec 304 T073 / operator-owned.
 
 ## Next-session handoff (2026-12-05)
 
-**Phase 4E operator-feedback fixes (2026-12-05, uncommitted at handoff):** live smoke found three
-defects in the PM4 Terrain layer — X-Ray toggle ignored, surface had no Z (flat MPRL-mean plane),
-and sluggish/hanging tile moves. Fixed: `Pm4OverlayMeshRenderer` now honours
-`Pm4OverlayIgnoreDepth` for the surface and caches `.pm4`/`.adt` file lists by data source +
-loaded-tile set; `Pm4TerrainOverlayService.UpdateTilesWithAdtHeights` sources Z from companion ADT
-MCVT via new `HybridTerrainHeightResolver.FromDonorBytes` (absolute Z = `BaseHeight + MCVT`) sampled
-at MPRR cell XY; MPRL mean remains fallback. Real corpus `donorZ=6/8` tiles. Build `0` errors,
-focused `7/7`, PM4 `221/221`, UI check `0/0`. Receipt:
-[`phase4e-fixes-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4e-fixes-receipt.md).
-T073 now also covers X-Ray on/off, terrain relief, and tile-move stability. Live proof operator-owned.
+**Scene Maintenance hitch follow-up.** The operator reported stalls up to 30 seconds. PM4 object restoration, indexing and stitching now run on the load worker. Three real tiles retained 2,028 source hulls across repeated window loads. Headless publication reused the prepared state in 2.21 ms. The build and 9 focused tests passed. T073 still needs live timing. [Scene Maintenance receipt](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4e-scene-maintenance-receipt.md).
 
-**Committed this session:** `ef50771e` (Spec 304 Phases 1–2), `5cabee8d` (Phase 3 + release packaging + Titi docs), `2a9b9d46`–`01a8da00` (Phases 4D/4E). Phase 4E fixes above are not yet committed.
+**Spec 304 Phase 4E remains open for T073.** The operator still saw no PM4 Terrain. The shared draw was inside the debug bounds gate and terrain vertices used the wrong tile axes. PM4 Terrain now owns its camera-window load, GPU mesh and draw pass. The real `13_28` terrain-only tile publishes 1,024 fallback triangles and loads again on return. `14_50` maps to viewer tile `(50,14)` and matches all 37,120 native ADT vertex heights. Build passed, terrain/export tests `7/7`, PM4 suite `221/221`, UI check `0/0`. The current changes are uncommitted. [Phase 4E receipt](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4e-independent-terrain-receipt.md).
+
+**Earlier committed work.** `ef50771e` (Phases 1–2), `5cabee8d` (Phase 3), `2a9b9d46` (Phase 4D), and `918228da` through `860085eb` (original Phase 4E and follow-ups).
 
 **Phase 4D complete (2026-12-05, Amendment A1 operator-approved):** MPRR terrain reconstruction + complete ADT export. `MprrTerrainGrid` (512×512 classification + liquid height), `HybridTerrainHeightResolver` (donor MCVT → WDL+MPRL fallback), `Pm4AdtTerrainExporter` (256 MCNKs × 145 MCVT + 448 MCNR via `LkAdtWriter`, provenance manifest), and `inspect pm4 export-adt-terrain` CLI. Real corpus `280/280` (`100%`) companion-ADT tiles resolve complete meshes; donor heights bit-identical; repeat exports byte-identical. Receipt: [`phase4d-mprr-adt-terrain-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md). MPRR has no terrain Z — the operator-selected hybrid supplies it; liquid height is recorded in flags/manifest, never written into MCVT. Fallback MCNR is currently up-normals (follow-up: derive from reconstructed slope).
 
 **Phase 3 complete (2026-12-05, operator-directed):** `WlLiquidLoader` now defaults to WoW-aligned `(MO - v.Y, MO - v.X, v.Z)` with raw-centre tile binning and a `LegacyUnswapped` diagnostic toggle; `WlDisplayProcessor` adds `RawProjectPlanes`/`SkirtDimmed`/`ClippedAboveTerrain` without mutating the document; `WlLiquidRasterizer.BelongsToTile` tests the full 16-vertex AABB; owned `WlEditService` implements Exp W1 reciprocal weld slots (12=S,13=E,14=N,15=W), unweld, coupled/uncoupled Z, undo/redo and `WlFileWriter` save; `WlOverlayWorkbench` hosts all of it in Inspector > Scene Investigation with `SharedUiWidgets` and a registered UI control. Real corpus: `51/60` non-empty WL\* files overlap ADT liquid tiles. Receipt: [`phase3-wl-edit-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase3-wl-edit-receipt.md). Solution build `0` errors; Core.Editor `95/95`; focused Core `10/10`; PM4 `221/221`; UI check `0` errors/`0` warnings.
 
-**Phase 4E correction (2026-12-05):** operator reported nothing visible; headless test proved zero tiles were built. Fixed source-path discovery (data source file list), WorldScene render gate, and PMR R chunk framing; terrain layer now also renders a filled reconstructed surface. Verified tiles=8 cells=2097152 from real PM4 files. Earlier visibility claim was unsupported; live proof still owed.
-
-**Phase 4E complete (2026-12-05, Amendment A2 operator-originated):** Viewer now has PM4 Terrain and PM4 Objects layers under the existing master PM4 toggle. Pm4TerrainOverlayService draws an MPRR classification cell grid over loaded PM4 tiles; Pm4OverlayMeshRenderer skips object geometry when the objects layer is off. UI controls registered; Verify-UiReference.ps1 0 errors/0 warnings. Receipt: phase4e-pm4-layer-toggles-receipt.md. No live visual proof yet - operator T073 must confirm in a running viewer.
-
 **Release packaging fix (operator feedback 2026-12-05):** `.github/workflows/wowviewer-build.yml` now copies `wow-viewer/data/population/` into `publish/<rid>/data/population/` and asserts `manifest.json` + `dialogue_flavor.json` for `0.5.3` and `3.3.5a`, so standalone release ZIPs retain gossip/quest flavor/NPC barks.
 
-**Titi reference knowledge incorporated (operator feedback 2026-12-05):** `.secrets/from_Titi/holy.png` → per-quadrant 2×2 steepness rule (`32,339 → 2,805` disagreements, `99.41% → 99.95%` on 27 tiles / 5.5M cells); `.secrets/from_Titi/rendering-toggles.png` → WoWEdit Pathing Tool toggle set, class-colour reference and tile `42_49` status readout. Both recorded in [`pm4-pd4-draft.md`](../docs/wowdev-wiki/pm4-pd4-draft.md) with explicit operator-screenshot attribution. Viewer palette unchanged (Spec 302); adopting the WoWEdit palette/toggles would be new scope needing §9.1 approval.
+**Titi's PM4 renderer (operator provenance correction, 2026-12-05).** Titi supplied visual outputs from their own renderer. `holy.png` accompanies the per-quadrant 2×2 steepness result (`32,339 → 2,805` disagreements, `99.41% → 99.95%` on 27 tiles / 5.5M cells). `rendering-toggles.png` shows Titi's layer controls, class colours and tile `42_49` readout. [PM4 / PD4 format reference](../docs/wowdev-wiki/pm4-pd4-draft.md).
 
 **Earlier session context (committed `9d79ada2`..`9aa891d8`):** Spec 304 Phase 0 gate MET (MPRR cell frame + WL\* weld slots resolved); PM4 anomaly sweep (no skipped chunks, MDOS uniqueId semantics, 15.2% placement-Z drift, 30 tiles with PM4 liquid but no MH2O); viewer `Pm4TerminologyCatalog` updated with Titi's corrected semantics; `pm4-pd4-draft.md` and `wl-draft.md` rewritten clean; new `pm4-data-relationships.md` with Mermaid diagrams + flag tables.
 
@@ -38,14 +31,14 @@ T073 now also covers X-Ray on/off, terrain relief, and tile-move stability. Live
 **What's left, in priority order:**
 1. **Phase 4 LIT rendering (`T032`–`T040`):** `LitAtmosphereBridge` local zones, 5-band sky, water/shadow/storm/underwater, negative fog, solar toggle.
 2. **Phase 4C weak-signal UI (operator feedback 2026-12-05):** the ADT weak-signal detector/amplifier is not surfaced in the new UI; `MapResidueWorkbenchService` (`T059`–`T060`) is the owning slice.
-3. **Proposed (operator feedback 2026-12-05, needs `§9.1` approval):** render the decoded `MPRR` quadtree/leaf data in the viewer as a new PM4 overlay layer (Titi's screenshots). This is new scope beyond Phase 2's seven fixes; author a dated spec amendment before coding.
+3. **Phase 4E operator visual proof (`T073`).** Confirm PM4 Terrain at viewer tile `(50,14)` with PM4 Objects and debug bounds off, then check X-Ray, both layer toggles, and camera travel.
 4. **Partially delivered (2026-12-05):** export working ADTs with complete terrain meshes from PM4 data is DONE in Phase 4D (`inspect pm4 export-adt-terrain`); fully baked GLB tile sets through the export workbench remain proposed and need a separate `§9.1` amendment.
-5. **Proposed (Titi screenshot 2026-12-05, needs `§9.1` approval):** adopt the WoWEdit Pathing Tool class palette and per-layer toggles in the PM4 overlay; current Spec 302 semantic palette is intentionally different.
+5. **Proposed (`§9.1` approval pending).** Use the class colours and layer toggles from Titi's PM4 renderer as a reference for the viewer's PM4 overlay.
 6. **Donor-map WL\* overlay** (operator idea): regenerate water on the 30 PM4-liquid/no-MH2O tiles from donor maps without copying files into the main map folder.
 7. **REA/Ghidra `T044`–`T053`:** DEFERRED by operator; do not start without explicit lift + `0.5.3.3368` exe path.
 8. **Operator-owned proof:** live viewer smoke tests, screenshots, release tag pushes; verify a release ZIP actually contains `data/population/{0.5.3,3.3.5a}/dialogue_flavor.json`.
 
-**Exact next bounded step:** commit the Phase 4D changes, then start Spec 304 Phase 4 (`T032`–`T040`) with the `LitAtmosphereBridge` design already in `data-model.md` §3.2. Optional follow-up inside Phase 4D: derive fallback MCNR normals from the reconstructed dense heightfield instead of up-normals.
+**Next bounded step.** Run T073 on the rebuilt viewer and repeat the hitch route with PM4 Objects enabled and with terrain alone. Capture the `[Scene Maintenance]` substep timings if a stall recurs.
 
 **Worktree note:** `.gitignore` and `imgui.ini` are dirty from before this session — preserve, do not commit blindly.
 

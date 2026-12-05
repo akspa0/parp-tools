@@ -184,20 +184,15 @@ description: "Task breakdown for Spec 304: PM4, WL*, and LIT Forensic Decode, Re
 
 **Purpose**: Operator-originated 2026-12-05 request: expose the reconstructed MPRR terrain in the viewer as a PM4 Terrain layer alongside PM4 Objects, with the existing master PM4 toggle gating both.
 
-- [x] T070 [US7] Add `ShowPm4TerrainLayer` / `ShowPm4ObjectsLayer` to `Pm4OverlayScene` and gate object rendering in `Pm4OverlayMeshRenderer`; master `ShowPm4Overlay` still gates both. Receipt: [`phase4e-pm4-layer-toggles-receipt.md`](evidence/phase4e-pm4-layer-toggles-receipt.md) §3.
-- [x] T071 [US7] Implement owned `Pm4TerrainOverlayService` that builds an MPRR classification grid per loaded PM4 tile and draws a coloured cell grid over the tile surface. Receipt: [`phase4e-pm4-layer-toggles-receipt.md`](evidence/phase4e-pm4-layer-toggles-receipt.md) §3.
+- [x] T070 [US7] Route PM4 Terrain and PM4 Objects through their own draw passes under the master `ShowPm4Overlay` toggle. [Source and headless receipt](evidence/phase4e-independent-terrain-receipt.md).
+- [x] T071 [US7] Load the PM4 Terrain camera window independently and submit an ADT-aligned reconstructed mesh coloured by the MPRR classification grid. [Real-data mesh receipt](evidence/phase4e-independent-terrain-receipt.md).
 - [x] T072 [US7] Add `PM4 Layers` section with `PM4 Terrain` / `PM4 Objects` checkboxes in the PM4 panel, register all three controls in `ui-controls.json`, regenerate `UI-REFERENCE.md`, and pass `Verify-UiReference.ps1` with `0` errors/`0` warnings. Receipt: [`phase4e-pm4-layer-toggles-receipt.md`](evidence/phase4e-pm4-layer-toggles-receipt.md) §3.
-- [ ] T073 **[Operator Visual Proof — US7]** Launch live `WoWViewer` on staged development data, confirm master PM4 toggle shows/hides both layers and each sub-toggle independently hides only its own layer; record signoff in `evidence/final-receipt.md`.
+- [ ] T073 **[Operator Visual and Frame Timing Proof — US7]** Launch the rebuilt viewer on staged development data. Confirm terrain at viewer tile `(50,14)` with PM4 Objects and debug bounds off. Check X-Ray, relief, camera travel away and back, both layer toggles, and the master PM4 toggle. Repeat the hitch route with PM4 Objects enabled and with terrain alone. Record the visual result and frame timing in `evidence/final-receipt.md`.
+- [x] T074 [US7] Move PM4 object preparation out of Scene Maintenance, preserve hull ownership across window merges, and add a breakdown for slow maintenance frames. [Scene Maintenance receipt](evidence/phase4e-scene-maintenance-receipt.md).
 
-**Operator feedback fixes (2026-12-05, no new scope):** live smoke found the PM4 terrain surface ignored
-the X-Ray toggle, had no terrain Z (flat MPRL-mean plane), and the per-frame `.pm4`/`.adt` file-list
-scan caused sluggishness/hangs after tile moves. Fixed by honouring `Pm4OverlayIgnoreDepth` for the
-surface, sourcing Z from companion ADT MCVT via `HybridTerrainHeightResolver.FromDonorBytes` sampled
-at MPRR cell XY, and caching file lists by data source + loaded-tile set. Receipt:
-[`phase4e-fixes-receipt.md`](evidence/phase4e-fixes-receipt.md). T073 now also covers X-Ray on/off,
-terrain relief, and tile-move stability.
+**Operator correction (2026-12-05).** The shared PM4 draw was inside the debug bounds condition, and the terrain vertices were outside the matching ADT tile. The independent terrain path replaces the affected implementation. [Earlier fixes](evidence/phase4e-fixes-receipt.md) and [current receipt](evidence/phase4e-independent-terrain-receipt.md).
 
-**Checkpoint**: US7 source complete; live visual confirmation operator-owned.
+**Checkpoint.** Real terrain-only data, ADT vertex parity, camera-window merges, and detached PM4 publication pass headless checks. T073 remains open for operator visual confirmation and frame timing.
 
 ---
 

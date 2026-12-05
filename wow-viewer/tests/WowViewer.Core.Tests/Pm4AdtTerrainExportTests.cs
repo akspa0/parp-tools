@@ -1,4 +1,9 @@
+using System.Collections;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Numerics;
 using System.Reflection;
+using WoWViewer.DataSources;
 using WoWViewer.Terrain;
 using WowViewer.Core.IO.Maps;
 using WowViewer.Core.IO.PM4Terrain;
@@ -183,74 +188,204 @@ public sealed class Pm4AdtTerrainExportTests
     }
 
     [Fact]
-    public void ViewerTerrainOverlayService_BuildsTilesFromRealPm4Files()
+    public async Task ViewerTerrainOverlay_LoadsTerrainOnlyTileAndReturnsAfterCameraMoves()
     {
-        string? pm4Dir = FindPm4Directory();
-        if (pm4Dir is null)
+        string? terrainOnly = FindPm4(13, 28);
+        string? otherTile = FindPm4(42, 49);
+        string? wdl = FindWdl();
+        if (terrainOnly is null || otherTile is null || wdl is null)
             return;
 
-        Type? serviceType = typeof(WorldScene).Assembly.GetType(
-            "WoWViewer.Terrain.Pm4.Services.Pm4TerrainOverlayService");
-        Assert.NotNull(serviceType);
+        Pm4ResearchDocument pm4 = Pm4ResearchReader.ReadFile(terrainOnly);
+        Assert.Empty(pm4.KnownChunks.Msvt);
+        Assert.Empty(pm4.KnownChunks.Msur);
+        const string first = @"World\Maps\development\development_13_28.pm4";
+        const string second = @"World\Maps\development\development_42_49.pm4";
+        const string foreign = @"World\Maps\Other\Other_13_28.pm4";
+        using var source = new TerrainFixtureSource(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [foreign] = otherTile,
+            [first] = terrainOnly,
+            [second] = otherTile,
+            [@"World\Maps\development\development.wdl"] = wdl
+        });
+        using IDisposable service = CreateTerrainService();
 
-        object service = Activator.CreateInstance(serviceType!, nonPublic: true)!;
-        MethodInfo update = serviceType!.GetMethod("UpdateTiles", BindingFlags.Instance | BindingFlags.Public)!;
-        string[] paths = Directory.EnumerateFiles(pm4Dir, "development_*_*.pm4").Take(8).ToArray();
-        Func<string, byte[]?> reader = static path => File.ReadAllBytes(path);
-        update.Invoke(service, new object[] { paths, reader });
+        Assert.Empty(UpdateTerrain(service, source, 28, 13, master: false, terrain: true));
+        Assert.Empty(UpdateTerrain(service, source, 28, 13, master: true, terrain: false));
+        Assert.Equal(0, source.FileListCalls);
+        Assert.Empty(source.ReadCounts);
 
-        int tiles = (int)serviceType.GetProperty("LoadedTileCount")!.GetValue(service)!;
-        int cells = (int)serviceType.GetProperty("CellCount")!.GetValue(service)!;
-        string diagnostic = (string)serviceType.GetProperty("LastDiagnostic")!.GetValue(service)!;
-        Console.WriteLine($"PM4_VIEWER_TERRAIN tiles={tiles} cells={cells} {diagnostic}");
-        Assert.True(tiles > 0, "Viewer terrain overlay built no tiles from real PM4 files.");
-        Assert.True(cells > 0, "Viewer terrain overlay built no MPRR cells from real PM4 files.");
+        object firstMesh = await WaitForTerrain(service, source, 28, 13);
+        Vector3[] vertices = MeshProperty<Vector3[]>(firstMesh, "Vertices");
+        ushort[] indices = MeshProperty<ushort[]>(firstMesh, "Indices");
+        byte[] classes = MeshProperty<byte[]>(firstMesh, "Classification");
+        Assert.Equal(1024 * 3, indices.Length);
+        Assert.InRange(vertices.Max(static v => v.X), 2133.32f, 2133.35f);
+        Assert.InRange(vertices.Min(static v => v.X), 1599.98f, 1600.02f);
+        Assert.InRange(vertices.Max(static v => v.Y), 10133.31f, 10133.36f);
+        Assert.All(vertices, static v => Assert.True(float.IsFinite(v.Z)));
+        Assert.Equal(512 * 512, classes.Length);
+        Assert.Contains(classes, static value => value != 0);
+        Assert.Equal(1, source.ReadCounts.GetValueOrDefault(first));
+        Assert.Empty(UpdateTerrain(service, source, 28, 13, master: true, terrain: false));
+        Assert.Same(firstMesh, Assert.Single(UpdateTerrain(service, source, 28, 13)));
+
+        Assert.Empty(UpdateTerrain(service, source, 49, 42));
+        object fallbackMesh = await WaitForTerrain(service, source, 49, 42);
+        Vector3[] fallback = MeshProperty<Vector3[]>(fallbackMesh, "Vertices");
+        Assert.True(fallback.Max(static v => v.Z) - fallback.Min(static v => v.Z) > 1f);
+        Assert.Empty(UpdateTerrain(service, source, 28, 13));
+        await WaitForTerrain(service, source, 28, 13);
+        Assert.Equal(2, source.ReadCounts.GetValueOrDefault(first));
+        Assert.Equal(1, source.ReadCounts.GetValueOrDefault(second));
+        Assert.Equal(1, source.FileListCalls);
+        Assert.False(source.ReadCounts.ContainsKey(foreign));
+
+        Console.WriteLine($"PM4_TERRAIN_ONLY tile=28,13 msvt={pm4.KnownChunks.Msvt.Count} "
+            + $"triangles={indices.Length / 3} classes={classes.Length} z={vertices.Min(v => v.Z):F2}..{vertices.Max(v => v.Z):F2} "
+            + $"tileReads={source.ReadCounts[first]} catalogScans={source.FileListCalls}");
+        Console.WriteLine($"PM4_TERRAIN_WDL tile=49,42 z={fallback.Min(v => v.Z):F2}..{fallback.Max(v => v.Z):F2}");
+
+        MethodInfo register = service.GetType().GetMethod("RegisterLooseTile", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Assert.True((bool)register.Invoke(service, [terrainOnly, pm4])!);
+        await WaitForTerrain(service, null, 28, 13);
+        Assert.Equal(2, source.ReadCounts.GetValueOrDefault(first));
+        Console.WriteLine("PM4_TERRAIN_LOOSE terrain-only mesh built without a world data source");
     }
 
     [Fact]
-    public void ViewerTerrainOverlayService_UsesDonorAdtHeights()
+    public async Task ViewerTerrainOverlay_MatchesRealAdtSurfaceAndFullMprrClassification()
     {
-        string? pm4Dir = FindPm4Directory();
-        string? adtDir = FindAdtDirectory();
-        if (pm4Dir is null || adtDir is null)
+        string? pm4 = FindPm4(14, 50);
+        string? adt = FindAdt(14, 50);
+        string? adtDirectory = FindAdtDirectory();
+        if (pm4 is null || adt is null || adtDirectory is null)
             return;
 
-        Type? serviceType = typeof(WorldScene).Assembly.GetType(
-            "WoWViewer.Terrain.Pm4.Services.Pm4TerrainOverlayService");
-        Assert.NotNull(serviceType);
-
-        object service = Activator.CreateInstance(serviceType!, nonPublic: true)!;
-        MethodInfo update = serviceType!.GetMethod(
-            "UpdateTilesWithAdtHeights", BindingFlags.Instance | BindingFlags.Public)!;
-
-        string[] paths = Directory.EnumerateFiles(pm4Dir, "development_*_*.pm4").Take(8).ToArray();
-        var adtPaths = new Dictionary<(int tileX, int tileY), string>();
-        foreach (string adt in Directory.EnumerateFiles(adtDir, "development_*.adt"))
+        const string donorPath = @"World\Maps\development\development_14_50.adt";
+        const string transposedAdt = @"World\Maps\development\development_50_14.adt";
+        using var source = new TerrainFixtureSource(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            string stem = Path.GetFileNameWithoutExtension(adt);
-            if (stem.EndsWith("_obj0", StringComparison.OrdinalIgnoreCase)
-                || stem.EndsWith("_obj1", StringComparison.OrdinalIgnoreCase)
-                || stem.EndsWith("_tex0", StringComparison.OrdinalIgnoreCase)
-                || stem.EndsWith("_tex1", StringComparison.OrdinalIgnoreCase)
-                || stem.EndsWith("_lod", StringComparison.OrdinalIgnoreCase))
-                continue;
+            [@"World\Maps\development\development_14_50.pm4"] = pm4,
+            [donorPath] = adt,
+            [transposedAdt] = Path.Combine(adtDirectory, "development_50_14.adt")
+        });
+        using IDisposable service = CreateTerrainService();
+        object mesh = await WaitForTerrain(service, source, 50, 14);
+        Assert.Equal(1, source.ReadCounts.GetValueOrDefault(donorPath));
+        Assert.False(source.ReadCounts.ContainsKey(transposedAdt));
 
-            int last = stem.LastIndexOf('_');
-            int prev = last > 0 ? stem.LastIndexOf('_', last - 1) : -1;
-            if (prev > 0
-                && int.TryParse(stem.AsSpan(prev + 1, last - prev - 1), out int tx)
-                && int.TryParse(stem.AsSpan(last + 1), out int ty))
-                adtPaths.TryAdd((tx, ty), adt);
+        var adapter = new StandardTerrainAdapter(
+            File.ReadAllBytes(Path.Combine(adtDirectory, "development.wdt")), "development", source);
+        var chunks = adapter.LoadTileWithPlacements(50, 14).Chunks
+            .OrderBy(static chunk => chunk.ChunkY)
+            .ThenBy(static chunk => chunk.ChunkX)
+            .ToArray();
+        var vertices = MeshProperty<Vector3[]>(mesh, "Vertices");
+        ushort[] indices = MeshProperty<ushort[]>(mesh, "Indices");
+        Assert.Equal(256, chunks.Length);
+        Assert.Equal(chunks.Length * 145, vertices.Length);
+        Assert.Equal(chunks.Length * 256 * 3, indices.Length);
+        Assert.InRange(vertices.Max(static v => v.X), -9600.02f, -9599.98f);
+        Assert.InRange(vertices.Max(static v => v.Y), 9599.98f, 9600.02f);
+        for (int i = 0; i < chunks.Length; i++)
+        {
+            var chunk = chunks[i];
+            int offset = i * 145;
+            Assert.Equal(chunk.WorldPosition.X, vertices[offset].X);
+            Assert.Equal(chunk.WorldPosition.Y, vertices[offset].Y);
+            Assert.InRange(chunk.WorldPosition.X - vertices[offset + 9].X, 2.08f, 2.09f);
+            Assert.InRange(chunk.WorldPosition.Y - vertices[offset + 9].Y, 2.08f, 2.09f);
+            for (int sample = 0; sample < chunk.Heights.Length; sample++)
+                Assert.Equal(chunk.Heights[sample], vertices[offset + sample].Z);
         }
 
-        Func<string, byte[]?> reader = static path => File.Exists(path) ? File.ReadAllBytes(path) : null;
-        update.Invoke(service, new object[] { paths, reader, adtPaths });
+        MprrTerrainGrid grid = MprrTerrainGrid.Build(Pm4MprrAnalyzer.ParseFile(pm4));
+        byte[] classes = MeshProperty<byte[]>(mesh, "Classification");
+        Assert.Equal(512 * 512, classes.Length);
+        for (int y = 0; y < 512; y++)
+        {
+            for (int x = 0; x < 512; x++)
+            {
+                MprrTerrainCell cell = grid[x, y];
+                int expected = cell.HasLiquid ? 3 : cell.IsSteep ? 2 : cell.IsObjectCovered ? 4 : cell.IsWalkable ? 1 : 0;
+                Assert.Equal(expected, classes[y * 512 + x]);
+            }
+        }
 
-        string diagnostic = (string)serviceType.GetProperty("LastDiagnostic")!.GetValue(service)!;
-        Console.WriteLine($"PM4_VIEWER_TERRAIN_DONOR {diagnostic}");
-        Assert.Contains("donorZ=", diagnostic);
-        int donorZ = int.Parse(diagnostic.Split("donorZ=")[1].Split(' ')[0]);
-        Assert.True(donorZ > 0, $"No PM4 tile resolved donor ADT heights: {diagnostic}");
+        Console.WriteLine($"PM4_TERRAIN_ADT tile=50,14 adt=14_50 vertices={vertices.Length} triangles={indices.Length / 3} "
+            + $"classes={classes.Length} z={vertices.Min(v => v.Z):F2}..{vertices.Max(v => v.Z):F2}");
+    }
+
+    private static IDisposable CreateTerrainService()
+    {
+        Type type = typeof(WorldScene).Assembly.GetType(
+            "WoWViewer.Terrain.Pm4.Services.Pm4TerrainOverlayService", throwOnError: true)!;
+        return (IDisposable)Activator.CreateInstance(type, nonPublic: true)!;
+    }
+
+    private static object[] UpdateTerrain(
+        IDisposable service, IDataSource? source, int tileX, int tileY, bool master = true, bool terrain = true)
+    {
+        var camera = new Vector3(17066.666f - (tileX + 0.5f) * 533.33333f,
+            17066.666f - (tileY + 0.5f) * 533.33333f, 200f);
+        MethodInfo update = service.GetType().GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var meshes = (IEnumerable)update.Invoke(service, [source, "development", camera, master, terrain])!;
+        return meshes.Cast<object>().ToArray();
+    }
+
+    private static async Task<object> WaitForTerrain(IDisposable service, IDataSource? source, int tileX, int tileY)
+    {
+        Stopwatch timeout = Stopwatch.StartNew();
+        while (timeout.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            object[] meshes = UpdateTerrain(service, source, tileX, tileY);
+            if (meshes.Length != 0)
+            {
+                object mesh = Assert.Single(meshes);
+                Assert.Equal(tileX, MeshProperty<int>(mesh, "TileX"));
+                Assert.Equal(tileY, MeshProperty<int>(mesh, "TileY"));
+                return mesh;
+            }
+            await Task.Delay(10);
+        }
+        throw new InvalidOperationException($"The terrain window did not publish tile ({tileX},{tileY}).");
+    }
+
+    private static T MeshProperty<T>(object mesh, string name) => (T)mesh.GetType().GetProperty(name)!.GetValue(mesh)!;
+
+    private sealed class TerrainFixtureSource(IReadOnlyDictionary<string, string> paths) : IDataSource
+    {
+        private int _fileListCalls;
+
+        public string Name => "PM4 terrain fixtures";
+        public bool IsLoaded => true;
+        public int FileListCalls => Volatile.Read(ref _fileListCalls);
+        public ConcurrentDictionary<string, int> ReadCounts { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool FileExists(string virtualPath) => paths.ContainsKey(virtualPath);
+
+        public byte[]? ReadFile(string virtualPath)
+        {
+            ReadCounts.AddOrUpdate(virtualPath, 1, static (_, count) => count + 1);
+            return paths.TryGetValue(virtualPath, out string? path) ? File.ReadAllBytes(path) : null;
+        }
+
+        public IReadOnlyList<string> GetFileList(string? extensionFilter)
+        {
+            Interlocked.Increment(ref _fileListCalls);
+            return paths.Keys.Where(path => extensionFilter is null || path.EndsWith(extensionFilter, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+        }
+
+        public bool TryResolveWritablePath(string virtualPath, out string? fullPath)
+        {
+            fullPath = null;
+            return false;
+        }
+
+        public void Dispose() { }
     }
 
     private static string? FindPm4(int tileX, int tileY)

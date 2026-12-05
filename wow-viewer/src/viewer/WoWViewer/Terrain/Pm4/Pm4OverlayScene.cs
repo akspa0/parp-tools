@@ -83,6 +83,7 @@ using static WoWViewer.Terrain.Pm4OverlayCacheCodec;
 using static WoWViewer.Terrain.Pm4OverlayGeometry;
 using static WoWViewer.Terrain.Pm4OverlayCoordinates;
 using static WoWViewer.Terrain.Pm4OverlayColors;
+using static WoWViewer.Terrain.Pm4.Pm4ObjectOverlaySet;
 using WoWViewer.Terrain.Pm4;
 
 namespace WoWViewer.Terrain;
@@ -112,7 +113,6 @@ public sealed partial class Pm4OverlayScene
     private IDataSource? _dataSource => _host.DataSource;
 
     /// <summary>Read accessor for owned PM4 services that need loose-file bytes.</summary>
-    internal IDataSource? DataSourceForOverlayServices => _dataSource;
     private TerrainManager _terrainManager => _host.TerrainManager;
     private WorldAssetManager _assets => _host.Assets;
     private bool _instancesDirty => _host.InstancesDirty;
@@ -180,6 +180,7 @@ public sealed partial class Pm4OverlayScene
     private static float? JsonFiniteOrNull(float value) => float.IsFinite(value) ? value : null;
     private readonly Pm4OverlayCacheService? _pm4OverlayCacheService;
     internal Pm4.Services.Pm4OverlayMeshRenderer MeshRenderer { get; } = new();
+    internal Pm4.Services.Pm4TerrainOverlayService TerrainOverlay { get; } = new();
     // Spec 054: on-disk per-file PM4 overlay cache. Constructed lazily
     // on first PM4 load from the same cache root the per-window cache
     // uses. Holds small per-PM4-file gzip blobs; one entry per file.
@@ -245,24 +246,24 @@ public sealed partial class Pm4OverlayScene
     internal Vector3 _pm4OverlayScale = Vector3.One;
     private bool _pm4LoadAttempted;
     private string _pm4Status = "PM4 overlay not loaded.";
-    private int _pm4TotalFiles;
-    private int _pm4LoadedFiles;
-    private int _pm4ObjectCount;
-    private int _pm4LineCount;
-    private int _pm4TriangleCount;
+    private int _pm4TotalFiles => _pm4ObjectSet.TotalFiles;
+    private int _pm4LoadedFiles => _pm4ObjectSet.TileObjects.Count;
+    private int _pm4ObjectCount => _pm4ObjectSet.ObjectCount;
+    private int _pm4LineCount => _pm4ObjectSet.LineCount;
+    private int _pm4TriangleCount => _pm4ObjectSet.TriangleCount;
     private int _pm4RejectedLongEdges;
     internal int _pm4VisibleObjectCount;
     internal int _pm4VisibleLineCount;
     internal int _pm4VisibleTriangleCount;
-    private int _pm4PositionRefCount;
+    private int _pm4PositionRefCount => _pm4ObjectSet.PositionRefCount;
     internal int _pm4VisiblePositionRefCount;
     private int _pm4TotalMsurCount;
     private int _pm4DroppedShortIndexCount;
     private int _pm4WallFaceCount;
     private int _pm4DroppedOutOfRangeMsviCount;
     private int _pm4DroppedEmptyComponentCount;
-    private float _pm4MinObjectZ;
-    private float _pm4MaxObjectZ;
+    private float _pm4MinObjectZ => _pm4ObjectSet.MinZ;
+    private float _pm4MaxObjectZ => _pm4ObjectSet.MaxZ;
     private int _pm4CameraTileRadius = Pm4MinCameraTileRadius;
     private double _pm4AverageLoadMs = -1.0;
     private (int minTileX, int minTileY, int maxTileX, int maxTileY)? _pm4LoadedCameraWindow;
@@ -325,7 +326,8 @@ public sealed partial class Pm4OverlayScene
     private Task<Pm4OverlayAsyncLoadResult>? _pm4LoadTask;
     private CancellationTokenSource? _pm4LoadCancellation;
     private int _pm4LoadRequestId;
-    internal readonly Dictionary<(int tileX, int tileY), List<Pm4OverlayObject>> _pm4TileObjects = new();
+    private Pm4ObjectOverlaySet _pm4ObjectSet = Pm4ObjectOverlaySet.Empty;
+    internal Dictionary<(int tileX, int tileY), List<Pm4OverlayObject>> _pm4TileObjects => _pm4ObjectSet.TileObjects;
     // Per-file in-memory PM4 cache (spec 054). Lets a camera shift or
     // re-visit reuse already-decoded PM4 payloads without re-running
     // BuildPm4TileObjects. Bounded by a simple LRU cap; cleared on
@@ -336,17 +338,14 @@ public sealed partial class Pm4OverlayScene
     internal readonly ConcurrentDictionary<(int tileX, int tileY), List<Vector3>> _pm4TileMscnPoints = new();
     // MSPV = path-vertex positions reached via MSPI from MSLK link records. Only present when surfaces are connected.
     internal readonly ConcurrentDictionary<(int tileX, int tileY), List<Vector3>> _pm4TileMspvPoints = new();
-    internal readonly Dictionary<(int tileX, int tileY), Pm4OverlayTileStats> _pm4TileStats = new();
-    internal readonly Dictionary<(int tileX, int tileY), List<Vector3>> _pm4TilePositionRefs = new();
+    internal Dictionary<(int tileX, int tileY), Pm4OverlayTileStats> _pm4TileStats => _pm4ObjectSet.TileStats;
+    internal Dictionary<(int tileX, int tileY), List<Vector3>> _pm4TilePositionRefs => _pm4ObjectSet.PositionRefs;
     internal readonly Dictionary<string, Pm4ResearchContext> _pm4ResearchBySourcePath = new(StringComparer.OrdinalIgnoreCase);
     internal readonly HashSet<string> _pm4ResearchUnavailablePaths = new(StringComparer.OrdinalIgnoreCase);
-    // Stable set of PM4 source paths selected by the async load. The terrain layer reads this;
-    // it must not be tied to the on-demand research cache (which is inspection-driven).
-    private readonly ConcurrentDictionary<string, byte> _pm4LoadedSourcePaths = new(StringComparer.OrdinalIgnoreCase);
-    internal readonly Dictionary<(int tileX, int tileY, uint ck24, int objectPart), Pm4OverlayObject> _pm4ObjectLookup = new();
+    internal Dictionary<(int tileX, int tileY, uint ck24, int objectPart), Pm4OverlayObject> _pm4ObjectLookup => _pm4ObjectSet.ObjectLookup;
     internal readonly HashSet<(int tileX, int tileY, uint ck24, int objectPart)> _highlightedPm4ObjectKeys = new();
     internal readonly Dictionary<(int tileX, int tileY, uint ck24), (int tileX, int tileY, uint ck24)> _pm4MergedObjectGroupKeys = new();
-    internal readonly Dictionary<(int tileX, int tileY, uint ck24), List<(int tileX, int tileY, uint ck24, int objectPart)>> _pm4GroupToObjectKeys = new();
+    internal Dictionary<(int tileX, int tileY, uint ck24), List<(int tileX, int tileY, uint ck24, int objectPart)>> _pm4GroupToObjectKeys => _pm4ObjectSet.GroupToObjectKeys;
     internal readonly Dictionary<(int tileX, int tileY, uint ck24), (Vector3 min, Vector3 max)> _pm4ObjectGroupBounds = new();
     internal readonly Dictionary<(int tileX, int tileY, uint ck24), (Vector3 min, Vector3 max)> _pm4TileCk24Bounds = new();
     internal readonly Dictionary<(int tileX, int tileY, uint ck24), Vector3> _pm4ObjectTranslations = new();
@@ -357,8 +356,8 @@ public sealed partial class Pm4OverlayScene
     internal readonly Dictionary<(int tileX, int tileY, uint ck24), Vector3> _pm4TileCk24Scales = new();
     internal (int tileX, int tileY, uint ck24, int objectPart)? _selectedPm4ObjectKey;
     internal (int tileX, int tileY, uint ck24)? _selectedPm4ObjectGroupKey;
-    internal readonly Dictionary<(int tileX, int tileY), List<Pm4CompoundObject>> _pm4TileCompoundObjects = new();
-    internal readonly Dictionary<(int tileX, int tileY, uint ck24, int objectPart), Pm4CompoundObject> _pm4HullToCompoundLookup = new();
+    internal Dictionary<(int tileX, int tileY), List<Pm4CompoundObject>> _pm4TileCompoundObjects => _pm4ObjectSet.TileCompounds;
+    internal Dictionary<(int tileX, int tileY, uint ck24, int objectPart), Pm4CompoundObject> _pm4HullToCompoundLookup => _pm4ObjectSet.HullToCompound;
     internal Pm4CompoundObject? _selectedCompoundObject;
 
     internal Pm4CompoundObject? SelectedCompoundObject => _selectedCompoundObject;
@@ -369,35 +368,6 @@ public sealed partial class Pm4OverlayScene
     internal bool IsHullInSelectedCompound((int tileX, int tileY, uint ck24, int objectPart) key) =>
         _selectedCompoundObject != null && _pm4HullToCompoundLookup.TryGetValue(key, out var comp) && comp == _selectedCompoundObject;
 
-    /// <summary>
-    /// Stitches compound objects across adjacent loaded tile seams using MSCN connector anchor points (Spec 301).
-    /// </summary>
-    internal void RunCrossTileStitchingPass()
-    {
-        if (_pm4TileCompoundObjects.Count <= 1)
-            return;
-
-        // Note: Do not synchronously read or parse PM4 files from disk/MPQ on the UI thread here.
-        // Stitched cross-tile compounds utilize boundary AABB adjacency and any in-memory MSCN/MSPV points.
-        var (stitchedTiles, stitchedLookup) = Pm4CompoundObjectService.StitchCrossTileCompoundObjects(
-            _pm4TileCompoundObjects,
-            _pm4TileMscnPoints,
-            _pm4TileMspvPoints);
-
-        _pm4TileCompoundObjects.Clear();
-        foreach (var kv in stitchedTiles)
-            _pm4TileCompoundObjects[kv.Key] = kv.Value;
-
-        _pm4HullToCompoundLookup.Clear();
-        foreach (var kv in stitchedLookup)
-            _pm4HullToCompoundLookup[kv.Key] = kv.Value;
-
-        if (_selectedPm4ObjectKey.HasValue && _pm4HullToCompoundLookup.TryGetValue(_selectedPm4ObjectKey.Value, out var newComp))
-        {
-            _selectedCompoundObject = newComp;
-        }
-    }
-
     public bool ShowPm4Overlay
     {
         get => _showPm4Overlay;
@@ -407,7 +377,7 @@ public sealed partial class Pm4OverlayScene
                 return;
 
             _showPm4Overlay = value;
-            if (_showPm4Overlay)
+            if (_showPm4Overlay && _showPm4ObjectsLayer)
                 BeginPm4OverlayLoad();
         }
     }
@@ -418,14 +388,12 @@ public sealed partial class Pm4OverlayScene
     /// <summary>PM4 Objects layer (navmesh surfaces, walls, nodes). Gated by <see cref="ShowPm4Overlay"/>.</summary>
     public bool ShowPm4ObjectsLayer { get => _showPm4ObjectsLayer; set => _showPm4ObjectsLayer = value; }
 
-    /// <summary>
-    /// Source paths of loaded PM4 tiles, for the PM4 Terrain layer. Kept independent of the
-    /// on-demand research cache so inspection/capping cannot silently drop terrain tile paths.
-    /// </summary>
-    internal IEnumerable<string> LoadedPm4SourcePaths => _pm4LoadedSourcePaths.Keys;
+    internal void RenderTerrainOverlay(GL gl, in Matrix4x4 view, in Matrix4x4 projection, Vector3 cameraPosition)
+        => TerrainOverlay.Render(gl, _dataSource, _terrainManager.MapName, cameraPosition, view, projection,
+            _showPm4Overlay, _showPm4TerrainLayer, _pm4OverlayIgnoreDepth);
 
     public bool Pm4LoadAttempted => _pm4LoadAttempted;
-    public bool IsPm4Loading => _pm4LoadTask != null && !_pm4LoadTask.IsCompleted;
+    public bool IsPm4Loading => _pm4LoadTask != null;
     public string Pm4Status => _pm4Status;
     public int Pm4TotalFiles => _pm4TotalFiles;
     public int Pm4LoadedFiles => _pm4LoadedFiles;
@@ -463,17 +431,19 @@ public sealed partial class Pm4OverlayScene
                 ref rejectedLong,
                 out _);
 
-            if (objects.Count == 0)
+            bool hasTerrain = TerrainOverlay.RegisterLooseTile(filePath, pm4);
+            if (objects.Count == 0 && !hasTerrain)
                 return false;
 
-            _pm4TileObjects[(tileX, tileY)] = objects;
-            var (compounds, hullLookup) = Pm4CompoundObjectService.AssembleTileCompoundObjects(tileX, tileY, objects);
-            _pm4TileCompoundObjects[(tileX, tileY)] = compounds;
-            foreach (var kv in hullLookup)
-                _pm4HullToCompoundLookup[kv.Key] = kv.Value;
-            _pm4LoadedCameraWindow = (tileX, tileY, tileX, tileY);
-            _pm4LoadAttempted = true;
-            RunCrossTileStitchingPass();
+            if (objects.Count > 0)
+            {
+                CancelPm4OverlayLoad();
+                _pm4ObjectSet = _pm4ObjectSet.WithLooseTile(
+                    (tileX, tileY), objects, _pm4TileMscnPoints, _pm4TileMspvPoints);
+                _pm4LoadedCameraWindow = (tileX, tileY, tileX, tileY);
+                _pm4LoadAttempted = true;
+                RestoreSelectedPm4Object(_selectedPm4ObjectKey);
+            }
             _showPm4Overlay = true;
             _pm4Status = $"Loaded loose PM4/PD4 '{Path.GetFileName(filePath)}' ({Pm4VersionFormatter.Format(pm4.Version)}): {objects.Count} objects, {pm4.KnownChunks.Msvt.Count} verts, {pm4.KnownChunks.Msur.Count} surfaces.";
             ViewerLog.Important(ViewerLog.Category.Terrain, "[PM4] " + _pm4Status);
@@ -656,17 +626,6 @@ public sealed partial class Pm4OverlayScene
     public Vector3 Pm4OverlayScale { get => _pm4OverlayScale; set => _pm4OverlayScale = value; }
     public bool HasSelectedPm4Object => _selectedPm4ObjectKey.HasValue;
     public (int tileX, int tileY, uint ck24, int objectPart)? SelectedPm4ObjectKey => _selectedPm4ObjectKey;
-
-    private const uint Pm4SyntheticZeroCk24GroupMask = 0x80000000u;
-
-    private static (int tileX, int tileY, uint ck24) BuildPm4BaseObjectGroupKey(
-        (int tileX, int tileY, uint ck24, int objectPart) objectKey)
-    {
-        uint groupKey = objectKey.ck24 != 0
-            ? objectKey.ck24
-            : Pm4SyntheticZeroCk24GroupMask | (uint)objectKey.objectPart;
-        return (0, 0, groupKey);
-    }
 
     private (int tileX, int tileY, uint ck24) ResolvePm4ObjectGroupKey((int tileX, int tileY, uint ck24, int objectPart) objectKey)
     {
@@ -867,21 +826,27 @@ public sealed partial class Pm4OverlayScene
             return;
         }
 
-        if (!ignoreCache && _pm4LoadTask != null && !_pm4LoadTask.IsCompleted)
+        if (!ignoreCache && _pm4LoadTask != null)
             return;
 
         ReleasePm4LoadCancellation(cancelPendingLoad: true);
-        _pm4LoadedSourcePaths.Clear();
 
         _pm4LoadAttempted = true;
         int requestId = ++_pm4LoadRequestId;
-        var selectedObjectKey = _selectedPm4ObjectKey;
+        var retained = _pm4LoadedCameraWindow.HasValue ? _pm4ObjectSet : Pm4ObjectOverlaySet.Empty;
         var cancellation = new CancellationTokenSource();
         _pm4LoadCancellation = cancellation;
+        CancellationToken token = cancellation.Token;
         _pm4Status = ignoreCache
             ? "PM4 reload queued: decoding map-wide overlay in background..."
             : "PM4 loading: decoding map-wide overlay in background...";
-        _pm4LoadTask = Task.Run(() => LoadPm4OverlayAsync(requestId, ignoreCache, selectedObjectKey, cancellation.Token), cancellation.Token);
+        _pm4LoadTask = Task.Run(() =>
+        {
+            Pm4OverlayAsyncLoadResult result = LoadPm4OverlayAsync(requestId, ignoreCache, retained, token);
+            if (!token.IsCancellationRequested && requestId == _pm4LoadRequestId)
+                LogPm4FinalStatus(result.StatusMessage);
+            return result;
+        }, token);
     }
 
     internal void TryFinalizePm4OverlayLoad()
@@ -891,11 +856,16 @@ public sealed partial class Pm4OverlayScene
             return;
 
         _pm4LoadTask = null;
+        ReleasePm4LoadCancellation(cancelPendingLoad: false);
 
         Pm4OverlayAsyncLoadResult result;
         try
         {
             result = loadTask.GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException)
+        {
+            return;
         }
         catch (Exception ex)
         {
@@ -907,20 +877,24 @@ public sealed partial class Pm4OverlayScene
         if (result.RequestId != _pm4LoadRequestId || result.Cancelled)
             return;
 
-        bool replaceExisting = !_pm4LoadedCameraWindow.HasValue || _pm4TileObjects.Count == 0;
+        if (result.Objects is { } prepared)
+        {
+            if (!_pm4LoadedCameraWindow.HasValue || _pm4TileObjects.Count == 0)
+                ClearPm4OverlayRuntimeState();
+
+            _pm4ObjectSet = prepared;
+            RestoreSelectedPm4Object(_selectedPm4ObjectKey);
+            _pm4RejectedLongEdges = 0;
+            _pm4TotalMsurCount = 0;
+            _pm4DroppedShortIndexCount = 0;
+            _pm4WallFaceCount = 0;
+            _pm4DroppedOutOfRangeMsviCount = 0;
+            _pm4DroppedEmptyComponentCount = 0;
+            UpdatePm4AdaptiveWindow(result.LoadElapsedMs);
+        }
 
         if (result.KnownMapTiles.Count > 0)
             _pm4KnownMapTiles.UnionWith(result.KnownMapTiles);
-
-        if (result.CacheData != null)
-        {
-            if (replaceExisting)
-                ClearPm4OverlayRuntimeState();
-
-            MergePm4OverlayFromCache(result.CacheData);
-            RestoreSelectedPm4Object(result.SelectedObjectKey);
-            UpdatePm4AdaptiveWindow(result.LoadElapsedMs);
-        }
 
         if (result.CoveredMapTiles.Count > 0)
             _pm4CoveredMapTiles.UnionWith(result.CoveredMapTiles);
@@ -929,7 +903,6 @@ public sealed partial class Pm4OverlayScene
             ExpandPm4LoadedCameraWindow(result.LoadedCameraWindow.Value);
 
         _pm4Status = result.StatusMessage;
-        LogPm4FinalStatus(_pm4Status);
     }
 
     private void LogPm4FinalStatus(string status)
@@ -948,7 +921,7 @@ public sealed partial class Pm4OverlayScene
         ViewerLog.Info(ViewerLog.Category.Terrain, "[PM4] " + status);
     }
 
-    internal void ReleasePm4LoadCancellation(bool cancelPendingLoad)
+    private void ReleasePm4LoadCancellation(bool cancelPendingLoad)
     {
         CancellationTokenSource? cancellation = _pm4LoadCancellation;
         _pm4LoadCancellation = null;
@@ -959,6 +932,21 @@ public sealed partial class Pm4OverlayScene
             cancellation.Cancel();
 
         cancellation.Dispose();
+    }
+
+    private void CancelPm4OverlayLoad()
+    {
+        ReleasePm4LoadCancellation(cancelPendingLoad: true);
+        _pm4LoadTask = null;
+        _pm4LoadRequestId++;
+    }
+
+    internal void Dispose()
+    {
+        CancelPm4OverlayLoad();
+        ClearPm4OverlayRuntimeState();
+        MeshRenderer.Dispose();
+        TerrainOverlay.Dispose();
     }
 
     private void ReportPm4LoadProgress(
@@ -995,13 +983,13 @@ public sealed partial class Pm4OverlayScene
     private Pm4OverlayAsyncLoadResult LoadPm4OverlayAsync(
         int requestId,
         bool ignoreCache,
-        (int tileX, int tileY, uint ck24, int objectPart)? selectedObjectKey,
+        Pm4ObjectOverlaySet retained,
         CancellationToken cancellationToken)
     {
         try
         {
             if (_dataSource == null)
-                return new Pm4OverlayAsyncLoadResult(requestId, null, null, [], [], selectedObjectKey, 0.0, "PM4 unavailable: no data source.", cancelled: false);
+                return new Pm4OverlayAsyncLoadResult(requestId, null, null, [], [], 0.0, "PM4 unavailable: no data source.", cancelled: false);
 
             string mapName = _terrainManager.MapName;
             List<string> mapPm4Candidates = _dataSource
@@ -1012,7 +1000,7 @@ public sealed partial class Pm4OverlayScene
 
             int mapPm4CandidateCount = mapPm4Candidates.Count;
             if (mapPm4CandidateCount == 0)
-                return new Pm4OverlayAsyncLoadResult(requestId, null, null, [], [], selectedObjectKey, 0.0, $"PM4: no files found for map '{mapName}'.", cancelled: false);
+                return new Pm4OverlayAsyncLoadResult(requestId, null, null, [], [], 0.0, $"PM4: no files found for map '{mapName}'.", cancelled: false);
 
             int tileParseRejected = 0;
             int tileRangeRejected = 0;
@@ -1049,7 +1037,6 @@ public sealed partial class Pm4OverlayScene
                     null,
                     knownMapTiles,
                     [],
-                    selectedObjectKey,
                     0.0,
                     $"PM4: 0/{mapPm4CandidateCount} valid map files after tile mapping (tileParse={tileParseRejected}, tileRange={tileRangeRejected}).",
                     cancelled: false);
@@ -1061,11 +1048,6 @@ public sealed partial class Pm4OverlayScene
                 .Where(candidate => IsPm4TileInsideCameraWindow(candidate.tileX, candidate.tileY, cameraWindow))
                 .ToList();
 
-            // Publish the selected source paths for the terrain layer. This is done on the load
-            // thread into a concurrent set; the render thread reads it via LoadedPm4SourcePaths.
-            foreach ((string path, int _, int _) in loadCandidates)
-                _pm4LoadedSourcePaths.TryAdd(path, 0);
-
             if (loadCandidates.Count == 0)
             {
                 return new Pm4OverlayAsyncLoadResult(
@@ -1074,7 +1056,6 @@ public sealed partial class Pm4OverlayScene
                     cameraWindow,
                     knownMapTiles,
                     [],
-                    selectedObjectKey,
                     0.0,
                     $"PM4: no files intersect camera window ({cameraWindow.minTileX}..{cameraWindow.maxTileX}, {cameraWindow.minTileY}..{cameraWindow.maxTileY}) out of {totalFiles} valid map files.",
                     cancelled: false);
@@ -1103,14 +1084,15 @@ public sealed partial class Pm4OverlayScene
                 && _pm4OverlayCacheService.TryLoad(mapName, candidateSignature, out Pm4OverlayCacheData? cachedOverlay, out cacheLoadError)
                 && cachedOverlay != null)
             {
+                var objects = retained.WithCachedWindow(
+                    cachedOverlay, _pm4TileMscnPoints, _pm4TileMspvPoints, cancellationToken);
                 loadStopwatch.Stop();
                 return new Pm4OverlayAsyncLoadResult(
                     requestId,
-                    cachedOverlay,
+                    objects,
                     cameraWindow,
                     knownMapTiles,
                     loadCandidateTiles,
-                    selectedObjectKey,
                     loadStopwatch.Elapsed.TotalMilliseconds,
                     $"PM4 ready: {cachedOverlay.LoadedFiles}/{cachedOverlay.TotalFiles} camera-window files restored from disk cache for ({cameraWindow.minTileX}..{cameraWindow.maxTileX}, {cameraWindow.minTileY}..{cameraWindow.maxTileY}), avg {_pm4AverageLoadMs:0} ms, next radius {_pm4CameraTileRadius}, from {mapPm4CandidateCount} map files, {cachedOverlay.ObjectCount} objects, {cachedOverlay.LineCount} lines, {cachedOverlay.TriangleCount} triangles, {cachedOverlay.PositionRefCount} refs, {cachedOverlay.RejectedLongEdges} long edges rejected, {loadStopwatch.ElapsedMilliseconds} ms.",
                     cancelled: false);
@@ -1415,7 +1397,6 @@ public sealed partial class Pm4OverlayScene
                     cameraWindow,
                     knownMapTiles,
                     coveredMapTiles,
-                    selectedObjectKey,
                     loadStopwatch.Elapsed.TotalMilliseconds,
                     $"PM4: {loadCandidates.Count}/{totalFiles} camera-window files found, none decoded into overlay data for ({cameraWindow.minTileX}..{cameraWindow.maxTileX}, {cameraWindow.minTileY}..{cameraWindow.maxTileY}) (tileParse={tileParseRejected}, tileRange={tileRangeRejected}, read={readFailed}, decode={decodeFailed}, zeroObjects={zeroObjectFiles}).",
                     cancelled: false);
@@ -1427,7 +1408,6 @@ public sealed partial class Pm4OverlayScene
                 maxObjectZ = 1f;
             }
 
-            loadStopwatch.Stop();
             Pm4OverlayCacheData cacheData = BuildPm4OverlayCacheData(
                 mapName,
                 candidateSignature,
@@ -1448,24 +1428,26 @@ public sealed partial class Pm4OverlayScene
                     ViewerLog.Debug(ViewerLog.Category.Terrain, $"[PM4] {cacheSaveError}");
             }
 
+            var prepared = retained.WithCachedWindow(
+                cacheData, _pm4TileMscnPoints, _pm4TileMspvPoints, cancellationToken);
+            loadStopwatch.Stop();
             return new Pm4OverlayAsyncLoadResult(
                 requestId,
-                cacheData,
+                prepared,
                 cameraWindow,
                 knownMapTiles,
                 coveredMapTiles,
-                selectedObjectKey,
                 loadStopwatch.Elapsed.TotalMilliseconds,
                 $"PM4 ready: {loadedFiles}/{loadCandidates.Count} camera-window files (mem-cache {memCacheHits} hit, {memCacheMisses} fresh-decode) for ({cameraWindow.minTileX}..{cameraWindow.maxTileX}, {cameraWindow.minTileY}..{cameraWindow.maxTileY}), avg {_pm4AverageLoadMs:0} ms, next radius {_pm4CameraTileRadius}, from {mapPm4CandidateCount} map files, {objectCount} objects, {lineCount} lines, {triangleCount} triangles, {positionRefCount} refs, {rejectedLongEdgesTotal} long edges rejected, {loadStopwatch.ElapsedMilliseconds} ms.",
                 cancelled: false);
         }
         catch (OperationCanceledException)
         {
-            return new Pm4OverlayAsyncLoadResult(requestId, null, null, [], [], selectedObjectKey, 0.0, "PM4 load cancelled.", cancelled: true);
+            return new Pm4OverlayAsyncLoadResult(requestId, null, null, [], [], 0.0, "PM4 load cancelled.", cancelled: true);
         }
         catch (Exception ex)
         {
-            return new Pm4OverlayAsyncLoadResult(requestId, null, null, [], [], selectedObjectKey, 0.0, $"PM4 load failed: {ex.Message}", cancelled: false);
+            return new Pm4OverlayAsyncLoadResult(requestId, null, null, [], [], 0.0, $"PM4 load failed: {ex.Message}", cancelled: false);
         }
     }
 
@@ -1475,20 +1457,14 @@ public sealed partial class Pm4OverlayScene
         _pm4LoadedCameraWindow = null;
         _pm4CoveredMapTiles.Clear();
         _pm4KnownMapTiles.Clear();
-        _pm4TileObjects.Clear();
-        _pm4TileCompoundObjects.Clear();
-        _pm4HullToCompoundLookup.Clear();
+        _pm4ObjectSet = Pm4ObjectOverlaySet.Empty;
         _selectedCompoundObject = null;
         _pm4TileMscnPoints.Clear();
         _pm4TileMspvPoints.Clear();
-        _pm4TileStats.Clear();
-        _pm4TilePositionRefs.Clear();
         _pm4ResearchBySourcePath.Clear();
         _pm4ResearchUnavailablePaths.Clear();
-        _pm4ObjectLookup.Clear();
         _highlightedPm4ObjectKeys.Clear();
         _pm4MergedObjectGroupKeys.Clear();
-        _pm4GroupToObjectKeys.Clear();
         _pm4ObjectGroupBounds.Clear();
         _pm4TileCk24Bounds.Clear();
         _pm4ObjectTranslations.Clear();
@@ -1497,19 +1473,11 @@ public sealed partial class Pm4OverlayScene
         _pm4TileCk24Translations.Clear();
         _pm4TileCk24RotationsDegrees.Clear();
         _pm4TileCk24Scales.Clear();
-        _pm4TotalFiles = 0;
-        _pm4LoadedFiles = 0;
-        _pm4ObjectCount = 0;
-        _pm4LineCount = 0;
-        _pm4TriangleCount = 0;
         _pm4RejectedLongEdges = 0;
         _pm4VisibleObjectCount = 0;
         _pm4VisibleLineCount = 0;
         _pm4VisibleTriangleCount = 0;
-        _pm4PositionRefCount = 0;
         _pm4VisiblePositionRefCount = 0;
-        _pm4MinObjectZ = float.MaxValue;
-        _pm4MaxObjectZ = float.MinValue;
     }
 
     private static Pm4OverlayCacheData BuildPm4OverlayCacheData(
@@ -1615,10 +1583,10 @@ public sealed partial class Pm4OverlayScene
 
     internal void EnsurePm4OverlayMatchesCameraWindow(Vector3 cameraPos)
     {
-        if (!_showPm4Overlay)
+        if (!_showPm4Overlay || !_showPm4ObjectsLayer)
             return;
 
-        if (_pm4LoadTask != null && !_pm4LoadTask.IsCompleted)
+        if (_pm4LoadTask != null)
             return;
 
         if (!_pm4LoadAttempted || !_pm4LoadedCameraWindow.HasValue)
@@ -1755,80 +1723,6 @@ public sealed partial class Pm4OverlayScene
             tiles);
     }
 
-    private void MergePm4OverlayFromCache(Pm4OverlayCacheData cacheData)
-    {
-        for (int tileIndex = 0; tileIndex < cacheData.Tiles.Count; tileIndex++)
-        {
-            Pm4OverlayCacheTile tile = cacheData.Tiles[tileIndex];
-            var tileKey = (tile.TileX, tile.TileY);
-
-            var objects = new List<Pm4OverlayObject>(tile.Objects.Count);
-            for (int objectIndex = 0; objectIndex < tile.Objects.Count; objectIndex++)
-            {
-                Pm4OverlayCacheObject cachedObject = tile.Objects[objectIndex];
-                Pm4OverlayObject restored = Pm4OverlayObject.FromCachedLocalized(
-                    cachedObject.SourcePath,
-                    cachedObject.MshdField00,
-                    cachedObject.MshdRegionId,
-                    cachedObject.MshdField08,
-                    cachedObject.Ck24,
-                    cachedObject.Ck24Type,
-                    cachedObject.ObjectPartId,
-                    cachedObject.LinkGroupObjectId,
-                    cachedObject.LinkedPositionRefCount,
-                    cachedObject.LinkedPositionRefSummary,
-                    new List<Pm4LineSegment>(cachedObject.Lines),
-                    new List<Pm4Triangle>(cachedObject.Triangles),
-                    cachedObject.SurfaceCount,
-                    cachedObject.TotalIndexCount,
-                    cachedObject.DominantGroupKey,
-                    cachedObject.DominantAttributeMask,
-                    cachedObject.DominantMscnRefIndex,
-                    cachedObject.AverageSurfaceHeight,
-                    cachedObject.PlacementAnchor,
-                    cachedObject.BaseRotationRadians,
-                    cachedObject.PlanarTransform,
-                    cachedObject.BoundsMin,
-                    cachedObject.BoundsMax,
-                    cachedObject.ConnectorKeys.ToList());
-                objects.Add(restored);
-                _pm4ObjectLookup[(tile.TileX, tile.TileY, restored.Ck24, restored.ObjectPartId)] = restored;
-                var groupKey = BuildPm4BaseObjectGroupKey((tile.TileX, tile.TileY, restored.Ck24, restored.ObjectPartId));
-                if (!_pm4GroupToObjectKeys.TryGetValue(groupKey, out var groupObjectKeys))
-                {
-                    groupObjectKeys = new List<(int, int, uint, int)>();
-                    _pm4GroupToObjectKeys[groupKey] = groupObjectKeys;
-                }
-                groupObjectKeys.Add((tile.TileX, tile.TileY, restored.Ck24, restored.ObjectPartId));
-            }
-
-            _pm4TileObjects[tileKey] = objects;
-            var (compounds, hullLookup) = Pm4CompoundObjectService.AssembleTileCompoundObjects(tile.TileX, tile.TileY, objects);
-            _pm4TileCompoundObjects[tileKey] = compounds;
-            foreach (var kv in hullLookup)
-                _pm4HullToCompoundLookup[kv.Key] = kv.Value;
-            _pm4TileStats[tileKey] = new Pm4OverlayTileStats(
-                tile.TileX,
-                tile.TileY,
-                objects.Count,
-                objects.Sum(static obj => obj.Lines.Count),
-                objects.Sum(static obj => obj.Triangles.Count));
-
-            if (tile.PositionRefs.Count > 0)
-                _pm4TilePositionRefs[tileKey] = new List<Vector3>(tile.PositionRefs);
-        }
-
-        if (_pm4MinObjectZ > _pm4MaxObjectZ)
-        {
-            _pm4MinObjectZ = 0f;
-            _pm4MaxObjectZ = 1f;
-        }
-
-        _pm4TotalFiles = Math.Max(_pm4TotalFiles, cacheData.TotalFiles);
-        RecalculatePm4OverlayRuntimeTotals();
-        RunCrossTileStitchingPass();
-    }
-
     /// <summary>
     /// Spec 054: After a successful per-file decode, store the payload in
     /// the in-memory per-file cache. The split flags are folded into the
@@ -1942,47 +1836,6 @@ public sealed partial class Pm4OverlayScene
         return _pm4PerFileDiskCache;
     }
 
-    private void RecalculatePm4OverlayRuntimeTotals()
-    {
-        _pm4LoadedFiles = _pm4TileObjects.Count;
-        _pm4ObjectCount = 0;
-        _pm4LineCount = 0;
-        _pm4TriangleCount = 0;
-        _pm4PositionRefCount = 0;
-        _pm4RejectedLongEdges = 0;
-        _pm4TotalMsurCount = 0;
-        _pm4DroppedShortIndexCount = 0;
-        _pm4WallFaceCount = 0;
-        _pm4DroppedOutOfRangeMsviCount = 0;
-        _pm4DroppedEmptyComponentCount = 0;
-        _pm4MinObjectZ = float.MaxValue;
-        _pm4MaxObjectZ = float.MinValue;
-
-        foreach (var tileEntry in _pm4TileObjects)
-        {
-            List<Pm4OverlayObject> objects = tileEntry.Value;
-            _pm4ObjectCount += objects.Count;
-            _pm4LineCount += objects.Sum(static obj => obj.Lines.Count);
-            _pm4TriangleCount += objects.Sum(static obj => obj.Triangles.Count);
-
-            for (int i = 0; i < objects.Count; i++)
-            {
-                float worldZ = objects[i].PlacementAnchor.Z + objects[i].Center.Z;
-                _pm4MinObjectZ = MathF.Min(_pm4MinObjectZ, worldZ);
-                _pm4MaxObjectZ = MathF.Max(_pm4MaxObjectZ, worldZ);
-            }
-        }
-
-        foreach (var refsEntry in _pm4TilePositionRefs)
-            _pm4PositionRefCount += refsEntry.Value.Count;
-
-        if (_pm4MinObjectZ > _pm4MaxObjectZ)
-        {
-            _pm4MinObjectZ = 0f;
-            _pm4MaxObjectZ = 1f;
-        }
-    }
-
     internal bool ShouldRenderPm4Tile(int tileX, int tileY)
     {
         // 1. Distance check from camera to tile 2D bounding center
@@ -2075,12 +1928,15 @@ public sealed partial class Pm4OverlayScene
 
     public void ReloadPm4Overlay()
     {
+        TerrainOverlay.Invalidate();
+        CancelPm4OverlayLoad();
         ClearPm4OverlayRuntimeState();
         _pm4PerFileInMemoryCache.Clear();
         _pm4PerFileDiskCache?.ClearForMap();
         _pm4PerFileDiskCache = null;
         _pm4LoadAttempted = false;
-        BeginPm4OverlayLoad(ignoreCache: true);
+        if (_showPm4ObjectsLayer)
+            BeginPm4OverlayLoad(ignoreCache: true);
     }
 
     /// <summary>
@@ -2108,32 +1964,29 @@ public sealed partial class Pm4OverlayScene
     {
         public Pm4OverlayAsyncLoadResult(
             int requestId,
-            Pm4OverlayCacheData? cacheData,
+            Pm4ObjectOverlaySet? objects,
             (int minTileX, int minTileY, int maxTileX, int maxTileY)? loadedCameraWindow,
             IReadOnlyCollection<(int tileX, int tileY)> knownMapTiles,
             IReadOnlyCollection<(int tileX, int tileY)> coveredMapTiles,
-            (int tileX, int tileY, uint ck24, int objectPart)? selectedObjectKey,
             double loadElapsedMs,
             string statusMessage,
             bool cancelled)
         {
             RequestId = requestId;
-            CacheData = cacheData;
+            Objects = objects;
             LoadedCameraWindow = loadedCameraWindow;
             KnownMapTiles = knownMapTiles;
             CoveredMapTiles = coveredMapTiles;
-            SelectedObjectKey = selectedObjectKey;
             LoadElapsedMs = loadElapsedMs;
             StatusMessage = statusMessage;
             Cancelled = cancelled;
         }
 
         public int RequestId { get; }
-        public Pm4OverlayCacheData? CacheData { get; }
+        public Pm4ObjectOverlaySet? Objects { get; }
         public (int minTileX, int minTileY, int maxTileX, int maxTileY)? LoadedCameraWindow { get; }
         public IReadOnlyCollection<(int tileX, int tileY)> KnownMapTiles { get; }
         public IReadOnlyCollection<(int tileX, int tileY)> CoveredMapTiles { get; }
-        public (int tileX, int tileY, uint ck24, int objectPart)? SelectedObjectKey { get; }
         public double LoadElapsedMs { get; }
         public string StatusMessage { get; }
         public bool Cancelled { get; }

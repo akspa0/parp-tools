@@ -85,7 +85,8 @@ internal static class Pm4CompoundObjectService
             IReadOnlyDictionary<(int tileX, int tileY), List<Vector3>> tileMscnPoints,
             IReadOnlyDictionary<(int tileX, int tileY), List<Vector3>>? tileMspvPoints = null,
             float mscnCoincidenceTolerance = DefaultMscnCoincidenceToleranceYards,
-            float boundaryAabbTolerance = DefaultAdjacencyToleranceYards)
+            float boundaryAabbTolerance = DefaultAdjacencyToleranceYards,
+            CancellationToken cancellationToken = default)
     {
         var updatedTileCompounds = new Dictionary<(int tileX, int tileY), List<Pm4CompoundObject>>();
         var updatedLookup = new Dictionary<(int tileX, int tileY, uint ck24, int objectPart), Pm4CompoundObject>();
@@ -95,19 +96,24 @@ internal static class Pm4CompoundObjectService
 
         // Flatten all initial compounds and remember original tile for each hull
         var allInitial = new List<Pm4CompoundObject>();
+        var compoundIndicesByTile = new Dictionary<(int tileX, int tileY), List<int>>();
         var hullToTile = new Dictionary<Pm4OverlayObject, (int TileX, int TileY)>();
 
         foreach (var kv in perTileCompounds)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             (int tileX, int tileY) = kv.Key;
+            var indices = new List<int>(kv.Value.Count);
             foreach (var comp in kv.Value)
             {
+                indices.Add(allInitial.Count);
                 allInitial.Add(comp);
                 for (int i = 0; i < comp.ConstituentHulls.Count; i++)
                 {
                     hullToTile[comp.ConstituentHulls[i]] = (tileX, tileY);
                 }
             }
+            compoundIndicesByTile[kv.Key] = indices;
         }
 
         if (allInitial.Count == 0)
@@ -131,18 +137,36 @@ internal static class Pm4CompoundObjectService
             return (updatedTileCompounds, updatedLookup);
         }
 
-        // Fast-path: identify which compounds actually have an adjacent-tile candidate within boundary tolerance.
-        // Compounds strictly within the interior of their tile with no adjacent-tile neighbor within tolerance
-        // are immediately assigned as single-compound objects without building expensive point descriptors.
+        // Visit only the eight neighboring tiles. Sort their indices so candidate and compound
+        // ordering stays the same as the flat pair scan.
         var candidateIndices = new HashSet<int>();
+        var neighboringIndices = new List<int>();
+        (int tileX, int tileY)? center = null;
         for (int i = 0; i < allInitial.Count; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var a = allInitial[i];
-            for (int j = i + 1; j < allInitial.Count; j++)
+            var tile = (a.TileX, a.TileY);
+            if (center != tile)
             {
+                center = tile;
+                neighboringIndices.Clear();
+                for (int y = a.TileY - 1; y <= a.TileY + 1; y++)
+                {
+                    for (int x = a.TileX - 1; x <= a.TileX + 1; x++)
+                    {
+                        if ((x, y) != tile && compoundIndicesByTile.TryGetValue((x, y), out var neighbors))
+                            neighboringIndices.AddRange(neighbors);
+                    }
+                }
+                neighboringIndices.Sort();
+            }
+
+            foreach (int j in neighboringIndices)
+            {
+                if (j <= i)
+                    continue;
                 var b = allInitial[j];
-                if (a.TileX == b.TileX && a.TileY == b.TileY) continue;
-                if (Math.Abs(a.TileX - b.TileX) > 1 || Math.Abs(a.TileY - b.TileY) > 1) continue;
                 if (Pm4SpatialClustering.OverlapsWithTolerance(a.WorldBoundsMin, a.WorldBoundsMax, b.WorldBoundsMin, b.WorldBoundsMax, boundaryAabbTolerance))
                 {
                     candidateIndices.Add(i);
@@ -153,65 +177,26 @@ internal static class Pm4CompoundObjectService
 
         int nextUnifiedId = 0;
 
-        // If no compounds are near boundaries across adjacent tiles, pass through all as single compounds
-        if (candidateIndices.Count == 0)
-        {
-            foreach (var original in allInitial)
-            {
-                var unified = new Pm4CompoundObject(nextUnifiedId++, original.SpanningTiles, original.ConstituentHulls);
-                foreach (var tile in unified.SpanningTiles)
-                {
-                    if (!updatedTileCompounds.TryGetValue(tile, out var list))
-                    {
-                        list = new List<Pm4CompoundObject>();
-                        updatedTileCompounds[tile] = list;
-                    }
-                    if (!list.Contains(unified))
-                        list.Add(unified);
-                }
-
-                for (int i = 0; i < unified.ConstituentHulls.Count; i++)
-                {
-                    var h = unified.ConstituentHulls[i];
-                    if (hullToTile.TryGetValue(h, out var tile))
-                        updatedLookup[(tile.TileX, tile.TileY, h.Ck24, h.ObjectPartId)] = unified;
-                }
-            }
-            return (updatedTileCompounds, updatedLookup);
-        }
-
         // Pass through non-candidate interior compounds immediately
         for (int i = 0; i < allInitial.Count; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!candidateIndices.Contains(i))
             {
                 var original = allInitial[i];
-                var unified = new Pm4CompoundObject(nextUnifiedId++, original.SpanningTiles, original.ConstituentHulls);
-                foreach (var tile in unified.SpanningTiles)
-                {
-                    if (!updatedTileCompounds.TryGetValue(tile, out var list))
-                    {
-                        list = new List<Pm4CompoundObject>();
-                        updatedTileCompounds[tile] = list;
-                    }
-                    if (!list.Contains(unified))
-                        list.Add(unified);
-                }
-
-                for (int hIdx = 0; hIdx < unified.ConstituentHulls.Count; hIdx++)
-                {
-                    var h = unified.ConstituentHulls[hIdx];
-                    if (hullToTile.TryGetValue(h, out var tile))
-                        updatedLookup[(tile.TileX, tile.TileY, h.Ck24, h.ObjectPartId)] = unified;
-                }
+                Register(new Pm4CompoundObject(nextUnifiedId++, original.SpanningTiles, original.ConstituentHulls));
             }
         }
+
+        if (candidateIndices.Count == 0)
+            return (updatedTileCompounds, updatedLookup);
 
         // Build cross-tile descriptors for candidate compounds only
         var candidateList = candidateIndices.Select(idx => allInitial[idx]).ToList();
         var descriptors = new List<Pm4CrossTileCompoundDescriptor>(candidateList.Count);
         for (int i = 0; i < candidateList.Count; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var comp = candidateList[i];
             var mscnPoints = new List<Vector3>();
             var connectorKeys = new HashSet<CorePm4ConnectorKey>();
@@ -275,6 +260,7 @@ internal static class Pm4CompoundObjectService
         // Build unified compound objects for candidate compounds
         foreach (var clusterIndices in clusters.OrderByDescending(c => c.Count))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Pm4CompoundObject unified;
             if (clusterIndices.Count == 1)
             {
@@ -295,7 +281,13 @@ internal static class Pm4CompoundObjectService
                 unified = new Pm4CompoundObject(nextUnifiedId++, spanningTiles, mergedHulls);
             }
 
-            // Register in updatedTileCompounds for each spanning tile
+            Register(unified);
+        }
+
+        return (updatedTileCompounds, updatedLookup);
+
+        void Register(Pm4CompoundObject unified)
+        {
             foreach (var tile in unified.SpanningTiles)
             {
                 if (!updatedTileCompounds.TryGetValue(tile, out var list))
@@ -303,8 +295,7 @@ internal static class Pm4CompoundObjectService
                     list = new List<Pm4CompoundObject>();
                     updatedTileCompounds[tile] = list;
                 }
-                if (!list.Contains(unified))
-                    list.Add(unified);
+                list.Add(unified);
             }
 
             // Register each hull in reverse lookup
@@ -317,6 +308,5 @@ internal static class Pm4CompoundObjectService
             }
         }
 
-        return (updatedTileCompounds, updatedLookup);
     }
 }

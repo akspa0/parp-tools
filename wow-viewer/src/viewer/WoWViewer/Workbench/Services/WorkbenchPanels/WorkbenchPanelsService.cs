@@ -87,7 +87,7 @@ internal sealed partial class WorkbenchPanelsService
                         if (ImGui.Checkbox("PM4 Terrain", ref showTerrain))
                             _worldScene.Pm4Overlay.ShowPm4TerrainLayer = showTerrain;
                         if (ImGui.IsItemHovered())
-                            ImGui.SetTooltip("Show the MPRR-derived terrain cell grid for loaded PM4 tiles.");
+                            ImGui.SetTooltip("Show the terrain surface colored by PM4 cell classification.");
 
                         ImGui.SameLine();
                         bool showObjects = _worldScene.Pm4Overlay.ShowPm4ObjectsLayer;

@@ -17,7 +17,7 @@
 | `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/Pm4AdtTerrainCommandSupport.cs` | **New** — thin `inspect pm4 export-adt-terrain` wrapper. |
 | `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/Program.cs` | Registered the new subcommand. |
 | `wow-viewer/tests/WowViewer.Core.Tests/Pm4AdtTerrainExportTests.cs` | **New** — 5 tests: grid, donor bit-identity, fallback relief, deterministic export, 280-tile corpus sweep. |
-| `wow-viewer/docs/wowdev-wiki/pm4-pd4-draft.md` | Titi's per-quadrant 53° steepness rule, MSLK portal terminology correction, operator-screenshot attribution. |
+| `wow-viewer/docs/wowdev-wiki/pm4-pd4-draft.md` | Titi's per-quadrant 53° steepness rule, MSLK portal terminology correction, and attribution of visual outputs to Titi's own renderer. |
 
 ## 2. Exact verification commands and exit status
 
@@ -53,4 +53,4 @@ dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.T
 - ADTs with no 145-vertex MCNK payloads are not usable donors and are skipped by the corpus sweep; the exporter falls back to WDL+MPRL for them.
 - Fallback normals are currently up-normals (structurally complete MCNR, not yet derived from the reconstructed slope). Deriving MCNR from the dense heightfield is a follow-up, not required for a complete terrain mesh.
 - Operator visual proof in a live client (loading the exported ADTs) remains operator-owned. No claim of client-visible correctness is made from unit tests or compilation alone.
-- Additional Titi screenshots supplied during this phase were recorded in `pm4-pd4-draft.md`: 53° steepness rule, MSLK portal terminology, and the terrain-cell renderer view. Viewer palette/terminology was not changed.
+- `pm4-pd4-draft.md` records Titi's research on the 53° steepness rule and MSLK portal terminology alongside the terrain-cell output from Titi's own PM4 renderer.

@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
 using Silk.NET.OpenGL;
-using WoWViewer.DataSources;
 using WoWViewer.Logging;
 using WoWViewer.Rendering;
 using static WoWViewer.Terrain.Pm4OverlayColors;
@@ -43,17 +42,6 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
 
     private bool _disposed;
 
-    /// <summary>Owned PM4 Terrain layer (MPRR-derived cell grid).</summary>
-    private readonly Pm4TerrainOverlayService _terrainOverlay = new();
-
-    // Data-source file lists can scan a 1.4M-entry listfile. Cache them and rebuild only when the
-    // source or the loaded-tile set actually changes, instead of once per frame.
-    private IDataSource? _terrainSource;
-    private HashSet<string> _terrainLoadedPaths = new(StringComparer.OrdinalIgnoreCase);
-    private IReadOnlyList<string> _terrainPm4Paths = [];
-    private IReadOnlyDictionary<(int tileX, int tileY), string> _terrainAdtPaths =
-        new Dictionary<(int tileX, int tileY), string>();
-
     /// <summary>
     /// Renders all visible PM4 overlay geometry, bounds, nodes, and position references.
     /// Replaces inline WorldScene.Render PM4 block.
@@ -80,76 +68,17 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
             return;
         }
 
-        // PM4 Terrain is an independent layer under the master PM4 toggle.
-        if (overlay._showPm4TerrainLayer)
-        {
-            IDataSource? source = overlay.DataSourceForOverlayServices;
-            if (source is not null)
-            {
-                // Use the research source paths, not LoadedPm4Tiles: the latter is derived from
-                // _pm4TileObjects and omits PM4 tiles that carry terrain but no renderable objects.
-                var loadedPaths = overlay.LoadedPm4SourcePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                if (!ReferenceEquals(source, _terrainSource)
-                    || !loadedPaths.SetEquals(_terrainLoadedPaths))
-                {
-                    _terrainSource = source;
-                    _terrainLoadedPaths = loadedPaths;
-                    _terrainPm4Paths = source.GetFileList(".pm4")
-                        .Where(static path => Pm4CoordinateService.TryParseTileCoordinates(path, out _, out _))
-                        .ToArray();
-                    _terrainAdtPaths = BuildAdtPathMap(source.GetFileList(".adt"));
-                }
-
-                var paths = _terrainPm4Paths
-                    .Where(path => loadedPaths.Contains(path))
-                    .Take(64)
-                    .ToArray();
-                _terrainOverlay.UpdateTilesWithAdtHeights(paths, path => source.ReadFile(path), _terrainAdtPaths);
-
-                // X-Ray (Pm4OverlayIgnoreDepth) governs whether the reconstructed surface draws
-                // through resident terrain. Without X-Ray it is depth-tested like any other layer.
-                gl.Enable(EnableCap.Blend);
-                gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
-                gl.Disable(EnableCap.CullFace);
-                if (overlay._pm4OverlayIgnoreDepth)
-                {
-                    gl.Disable(EnableCap.DepthTest);
-                }
-                else
-                {
-                    gl.Enable(EnableCap.DepthTest);
-                    gl.DepthFunc(DepthFunction.Lequal);
-                }
-
-                gl.DepthMask(false);
-                _terrainOverlay.RenderSurface(bbRenderer);
-                bbRenderer.FlushSolidBatch(view, proj);
-                bbRenderer.ClearSolidBatch();
-                gl.DepthMask(true);
-                gl.Disable(EnableCap.Blend);
-                gl.Enable(EnableCap.DepthTest);
-                gl.Enable(EnableCap.CullFace);
-
-                _terrainOverlay.Render(bbRenderer);
-            }
-        }
-        else
-        {
-            _terrainOverlay.Clear();
-            _terrainSource = null;
-            _terrainLoadedPaths = new();
-        }
-
-        // PM4 Objects is the second independent layer; the master toggle still gates both.
+        ProcessPendingDeletions(gl);
+        PruneStaleTileBuffers(overlay);
         if (!overlay._showPm4ObjectsLayer || overlay._pm4TileObjects.Count == 0)
         {
             stats = default;
             return;
         }
 
-        ProcessPendingDeletions(gl);
-        PruneStaleTileBuffers(overlay);
         EnsureShaders(gl);
+        bbRenderer.BeginBatch();
+        bbRenderer.BeginSolidBatch();
 
         double boundsMs = 0;
         int boundsPrepared = 0;
@@ -276,6 +205,7 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
         // C. Wireframe Lines Pass
         bool hasLineGeometry = overlay._pm4VisibleLineCount > 0
             || overlay._pm4VisiblePositionRefCount > 0
+            || boundsPrepared > 0
             || (overlay._showPm4ObjectCentroids && overlay._pm4VisibleObjectCount > 0);
 
         if (hasLineGeometry)
@@ -942,39 +872,6 @@ void main() { FragColor = vColor; }";
             _shadersFailed = true;
             ViewerLog.Trace($"[Pm4OverlayMeshRenderer] Shader initialization failed: {ex.Message}");
         }
-    }
-
-    /// <summary>
-    /// Indexes root ADTs by tile coordinate so a PM4 tile can find its companion height source
-    /// without assuming the two file families share a folder or zero-padding convention.
-    /// </summary>
-    private static IReadOnlyDictionary<(int tileX, int tileY), string> BuildAdtPathMap(
-        IReadOnlyList<string> adtPaths)
-    {
-        var map = new Dictionary<(int tileX, int tileY), string>();
-        foreach (string path in adtPaths)
-        {
-            string stem = Path.GetFileNameWithoutExtension(path);
-            if (stem.EndsWith("_obj0", StringComparison.OrdinalIgnoreCase)
-                || stem.EndsWith("_obj1", StringComparison.OrdinalIgnoreCase)
-                || stem.EndsWith("_tex0", StringComparison.OrdinalIgnoreCase)
-                || stem.EndsWith("_tex1", StringComparison.OrdinalIgnoreCase)
-                || stem.EndsWith("_lod", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            int last = stem.LastIndexOf('_');
-            if (last <= 0)
-                continue;
-            int prev = stem.LastIndexOf('_', last - 1);
-            if (prev <= 0
-                || !int.TryParse(stem.AsSpan(prev + 1, last - prev - 1), out int tileX)
-                || !int.TryParse(stem.AsSpan(last + 1), out int tileY))
-                continue;
-
-            map.TryAdd((tileX, tileY), path);
-        }
-
-        return map;
     }
 
     private void ProcessPendingDeletions(GL gl)

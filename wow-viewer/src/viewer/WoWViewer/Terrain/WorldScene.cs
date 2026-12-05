@@ -2935,21 +2935,29 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
         _sceneGraphVisibleMdxInstances.Clear();
         _sceneGraphVisibleWmoInstances.Clear();
 
-        frame.SceneMaintenanceMs = MeasureDurationMs(() =>
+        long maintenanceStart = Stopwatch.GetTimestamp();
+        _pm4Overlay.TryFinalizePm4OverlayLoad();
+        long pm4Published = Stopwatch.GetTimestamp();
+
+        // Rebuild flat instance lists if tiles changed.
+        if (_instancesDirty)
+            RebuildInstanceLists();
+        else if (UseHierarchicalSceneTraversal && _sceneGraphBuild is null)
+            RebuildSceneGraphObjectIndex();
+        long instancesReady = Stopwatch.GetTimestamp();
+
+        // Keep WMO admission ahead of visibility. The near retained window
+        // is still rendered through the selected-tile gate, but its models
+        // must be prioritized before a camera turn exposes the tile.
+        QueueNearFieldWmoAssetLoads();
+        long maintenanceEnd = Stopwatch.GetTimestamp();
+        frame.SceneMaintenanceMs = TicksToMs(maintenanceEnd - maintenanceStart);
+        if (frame.SceneMaintenanceMs >= 100)
         {
-            _pm4Overlay.TryFinalizePm4OverlayLoad();
-
-            // Rebuild flat instance lists if tiles changed.
-            if (_instancesDirty)
-                RebuildInstanceLists();
-            else if (UseHierarchicalSceneTraversal && _sceneGraphBuild is null)
-                RebuildSceneGraphObjectIndex();
-
-            // Keep WMO admission ahead of visibility. The near retained window
-            // is still rendered through the selected-tile gate, but its models
-            // must be prioritized before a camera turn exposes the tile.
-            QueueNearFieldWmoAssetLoads();
-        });
+            ViewerLog.Info(ViewerLog.Category.Terrain,
+                $"[Scene Maintenance] {frame.SceneMaintenanceMs:F1} ms, PM4 publish {TicksToMs(pm4Published - maintenanceStart):F1} ms, "
+                + $"instance rebuild {TicksToMs(instancesReady - pm4Published):F1} ms, WMO priority {TicksToMs(maintenanceEnd - instancesReady):F1} ms.");
+        }
 
         frame.DeferredAssetLoadMs = MeasureDurationMs(() =>
         {
@@ -3724,6 +3732,7 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                 },
                 () =>
                 {
+                    bool pm4ObjectsEnabled = _pm4Overlay.ShowPm4Overlay && _pm4Overlay.ShowPm4ObjectsLayer;
                     overlayElapsedMs = MeasureDurationMs(() =>
                     {
                         objectWireframeEnabled = _assets.ObjectWireframeEnabled || _wireframeRevealEnabled;
@@ -3751,6 +3760,22 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                         _gl.DepthFunc(DepthFunction.Lequal);
                         _gl.UseProgram(0);
                         _gl.BindVertexArray(0);
+
+                        _pm4Overlay.RenderTerrainOverlay(_gl, view, proj, camPos);
+                        if (_pm4Overlay.ShowPm4Overlay && _bbRenderer != null)
+                        {
+                            _pm4Overlay.MeshRenderer.Render(
+                                _gl, _bbRenderer, _pm4Overlay, view, proj, cameraPos, out var pm4Stats);
+
+                            pm4BoundsMs += pm4Stats.BoundsMs;
+                            pm4BoundsPreparedCount += pm4Stats.BoundsPreparedCount;
+                            pm4GeometryPrepareMs += pm4Stats.GeometryPrepareMs;
+                            pm4GeometrySubmitMs += pm4Stats.GeometrySubmitMs;
+                            pm4GeometryPreparedCount += pm4Stats.GeometryPreparedCount;
+                            pm4GeometrySubmittedCount += pm4Stats.GeometrySubmittedCount;
+                            pm4NodesMs += pm4Stats.NodesMs;
+                            pm4NodesPreparedCount += pm4Stats.NodesPreparedCount;
+                        }
 
                         // 4. Debug bounding boxes for camera-admitted placements.
                         //
@@ -3941,7 +3966,7 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                                 selectedBoundsAccentB);
                             selectionBoundsPreparedCount++;
                         }
-                        else if (_pm4Overlay._selectedPm4ObjectKey.HasValue
+                        else if (pm4ObjectsEnabled && _pm4Overlay._selectedPm4ObjectKey.HasValue
                             && _pm4Overlay._pm4ObjectLookup.TryGetValue(_pm4Overlay._selectedPm4ObjectKey.Value, out Pm4OverlayObject? selectedPm4Object))
                         {
                             Matrix4x4 pm4Transform = _pm4Overlay.BuildPm4OverlayTransformMatrix();
@@ -4016,29 +4041,6 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                         }
                     }
                 });
-
-                if (_pm4Overlay._showPm4Overlay
-                    && (_pm4Overlay._pm4TileObjects.Count > 0 || _pm4Overlay._showPm4TerrainLayer)
-                    && _bbRenderer != null)
-                {
-                    _pm4Overlay.MeshRenderer.Render(
-                        _gl,
-                        _bbRenderer,
-                        _pm4Overlay,
-                        view,
-                        proj,
-                        cameraPos,
-                        out var pm4Stats);
-
-                    pm4BoundsMs += pm4Stats.BoundsMs;
-                    pm4BoundsPreparedCount += pm4Stats.BoundsPreparedCount;
-                    pm4GeometryPrepareMs += pm4Stats.GeometryPrepareMs;
-                    pm4GeometrySubmitMs += pm4Stats.GeometrySubmitMs;
-                    pm4GeometryPreparedCount += pm4Stats.GeometryPreparedCount;
-                    pm4GeometrySubmittedCount += pm4Stats.GeometrySubmittedCount;
-                    pm4NodesMs += pm4Stats.NodesMs;
-                    pm4NodesPreparedCount += pm4Stats.NodesPreparedCount;
-                }
 
                 poiTaxiMs = MeasureDurationMs(() =>
                 {
@@ -4294,31 +4296,31 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                     frame.SetOverlayOwner(
                         WorldOverlayOwners.Pm4Bounds,
                         pm4BoundsMs,
-                        _bbRenderer != null && _pm4Overlay._showPm4Overlay && (_pm4Overlay._showPm4ObjectBounds || _pm4Overlay._showPm4Ck24Bounds || _pm4Overlay._showPm4PlacementZPlane || _pm4Overlay._showPm4ExtrudedWalls),
+                        _bbRenderer != null && pm4ObjectsEnabled && (_pm4Overlay._showPm4ObjectBounds || _pm4Overlay._showPm4Ck24Bounds || _pm4Overlay._showPm4PlacementZPlane || _pm4Overlay._showPm4ExtrudedWalls),
                         pm4BoundsPreparedCount,
                         pm4BoundsPreparedCount,
-                        _bbRenderer != null && _pm4Overlay._showPm4Overlay && (_pm4Overlay._showPm4ObjectBounds || _pm4Overlay._showPm4Ck24Bounds || _pm4Overlay._showPm4PlacementZPlane || _pm4Overlay._showPm4ExtrudedWalls) ? "not_cached" : "disabled");
+                        _bbRenderer != null && pm4ObjectsEnabled && (_pm4Overlay._showPm4ObjectBounds || _pm4Overlay._showPm4Ck24Bounds || _pm4Overlay._showPm4PlacementZPlane || _pm4Overlay._showPm4ExtrudedWalls) ? "not_cached" : "disabled");
                     frame.SetOverlayOwner(
                         WorldOverlayOwners.Pm4GeometryPrepare,
                         pm4GeometryPrepareMs,
-                        _bbRenderer != null && _pm4Overlay._showPm4Overlay,
+                        _bbRenderer != null && pm4ObjectsEnabled,
                         pm4GeometryPreparedCount,
                         0,
-                        _bbRenderer != null && _pm4Overlay._showPm4Overlay ? "not_cached" : "disabled");
+                        _bbRenderer != null && pm4ObjectsEnabled ? "not_cached" : "disabled");
                     frame.SetOverlayOwner(
                         WorldOverlayOwners.Pm4GeometrySubmit,
                         pm4GeometrySubmitMs,
-                        _bbRenderer != null && _pm4Overlay._showPm4Overlay,
+                        _bbRenderer != null && pm4ObjectsEnabled,
                         pm4GeometryPreparedCount,
                         pm4GeometrySubmittedCount,
-                        _bbRenderer != null && _pm4Overlay._showPm4Overlay ? "not_cached" : "disabled");
+                        _bbRenderer != null && pm4ObjectsEnabled ? "not_cached" : "disabled");
                     frame.SetOverlayOwner(
                         WorldOverlayOwners.Pm4Nodes,
                         pm4NodesMs,
-                        _bbRenderer != null && _pm4Overlay._showPm4Overlay && (_pm4Overlay._showPm4MscnNodes || _pm4Overlay._showPm4MspvNodes),
+                        _bbRenderer != null && pm4ObjectsEnabled && (_pm4Overlay._showPm4MscnNodes || _pm4Overlay._showPm4MspvNodes),
                         pm4NodesPreparedCount,
                         pm4NodesPreparedCount,
-                        _bbRenderer != null && _pm4Overlay._showPm4Overlay && (_pm4Overlay._showPm4MscnNodes || _pm4Overlay._showPm4MspvNodes) ? "not_cached" : "disabled");
+                        _bbRenderer != null && pm4ObjectsEnabled && (_pm4Overlay._showPm4MscnNodes || _pm4Overlay._showPm4MspvNodes) ? "not_cached" : "disabled");
                     frame.SetOverlayOwner(
                         WorldOverlayOwners.PoiTaxi,
                         poiTaxiMs,
@@ -4368,6 +4370,7 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
 
         if (!continuedPastTerrain)
         {
+            _pm4Overlay.RenderTerrainOverlay(_gl, view, proj, camPos);
             RecordRenderRegionBreakdown(
                 frame, preCoordinatorMs, frameTimer.Elapsed.TotalMilliseconds,
                 frameTimer.Elapsed.TotalMilliseconds);
@@ -4635,8 +4638,7 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
 
     public void Dispose()
     {
-        _pm4Overlay.ReleasePm4LoadCancellation(cancelPendingLoad: true);
-        _pm4Overlay.MeshRenderer.Dispose();
+        _pm4Overlay.Dispose();
         _audioRuntime?.Dispose();
         _audioRuntime = null;
         _terrainManager.OnTileLoaded -= OnTileLoaded;
@@ -4657,24 +4659,5 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
         _externalMdxInstances.Clear();
         _externalSkyboxInstances.Clear();
         _externalWmoInstances.Clear();
-        _pm4Overlay._pm4TileObjects.Clear();
-        _pm4Overlay._pm4TileMscnPoints.Clear();
-        _pm4Overlay._pm4TileMspvPoints.Clear();
-        _pm4Overlay._pm4TileStats.Clear();
-        _pm4Overlay._pm4TilePositionRefs.Clear();
-        _pm4Overlay._pm4ResearchBySourcePath.Clear();
-        _pm4Overlay._pm4ResearchUnavailablePaths.Clear();
-        _pm4Overlay._pm4ObjectLookup.Clear();
-        _pm4Overlay._highlightedPm4ObjectKeys.Clear();
-        _pm4Overlay._pm4MergedObjectGroupKeys.Clear();
-        _pm4Overlay._pm4GroupToObjectKeys.Clear();
-        _pm4Overlay._pm4ObjectGroupBounds.Clear();
-        _pm4Overlay._pm4TileCk24Bounds.Clear();
-        _pm4Overlay._pm4ObjectTranslations.Clear();
-        _pm4Overlay._pm4ObjectRotationsDegrees.Clear();
-        _pm4Overlay._pm4ObjectScales.Clear();
-        _pm4Overlay._pm4TileCk24Translations.Clear();
-        _pm4Overlay._pm4TileCk24RotationsDegrees.Clear();
-        _pm4Overlay._pm4TileCk24Scales.Clear();
     }
 }
