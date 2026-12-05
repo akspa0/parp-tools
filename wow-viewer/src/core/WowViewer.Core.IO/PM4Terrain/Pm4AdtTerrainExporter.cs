@@ -33,6 +33,47 @@ public sealed class Pm4AdtTerrainExporter
         => (-(ChunkSize * cy) - (TileSize * tileY) + (TileSize * 32f),
             -(ChunkSize * cx) - (TileSize * tileX) + (TileSize * 32f));
 
+    /// <summary>
+    /// Forces shared chunk edges to one absolute Z. MCVT outer grid is 9x9: index = row*9 + col.
+    /// cx-adjacent chunks share the column edge (col 8 vs col 0); cy-adjacent share the row edge
+    /// (row 8 vs row 0). Both sides are set to the mean so no chunk owns a discontinuous seam.
+    /// </summary>
+    private static void SnapChunkEdges(LkMcnkData[] chunks)
+    {
+        static float Absolute(LkMcnkData c, int index) => c.BaseHeight + c.Heights[index];
+        static void SetAbsolute(LkMcnkData c, int index, float z) => c.Heights[index] = z - c.BaseHeight;
+
+        for (int cy = 0; cy < 16; cy++)
+        {
+            for (int cx = 0; cx < 15; cx++)
+            {
+                LkMcnkData left = chunks[(cy * 16) + cx];
+                LkMcnkData right = chunks[(cy * 16) + cx + 1];
+                for (int row = 0; row < 9; row++)
+                {
+                    float z = (Absolute(left, (row * 9) + 8) + Absolute(right, row * 9)) * 0.5f;
+                    SetAbsolute(left, (row * 9) + 8, z);
+                    SetAbsolute(right, row * 9, z);
+                }
+            }
+        }
+
+        for (int cy = 0; cy < 15; cy++)
+        {
+            for (int cx = 0; cx < 16; cx++)
+            {
+                LkMcnkData top = chunks[(cy * 16) + cx];
+                LkMcnkData bottom = chunks[((cy + 1) * 16) + cx];
+                for (int col = 0; col < 9; col++)
+                {
+                    float z = (Absolute(top, (8 * 9) + col) + Absolute(bottom, col)) * 0.5f;
+                    SetAbsolute(top, (8 * 9) + col, z);
+                    SetAbsolute(bottom, col, z);
+                }
+            }
+        }
+    }
+
     public Pm4AdtExportResult Export(
         string pm4Path,
         string outputDirectory,
@@ -149,6 +190,11 @@ public sealed class Pm4AdtTerrainExporter
                 };
             }
         }
+
+        // Explicit edge snap for inferred tiles only. Donor tiles already carry authored seams
+        // and must remain bit-faithful; averaging those seams would shift real data.
+        if (!donorUsable)
+            SnapChunkEdges(chunks);
 
         var adt = new LkAdtData
         {

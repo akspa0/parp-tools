@@ -169,6 +169,20 @@ Four grids describe one tile: MPRR 512×512, minimap 256×256, MCSH 64×64 per M
 
 If that holds, the refiner input contract is: cleaned minimap RGB + upsampled WDL 545 + MPRR class/steep grid → detrended `height_257`, with the absolute datum handled by the existing H0 offset model (V25 established the datum is not learnable from a top-down minimap). This fits the existing V25/LapNet architecture rather than requiring a new one. Training and GPU runs remain operator-owned (FR-007).
 
+## 8d. Ghidra-derived PM4 decode findings (2026-12-05, operator-relayed)
+
+Operator relayed verified or strong findings from Titi. Recorded as external evidence; format-claim ownership stays Spec 279.
+
+- **MSUR plane**: Newell normal, `d` through vertex 0. Walkable = `normal.z >= cos(53°) = 0.601815` for objects and terrain.
+- **Source faces**: client collidable set — `F_COLLISION`, or `F_RENDER` without `F_DETAIL` (`MapObjRender.cpp`). `MOBR` adds nothing (references every face). Adding detail faces is wrong.
+- **Floor merge**: greedy in WMO triangle order (group, then MOVI). Seed = lowest unused walkable triangle; vertex 0 = seed's vertex 0. Grow across the polygon's own edges in order from vertex 0. Convex in XY with inward-bend tolerance sine 0.001. At most 10 vertices after dropping collinear ones. Corners within 0.08 yd of the plane. Groups stay split; doorway seams linked by MSLK like any seam. Score: 2467/3427 polygons on 16 objects (barracks 69%, walls ~90%).
+- **Removed floor**: walkable face < 2 yd above → removed. "Inside a solid" (≥6 of 8 horizontal rays from +0.5 yd hit back faces) flags 35% of removed points, 1.8% of kept. Pieces with no 1.5 yd of room anywhere are dropped (14/653 kept pieces wrong). Removed area: 67% whole pieces, 27% trims (63% explained), 6% single triangles. Floor at terrain level kept except WG_Gate01 ramps (collision-only 0x08 faces whose ground is marked 0x11 but have no floor).
+- **MSCN**: triangles use `(a+b+c)*0.33333` (the old "shift", scale `1-1e-5`); larger polygons use the area centroid. Computed on the final, trimmed polygon.
+- **MPRL contacts**: one per (polygon, MPRR leaf). Leaf cell nearest the polygon's MSCN point. Inside polygon → that cell centre at ground height when the polygon is 0–1 yd under ground. Otherwise → perpendicular foot (unclamped) on the line of the edge the centre is furthest outside of; exists within about −1.6..+1.5 yd of ground (step height). Liquid leaves → water-surface points. Never on 0x11 leaves. 98% placed.
+- **MPRR 0x11 footprint**: follows raw WMO collision triangles 0–2.5 yd over ground (98–100%), not PM4 polygons.
+
+Relevance to A2: the MPRL contact rule explains why fallback Z is noisy — contacts are step-height samples, not a dense height field. The explicit edge-snap pass is therefore necessary for inferred tiles.
+
 ## 9. Operator-Owned Gates
 
 Live viewer visual proof, real-client witnessing, GPU/training runs, broad harvests and release actions remain operator-owned (spec assumptions and boundaries; AGENTS.md §5, §9.2). Spec 304 retains T073 live timing ownership; this spec references that receipt rather than duplicating it.
