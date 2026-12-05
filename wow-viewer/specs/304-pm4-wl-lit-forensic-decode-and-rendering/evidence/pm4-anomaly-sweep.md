@@ -67,9 +67,11 @@ The unmatched population is consistent with the external research's note that th
 - This is consistent with the ADTs being newer than the PM4 bake: water was removed or the PM4
   liquid classification reflects a bake-time water surface no longer present in the current ADT.
 
-### 3.7 Not yet investigated
+### 3.7 MPRL contact heights vs MCVT terrain
 
-- MPRL contact heights vs companion `MCVT` terrain (needs ADT terrain reader integration).
+Already measured in the corpus (documented in `pm4-pd4-draft.md` §3.5): MPRL height has median error
+`0.202` yd against terrain beneath the object footprint, 80.8% within 1 yd, versus 5.267 yd median
+for object placement Z. No new probe was needed; the existing measurement stands.
 - Operator idea (recorded, not implemented): overlay WL\* files from **donor maps** so missing development-map water can be regenerated without copying files into the main map folder.
 
 ## 4. Verdict

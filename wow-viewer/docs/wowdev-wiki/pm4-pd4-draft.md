@@ -249,5 +249,5 @@ dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug --
 - `MSLK` flag `0x04` and bit `0x10` mechanisms.
 - Rotation for placement reconstruction; absolute rotation needs one instance with a known `MODF` row.
 - Whether ground-level `MSUR` surfaces are a further terrain-height source (would lift the 9.51% `MPRL` coverage).
-- MPRL contact heights vs `MCVT` terrain (queued cross-check).
+- MPRL contact heights vs `MCVT` terrain — already measured (§3.5: median error `0.202` yd, 80.8% within 1 yd); no new probe needed.
 - Operator idea: overlay `WL*` from donor maps to regenerate missing development-map water without copying files into the main map folder.
