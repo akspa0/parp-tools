@@ -2,11 +2,27 @@
 
 **Updated:** 2026-12-04. Registry: [`specs/STATUS.md`](../specs/STATUS.md); release notes: [`docs/releases/v0.7.1.md`](../docs/releases/v0.7.1.md).
 
+## Next-session handoff (2026-12-05)
+
+**Done this session (all committed, `9d79ada2`..`9aa891d8`):** Spec 304 Phase 0 gate MET (MPRR cell frame + WL\* weld slots resolved); PM4 anomaly sweep (no skipped chunks, MDOS uniqueId semantics, 15.2% placement-Z drift, 30 tiles with PM4 liquid but no MH2O); viewer `Pm4TerminologyCatalog` updated with Titi's corrected semantics; `pm4-pd4-draft.md` and `wl-draft.md` rewritten clean; new `pm4-data-relationships.md` with Mermaid diagrams + flag tables.
+
+**What's left, in priority order:**
+1. **Phase 1 core work (needs operator `§9.1` approval):** `MprrBlock16` parser, `WlFileDocument`/`WlFileReader`/`WlFileWriter` consolidation + round-trip, `LitProfileReader` fixes. Phase 0 gate is met; no Phase 1 source has been edited.
+2. **Phase 2 viewer fixes:** PD4 routing, cross-tile `MSLK` target filtering, `MPRL._0x04` join, wall buffer separation, world-space centroids, full VBO fingerprint.
+3. **Phase 3 WL\* editing:** `WlEditService` Weld/Unweld using the now-known slot model, `WlOverlayWorkbench` (`SharedUiWidgets` + `ui-controls.json`), binary write-back.
+4. **Donor-map WL\* overlay** (operator idea): regenerate water on the 30 PM4-liquid/no-MH2O tiles from donor maps without copying files into the main map folder.
+5. **REA/Ghidra `T044`–`T053`:** DEFERRED by operator; do not start without explicit lift + `0.5.3.3368` exe path.
+6. **Operator-owned proof:** live viewer smoke tests, screenshots, release tag pushes.
+
+**Exact next bounded step:** ask the operator to approve Spec 304 Phase 1 (`T007`–`T016`) and then implement `MprrBlock16` parsing + tests first, since it is the foundation for the PM4 viewer fixes.
+
+**Worktree note:** `.gitignore` and `imgui.ini` are dirty from before this session — preserve, do not commit blindly.
+
 ## Current handoff (`v0.7.1` Hotfix Release Ready)
 
 - **Operator direction 2026-12-04:** REA/Ghidra tasks `T044`-`T053` are **DEFERRED**; focus stays on PM4/WL* work. Phase 0 findings synced into `docs/wowdev-wiki/pm4-pd4-draft.md` (MPRR 16B quadtree, MSLK connection id, MPRL polygon/edge fields, MSCN centroids+portals, MSUR flag byte, WL* weld graph).
 
-- **Spec 304 Phase 0 executed (2026-12-04):** read-only PM4 + WL\* probes (`T001`–`T006`) landed in `Pm4Phase0ForensicProbe.cs`, `WlWeldSlotProbe.cs`, and `inspect phase0-forensic`; full `616` PM4 / `70` WL\* corpus run recorded in [`evidence/phase0-forensic-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) + `phase0-probe-data.json`. Confirmed: `3,247,873` MPRR leaves, `76,463` liquid-height leaves, `178,588/178,588` MPRL range partition, `672,246/672,246` MSLK flag-1 edge matches, `309/309` MSCN count identity, `91.23%` MPRL edge-ordinal match, WL\* slots `12..15` at `99.89–100%` vs `0.57%` shuffled. **Gate MET 2026-12-04:** M2 containment `98.37%`/`100%` at 3/8-cell after tile-origin axis fix; W1 `100%` shared-boundary-vertex vs `5.77%` shuffled (slots `12..15` axial edges, `0..11` corner links). Phase 1 unblocked subject to operator `�9.1` approval. Operator-supplied Titi PM4 research cited as external evidence (`FR-037`).
+- **Spec 304 Phase 0 executed (2026-12-04):** read-only PM4 + WL\* probes (`T001`–`T006`) landed in `Pm4Phase0ForensicProbe.cs`, `WlWeldSlotProbe.cs`, and `inspect phase0-forensic`; full `616` PM4 / `70` WL\* corpus run recorded in [`evidence/phase0-forensic-receipt.md`](../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) + `phase0-probe-data.json`. Confirmed: `3,247,873` MPRR leaves, `76,463` liquid-height leaves, `178,588/178,588` MPRL range partition, `672,246/672,246` MSLK flag-1 edge matches, `309/309` MSCN count identity, `91.23%` MPRL edge-ordinal match, WL\* slots `12..15` at `99.89–100%` vs `0.57%` shuffled. **Gate MET 2026-12-04:** M2 containment `98.37%`/`100%` at 3/8-cell after tile-origin axis fix; W1 `100%` shared-boundary-vertex vs `5.77%` shuffled (slots `12..15` axial edges, `0..11` corner links). Phase 1 unblocked subject to operator `�9.1` approval. Operator-supplied Titi PM4 research cited as external evidence (`FR-037`).
 
 - **`v0.7.1` Standalone Startup StackOverflow Hotfix (`DialogueSpawnPolicy`, `SqlSpawnStreamingService`):** resolved an unconditional mutual recursion (`STATUS_STACK_OVERFLOW` / `0xc00000fd`) in `SqlSpawnStreamingService.TryAutoPopulateAlphaCoreRoot()` ↔ `EnsureDatasetRootConfigured()` that crashed standalone `v0.7.0` release builds immediately after opening the window whenever run outside a repository checkout containing `data/population/{version}`. Added portable `DialogueSpawnPolicy.ResolveAlphaCoreSqlRoot` ancestor probing (removing the hardcoded `I:\parp` fallback), guarded `IsPopulationDatasetDirectory` against `IOException`/`UnauthorizedAccessException`, added missing-root regression tests (`11/11` `DialogueSpawnPolicyTests` passing), and verified the standalone Release `win-x64` build starts cleanly from an isolated directory outside the repo tree.
 - **`v0.7.0` UI Refactor Completion & Release Preparation (Specs 283, 286, 291, 292):** complete in source and verified.
