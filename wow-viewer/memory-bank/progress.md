@@ -1,5 +1,9 @@
 # Progress — wow-viewer
 
+## 2026-12-05 — Spec 305 A2 chunk position fix
+
+- Operator reported `42_49` and `33_38` still had gaps between chunks. Root cause: `Pm4AdtTerrainExporter` inherited `PosX`/`PosY` from `BlankAdtFactory`, which uses swapped axes and no MapOrigin mirror versus `AlphaToLkConverter`. Real `14_50` chunk (0,0) is `(-9600, 9600)`; export was `(7466.7, -9633.3)`. Added `ChunkPosition` using the verified converter formula; all 256 exported positions now match the donor within 0.01 yd. Re-exported `a2-output/`. 6/6 focused tests pass. Receipt: `specs/305-pm4-investigation-regeneration/evidence/amendment-a2-chunk-position-fix.md`.
+
 ## 2026-12-05 — Spec 305 A2 chunk seam fix
 
 - Operator reported regenerated chunks rendered as isolated islands. Root cause: `Pm4AdtTerrainExporter` wrote `BaseHeight = heights[0]` while MCVT stores offsets relative to BaseHeight, giving each chunk its own Z datum. Fixed donor chunks to keep the donor BaseHeight and fallback chunks to rebase the dense field onto one datum. Added 2 seam regression tests (donor `14_50`, inferred `33_38`), covering 2,160 horizontal seams each; both pass. Receipt: `specs/305-pm4-investigation-regeneration/evidence/amendment-a2-seam-fix.md`.

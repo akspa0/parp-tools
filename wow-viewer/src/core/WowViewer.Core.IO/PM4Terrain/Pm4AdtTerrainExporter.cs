@@ -24,6 +24,14 @@ public sealed record Pm4AdtExportResult(
 public sealed class Pm4AdtTerrainExporter
 {
     private const int ChunkCount = 256;
+    private const float TileSize = 533.33333f;
+    private const float ChunkSize = TileSize / 16f;
+
+    // Matches AlphaToLkConverter's verified LK chunk placement. BlankAdtFactory uses a different
+    // (swapped, unmirrored) convention that leaves visible gaps between adjacent chunks.
+    private static (float X, float Y) ChunkPosition(int cx, int cy, int tileX, int tileY)
+        => (-(ChunkSize * cy) - (TileSize * tileY) + (TileSize * 32f),
+            -(ChunkSize * cx) - (TileSize * tileX) + (TileSize * 32f));
 
     public Pm4AdtExportResult Export(
         string pm4Path,
@@ -98,6 +106,8 @@ public sealed class Pm4AdtTerrainExporter
                 // shared edge between adjacent chunks and makes each chunk an isolated island.
                 // Donor heights are already relative to the donor's BaseHeight; fallback heights
                 // are absolute Z from the dense field and must be rebased onto a single datum.
+                (float chunkPosX, float chunkPosY) = ChunkPosition(cx, cy, tileX, tileY);
+
                 float baseHeight;
                 float[] relativeHeights;
                 if (heights.Source == TerrainHeightSource.DonorMcvt && donorData is not null)
@@ -133,8 +143,8 @@ public sealed class Pm4AdtTerrainExporter
                     LiquidData = source.LiquidData,
                     MccvColors = source.MccvColors,
                     MclvLighting = source.MclvLighting,
-                    PosX = source.PosX,
-                    PosY = source.PosY,
+                    PosX = chunkPosX,
+                    PosY = chunkPosY,
                     PosZ = baseHeight
                 };
             }
