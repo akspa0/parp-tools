@@ -1585,6 +1585,22 @@
       "shortcut": null,
       "help": "Disable the PM4 centroid calibration offset (set active offset to zero).",
       "visible": true
+    },
+    {
+      "id": "stratigraphy-factor-preset-192x",
+      "label": "192x (533.333/2.778)",
+      "region": "Right sidebar > Archaeology > Workbench > Temporal Stratigraphy > Restoration Gradient Factor",
+      "shortcut": null,
+      "help": "Set the restoration gradient factor to 192x, the ADT tile span (1600/3 = 533.333) divided by the operator's 2.778 Z band half-width. Operator hypothesis, unverified; see docs/research/scaled-band-erasure-hypothesis-2026-12-06.md.",
+      "visible": true
+    },
+    {
+      "id": "stratigraphy-factor-preset-100x",
+      "label": "100x (533.333/5.333)",
+      "region": "Right sidebar > Archaeology > Workbench > Temporal Stratigraphy > Restoration Gradient Factor",
+      "shortcut": null,
+      "help": "Set the restoration gradient factor to 100x, the ADT tile span (1600/3 = 533.333) divided by the operator's 5.333 doubled Z band. Operator hypothesis, unverified; see docs/research/scaled-band-erasure-hypothesis-2026-12-06.md.",
+      "visible": true
     }
   ]
 }

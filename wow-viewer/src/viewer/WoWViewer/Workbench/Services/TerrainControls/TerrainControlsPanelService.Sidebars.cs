@@ -744,6 +744,14 @@ internal sealed partial class TerrainControlsPanelService
         if (ImGui.SmallButton("256x (Deep Lattice)")) SetStratigraphyFactor(256f);
         ImGui.SameLine();
         if (ImGui.SmallButton("512x (Max)")) SetStratigraphyFactor(512f);
+
+        // 4. Constant-derived presets from the operator's scaled-band hypothesis (2026-12-06).
+        // Experiment settings only; see docs/research/scaled-band-erasure-hypothesis-2026-12-06.md.
+        ImGui.TextDisabled("Tile-constant presets (533.333 / band):");
+        if (ImGui.SmallButton("192x (533.333/2.778)")) SetStratigraphyFactor(192f);
+        ImGui.SameLine();
+        if (ImGui.SmallButton("100x (533.333/5.333)")) SetStratigraphyFactor(100f);
+        ImGui.TextDisabled("Tile 1600/3 = 533.333; /2.778 = 192x, /5.333 = 100x (operator hypothesis, unverified).");
     }
 
     private void SetStratigraphyFactor(float factor)
