@@ -1,0 +1,117 @@
+MPRL._0x14 discriminating probe (read-only; Rank 1 Q11)
+shuffle seed: 20261206; edge tolerance: 0.05 yd; interior marker: 0x3FFF
+files: 6
+
+=== file=development_00_00.pm4 tile=00_00 sha256=F34256CA621DBC97FFC18E9CC36D490B75B6EF968BE53900738C37DDEC488163
+denominator=2493 invalidPolygonRefs=0 degeneratePolygonRefs=0
+recorded: interior=607 edge=1886
+geometric: edge(<=0.05yd)=1196 interior=1297 pointInPolygon=1569
+recordedInteriorInsidePolygon=596 recordedEdgeOnPolygon=1196
+edgeMatch=1795/1886 rate=95.17 %
+interiorMarker(Unk16==0x3FFF)=607/607 rate=100.00 %
+interior Unk16 distribution (1 distinct): 0x3FFF=607
+mismatch=91 (recorded edge, nearest edge != recorded ordinal)
+mismatch nearest-distance buckets: <=0.05=18 0.05-0.2=10 0.2-1.0=41 >1.0=22
+mismatch Unk16 distribution (1 distinct): 0x0000=91
+control(i) shuffledEdgeOrdinal match=472/1886 rate=25.03 %
+control(iii) forcedInteriorEdgeLabel match=127/607 rate=20.92 %
+control(ii) permutedRecordOrder edgeMatch=1795/1886 rate=95.17 % (geometry is order-invariant)
+unified six-domain cross-tab (denominator=2493): runIndex=274 nodeLevel=287 groupSize=91 linkCount=420 runLength=40 none=1614 other=0
+permuted six-domain cross-tab: runIndex=286 nodeLevel=305 groupSize=91 linkCount=420 runLength=48 none=1605 other=0
+restricted-denominator counts (reference else-if logic): runIndex=274 nodeLevel=234 groupSize=91 linkCount=402 runLength=39 none=0 other=3690
+
+--- development_13_28.pm4: SKIPPED (missing MPRL (0) or MSUR (0) chunk)
+
+=== file=development_14_50.pm4 tile=14_50 sha256=C67080005777DD1FCEBCEC8939086CED90AD4F62B5FEB06C9C35CCC996E03B8F
+denominator=1294 invalidPolygonRefs=0 degeneratePolygonRefs=0
+recorded: interior=828 edge=466
+geometric: edge(<=0.05yd)=94 interior=1200 pointInPolygon=1032
+recordedInteriorInsidePolygon=818 recordedEdgeOnPolygon=91
+edgeMatch=456/466 rate=97.85 %
+interiorMarker(Unk16==0x3FFF)=828/828 rate=100.00 %
+interior Unk16 distribution (1 distinct): 0x3FFF=828
+mismatch=10 (recorded edge, nearest edge != recorded ordinal)
+mismatch nearest-distance buckets: <=0.05=1 0.05-0.2=0 0.2-1.0=4 >1.0=5
+mismatch Unk16 distribution (1 distinct): 0x0000=10
+control(i) shuffledEdgeOrdinal match=119/466 rate=25.54 %
+control(iii) forcedInteriorEdgeLabel match=210/828 rate=25.36 %
+control(ii) permutedRecordOrder edgeMatch=456/466 rate=97.85 % (geometry is order-invariant)
+unified six-domain cross-tab (denominator=1294): runIndex=31 nodeLevel=99 groupSize=35 linkCount=118 runLength=6 none=1059 other=0
+permuted six-domain cross-tab: runIndex=38 nodeLevel=83 groupSize=35 linkCount=118 runLength=0 none=1077 other=0
+restricted-denominator counts (reference else-if logic): runIndex=40 nodeLevel=293 groupSize=35 linkCount=108 runLength=6 none=0 other=11280
+
+=== file=development_19_39.pm4 tile=19_39 sha256=0384A9BCBAA765B2A49B627126886F08D57C516136E6830826F17CF67CC5E7C3
+denominator=24 invalidPolygonRefs=0 degeneratePolygonRefs=0
+recorded: interior=1 edge=23
+geometric: edge(<=0.05yd)=9 interior=15 pointInPolygon=15
+recordedInteriorInsidePolygon=0 recordedEdgeOnPolygon=9
+edgeMatch=17/23 rate=73.91 %
+interiorMarker(Unk16==0x3FFF)=1/1 rate=100.00 %
+interior Unk16 distribution (1 distinct): 0x3FFF=1
+mismatch=6 (recorded edge, nearest edge != recorded ordinal)
+mismatch nearest-distance buckets: <=0.05=1 0.05-0.2=0 0.2-1.0=5 >1.0=0
+mismatch Unk16 distribution (1 distinct): 0x0000=6
+control(i) shuffledEdgeOrdinal match=5/23 rate=21.74 %
+control(iii) forcedInteriorEdgeLabel match=1/1 rate=100.00 %
+control(ii) permutedRecordOrder edgeMatch=17/23 rate=73.91 % (geometry is order-invariant)
+unified six-domain cross-tab (denominator=24): runIndex=0 nodeLevel=0 groupSize=5 linkCount=4 runLength=0 none=18 other=0
+permuted six-domain cross-tab: runIndex=0 nodeLevel=0 groupSize=5 linkCount=4 runLength=0 none=18 other=0
+restricted-denominator counts (reference else-if logic): runIndex=0 nodeLevel=0 groupSize=5 linkCount=1 runLength=0 none=0 other=18
+
+=== file=development_22_18.pm4 tile=22_18 sha256=32EE165761167D75335C9E38F9C1E1C1616646DD1B0C68CB313091E4926ED72F
+denominator=1573 invalidPolygonRefs=0 degeneratePolygonRefs=0
+recorded: interior=906 edge=667
+geometric: edge(<=0.05yd)=326 interior=1247 pointInPolygon=1242
+recordedInteriorInsidePolygon=902 recordedEdgeOnPolygon=320
+edgeMatch=621/667 rate=93.10 %
+interiorMarker(Unk16==0x3FFF)=906/906 rate=100.00 %
+interior Unk16 distribution (1 distinct): 0x3FFF=906
+mismatch=46 (recorded edge, nearest edge != recorded ordinal)
+mismatch nearest-distance buckets: <=0.05=5 0.05-0.2=6 0.2-1.0=18 >1.0=17
+mismatch Unk16 distribution (1 distinct): 0x0000=46
+control(i) shuffledEdgeOrdinal match=178/667 rate=26.69 %
+control(iii) forcedInteriorEdgeLabel match=229/906 rate=25.28 %
+control(ii) permutedRecordOrder edgeMatch=621/667 rate=93.10 % (geometry is order-invariant)
+unified six-domain cross-tab (denominator=1573): runIndex=115 nodeLevel=142 groupSize=45 linkCount=13 runLength=3 none=1301 other=0
+permuted six-domain cross-tab: runIndex=124 nodeLevel=146 groupSize=45 linkCount=13 runLength=0 none=1302 other=0
+restricted-denominator counts (reference else-if logic): runIndex=134 nodeLevel=384 groupSize=45 linkCount=13 runLength=3 none=0 other=7911
+
+=== file=development_42_49.pm4 tile=42_49 sha256=87E22EB2FBFFED5D85DCAAD05D16EB582DFD92F844F9D947C9F6C01AD70D4F4F
+denominator=1736 invalidPolygonRefs=0 degeneratePolygonRefs=0
+recorded: interior=64 edge=1672
+geometric: edge(<=0.05yd)=967 interior=769 pointInPolygon=741
+recordedInteriorInsidePolygon=51 recordedEdgeOnPolygon=967
+edgeMatch=1264/1672 rate=75.60 %
+interiorMarker(Unk16==0x3FFF)=64/64 rate=100.00 %
+interior Unk16 distribution (1 distinct): 0x3FFF=64
+mismatch=408 (recorded edge, nearest edge != recorded ordinal)
+mismatch nearest-distance buckets: <=0.05=31 0.05-0.2=53 0.2-1.0=238 >1.0=86
+mismatch Unk16 distribution (1 distinct): 0x0000=408
+control(i) shuffledEdgeOrdinal match=459/1672 rate=27.45 %
+control(iii) forcedInteriorEdgeLabel match=21/64 rate=32.81 %
+control(ii) permutedRecordOrder edgeMatch=1264/1672 rate=75.60 % (geometry is order-invariant)
+unified six-domain cross-tab (denominator=1736): runIndex=281 nodeLevel=255 groupSize=188 linkCount=441 runLength=7 none=857 other=0
+permuted six-domain cross-tab: runIndex=267 nodeLevel=275 groupSize=188 linkCount=441 runLength=13 none=852 other=0
+restricted-denominator counts (reference else-if logic): runIndex=281 nodeLevel=204 groupSize=188 linkCount=365 runLength=7 none=0 other=2171
+
+=== AGGREGATE (all analysed files)
+=== file=ALL tile=ALL sha256=-
+denominator=7120 invalidPolygonRefs=0 degeneratePolygonRefs=0
+recorded: interior=2406 edge=4714
+geometric: edge(<=0.05yd)=2592 interior=4528 pointInPolygon=4599
+recordedInteriorInsidePolygon=2367 recordedEdgeOnPolygon=2583
+edgeMatch=4153/4714 rate=88.10 %
+interiorMarker(Unk16==0x3FFF)=2406/2406 rate=100.00 %
+interior Unk16 distribution (1 distinct): 0x3FFF=2406
+mismatch=561 (recorded edge, nearest edge != recorded ordinal)
+mismatch nearest-distance buckets: <=0.05=56 0.05-0.2=69 0.2-1.0=306 >1.0=130
+mismatch Unk16 distribution (1 distinct): 0x0000=561
+control(i) shuffledEdgeOrdinal match=1233/4714 rate=26.16 %
+control(iii) forcedInteriorEdgeLabel match=588/2406 rate=24.44 %
+control(ii) permutedRecordOrder edgeMatch=4153/4714 rate=88.10 % (geometry is order-invariant)
+unified six-domain cross-tab (denominator=7120): runIndex=701 nodeLevel=783 groupSize=364 linkCount=996 runLength=56 none=4849 other=0
+permuted six-domain cross-tab: runIndex=715 nodeLevel=809 groupSize=364 linkCount=996 runLength=61 none=4854 other=0
+restricted-denominator counts (reference else-if logic): runIndex=729 nodeLevel=1115 groupSize=364 linkCount=889 runLength=55 none=0 other=25070
+
+skipped files: 1
+EXIT_CODE=0  

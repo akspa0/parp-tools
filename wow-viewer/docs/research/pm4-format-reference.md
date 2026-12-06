@@ -47,7 +47,7 @@ struct chunk {
 | `MSVI` | 4 | `uint32` indices into `MSVT` |
 | `MSUR` | 32 | Surface records |
 | `MPRL` | 24 | Terrain-intersection points |
-| `MPRR` | 4 | Quadtree index over `MPRL` |
+| `MPRR` | 16 | Adaptive quadtree blocks over the 512×512 cell grid; leaves own `MPRL` ranges |
 | `MDBH` | 4 | Destructible-building count |
 | `MDBI` | 4 | Destructible-building index |
 | `MDBF` | variable | NUL-terminated filename |
@@ -257,36 +257,34 @@ struct {
   and `_0x14`'s `0xFFFF` bucket is also 39,367. Excluding that sentinel, `_0x14` is a small counter
   decaying from zero (31,950; 29,916; 24,357; 12,712; 2,016; 653; 165; 47; 12; …).
 
-### 3.12 `MPRR` — 4 bytes
+### 3.12 `MPRR` — 16 bytes
 
 ```c
 struct {
-  uint16_t _0x00;
-  uint16_t _0x02;
+  uint16_t pair0Low;   // leaf: first MPRL index; internal: child block index 0
+  uint16_t pair0High;  // low byte: MPRL count; high byte: node type/flags (0 = internal)
+  uint16_t pair1Low;   // leaf: liquid height in quarter yards (0xFFFF when absent); internal: child 1
+  uint16_t pair1High;  // leaf: 0; internal: child 2
+  uint16_t minX;       // leaf: inclusive cell bound; internal: child 3
+  uint16_t minY;
+  uint16_t maxX;
+  uint16_t maxY;
 } mprr[];
 ```
 
-`0xFFFF` in `_0x00` is a run sentinel. 13,978,231 non-sentinel entries form 3,171,410 runs across
-502 files. 99.9843% of runs have length ≡ 3 (mod 4), over 246 distinct run lengths (maximum 5,019);
-residues 0 and 2 are empty, and the only 497 exceptions are residue 1. A run plus its sentinel
-therefore occupies a whole number of 4-entry (16-byte) blocks, and 75.5% are the minimal single
-block. See §4.7 for the run structure.
+The byte at `+0x03` (high byte of `pair0High`) is the node type: `0` marks an internal quadtree node
+whose four low words are child block indices; any non-zero value marks a leaf. A leaf carries an
+`MPRL` range plus an inclusive rectangle on the 512×512 cell grid. Liquid leaves set bit `0x08` and
+store a quarter-yard height at `+0x04`; non-liquid leaves store `0xFFFF` there. See §4.7 for the
+measured structure.
 
-#### Addendum A — adaptive 16-byte quadtree leaves (2026-12-05, Spec 279 T022)
-
-A read-only probe over four development fixtures measured the 16-byte `MPRR` block view used by
-`Pm4MprrAnalyzer` (a different framing from the 4-byte run view above). Leaves are variable-size
-power-of-two squares in {1,2,4,8,16,32} on the 512x512 tile grid: subdivided tiles contain all six
-sizes, while `development_13_28.pm4` contains only 256 32x32 leaves. The tree is a forest of 256
-roots (one per 32x32 MCNK-sized chunk); depth d maps to leaf side 32/2^d for d=0..5. In all four
-tiles the leaf rectangles partition the grid exactly once (area sum 262,144, zero gaps, zero
-overlaps, max coverage 1). On `development_14_50`, small leaves (1x1+2x2) have steep-normal fraction
-0.1325 versus 0.0023 for large leaves (16x16+32x32), ratio 57.98; a shuffled-label control gives
-−0.0001. No companion ADT exists for 33_38 or 42_49, so the steepness correlation is untested
-there.
-
-This is a measured structural finding; it does not revise the 4-byte run claims above or Spec 304's
-terrain classification. Receipt:
+**Refuted 4-byte framing (retained as history, not as layout).** Earlier analysis split the payload
+on `0xFFFF` at word pair `[1]` (offset `+4`) into 4-byte records: 13,978,231 non-sentinel entries
+formed 3,171,410 runs, 99.9843% with length ≡ 3 (mod 4). Because `0xFFFF` is the liquid-height field
+*inside* a 16-byte leaf, splitting on it cuts through blocks and fuses neighbours; the `4k+3` pattern
+and the `(0, 768)` "terminator" are artifacts of that split, not quadtree runs. Spec 304 Phase 1 and
+Spec 279 T022 settled the 16-byte view. Receipts:
+[phase0-forensic-receipt.md](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md),
 [phase-2d-mprr-adaptive-quadtree-2026-12-05.md](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md).
 
 ### 3.13 Destructible-building family
@@ -332,7 +330,8 @@ target           = map[targetTileX, targetTileY].MSUR[targetSurface]
 - Same-tile addressed links: 1,257,562 of 1,257,562 are reciprocal.
 - Cross-tile links: 15,773, of which 14,659 resolve; 1,114 address files absent from the corpus.
 - References outside a present addressed tile: 0.
-- The upper half of `_0x0c` is unknown.
+- The upper half of `_0x0c` is `0xFFFF` in 1,273,335/1,273,335 records (Spec 279 phase 5); its
+  semantic role is not established.
 
 ### 4.3 `MSLK._0x01` is a source-edge ordinal
 
@@ -382,36 +381,35 @@ negligible: `MSUR._0x00` 289 (0.16%), the low 16 bits of `MSUR._0x1c` 111 (0.06%
 - `MPRL` points are not `MSPV` path vertices: 0.8% within 0.1 and 13.1% within 1.0. The path
   geometry is the separate `MSPV`/`MSPI` stream.
 
-### 4.7 `MPRR` is a quadtree index over `MPRL`
+### 4.7 `MPRR` is an adaptive quadtree over `MPRL`
 
-17,150,640 records at exactly 4 bytes each. Each run is a quadtree node:
+`MPRR` is a sequence of fixed 16-byte blocks (§3.12), not 4-byte records. Two block kinds matter:
 
-```text
-record 0        : node bound (minX, minY) in a 768x768 grid over the tile
-record 1        : node bound (maxX, maxY) in the same grid
-records 2..n-2  : MPRL indices inside the node
-record n-1      : terminator
-```
+- **Internal node** (`+0x03 == 0`): four child block indices in the low words of each pair.
+- **Leaf** (`+0x03 != 0`): first `MPRL` index, `MPRL` count, type flags, optional quarter-yard
+  liquid height, and an inclusive `min/max` rectangle on the 512×512 cell grid.
 
-- Run lengths are `4k + 3`.
-- The first two records are ordered spatial values in 3,171,133 of 3,171,912 runs (99.98%), though they match the exact min/max of the run's middle indices in only 0.04% (`1,186` runs — see §4.13 Q12).
-- The middle values are valid `MPRL` indices in 1,966,930 runs (62%).
-- The last record is `(0, 768)` in 1,366,697 runs (43%); the other runs use a different terminator.
-- Across all 616 files the node width/height is a power of two:
+Measured on the development corpus:
 
-| Node width/height | Runs |
-|---|---|
-| 2 | 1,205,258 |
-| 1 | 872,798 |
-| 4 | 740,137 |
-| 8 | 216,751 |
-| 32 | 75,101 |
-| 16 | 61,482 |
+- 3,247,873 leaves and 1,039,787 internal nodes (Spec 304 Phase 0 Exp M1); every leaf bound is
+  ordered and inside 0..511.
+- 178,588/178,588 `MPRL` records are covered exactly once by leaf ranges — zero gaps, zero
+  overlaps (Exp M2).
+- Leaf rectangles are power-of-two squares in {1,2,4,8,16,32} cells; the tree is a forest of 256
+  roots (one per 32×32 MCNK-sized chunk), depth `d` mapping to side `32/2^d`. On four fixtures the
+  leaves partition the 512×512 grid exactly once (area 262,144, max coverage 1) — Spec 279 T022.
+- On `development_14_50`, small leaves (1×1+2×2) have steep-normal fraction 0.1325 vs 0.0023 for
+  large leaves (16×16+32×32), ratio 57.98; shuffled-label control −0.0001. Companion ADTs are
+  absent for `33_38`/`42_49`, so this correlation is untested there.
+- `MPRR` supplies classification and quarter-yard liquid height only; it has no ground Z. Ground
+  elevation comes from donor ADT `MCVT`, else WDL, else `MPRL` contacts (Spec 304 Phase 4D).
 
-- The first run of a file is a special header, not a node.
-- 98.8% of runs group `MPRL` points sharing one `_0x04`; 100% share one `_0x00`.
-- `MPRR` is a quadtree index over `MPRL`; only 39.5%/62.4% of values fall in `MPRL` range, so the
-  index is not a direct value list.
+The older 4-byte "run" model is refuted: its `4k+3` lengths, `(0,768)` terminator and "MPRL index"
+middle records are artifacts of splitting 16-byte blocks at the `0xFFFF` liquid-height word (§3.12).
+Receipts:
+[phase0-forensic-receipt.md](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md),
+[phase-2d-mprr-adaptive-quadtree-2026-12-05.md](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md),
+[phase4d-mprr-adt-terrain-receipt.md](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md).
 
 ### 4.8 M2 and WMO surface populations
 
@@ -560,8 +558,8 @@ Corpus-wide tests for the questions in §7. Counts are over 616 files (502 struc
 | Q08 `MSLK._0x0c` upper half | 1,273,335 / 1,273,335 are `0xFFFF` | answered |
 | Q09 path kinds | 4-index 587,229 (99.86% coplanar); 5-index 629 (63.8%); 6-index 11,024 (83.8%); 0 Z-dominant in all kinds | answered: all are vertical wall quads |
 | Q10 `MSCN` contour | 378,614 closer to boundary vs 281,007 closer to interior; median boundary 0.304, interior 0.554 | partial: supported, not decisive |
-| Q11 `MPRL._0x14` | 20,834 match the run index, 53,007 the node level, 8,425 the group size, 29,369 the link count, 1,079 the run length, 292,509 none | open |
-| Q12 `MPRR` | 3,171,912 runs; first two are ordered spatial bounds in 3,171,133 (99.98%); middle values are valid MPRL indices in 1,966,930 (62%); last record is `(0, 768)` in 1,366,697 (43%) | answered: spatial node bounds |
+| Q11 `MPRL._0x14` | **Resolved 2026-12-06** — polygon edge ordinal with `−1`/`0x3FFF` interior sentinel: 4,153/4,714 (88.10%) recorded edge points match the nearest-edge ordinal vs 1,233/4,714 (26.16%) shuffled control; 2,406/2,406 interior points carry `0x3FFF`. The six counter candidates below are at or near chance on the same 7,120-record denominator (best: link count 996, 14.0%). [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md) | resolved |
+| Q12 `MPRR` | **Resolved 2026-12-05** — 16-byte adaptive quadtree: 256 roots, power-of-two leaves {1,2,4,8,16,32}, exact 512×512 partition (262,144 cells, 0 gaps/overlaps); 178,588/178,588 `MPRL` records covered once. The 4-byte `4k+3` run framing is refuted. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md) | resolved |
 | Q13/Q14 destructible | MDBH 502, MDBI 10, MDBF 30, MDOS 526, MDSF 2,684; all MDSF indices in range | answered: sparse but consistent |
 | Q16 unattributed groups | 17,965 groups: 2,478 one model, 14,053 multi-model, 1,434 none | answered: mostly multi-model |
 | Q17 chunk presence | 14 core chunks in 502 files; MDBI/MDBF in 1 file | answered |
@@ -638,8 +636,8 @@ ones that remain open.
 | Q08 | `MSLK._0x0c` upper half | Inventory all bits; compare present/absent addresses |
 | Q09 | `MSPV`/`MSPI` path kinds | Addressed-target contact/plane tests per raw kind |
 | Q10 | `MSCN` contour hypothesis | Distance to nearest `MSUR` edge vs interior |
-| Q11 | `MPRL._0x14` counter meaning | Test against node type, connection count, or flags |
-| Q12 | `MPRR` referent and terminator | Test under the 4k+3 constraint |
+| Q11 | `MPRL._0x14` counter meaning | **Resolved 2026-12-06** — polygon edge ordinal with `−1`/`0x3FFF` interior sentinel; node-type/connection-count/flags rivals refuted with shuffled, permuted-order and forced-label controls. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md) |
+| Q12 | `MPRR` referent and terminator | **Resolved 2026-12-05** — 16-byte adaptive quadtree leaves with exact 512×512 partition; the 4-byte `4k+3` run framing is refuted. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md) |
 | Q13 | `MDBH`/`MDBI`/`MDBF` payloads | Inspect complete raw payloads and cross-record relations |
 | Q14 | `MDOS`/`MDSF` association rules | Validate both directions with wrong-domain controls |
 | Q15 | Authored editor node identity | Identify the screenshot scene and compare point placement/connectivity |
@@ -689,9 +687,11 @@ primary names above.
 | `MPRL` | `_0x04` | `object_group_id` | `Unk04` | equals `MSLK._0x04` |
 | `MPRL` | `_0x14` | `point_type` | `Unk14` | 1,603 values |
 | `MPRL` | `_0x16` | `point_flags` | `Unk16` | 507 values |
-| `MPRR` | `_0x00`/`_0x02` | `quadtree_node_min` / `quadtree_node_max` | `Value1`, `Value2` | first two records of a run |
-| `MPRR` | `_0x00` | `mprl_index` | `Value1` | middle records of a run |
-| `MPRR` | `_0x00` | `run_terminator` | `Value1`, `Value2` | last record of a run |
+| `MPRR` | `+0x00` | `mprl_first_index` | `Pair0Low` | leaf: first `MPRL` index; internal: child block index 0 |
+| `MPRR` | `+0x01` (low) | `mprl_count` | `MprlCount` | leaf: number of `MPRL` records owned |
+| `MPRR` | `+0x03` | `node_type_flags` | `HighFlags` | 0 = internal node, non-zero = leaf; bit `0x08` = liquid |
+| `MPRR` | `+0x04` | `liquid_height_quarter_yards` | `LiquidHeightQuarterYards` | `0xFFFF` when absent |
+| `MPRR` | `+0x08..+0x0f` | `cell_bounds` | `MinX`/`MinY`/`MaxX`/`MaxY` | inclusive 512×512 leaf rectangle |
 
 ---
 

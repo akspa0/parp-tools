@@ -4,6 +4,10 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-06 — PM4 coverage-gap program
+
+Read-only register of 37 questions (`specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md`): 3 Resolved, 2 Refuted, 17 Partial, 12 Open, 3 operator-blocked; SC-005 full-comprehension claim withheld. Rank-1 test Q11 resolved `MPRL._0x14` as polygon edge ordinal with `−1`/`0x3FFF` interior sentinel (88.10% vs 26.16% shuffled; 2,406/2,406 interior markers; rivals at chance) — receipt `phase-2e-mprl-0x14-2026-12-06.md`, new read-only `inspect pm4 mprl-0x14` probe, build 0 errors. Rewrote `docs/research/pm4-format-reference.md` §2/§3.12/§4.2/§4.7/§4.13/§7/§9 to lead with the verified 16-byte MPRR quadtree; refuted 4-byte framing retained as history. No runtime/visual proof claimed.
+
 ## 2026-12-06 — PM4 Terrain overlay X-Ray fix
 
 Operator reported the PM4 Terrain overlay looked x-ray-like. `Pm4TerrainOverlayRenderer` had ignored the `xRay` flag since Spec 305 A1 (depth test always disabled). Restored `xRay` gating with polygon offset (-1,-1) for the non-X-Ray path; A1's low alpha retained. `dotnet build wow-viewer/WowViewer.slnx -c Debug` exit 0, 0 errors. Live visual confirmation operator-owned (§9.2).
