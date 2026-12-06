@@ -175,6 +175,9 @@ public static class Pm4Ck24ForensicsAnalyzer
             .Select(index =>
             {
                 Pm4MprlEntry entry = document.KnownChunks.Mprl[index];
+                // MPRL.TouchedMsurIndex is the index of the MSUR polygon touched, not a heading
+                // (Spec 279 Phase 2E receipt; Titi's PM4 reference). The old angle reading
+                // (TouchedMsurIndex * 360/65536) is invalid, so the heading field is reported as 0.
                 return new Pm4ForensicsMprlRow(
                     index,
                     entry.TileId,
@@ -184,7 +187,7 @@ public static class Pm4Ck24ForensicsAnalyzer
                     entry.Position,
                     entry.PolygonEdgeIndex,
                     entry.InteriorMarker,
-                    entry.TouchedMsurIndex * (360f / 65536f),
+                    0f,
                     entry.InteriorMarker != 0);
             })
             .ToList();
@@ -536,15 +539,18 @@ public static class Pm4Ck24ForensicsAnalyzer
 
     private static Pm4LinkedPositionRefSummary SanitizeSummary(Pm4LinkedPositionRefSummary summary)
     {
+        // MPRL.TouchedMsurIndex is the touched MSUR polygon index, not a heading (Spec 279 Phase 2E),
+        // so heading fields are NaN and must be preserved (not coerced to 0) so HasNormalHeadings
+        // stays false and consumers report no MPRL heading.
         return new Pm4LinkedPositionRefSummary(
             summary.TotalCount,
             summary.NormalCount,
             summary.TerminatorCount,
             summary.FloorMin,
             summary.FloorMax,
-            SanitizeFinite(summary.HeadingMinDegrees) ?? 0f,
-            SanitizeFinite(summary.HeadingMaxDegrees) ?? 0f,
-            SanitizeFinite(summary.HeadingMeanDegrees) ?? 0f);
+            summary.HeadingMinDegrees,
+            summary.HeadingMaxDegrees,
+            summary.HeadingMeanDegrees);
     }
 
     private static float? SanitizeFinite(float value)

@@ -186,7 +186,7 @@ public sealed class Pm4ResearchIntegrationTests
     }
 
     [Fact]
-    public void PlacementMath_SyntheticWorldSpace_ComputesMeaningfulYawCorrection()
+    public void PlacementMath_SyntheticWorldSpace_ComputesNoYawCorrectionForAxisAlignedMesh()
     {
         List<Vector3> meshVertices =
         [
@@ -219,8 +219,11 @@ public sealed class Pm4ResearchIntegrationTests
             new Pm4PlanarTransform(false, false, false),
             out float yawCorrectionRadians);
 
-        Assert.True(resolved);
-        Assert.InRange(MathF.Abs(yawCorrectionRadians), 0.70f, 0.87f);
+        // MPRL.TouchedMsurIndex is the touched MSUR polygon index, not a heading (Spec 279 Phase 2E),
+        // so no MPRL-derived expected yaw is used. The mesh-only principal yaw of this axis-aligned
+        // rectangle is already aligned to a world axis, so no yaw correction is produced.
+        Assert.False(resolved);
+        Assert.Equal(0f, yawCorrectionRadians, 3);
     }
 
     [Fact]
@@ -679,7 +682,7 @@ public sealed class Pm4ResearchIntegrationTests
     }
 
     [Fact]
-    public void PlacementMath_SyntheticWorldSpace_ResolvesExpectedPlacementSolutionWithYawCorrection()
+    public void PlacementMath_SyntheticWorldSpace_ResolvesExpectedPlacementSolutionWithoutMprlYawCorrection()
     {
         List<Vector3> meshVertices =
         [
@@ -715,8 +718,12 @@ public sealed class Pm4ResearchIntegrationTests
         Assert.Equal(20f, solution.WorldPivot.X, 3);
         Assert.Equal(5f, solution.WorldPivot.Y, 3);
         Assert.Equal(0f, solution.WorldPivot.Z, 3);
-        Assert.True(solution.HasWorldYawCorrection);
-        Assert.InRange(MathF.Abs(solution.WorldYawCorrectionRadians), 0.70f, 0.87f);
+
+        // MPRL.TouchedMsurIndex is the touched MSUR polygon index, not a heading (Spec 279 Phase 2E),
+        // so no MPRL-derived expected yaw is used. The mesh-only principal yaw of this axis-aligned
+        // rectangle is already aligned to a world axis, so no yaw correction is produced.
+        Assert.False(solution.HasWorldYawCorrection);
+        Assert.Equal(0f, solution.WorldYawCorrectionRadians, 3);
 
         Vector3 uncorrectedWorld = Pm4PlacementMath.ConvertPm4VertexToWorld(
             meshVertices[0],
@@ -727,17 +734,13 @@ public sealed class Pm4ResearchIntegrationTests
             solution.PlanarTransform);
         Vector3 correctedWorld = Pm4PlacementMath.ConvertPm4VertexToWorld(meshVertices[0], solution);
 
-        Assert.NotEqual(uncorrectedWorld.X, correctedWorld.X);
-        Assert.NotEqual(uncorrectedWorld.Y, correctedWorld.Y);
-        Assert.Equal(
-            Vector2.Distance(new Vector2(uncorrectedWorld.X, uncorrectedWorld.Y), new Vector2(solution.WorldPivot.X, solution.WorldPivot.Y)),
-            Vector2.Distance(new Vector2(correctedWorld.X, correctedWorld.Y), new Vector2(solution.WorldPivot.X, solution.WorldPivot.Y)),
-            3);
+        Assert.Equal(uncorrectedWorld.X, correctedWorld.X, 3);
+        Assert.Equal(uncorrectedWorld.Y, correctedWorld.Y, 3);
         Assert.Equal(0f, correctedWorld.Z, 3);
     }
 
     [Fact]
-    public void PlacementMath_SyntheticLinkedPositionRefs_SummarizesHeadingAndFloorSignals()
+    public void PlacementMath_SyntheticLinkedPositionRefs_SummarizesFloorSignalsWithoutMprlHeading()
     {
         List<Pm4MprlEntry> positionRefs =
         [
@@ -753,10 +756,12 @@ public sealed class Pm4ResearchIntegrationTests
         Assert.Equal(1, summary.TerminatorCount);
         Assert.Equal(-1, summary.FloorMin);
         Assert.Equal(5, summary.FloorMax);
-        Assert.Equal(0f, summary.HeadingMinDegrees, 3);
-        Assert.Equal(90f, summary.HeadingMaxDegrees, 3);
-        Assert.Equal(45f, summary.HeadingMeanDegrees, 3);
-        Assert.True(summary.HasNormalHeadings);
+        // MPRL.TouchedMsurIndex is the touched MSUR polygon index, not a heading (Spec 279 Phase 2E),
+        // so no heading is reported.
+        Assert.True(float.IsNaN(summary.HeadingMinDegrees));
+        Assert.True(float.IsNaN(summary.HeadingMaxDegrees));
+        Assert.True(float.IsNaN(summary.HeadingMeanDegrees));
+        Assert.False(summary.HasNormalHeadings);
     }
 
     [Fact]

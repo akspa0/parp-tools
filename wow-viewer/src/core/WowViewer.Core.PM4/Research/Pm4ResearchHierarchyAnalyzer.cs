@@ -620,15 +620,18 @@ public static partial class Pm4ResearchHierarchyAnalyzer
 
     private static Pm4LinkedPositionRefSummary SanitizeSummary(Pm4LinkedPositionRefSummary summary)
     {
+        // MPRL.TouchedMsurIndex is the touched MSUR polygon index, not a heading (Spec 279 Phase 2E),
+        // so heading fields are NaN and must be preserved (not coerced to 0) so HasNormalHeadings
+        // stays false and consumers report no MPRL heading.
         return new Pm4LinkedPositionRefSummary(
             summary.TotalCount,
             summary.NormalCount,
             summary.TerminatorCount,
             summary.FloorMin,
             summary.FloorMax,
-            SanitizeFinite(summary.HeadingMinDegrees) ?? 0f,
-            SanitizeFinite(summary.HeadingMaxDegrees) ?? 0f,
-            SanitizeFinite(summary.HeadingMeanDegrees) ?? 0f);
+            summary.HeadingMinDegrees,
+            summary.HeadingMaxDegrees,
+            summary.HeadingMeanDegrees);
     }
 
     private static float? SanitizeFinite(float value) => float.IsFinite(value) ? value : null;

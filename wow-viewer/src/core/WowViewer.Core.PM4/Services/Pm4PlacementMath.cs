@@ -156,10 +156,6 @@ public static class Pm4PlacementMath
         int terminatorCount = 0;
         int floorMin = int.MaxValue;
         int floorMax = int.MinValue;
-        float headingMinDegrees = float.PositiveInfinity;
-        float headingMaxDegrees = float.NegativeInfinity;
-        double sumSin = 0d;
-        double sumCos = 0d;
 
         for (int index = 0; index < positionRefs.Count; index++)
         {
@@ -173,32 +169,23 @@ public static class Pm4PlacementMath
             normalCount++;
             floorMin = Math.Min(floorMin, positionRef.PolygonEdgeIndex);
             floorMax = Math.Max(floorMax, positionRef.PolygonEdgeIndex);
-
-            float headingDegrees = DecodeRawMprlPackedAngleRadians(positionRef) * (180f / MathF.PI);
-            headingMinDegrees = Math.Min(headingMinDegrees, headingDegrees);
-            headingMaxDegrees = Math.Max(headingMaxDegrees, headingDegrees);
-
-            float headingRadians = headingDegrees * (MathF.PI / 180f);
-            sumSin += Math.Sin(headingRadians);
-            sumCos += Math.Cos(headingRadians);
         }
 
         if (normalCount == 0)
             return new Pm4LinkedPositionRefSummary(positionRefs.Count, 0, terminatorCount, 0, 0, float.NaN, float.NaN, float.NaN);
 
-        float headingMeanDegrees = (float)(Math.Atan2(sumSin, sumCos) * (180d / Math.PI));
-        if (headingMeanDegrees < 0f)
-            headingMeanDegrees += 360f;
-
+        // MPRL.TouchedMsurIndex is the index of the MSUR polygon touched, not a heading (Spec 279
+        // Phase 2E receipt; Titi's PM4 reference). No MPRL heading is reported: heading fields are
+        // NaN so HasNormalHeadings is false.
         return new Pm4LinkedPositionRefSummary(
             positionRefs.Count,
             normalCount,
             terminatorCount,
             floorMin,
             floorMax,
-            headingMinDegrees,
-            headingMaxDegrees,
-            headingMeanDegrees);
+            float.NaN,
+            float.NaN,
+            float.NaN);
     }
 
     public static bool TryComputeWorldYawCorrectionRadians(
@@ -214,20 +201,21 @@ public static class Pm4PlacementMath
         out float yawCorrectionRadians)
     {
         yawCorrectionRadians = 0f;
-        if (surfaces.Count == 0 || scoringRefs.Count < 2)
+        if (surfaces.Count == 0)
             return false;
 
         List<Vector3> objectVertices = CollectSurfaceVertices(meshVertices, meshIndices, surfaces);
         if (objectVertices.Count < 3)
             return false;
 
-        if (!TryComputeExpectedMprlYawRadians(scoringRefs, out float expectedYaw))
-            return false;
-
+        // Mesh-geometry-only yaw correction (Spec 279 Phase 2E). MPRL.TouchedMsurIndex is the index
+        // of the MSUR polygon touched, NOT a heading, so no MPRL-derived expected yaw is used. The
+        // correction is the signed rotation that snaps the mesh's planar principal axis to the
+        // nearest world axis. `scoringRefs` is retained for signature stability but no longer used.
         if (!TryComputePlanarPrincipalYaw(objectVertices, tileX, tileY, coordinateMode, axisConvention, planarTransform, out float candidateYaw))
             return false;
 
-        float delta = ComputeBestSignedYawDeltaWithBasisFallback(candidateYaw, expectedYaw);
+        float delta = ComputeBestSignedYawDeltaWithBasisFallback(candidateYaw, 0f);
 
         const float minimumMeaningfulYawCorrectionRadians = 12f * MathF.PI / 180f;
         if (MathF.Abs(delta) < minimumMeaningfulYawCorrectionRadians)
@@ -293,7 +281,10 @@ public static class Pm4PlacementMath
         List<Vector2> referencePlanarPoints = useFootprintScoring
             ? BuildMprlPlanarPoints(scoringRefs)
             : new List<Vector2>();
-        bool hasExpectedYaw = TryComputeExpectedMprlYawRadians(scoringRefs, out float expectedYaw);
+        // MPRL.TouchedMsurIndex is the touched MSUR polygon index, not a heading (Spec 279 Phase 2E),
+        // so no MPRL-derived expected yaw is available to steer planar-transform selection. Selection
+        // relies on footprint/centroid distance only.
+        bool hasExpectedYaw = false;
 
         Pm4PlanarTransform bestTransform = defaultTransform;
         float bestScore = float.MaxValue;
@@ -320,11 +311,6 @@ public static class Pm4PlacementMath
             }
 
             float yawDelta = float.MaxValue;
-            if (hasExpectedYaw
-                && TryComputePlanarPrincipalYaw(objectVertices, tileX, tileY, coordinateMode, axisConvention, candidate, out float candidateYaw))
-            {
-                yawDelta = ComputeMprlYawDeltaWithQuarterTurnFallback(candidateYaw, expectedYaw);
-            }
 
             if (candidate.InvertsWinding)
             {
@@ -1018,39 +1004,6 @@ public static class Pm4PlacementMath
         return avgObjectToRef + avgRefToObject;
     }
 
-    private static float DecodeRawMprlPackedAngleRadians(Pm4MprlEntry positionRef)
-    {
-        return positionRef.TouchedMsurIndex * (2f * MathF.PI / 65536f);
-    }
-
-    private static bool TryComputeExpectedMprlYawRadians(IReadOnlyList<Pm4MprlEntry> positionRefs, out float yawRadians)
-    {
-        yawRadians = 0f;
-        if (positionRefs.Count == 0)
-            return false;
-
-        double sumSin = 0d;
-        double sumCos = 0d;
-        int count = 0;
-        for (int index = 0; index < positionRefs.Count; index++)
-        {
-            float angleRadians = DecodeRawMprlPackedAngleRadians(positionRefs[index]);
-            sumSin += Math.Sin(angleRadians);
-            sumCos += Math.Cos(angleRadians);
-            count++;
-        }
-
-        if (count == 0)
-            return false;
-
-        double length = Math.Sqrt(sumSin * sumSin + sumCos * sumCos);
-        if (length < 1e-4)
-            return false;
-
-        yawRadians = (float)Math.Atan2(sumSin, sumCos);
-        return true;
-    }
-
     private static bool TryComputePlanarPrincipalYaw(
         IReadOnlyList<Vector3> objectVertices,
         int tileX,
@@ -1102,32 +1055,6 @@ public static class Pm4PlacementMath
 
         yawRadians = 0.5f * (float)Math.Atan2(2.0 * covXY, covXX - covYY);
         return true;
-    }
-
-    private static float ComputeUndirectedAngleDelta(float a, float b)
-    {
-        float delta = MathF.Abs(a - b);
-        while (delta > MathF.PI)
-            delta -= 2f * MathF.PI;
-        delta = MathF.Abs(delta);
-        if (delta > MathF.PI * 0.5f)
-            delta = MathF.PI - delta;
-
-        return MathF.Abs(delta);
-    }
-
-    private static float ComputeMprlYawDeltaWithQuarterTurnFallback(float candidateYaw, float expectedYaw)
-    {
-        float bestDelta = ComputeUndirectedAngleDelta(candidateYaw, expectedYaw);
-        bestDelta = MathF.Min(bestDelta, ComputeUndirectedAngleDelta(candidateYaw, -expectedYaw));
-
-        const float quarterTurn = MathF.PI * 0.5f;
-        bestDelta = MathF.Min(bestDelta, ComputeUndirectedAngleDelta(candidateYaw, expectedYaw + quarterTurn));
-        bestDelta = MathF.Min(bestDelta, ComputeUndirectedAngleDelta(candidateYaw, expectedYaw - quarterTurn));
-        bestDelta = MathF.Min(bestDelta, ComputeUndirectedAngleDelta(candidateYaw, -expectedYaw + quarterTurn));
-        bestDelta = MathF.Min(bestDelta, ComputeUndirectedAngleDelta(candidateYaw, -expectedYaw - quarterTurn));
-
-        return bestDelta;
     }
 
     private static float NormalizeSignedRadians(float radians)

@@ -131,8 +131,6 @@ public static class Pm4ResearchAnalyzer
         int terminatorCount = 0;
         short floorMin = short.MaxValue;
         short floorMax = short.MinValue;
-        float rotationMin = float.MaxValue;
-        float rotationMax = float.MinValue;
 
         for (int index = 0; index < entries.Count; index++)
         {
@@ -146,22 +144,19 @@ public static class Pm4ResearchAnalyzer
                 floorMin = entry.PolygonEdgeIndex;
             if (entry.PolygonEdgeIndex > floorMax)
                 floorMax = entry.PolygonEdgeIndex;
-
-            float degrees = entry.TouchedMsurIndex * (360f / 65536f);
-            if (degrees < rotationMin)
-                rotationMin = degrees;
-            if (degrees > rotationMax)
-                rotationMax = degrees;
         }
 
+        // MPRL.TouchedMsurIndex is the index of the MSUR polygon touched, not a heading/angle
+        // (Spec 279 Phase 2E receipt; Titi's PM4 reference). The old rotation min/max reading
+        // (TouchedMsurIndex * 360/65536) is invalid, so no rotation range is reported.
         return new Pm4MprlSummary(
             entries.Count,
             normalCount,
             terminatorCount,
             floorMin,
             floorMax,
-            rotationMin,
-            rotationMax);
+            null,
+            null);
     }
 
     private static IReadOnlyList<Pm4Ck24Summary> BuildCk24Summaries(IReadOnlyList<Pm4MsurEntry> surfaces)
