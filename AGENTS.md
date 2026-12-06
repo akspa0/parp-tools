@@ -16,6 +16,11 @@ harness is responsible for context footprint.
 - Operator owns training, GPU jobs, harvests, long captures, billed operations, release pushes and
   real-client proof. Prepare exact commands; do not run them.
 - Never route work to Terra.
+- **Titi's PM4 document** ([upstream](https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md);
+  local snapshot `.secrets/from_Titi/PM4.md`) is the naming and semantics authority for PM4 — it wins
+  over our own guesses. During any PM4 work, check it at the start of every hour of active work and at
+  every new PM4 task: fetch the current upstream text, diff against the local snapshot, and record any
+  delta in `wow-viewer/specs/279-decode-pm4-format/evidence/` before relying on it.
 - **Long-horizon implementation and research MUST be delegated to sub-agents** (§2). Never run a
   multi-file feature or broad investigation entirely in one context.
 

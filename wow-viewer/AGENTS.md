@@ -14,3 +14,4 @@
 7. [Governance](docs/agent/governance.md) — scope freeze, receipts, weekly reconciliation
 8. [Code ownership](docs/agent/code-ownership.md) — library boundaries, god-class freeze, UI standard
 9. [Skills catalog](docs/agent/skills-catalog.md) — local skills + skills.sh shortlist
+10. [Titi's PM4 reference](https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md) — PM4 naming/semantics authority; hourly check rule in root AGENTS.md
