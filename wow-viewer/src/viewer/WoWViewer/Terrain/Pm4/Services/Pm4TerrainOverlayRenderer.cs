@@ -48,14 +48,24 @@ internal sealed class Pm4TerrainOverlayRenderer : IDisposable
         gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
         gl.Disable(EnableCap.CullFace);
         gl.DepthMask(false);
-        // The MPRR grid is an annotation overlay, not a replacement surface. Never depth-test it
-        // against the terrain: a separate donor/fallback lattice otherwise clips cells where the
-        // two meshes disagree. xRay is retained for call-site compatibility but no longer gates
-        // visibility — the classification always draws on top, translucently.
-        _ = xRay;
-        gl.Disable(EnableCap.DepthTest);
-        gl.Disable(EnableCap.PolygonOffsetFill);
-        gl.PolygonOffset(0f, 0f);
+        // The MPRR grid is an annotation overlay on the reconstructed surface. Respect the PM4
+        // X-Ray toggle: with X-Ray off, depth-test against the terrain with a small polygon offset
+        // so the overlay sits on the surface instead of showing through it; with X-Ray on, draw
+        // on top. A donor/fallback lattice can clip cells where the two meshes disagree, which is
+        // exactly what the X-Ray toggle is for.
+        if (xRay)
+        {
+            gl.Disable(EnableCap.DepthTest);
+            gl.Disable(EnableCap.PolygonOffsetFill);
+            gl.PolygonOffset(0f, 0f);
+        }
+        else
+        {
+            gl.Enable(EnableCap.DepthTest);
+            gl.DepthFunc(DepthFunction.Lequal);
+            gl.Enable(EnableCap.PolygonOffsetFill);
+            gl.PolygonOffset(-1f, -1f);
+        }
 
         try
         {

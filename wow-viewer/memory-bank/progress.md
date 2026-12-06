@@ -4,6 +4,10 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-06 — PM4 Terrain overlay X-Ray fix
+
+Operator reported the PM4 Terrain overlay looked x-ray-like. `Pm4TerrainOverlayRenderer` had ignored the `xRay` flag since Spec 305 A1 (depth test always disabled). Restored `xRay` gating with polygon offset (-1,-1) for the non-X-Ray path; A1's low alpha retained. `dotnet build wow-viewer/WowViewer.slnx -c Debug` exit 0, 0 errors. Live visual confirmation operator-owned (§9.2).
+
 ## 2026-12-06 — Documentation reality pass
 
 Audited 36 docs against current code/specs/receipts; 25 findings (14 High / 9 Med / 2 Low) registered in `docs/audits/2026-12-06-doc-reality-audit.md`. Remediated 8 `docs/wowdev-wiki/` claims (WL* consolidation, weld/unweld shipped, PM4 viewer gaps, class 0x04/0x14/0x15, extra-steep), 4 UI-control counts (194→198), refuted MPRR 4-byte framing in `docs/architecture/pm4-chunk-semantics.md`, and stale status headers in Specs 286/304. Historical release snapshots left intact. Doc-only; no runtime proof claimed.
