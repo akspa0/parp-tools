@@ -1,6 +1,16 @@
 # PM4 / PD4 — Data Relationships and Build-Out
 
-Companion to [`pm4-pd4-draft.md`](pm4-pd4-draft.md). Diagrams use Mermaid; all field semantics are from the Spec 304 Phase 0 corpus probes and operator-supplied PM4 research (2026-12-04/05).
+## What our probes established (2026-12-05/06)
+
+Read this first. Every item below has a local §9.2 receipt.
+
+- **MPRR leaves are adaptive, and small leaves are enriched on steep donor normals.** Power-of-two square leaves in `{1,2,4,8,16,32}` under 256 roots partition the 512×512 grid exactly once in four fixtures. On `14_50`, small leaves have steep-normal fraction `0.1325` vs `0.0023` for large leaves (ratio `57.98`); shuffled control `−0.0001`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md)
+- **`MPRL.PolygonEdgeIndex` is a polygon edge ordinal.** `4,153/4,714` (`88.10%`) nearest-edge matches against `26.16%` shuffled on one denominator; `InteriorMarker == 0x3FFF` on `2,406/2,406` interior points; permuted order leaves the rate unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md)
+- **Coverage is not complete.** 37 questions: 3 Resolved, 2 candidates rejected with controls, 17 Partial, 12 Open, 3 operator-blocked; SC-005 full comprehension withheld. [Receipt](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md)
+
+---
+
+Companion to [`pm4-pd4-draft.md`](pm4-pd4-draft.md). Diagrams use Mermaid. Field semantics are cited to local §9.2 receipts or to the current upstream [Titi PM4 reference](https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md) (fetched and diffed 2026-12-06; [check record](../../specs/279-decode-pm4-format/evidence/titi-upstream-check-2026-12-06.md)). `[Titi Verified]` marks a claim carrying that label upstream; `[Titi Working]` marks a supported but unproven interpretation.
 
 ---
 
@@ -10,8 +20,8 @@ Companion to [`pm4-pd4-draft.md`](pm4-pd4-draft.md). Diagrams use Mermaid; all f
 flowchart TD
     MVER["MVER<br/>format version"]
 
-    subgraph Header["Header / region"]
-        MSHD["MSHD<br/>region rectangle<br/>a, b, c"]
+    subgraph Header["Header words"]
+        MSHD["MSHD<br/>a, b, c<br/>meaning open"]
     end
 
     subgraph Surfaces["Object navmesh"]
@@ -40,7 +50,6 @@ flowchart TD
     ADT["ADT placement<br/>MODF / MDDF"]
 
     MVER --> MSHD
-    MSHD -.->|"region bucket"| MPRR
 
     MSUR -->|"0x14 window"| MSVI
     MSVI -->|"index"| MSVT
@@ -63,21 +72,21 @@ flowchart TD
 
 **Key relationships:**
 
-| From | To | Mechanism | Verified |
+| From | To | Mechanism | Evidence |
 |---|---|---|---|
-| `MSUR` | `MSVI` | `0x14` first index, length `0x01` | 518,092 / 518,092 windows fit |
-| `MSVI` | `MSVT` | u32 vertex index | 1,930,146 / 1,930,146 fit |
-| `MSUR` | `MSLK` | `0x18` first index, length `0x02` | 1,273,335 links, 0 overruns |
-| `MSLK` | `MSPI` | `0x08` i24 first, `0x0B` count | 598,882 windows |
-| `MSPI` | `MSPV` | u32 vertex index | 2,418,205 / 2,418,205 fit |
-| `MSUR` | `MSCN` | `MSCN[i]` = polygon centroid | 309/309 count identity |
-| `MSLK` | `MSCN` | `MSCN[len(MSUR)+id]` = portal point | 68% exact centroids |
-| `MPRR` | `MPRL` | leaf owns `[first, first+count)` | 178,588 / 178,588 exactly once |
-| `MPRL` | `MSUR` | `0x04` = touched polygon index | 91.23% edge ordinal match |
-| `MSUR` | ADT placement | `0x1C` = placement Z; on `0x04` under-liquid floors it is the liquid surface Z (`MODF.Z + MLIQ`) | 84.8% match in 9-tile neighbourhood; liquid Z verified on Stormwind canals / moonwell / ziggurat slime |
-| `MSUR._0x00` | WMO group | `0x10` WMO (classes 16–21 key to a `MODF` row), `0x02` outdoor (18/19 exterior `MOGP 0x8`, 16/17 interior `0x2000`), `0xa1` tracks group flag `0x8000` (meaning unknown) | 99–100% outdoor, 96%/83% `0xa1` with bit vs 21%/0% without |
-| `MSUR._0x00` | WMO liquid | `0x04` floor under a WMO's own liquid when the deepest triangle vertex is >~1.5 yd below the surface (limit 1.45–1.61 yd); kept even when steep; only the liquid's own group qualifies | 705 Stormwind triangles 1.61–9.72 yd; ziggurat steep triangles 1.87–3.59 yd on the wrong side |
-| `MDSF` | `MSUR` / `MDOS` | direct indices | 2,684 / 2,684 fit |
+| `MSUR` | `MSVI` | `0x14` first index, length `0x01` | 518,092 / 518,092 windows fit; [Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) |
+| `MSVI` | `MSVT` | u32 vertex index | 1,930,146 / 1,930,146 fit; [Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) |
+| `MSUR` | `MSLK` | `0x18` first index, length `0x02` | 1,273,335 links, 0 overruns; [Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) |
+| `MSLK` | `MSPI` | `0x08` i24 first, `0x0B` count | 598,882 windows; [Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) |
+| `MSPI` | `MSPV` | u32 vertex index | 2,418,205 / 2,418,205 fit; [Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) |
+| `MSUR` | `MSCN` | `MSCN[i]` = polygon point | 309/309 count identity; [Titi Verified] |
+| `MSLK` | `MSCN` | `MSCN[len(MSUR)+id]` = portal point | [Titi Verified]; local portal-centre reconstruction 54.32% within 0.01 yd ([Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)) |
+| `MPRR` | `MPRL` | leaf owns `[first, first+count)` | 178,588 / 178,588 exactly once; [Titi Verified] |
+| `MPRL` | `MSUR` | `TouchedMsurIndex` = touched polygon index | `PolygonEdgeIndex` nearest-edge match 88.10% vs 26.16% shuffled; [Spec 279 Phase 2E](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md) |
+| `MSUR` | ADT placement | `0x1C` = placement Z; on `0x04` under-liquid floors it is the liquid surface Z (`MODF.Z + MLIQ`) | 84.8% match in 9-tile neighbourhood; [Spec 304 anomaly sweep](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md) |
+| `MSUR._0x00` | WMO group | `0x10` WMO (classes 16–21 key to a `MODF` row), `0x02` outdoor (18/19 exterior `MOGP 0x8`, 16/17 interior `0x2000`), `0x01` tracks group flag `0x8000` (meaning open) | 99–100% outdoor, 96%/83% `0x01` with bit vs 21%/0% without; [Titi Verified for `0x10`/`0x02`, Working for `0x01`] |
+| `MSUR._0x00` | WMO liquid | `0x04` floor under a WMO's own liquid; the exact depth limit is open | 705 Stormwind triangles 1.61–9.72 yd; ziggurat steep triangles 1.87–3.59 yd; [Titi Working] |
+| `MDSF` | `MSUR` / `MDOS` | direct indices | 2,684 / 2,684 fit; [Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) |
 
 ---
 
@@ -94,7 +103,7 @@ flowchart LR
     end
 
     subgraph Classification["Per-cell classification"]
-        SLOPE{"triangle normal Z >= 0.6018?"}
+        SLOPE{"2x2 square: either triangle normal Z < 0.6018?"}
         WATER{"over liquid<br/>depth >= ~2.7 yd?"}
         OBJECT{"object collision<br/>over ground?"}
     end
@@ -128,15 +137,15 @@ flowchart LR
     MPRL_O --> MPRR_O
 ```
 
-**Generation rules (external research, Verified/Working):**
+**Generation rules (Titi Verified where labelled; Working otherwise):**
 
-1. **Object polygons** come from WMO collision triangles with normal Z ≥ 0.6, merged into convex polygons of up to 24 vertices. Vertices are the WMO's own, placed by `MODF` rotation + 180°.
-2. **Plane** is the exact normal and `-dot(normal, v0)`.
-2b. **Class bits (`MSUR._0x00`, operator research 2026-12-05):** `0x10` WMO surface (classes 16–21 key to a `MODF` row; class 3 = key 0 / M2 doodads), `0x02` outdoor (18/19 exterior `MOGP 0x8`, 16/17 interior `0x2000`), `0x04` floor under WMO liquid, `0xa1` tracks WMO group flag `0x8000` (meaning unknown). An up-facing WMO-group triangle under that group's own liquid becomes a `0x04` floor when its deepest vertex is >~1.5 yd below the surface (limit 1.45–1.61 yd), kept even when steep; otherwise it stays an ordinary walkable floor. Only the liquid's own group qualifies; WMOs with liquid <~1 yd deep get none. Links into water are ordinary (`0x01`/`0x02`/`0x0A` climbing out).
-3. **Adjacency** is per edge: full share → flag bit 0; partial share → bit 1 with a 2-yard portal quad; stepped → bit 3; non-collinear → bit 2. Connection ids are shared by both directions.
-4. **Path points** are polygon centroids (68% exact area centroids) followed by portal points in connection-id order.
-5. **Terrain** is classified per 1.0417-yard cell: steep when an ADT triangle crossing it has normal Z < 0.6018 (53°); liquid from MH2O depth; object-covered from collision over ground. A minimal quadtree merges aligned squares of one type into variable-size leaves (1×1..32×32).
-6. **Contacts** are points where object polygons meet terrain — edge crossings with a step margin and interior points where a polygon lies just under ground — attached to the owning terrain leaf.
+1. **Object polygons** come from WMO collision triangles with normal Z ≥ 0.6, merged into convex polygons of up to 10 vertices. Vertices are the WMO's own, placed by `MODF` rotation + 180°. [Titi Verified]
+2. **Plane** is the exact normal and `-dot(normal, v0)`. [Receipt: Spec 279 Q04](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md)
+2b. **Class bits (`MSUR._0x00`):** `0x10` WMO surface (classes 16–21 key to a `MODF` row; class 3 = key 0 / M2 doodads), `0x02` outdoor (18/19 exterior `MOGP 0x8`, 16/17 interior `0x2000`), `0x04` floor under WMO liquid, `0x01` tracks WMO group flag `0x8000` (meaning open). An up-facing WMO-group triangle under that group's own liquid can become a `0x04` floor; the exact depth limit is open. Links into water are ordinary (`0x01`/`0x02`/`0x0A` climbing out). [Titi Verified for `0x10`/`0x02`/`0x04`; Working for `0x01` and the depth limit]
+3. **Adjacency** is per edge: full share → flag bit 0; partial share → bit 1 with a 2-yard portal quad; stepped → bit 3; non-collinear → bit 2. Connection ids are shared by both directions. [Titi Verified]
+4. **Path points** are polygon points (68% exact area centroids) followed by portal points in connection-id order. [Titi Verified]
+5. **Terrain** is classified per 1.0417-yard cell: a 2×2-cell square is too steep when either of its two ADT triangles has normal Z < `cos 53° = 0.6018`; liquid from MH2O depth; covered by object from collision over ground. A minimal quadtree merges aligned squares of one type into variable-size leaves (1×1..32×32). [Titi Verified for the steep rule and quadtree; Working for object cover]
+6. **Contacts** are points where object polygons meet terrain — edge crossings with a step margin and interior points where a polygon lies just under ground — attached to the owning terrain leaf. [Titi Verified]
 
 ---
 
@@ -185,7 +194,7 @@ flowchart TD
     SURF --> ADJ["MSLK adjacency window<br/>(MSUR.0x18 + 0x02)"]
     ADJ --> NEIGH["Neighbour polygon<br/>(MSLK.RefIndex)"]
     NEIGH --> PORTAL{"MSPI window?"}
-    PORTAL -->|"yes"| WALL["Vertical portal quad<br/>blocked passage"]
+    PORTAL -->|"yes"| WALL["Vertical portal quad<br/>usable crossing"]
     PORTAL -->|"no"| OPEN["Open passage"]
 ```
 
@@ -199,7 +208,7 @@ flowchart TD
 |---|---|---|---|
 | 0 | `0x01` | Working / unexplained — tracks WMO group flag `0x8000` (96% class 17, 83% class 19) | External research |
 | 1 | `0x02` | Outdoor — class 18/19 in exterior WMO groups 99–100% | External research |
-| 2 | `0x04` | WMO liquid floor (bottom of a WMO's water/slime where an agent swims) — **not** "too steep"; steepness is an MPRR cell classification (53°, normal Z `< 0.6018`) | Spec 304 Phase 0; corrected 2026-12-05 (Titi research) |
+| 2 | `0x04` | Floor under WMO liquid (bottom of a WMO's water/slime where an agent swims). Steepness is an MPRR leaf classification (53°, normal Z `< 0.6018`) | [Titi Verified] |
 | 4 | `0x10` | WMO surface — classes 16–21; class 3 (M2 doodads) has `_0x1C == 0` in 184,356/184,356 | Spec 304 Phase 0 |
 
 Common combinations: `0x03` = M2 doodad, `0x10` = interior WMO floor, `0x11` = interior WMO, `0x12` = exterior WMO, `0x13` = exterior upper, `0x14` = unplaced WMO, `0x15` = unplaced WMO liquid floor.
@@ -224,40 +233,42 @@ Bits 1 and 2 never co-occur. `0x0A` = bits 1+3 (stepped portal), `0x0C` = bits 2
 | `0x05` | Too steep | 1,016,226 |
 | `0x09` | Liquid, deep enough to swim | 62,688 |
 | `0x11` | Ground covered by object | 655,672 |
-| `0x19` | Liquid + object (open) | 8,675 |
-| `0x29` | Liquid with object in it (open) | 20,663 |
+| `0x19` | Liquid under an object floor (Working) | 8,675 |
+| `0x29` | Liquid with an object in it (Working) | 20,663 |
 
-Flag bits: `0x01` walkable, `0x02` steep, `0x08` liquid, `0x10` object-covered, `0x20` object-in-liquid. `0xFFFF` at `0x04` means non-liquid (height field sentinel).
+Flag bits: `0x01` walkable, `0x02` too steep, `0x08` liquid, `0x10` covered by object, `0x20` object-in-liquid (Working). `0xFFFF` at `0x04` means non-liquid (height field sentinel). [Titi Verified for `0x01`/`0x02`/`0x08`; Working for `0x10`/`0x20`]
 
-Leaf **shape** is adaptive: leaves are variable-size power-of-two squares in `{1,2,4,8,16,32}` on the 512×512 grid, with 256 roots (one per 32×32 MCNK-sized chunk) and depth `d` → side `32/2^d`. All four measured fixtures partition the grid exactly once. Receipt: [`Spec 279 T022`](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md).
+Leaf **shape** is adaptive: leaves are variable-size power-of-two squares in `{1,2,4,8,16,32}` on the 512×512 grid, with 256 roots (one per 32×32 MCNK-sized chunk) and depth `d` → side `32/2^d`. All four measured fixtures partition the grid exactly once. [Receipt: Spec 279 T022](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md)
 
 ### 5.4 `MPRL` fields
 
-| Offset | Type | Meaning | Evidence |
-|---|---|---|---|
-| `0x00` | u16 | Tile id `(fileY << 8) | fileX` | 265/265 verified |
-| `0x02` | i16 | `-1` | constant |
-| `0x04` | u16 | Touched `MSUR` polygon index | always `< len(MSUR)` |
-| `0x06` | u16 | `0x8000` | constant |
-| `0x08` | f32[3] | Position `(MO-worldY, worldZ, MO-worldX)` | 89.38% inside cell terrain range |
-| `0x14` | i16 | Polygon edge ordinal; `-1` = interior | 91.23% vs 17.07% shuffled |
-| `0x16` | u16 | `0x3FFF` iff `0x14 == -1`, else `0` | 48,887/48,887 |
+Titi's field names are kept verbatim. [Titi Verified]
+
+| Offset | Titi name | Type | Meaning | Evidence |
+|---|---|---|---|---|
+| `0x00` | `TileId` | u16 | Tile id `(fileY << 8) | fileX` | 265/265 verified |
+| `0x02` | — | i16 | `-1` | constant |
+| `0x04` | `TouchedMsurIndex` | u16 | Touched `MSUR` polygon index | always `< len(MSUR)` |
+| `0x06` | — | u16 | `0x8000` | constant |
+| `0x08` | `Position` | f32[3] | Position `(MO-worldY, worldZ, MO-worldX)` | 89.38% inside cell terrain range |
+| `0x14` | `PolygonEdgeIndex` | i16 | Polygon edge ordinal; `-1` = interior | 88.10% vs 26.16% shuffled; [Spec 279 Phase 2E](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md) |
+| `0x16` | `InteriorMarker` | u16 | `0x3FFF` iff `0x14 == -1`, else `0` | 2,406/2,406; [Spec 279 Phase 2E](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md) |
 
 ### 5.5 `MSHD` fields
 
 | Offset | Meaning | Status |
 |---|---|---|
-| `0x00` | Multi-tile rectangle overlap (clamped at 534) | Working — shared across tile groups |
-| `0x04` | `1` = empty stub tile; otherwise scene-region bucket | Verified for `1`; bucket meaning Working |
-| `0x08` | Multi-tile rectangle overlap (clamped at 534) | Working |
+| `0x00` | Clamped at 534; shared across tile groups | Open — meaning unknown |
+| `0x04` | `1` = empty stub tile | Verified for `1`; other values open |
+| `0x08` | Clamped at 534; shared across tile groups | Open — meaning unknown |
 | `0x0C..0x1C` | Reserved, zero | Verified 502/502 |
 
 ### 5.6 `MDOS` / destructible states
 
 | Field | Meaning | Evidence |
 |---|---|---|
-| `MDOS.word0` | `MODF` uniqueId (NOT an MDBH index) | 24/24 match `MDBI`, 0/24 `< MDBH.count` |
-| `MDOS.word1` | State: 0 intact, 1 damaged, 2 destroyed, 3 rebuilding | External research |
+| `MDOS.word0` | `MODF` uniqueId | 24/24 match `MDBI`, 0/24 `< MDBH.count`; [Spec 304 anomaly sweep](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md) |
+| `MDOS.word1` | State: 0 intact, 1 damaged, 2 destroyed, 3 rebuilding | [Titi Verified] |
 | `MDSF.word0` | `MSUR` index | 2,684/2,684 fit |
 | `MDSF.word1` | `MDOS` index | 2,684/2,684 fit |
 
@@ -281,11 +292,22 @@ Leaf **shape** is adaptive: leaves are variable-size power-of-two squares in `{1
 
 ## 7. Open mechanisms
 
-- `MSUR._0x10` exact plane-distance convention.
-- `MSCN` centroid shifts (~32% of polygon points have small near-constant xy offsets).
-- `MPRR` types `0x19` / `0x29` (partly unexplained). The former "0.6% extra-steep cells near cliffs" were resolved by the per-quadrant 53° rule ([`pm4-pd4-draft.md` §3.6](pm4-pd4-draft.md)).
-- `MSHD` rectangle semantics.
-- `MSLK` flag `0x04` and bit `0x10` mechanisms.
-- MPRL edge-point sampling rule (irregular, median 0.92 yd spacing).
-- Rotation for placement reconstruction.
-- Operator idea: overlay `WL*` from donor maps to regenerate missing development-map water.
+Each row is unverified by a local receipt or a Titi Verified label; the next test is stated.
+
+| Question | Status | Next test |
+|---|---|---|
+| `MSHD` `a/b/c` semantics | Open | Regress `a`/`c` on shared multi-tile rectangle overlap and check `b` constant per tile group, with shuffled-group control. [Register](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md) |
+| `MPRR` object-cover bits `0x10`/`0x20` and types `0x11`/`0x19`/`0x29` | Working | Score the band + inside collision rule on tiles with companion ADTs and authored placements, with wrong-object and shuffled-label controls. [Register](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md) |
+| `MSUR._0x10` exact plane-distance convention | Open | Compare rival plane formulas against raw polygon geometry with a wrong-formula control. |
+| `MSCN` centroid shifts (~32% of polygon points) | Partial | Area-centroid arm plus addressed-target contact test with shuffled-point control. |
+| `MSLK` flag `0x04` and bit `0x10` mechanisms | Partial | Re-derive from endpoint-on-target rate, collinearity and height delta with shuffled-flag controls. |
+| MPRL edge-point sampling rule | Open | Test candidate rules on the same denominator with shuffled-edge controls. |
+| Rotation for placement reconstruction | Open | One instance with a known `MODF` row; operator-owned if a client root is needed. |
+| M2 placement/scale from PM4 walkable corridors | Untested, operator-originated | See the research-direction section at the top of [`pm4-pd4-draft.md`](pm4-pd4-draft.md). |
+| Overlay `WL*` from donor maps to regenerate missing development-map water | Operator idea | Operator-supplied donor set; no local receipt. |
+
+---
+
+## History
+
+The 4-byte `MPRR` run framing was an early reading of the payload; the 16-byte node layout is the current model. The run pattern came from splitting through leaf blocks at the `0xFFFF` liquid-height word. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)

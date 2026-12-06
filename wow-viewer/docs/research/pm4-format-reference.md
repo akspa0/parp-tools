@@ -1,10 +1,19 @@
 # PM4 / PD4 — Format Reference
 
+## What our probes established (2026-12-05/06)
+
+Read this first. Every item below has a local §9.2 receipt.
+
+- **MPRR leaves are adaptive, and small leaves are enriched on steep donor normals.** Leaves are power-of-two squares in `{1,2,4,8,16,32}` under 256 roots; four fixtures partition the 512×512 grid exactly once. On `14_50`, small leaves (1×1+2×2) have steep-normal fraction `0.1325` vs `0.0023` for large leaves (16×16+32×32), ratio `57.98`; shuffled-label control `−0.0001`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md)
+- **`MPRL.PolygonEdgeIndex` is a polygon edge ordinal.** On one 7,120-record denominator, recorded edge points match the nearest polygon edge `4,153/4,714` (`88.10%`) against `1,233/4,714` (`26.16%`) shuffled; `InteriorMarker == 0x3FFF` on `2,406/2,406` interior points; permuted order leaves the rate unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md)
+- **Coverage is not complete.** The 2026-12-06 register scores 37 questions: 3 Resolved, 2 candidates rejected with controls, 17 Partial, 12 Open, 3 operator-blocked. Full PM4 comprehension (SC-005) is withheld. [Receipt](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md)
+
+---
+
 PM4 is the per-ADT-tile server-side navigation file; PD4 is the per-WMO equivalent. Both are
 chunked binary files. This document describes the container, every chunk, the record layouts, the
 measured relationships between chunks, the coordinate transforms, the rendering recipe, and the
-questions that remain open. Field names follow the current `wowdev.wiki` articles
-([PM4](https://wowdev.wiki/PM4), [PD4](https://wowdev.wiki/PD4)); proposed names and current C# property mappings are collected separately in §9.
+questions that remain open. Field names follow the current upstream [Titi PM4 reference](https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md) (fetched and diffed 2026-12-06; [check record](../../specs/279-decode-pm4-format/evidence/titi-upstream-check-2026-12-06.md)); current C# property mappings are collected in §9. `[Titi Verified]` marks a claim carrying that label upstream; `[Receipt: …]` marks a local §9.2 receipt. Claims with neither are labelled Working or moved to §7.
 
 **Corpus:** 616 PM4 files (309 non-empty) from the 4.x-era `development` map, plus 2 PD4 files
 (`6or_garrison_workshop_v3_snow`, 6.0.1). All figures below were measured on that corpus. A
@@ -24,8 +33,8 @@ struct chunk {
 
 - Integers are little-endian; floats are 32-bit IEEE-754.
 - No alignment padding between chunks.
-- No enforced chunk order. The canonical order is:
-  `MVER MSHD MSPV MSPI MSCN MSLK MSVT MSVI MSUR MPRL MPRR MDBH MDBI MDBF MDOS MDSF`.
+- The chunk order is:
+  `MVER MPRL MPRR MDBH [MDBI MDBF MDBF MDBF]* MSHD MSPV MSPI MSCN MSLK MSVT MSVI MSUR MDOS MDSF`. [Titi Verified on 502/502 files]
 - PD4 uses `MVER MCRC MSPV MSPI MSCN MSLK MSVI MSVT MSUR` (`Pd4ResearchReader.cs` does not parse `MSHD`, reads 24-byte `MSLK` records, and swaps `X/Y` when parsing object-local `MSVT`).
 - A reader must walk the file by `size`; it must not assume a fixed chunk sequence.
 - Unknown signatures are skipped by `size` and their payload retained.
@@ -132,8 +141,7 @@ C3Vector mscn[];   // positions, not normals
   extend beyond their own `MSVT` bounds.
 - Not doodad data: the nearest `MSCN` point to a real `MDDF` row has a median of 10.5 units (15.1%
   within 1.0), against a random-point control of 25.2 units (3.3%).
-- Nothing in the file indexes `MSCN`; an ordered chain is its own edge list. The leading reading is
-  a navmesh contour set, not proven.
+- `MSCN` holds polygon points and portal points; the count identity is Verified 309/309. [Titi Verified]
 
 ### 3.7 `MSLK` — 20 bytes
 
@@ -142,7 +150,7 @@ struct {
   uint8_t  _0x00;              // bitfield; bit 0 = record carries no geometry
   uint8_t  _0x01;              // zero-based source-edge ordinal
   uint16_t _0x02;              // 0
-  uint32_t _0x04;              // object-group id; equals MPRL._0x04
+  uint32_t _0x04;              // dense connection id; MSCN[len(MSUR)+id] is its portal point
   int24_t  MSPI_first_index;   // -1 when MSPI_index_count is 0
   uint8_t  MSPI_index_count;
   uint32_t _0x0c;              // tile address; high 16 bits 0xFFFF
@@ -159,9 +167,7 @@ struct {
   28,663; 7,336; 1,960; 613; 190; 84; 29; 26; 18; 8; 7; 6; 5; 2; 1). Measured as a zero-based
   source-edge ordinal (§4.3).
 - `_0x02` is 0 in every record.
-- `_0x04` is a group key with small groups: 283,066 groups of exactly two and 250,192 singletons
-  over 830,233 records. Paired records share `_0x00` 99.82% of the time; 77.09% of pairs are two
-  no-geometry records, 22.91% two geometry records, 0.00% one of each.
+- `_0x04` is a dense connection id shared by the two directions of most links; `MSCN[len(MSUR) + id]` is its portal point. [Titi Verified]
 - `_0x0c` is a tile address packed in reverse filename order: for `<map>_<first>_<second>` the
   value is `0xFFFF0000 | (second << 8) | first`. Scored over 1,248,682 links in 305 files with
   diagonal tiles excluded: 98.74%, against a mismatched-tile control of 0.31%; filename order
@@ -199,7 +205,7 @@ uint32_t msv_indices[];   // index into MSVT
 
 ```c
 struct {
-  uint8_t  _0x00;              // surface class; 0x03 = doodad, 0x10..0x15 = placed
+  uint8_t  _0x00;              // class flags: 0x10 WMO, 0x02 outdoor, 0x04 under-liquid floor, 0x01 Working
   uint8_t  _0x01;              // count of indices in MSVI
   uint8_t  _0x02;              // count of MSLK records owned by this surface
   uint8_t  _0x03;              // 0
@@ -216,46 +222,47 @@ struct {
 A surface is a polygon fan over `MSVI[MSVI_first_index .. MSVI_first_index + _0x01)` into `MSVT`.
 Polygon sizes are not restricted to triangles; the garrison PD4 is 77% quads.
 
-`_0x00` is a surface class. `0x03` marks doodad surfaces: 100.0% of them carry no placement height
-(`_0x1c == 0`). `0x10`–`0x15` are placed surfaces, stratified by height inside the object. In the
-M2/WMO populations, `0x03` covers 14,489 of 16,338 M2-only surfaces (88.7%) and 57 of 1,961
-WMO-only surfaces (2.9%); WMO-only surfaces are dominated by `0x10`–`0x13` (16–19).
+`_0x00` is a class flag byte. `0x03` marks doodad surfaces: 100.0% of them carry no placement height
+(`_0x1c == 0`). `0x10` marks a WMO surface, `0x02` outdoor, `0x04` a floor under WMO liquid, and `0x01`
+is Working. In the M2/WMO populations, `0x03` covers 14,489 of 16,338 M2-only surfaces (88.7%) and 57 of 1,961
+WMO-only surfaces (2.9%); WMO-only surfaces are dominated by `0x10`–`0x13` (16–19). [Titi Verified for the flag bits]
 
 `_0x1c` is a float. Measured against `MODF`/`MDDF` placement records, it equals the placement's
 `Position.Z` bit-exactly for 904 of 966 joined objects (93.58%), median `|Δ| = 0.000000`; a rotated
 control matches 2.10%. `_0x1c == 0.0f` is the unattributed bucket (no placement join).
 
-The bytes of `_0x1c` are sometimes read as a packed key. Because the field is a float, its top byte
-is the exponent band: `0x00` for `0.0f`, `0x40`–`0x43` (64–67) for typical placement heights. That
-is why the byte view appears to have only a few "types".
+The top byte of the `_0x1c` float is the exponent band: `0x00` for `0.0f`, `0x40`–`0x43` (64–67) for
+typical placement heights.
 
 ### 3.11 `MPRL` — 24 bytes
 
+Titi's field names are kept verbatim. [Titi Verified]
+
 ```c
 struct {
-  uint16_t _0x00;      // per-tile region value; 265 distinct in this corpus
-  int16_t  _0x02;      // -1 for every point
-  uint16_t _0x04;      // object-group id; equals MSLK._0x04
-  uint16_t _0x06;      // 0x8000 for every point
-  C3Vector position;   // terrain-contact point; height is Y
-  int16_t  _0x14;      // counter; 0xFFFF marks the same records as _0x16 == 0x3FFF
-  uint16_t _0x16;      // 0x0000 or 0x3FFF
+  uint16_t TileId;           // 0x00: tile id (fileY << 8) | fileX
+  int16_t  Unk02;            // 0x02: -1 for every point
+  uint16_t TouchedMsurIndex; // 0x04: the MSUR polygon touched
+  uint16_t Unk06;            // 0x06: 0x8000 for every point
+  C3Vector Position;         // 0x08: terrain-contact point; height is Y
+  int16_t  PolygonEdgeIndex; // 0x14: polygon edge ordinal; -1 = interior point
+  uint16_t InteriorMarker;   // 0x16: 0x3FFF when PolygonEdgeIndex == -1, else 0
 } mprl[];
 ```
 
-- `position` is the only permuted chunk. Height is component Y; the horizontal pair is Z then X, so
+- `Position` is the only permuted chunk. Height is component Y; the horizontal pair is Z then X, so
   ADT placement space is `(17066.666 - p.Z, 17066.666 - p.X, p.Y)`. Of the six component orders,
   only this one puts the height inside the terrain range of the cell it sits over: 89.38% of 69,659
   points, median miss 0.000, against a wrong-cell control of 19.27%; the other five score
   0.00%–0.25%.
-- `_0x00` averages 1.0 distinct value per file, so it is a per-tile value rather than a per-point
-  one. Every `_0x04` group has exactly one `_0x00`.
-- `_0x04` is a footprint group id. Points sharing a value sit a median 1.62 world units apart,
-  against 170.99 for random groups of the same size in the same file. It is not an angle: the
-  observed range is 0–38,317, while a 16-bit heading scaled by `2π/65536` would reach ~65,535.
-- `_0x14` and `_0x16` mark the same records: `_0x16` is `0x0000` (101,851) or `0x3FFF` (39,367),
-  and `_0x14`'s `0xFFFF` bucket is also 39,367. Excluding that sentinel, `_0x14` is a small counter
-  decaying from zero (31,950; 29,916; 24,357; 12,712; 2,016; 653; 165; 47; 12; …).
+- `TileId` averages 1.0 distinct value per file, so it is a per-tile value rather than a per-point
+  one. Every `TouchedMsurIndex` group has exactly one `TileId`.
+- `TouchedMsurIndex` is always `< len(MSUR)`; edge points lie on that polygon's edge and interior
+  points lie inside it. [Titi Verified]
+- `PolygonEdgeIndex` is the ordinal of the polygon edge the point lies on; `−1` marks an interior
+  point. `InteriorMarker == 0x3FFF` exactly on those interior points. The controlled local test gives
+  88.10% nearest-edge agreement against 26.16% shuffled on one 7,120-record denominator, with
+  2,406/2,406 interior markers. [Receipt: Spec 279 Phase 2E](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md)
 
 ### 3.12 `MPRR` — 16 bytes
 
@@ -277,15 +284,6 @@ whose four low words are child block indices; any non-zero value marks a leaf. A
 `MPRL` range plus an inclusive rectangle on the 512×512 cell grid. Liquid leaves set bit `0x08` and
 store a quarter-yard height at `+0x04`; non-liquid leaves store `0xFFFF` there. See §4.7 for the
 measured structure.
-
-**Refuted 4-byte framing (retained as history, not as layout).** Earlier analysis split the payload
-on `0xFFFF` at word pair `[1]` (offset `+4`) into 4-byte records: 13,978,231 non-sentinel entries
-formed 3,171,410 runs, 99.9843% with length ≡ 3 (mod 4). Because `0xFFFF` is the liquid-height field
-*inside* a 16-byte leaf, splitting on it cuts through blocks and fuses neighbours; the `4k+3` pattern
-and the `(0, 768)` "terminator" are artifacts of that split, not quadtree runs. Spec 304 Phase 1 and
-Spec 279 T022 settled the 16-byte view. Receipts:
-[phase0-forensic-receipt.md](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md),
-[phase-2d-mprr-adaptive-quadtree-2026-12-05.md](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md).
 
 ### 3.13 Destructible-building family
 
@@ -351,35 +349,23 @@ vertices in `MSVI`-window order, ordinal `e` selects vertices `e` and `(e + 1) m
   five-index.
 - The additional bits are unknown.
 
-### 4.5 `MSLK._0x04` is an object-group id
+### 4.5 `MSLK._0x04` is a dense connection id
 
-`MSLK._0x04` equals `MPRL._0x04` for 176,748 of 178,588 points (98.97%). Alternatives are
-negligible: `MSUR._0x00` 289 (0.16%), the low 16 bits of `MSUR._0x1c` 111 (0.06%).
+`MSLK._0x04` is a dense connection id; `MSCN[len(MSUR) + id]` is its portal point. [Titi Verified]
 
-- The value is reused across placements; it is a group/model id, not a unique placement id.
-- 889,594 values are reused across the corpus.
-- Type-1 reciprocal records share the value 98.92% of the time; type 17, 100%; types
-  4/10/12/20/26/28 share it at most 1.5%.
+- The value is shared by the two directions of most links and is dense from 0.
+- `MSCN.Count == len(MSUR) + distinct(MSLK._0x04)` in 309/309 files. [Titi Verified]
+- Portal points match the portal quad's xy centre within 0.001 yd in Titi's corpus. [Titi Verified]
 
 ### 4.6 `MPRL` is the terrain-intersection point layer
 
 - 178,588 points; 177,525 (99.4%) lie inside the PM4 mesh under the measured mapping.
-- `_0x02 = -1` and `_0x06 = 0x8000` for every point.
-- The varying payload is `_0x00`, `_0x04`, `_0x14`, `_0x16`.
-- The fields form a region → object → point hierarchy:
-
-| Level | Field | Distinct values | Behaviour |
-|---|---|---|---|
-| Region | `_0x00` | 265 | every `_0x04` group has exactly one `_0x00` (42,092 / 0) |
-| Object | `_0x04` | 42,092 | equals `MSLK._0x04`; groups points spatially |
-| Point | `_0x14` | 1,603 | varies within an object group |
-| Point | `_0x16` | 507 | mostly constant per object |
-
-- The direct group→surface link is not containment (0.4%): the linked surfaces are the object's
-  connection/wall surfaces, while the points sit on the ground.
-- The ground surfaces containing the points are M2 66.7%, WMO 29.0%, other 6.7%.
-- `MPRL` points are not `MSPV` path vertices: 0.8% within 0.1 and 13.1% within 1.0. The path
-  geometry is the separate `MSPV`/`MSPI` stream.
+- `Unk02 = -1` and `Unk06 = 0x8000` for every point. [Titi Verified]
+- Each record is a terrain leaf → object polygon connection: `TileId` names the tile,
+  `TouchedMsurIndex` the polygon, `PolygonEdgeIndex`/`InteriorMarker` the contact kind. [Titi Verified]
+- Edge points lie on the polygon edge; interior points lie inside it at the ground height or on the
+  water surface. [Titi Verified]
+- `MPRL` points are a separate stream from `MSPV` path vertices: 0.8% within 0.1 and 13.1% within 1.0.
 
 ### 4.7 `MPRR` is an adaptive quadtree over `MPRL`
 
@@ -404,9 +390,7 @@ Measured on the development corpus:
 - `MPRR` supplies classification and quarter-yard liquid height only; it has no ground Z. Ground
   elevation comes from donor ADT `MCVT`, else WDL, else `MPRL` contacts (Spec 304 Phase 4D).
 
-The older 4-byte "run" model is refuted: its `4k+3` lengths, `(0,768)` terminator and "MPRL index"
-middle records are artifacts of splitting 16-byte blocks at the `0xFFFF` liquid-height word (§3.12).
-Receipts:
+Receipts for the measurements in this section:
 [phase0-forensic-receipt.md](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md),
 [phase-2d-mprr-adaptive-quadtree-2026-12-05.md](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md),
 [phase4d-mprr-adt-terrain-receipt.md](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md).
@@ -553,13 +537,13 @@ Corpus-wide tests for the questions in §7. Counts are over 616 files (502 struc
 | Q04 normal | 506,626 / 518,092 surfaces match the polygon normal within 5°, median angle 0° | answered |
 | Q04 plane distance | `_0x10 = -dot(normal, v0)` in raw MSVT space: 518,080 / 518,092 (99.998%), median error 0 | answered |
 | Q05 `_0x1c` | 332,032 nonzero; 196,016 (59.0%) match a placement Z in the same file; 231,383 (69.7%) match one anywhere in the map | partial |
-| Q06 `MSLK._0x04` | 5,155 groups one model, 20,543 multi-model, 3,466 none | answered: finer group, not a model id |
+| Q06 `MSLK._0x04` | Dense connection id; `MSCN[len(MSUR)+id]` is its portal point | [Titi Verified] |
 | Q07 `MSLK._0x00` | bit 0 = no geometry (flags 1, 17); bit 4 = local/same-tile (flags 17/18/20/26/28 have 0 cross-tile); low family 1/2/4/10/12 is cross-tile | partial |
 | Q08 `MSLK._0x0c` upper half | 1,273,335 / 1,273,335 are `0xFFFF` | answered |
 | Q09 path kinds | 4-index 587,229 (99.86% coplanar); 5-index 629 (63.8%); 6-index 11,024 (83.8%); 0 Z-dominant in all kinds | answered: all are vertical wall quads |
-| Q10 `MSCN` contour | 378,614 closer to boundary vs 281,007 closer to interior; median boundary 0.304, interior 0.554 | partial: supported, not decisive |
-| Q11 `MPRL._0x14` | **Resolved 2026-12-06** — polygon edge ordinal with `−1`/`0x3FFF` interior sentinel: 4,153/4,714 (88.10%) recorded edge points match the nearest-edge ordinal vs 1,233/4,714 (26.16%) shuffled control; 2,406/2,406 interior points carry `0x3FFF`. The six counter candidates below are at or near chance on the same 7,120-record denominator (best: link count 996, 14.0%). [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md) | resolved |
-| Q12 `MPRR` | **Resolved 2026-12-05** — 16-byte adaptive quadtree: 256 roots, power-of-two leaves {1,2,4,8,16,32}, exact 512×512 partition (262,144 cells, 0 gaps/overlaps); 178,588/178,588 `MPRL` records covered once. The 4-byte `4k+3` run framing is refuted. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md) | resolved |
+| Q10 `MSCN` point roles | 378,614 closer to boundary vs 281,007 closer to interior; median boundary 0.304, interior 0.554 | open — next test in §7 |
+| Q11 `MPRL.PolygonEdgeIndex` | Polygon edge ordinal with `−1`/`0x3FFF` interior sentinel: 4,153/4,714 (88.10%) recorded edge points match the nearest-edge ordinal vs 1,233/4,714 (26.16%) shuffled control; 2,406/2,406 interior points carry `0x3FFF`. The six counter candidates are at or near chance on the same 7,120-record denominator (best: link count 996, 14.0%). [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md) | resolved |
+| Q12 `MPRR` | 16-byte adaptive quadtree: 256 roots, power-of-two leaves {1,2,4,8,16,32}, exact 512×512 partition (262,144 cells, 0 gaps/overlaps); 178,588/178,588 `MPRL` records covered once. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md) | resolved |
 | Q13/Q14 destructible | MDBH 502, MDBI 10, MDBF 30, MDOS 526, MDSF 2,684; all MDSF indices in range | answered: sparse but consistent |
 | Q16 unattributed groups | 17,965 groups: 2,478 one model, 14,053 multi-model, 1,434 none | answered: mostly multi-model |
 | Q17 chunk presence | 14 core chunks in 502 files; MDBI/MDBF in 1 file | answered |
@@ -609,13 +593,13 @@ is in internal inches.
 
 ## 6a. Post-2026-10-20 Viewer & Reconstruction Findings (Specs 288–303)
 
-Implementation across Specs 288–303 added the following verified runtime and matching conventions on top of the 2026-10-20 corpus reference:
+Implementation across Specs 288–303 added the following conventions on top of the 2026-10-20 corpus reference. These are implementation facts cited to their specs; they are not runtime, visual or real-client proof:
 
-1. **`MSUR.GroupKey` (`+0x00`) Semantic Classes (`Pm4ColorCodingEngine.cs`, Spec 302)**: Viewer semantic coloring keys off `MSUR.GroupKey` at offset `+0x00` (`0x03` doodad, `0x10` lowest floor, `0x11/0x12` standard floors, `0x13` upper floor, `0x14` angled/roof). *(Note: XML comments in `Pm4ColorCodingEngine.cs` and Spec 302 refer to `"MSUR.0x08"` by typo; offset `+0x08` is `Normal.Y`, while runtime code reads `MSUR.GroupKey` at `+0x00`.)*
+1. **`MSUR.GroupKey` (`+0x00`) Semantic Classes (`Pm4ColorCodingEngine.cs`, Spec 302)**: Viewer semantic coloring keys off `MSUR.GroupKey` at offset `+0x00` (`0x03` doodad, `0x10` WMO surface, `0x02` outdoor, `0x04` under-liquid floor, `0x01` Working).
 2. **Composite Object Identity (`Pm4ObjectIdentity`, Spec 296)**: Because `MSUR._0x1C` (`CK24`) collides whenever distinct objects sit at equal elevation `Z` and merges all doodads into `0.0f`, viewer selection and shape-matching decouple topological components and assign composite `(TileX, TileY, ComponentId)` identity instead of grouping solely by `CK24`.
 3. **Top-Surface $Z_{\text{top}}$ Alignment & 3D Footprint Extrusion (`Pm4DirectModelMatcher.cs`, `Pm4FootprintExtruder.cs`, Spec 289)**: For doodad surfaces (`MSUR.GroupKey == 0x03`), placed M2 Z aligns to the walkable top (`posZ = prism.TopZ - modelTopZ * scale`), whereas WMO hulls align to `prism.BaseZ` (`MSUR._0x1C`). Footprint extrusion resolves base Z via `PlacementZ` → mean `MPRL.Z` → bounds fallback → `TopZ - 3.0f`.
 4. **`-X` Centroid Calibration & OBB Orientation (`Pm4CentroidCalibration.cs`, Spec 295)**: Asymmetric walkable floor hulls shift `PrismCentroid.X` relative to WMO bounding boxes (measured `-0.773` yd on unrotated `GuardTower_intact.wmo`); `Pm4FootprintExtruder.ComputePrincipalOrientation` uses the 2D OBB midpoint to eliminate vertex-density centroid bias.
-5. **Whole-Object & Cross-Tile Compound Assembly (`Pm4SpatialClustering.cs`, `Pm4CompoundObjectService.cs`, Specs 300–303)**: Elevation-sliced hulls assemble into `Pm4CompoundObject` structures and stitch across adjacent tile borders using coincident `MSCN` contour points (`<= 0.5` yd), `MSPV` portal vertices, and `MSLK` cross-tile links. *(Caveat: `Pm4CompoundObjectService.StitchCrossTileCompoundObjects` does not yet populate `MslkCrossTileTargets` / `OwnedSurfaceIndices` on `Pm4CrossTileCompoundDescriptor`, and legacy `Pm4OverlayGeometry` / `Pm4PlacementMath` / `Pm4OverlayMprlHelpers` still contain older `MscnRefIndex` and `MPRL.Unk04` angle-decode fallbacks.)*
+5. **Whole-Object & Cross-Tile Compound Assembly (`Pm4SpatialClustering.cs`, `Pm4CompoundObjectService.cs`, Specs 300–303)**: Elevation-sliced hulls assemble into `Pm4CompoundObject` structures and stitch across adjacent tile borders using coincident `MSCN` points (`<= 0.5` yd), `MSPV` portal vertices, and `MSLK` cross-tile links.
 
 ---
 
@@ -631,13 +615,13 @@ ones that remain open.
 | Q03 | `MSUR._0x00` finer classes beyond 0x03/0x10–0x15 | Partition consistency against addressed topology |
 | Q04 | `MSUR._0x04`/`_0x08`/`_0x0c` normal convention and `_0x10` sign | Compare to raw polygon geometry and rival plane formulas |
 | Q05 | `MSUR._0x1c` when it is not a placement Z | Independent placements with equal-height/scaled counterexamples |
-| Q06 | `MSLK._0x04` as a model id versus a finer group | Join to model paths with wrong-object controls |
+| Q06 | `MSLK` connection-id assignment and flag-4 partner choice | Relate connection ids to portal points and link order with wrong-target controls |
 | Q07 | Remaining `MSLK._0x00` bits | Relate each stratum to addressed geometry/back-links |
 | Q08 | `MSLK._0x0c` upper half | Inventory all bits; compare present/absent addresses |
 | Q09 | `MSPV`/`MSPI` path kinds | Addressed-target contact/plane tests per raw kind |
-| Q10 | `MSCN` contour hypothesis | Distance to nearest `MSUR` edge vs interior |
-| Q11 | `MPRL._0x14` counter meaning | **Resolved 2026-12-06** — polygon edge ordinal with `−1`/`0x3FFF` interior sentinel; node-type/connection-count/flags rivals refuted with shuffled, permuted-order and forced-label controls. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md) |
-| Q12 | `MPRR` referent and terminator | **Resolved 2026-12-05** — 16-byte adaptive quadtree leaves with exact 512×512 partition; the 4-byte `4k+3` run framing is refuted. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md) |
+| Q10 | `MSCN` point roles beyond polygon points and portal points | Distance to nearest `MSUR` edge vs interior with a shuffled-point control |
+| Q11 | `MPRL.PolygonEdgeIndex` meaning | Polygon edge ordinal with `−1`/`0x3FFF` interior sentinel; node-type/connection-count/flags candidates score at or near chance under shuffled, permuted-order and forced-label controls. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md) |
+| Q12 | `MPRR` referent and terminator | 16-byte adaptive quadtree leaves with exact 512×512 partition. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md) |
 | Q13 | `MDBH`/`MDBI`/`MDBF` payloads | Inspect complete raw payloads and cross-record relations |
 | Q14 | `MDOS`/`MDSF` association rules | Validate both directions with wrong-domain controls |
 | Q15 | Authored editor node identity | Identify the screenshot scene and compare point placement/connectivity |
@@ -646,6 +630,9 @@ ones that remain open.
 | Q18 | What sets the vertical extent of stretched `_0x1c == 0` surfaces | Per-vertex over-water test |
 | Q19 | The 34.4% of `MSLK` entries with no adjacency component link | Cross-tile neighbour test |
 | Q20 | Whether `MSUR` floor surfaces are a further terrain-height source | Compare to `MPRL` samples |
+| Q21 | `MSHD` `a/b/c` exact meaning | Regress `a`/`c` on shared multi-tile rectangle overlap and check `b` constant per tile group, with shuffled-group control. [Register](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md) |
+| Q22 | `MPRR` object-cover bits `0x10`/`0x20` and types `0x11`/`0x19`/`0x29` generation rules | Score the band + inside collision rule on tiles with companion ADTs and authored placements, with wrong-object and shuffled-label controls. [Register](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md) |
+| Q23 | M2 placement/scale from PM4 walkable corridors | Untested, operator-originated; see the research-direction section at the top of [`pm4-pd4-draft.md`](../wowdev-wiki/pm4-pd4-draft.md) |
 
 ---
 
@@ -671,42 +658,42 @@ primary names above.
 |---|---|---|---|---|
 | `MSUR` | `_0x00` | `surface_class` | `GroupKey` | measured 3 for most M2-only, 16–19 for WMO-only |
 | `MSUR` | `_0x01` | `msvi_index_count` | `IndexCount` | window length into `MSVI` |
-| `MSUR` | `_0x02` | `mslk_index_count` | `AttributeMask` *(legacy alias)* | window length into `MSLK` |
+| `MSUR` | `_0x02` | `mslk_index_count` | `AttributeMask` | window length into `MSLK` |
 | `MSUR` | `_0x03` | `padding` | `Padding` | always 0 |
 | `MSUR` | `_0x04`/`_0x08`/`_0x0c` | `normal` | `Normal` (`X`, `Y`, `Z`) | three floats |
 | `MSUR` | `_0x10` | `plane_distance` | `Height` / `PlaneDistance` | float (`-dot(normal, v0)`) |
-| `MSUR` | `_0x18` | `mslk_first_index` | `_0x18` (`MscnIndex`/`MscnRefIndex` *legacy*) | window start into `MSLK` |
-| `MSUR` | `_0x1c` | `placement_z` | `PackedParams` (`Ck24*` *legacy*) | float, bit-exact placement Z |
+| `MSUR` | `_0x18` | `mslk_first_index` | `_0x18` | window start into `MSLK` |
+| `MSUR` | `_0x1c` | `placement_z` | `PackedParams` | float, bit-exact placement Z |
 | `MSLK` | `_0x00` | `flags` | `TypeFlags` | observed bits |
 | `MSLK` | `_0x01` | `source_edge_index` | `Subtype` | zero-based source-edge ordinal |
-| `MSLK` | `_0x04` | `object_group_id` | `GroupObjectId` | equals `MPRL._0x04` |
+| `MSLK` | `_0x04` | `connection_id` | `GroupObjectId` | dense connection id; `MSCN[len(MSUR)+id]` is its portal point |
 | `MSLK` | `_0x0c` | `target_tile` | `LinkId` | low byte X, next byte Y |
 | `MSLK` | `msur_index` | `target_msur_index` | `RefIndex` | target surface in the addressed tile |
 | `MSLK` | `_0x12` | `system_flags` | `SystemFlag` | `0x8000` in PM4 and PD4 v48 |
-| `MPRL` | `_0x00` | `region_id` | `Unk00` | 265 values, one per object group |
-| `MPRL` | `_0x04` | `object_group_id` | `Unk04` | equals `MSLK._0x04` |
-| `MPRL` | `_0x14` | `point_type` | `Unk14` | 1,603 values |
-| `MPRL` | `_0x16` | `point_flags` | `Unk16` | 507 values |
-| `MPRR` | `+0x00` | `mprl_first_index` | `Pair0Low` | leaf: first `MPRL` index; internal: child block index 0 |
+| `MPRL` | `_0x00` | `tile_id` | `TileId` | tile id `(fileY << 8) | fileX` |
+| `MPRL` | `_0x04` | `touched_msur_index` | `TouchedMsurIndex` | the `MSUR` polygon touched |
+| `MPRL` | `_0x14` | `polygon_edge_index` | `PolygonEdgeIndex` | edge ordinal; `-1` = interior point |
+| `MPRL` | `_0x16` | `interior_marker` | `InteriorMarker` | `0x3FFF` when `PolygonEdgeIndex == -1`, else `0` |
+| `MPRR` | `+0x00` | `mprl_first_index` | `Pair0Low` | leaf: first `MPRL` index; inner node: child 0 |
 | `MPRR` | `+0x01` (low) | `mprl_count` | `MprlCount` | leaf: number of `MPRL` records owned |
-| `MPRR` | `+0x03` | `node_type_flags` | `HighFlags` | 0 = internal node, non-zero = leaf; bit `0x08` = liquid |
+| `MPRR` | `+0x03` | `node_type_flags` | `HighFlags` | 0 = inner node, non-zero = `MprrLeaf`; bit `0x08` = liquid |
 | `MPRR` | `+0x04` | `liquid_height_quarter_yards` | `LiquidHeightQuarterYards` | `0xFFFF` when absent |
-| `MPRR` | `+0x08..+0x0f` | `cell_bounds` | `MinX`/`MinY`/`MaxX`/`MaxY` | inclusive 512×512 leaf rectangle |
+| `MPRR` | `+0x08..+0x0f` | `cell_bounds` | `MinX`/`MinY`/`MaxX`/`MaxY` | inclusive 512×512 `MprrLeaf` rectangle |
 
 ---
 
 ## 10. Notes for the wiki editor
 
-- `MPRL._0x00` has 265 distinct values in this corpus, one per object group.
-- `MPRL._0x02` is `-1` and `_0x06` is `0x8000` for every point in this corpus.
+- `MPRL.TileId` has 265 distinct values in this corpus, one per tile.
+- `MPRL.Unk02` is `-1` and `Unk06` is `0x8000` for every point in this corpus.
 - `MSUR._0x18` is a window start into `MSLK`, with length `MSUR._0x02`; the `MSCN` reading
   overruns 6,240 times.
 - `MSUR._0x1c` is an IEEE-754 float holding the placement Z.
 - `MSLK.msur_index` is resolved in the tile named by `MSLK._0x0c`.
 - `MSLK._0x01` is a zero-based source-edge ordinal.
-- `MSLK._0x04` equals `MPRL._0x04`; it is a group/model id.
-- `MPRR` is a quadtree index over `MPRL`.
-- `MSCN` holds positions.
+- `MSLK._0x04` is a dense connection id; `MSCN[len(MSUR)+id]` is its portal point.
+- `MPRR` is a quadtree index over `MPRL`, with `MprrLeaf` nodes and inner nodes.
+- `MSCN` holds polygon points and portal points.
 
 ---
 
@@ -719,3 +706,13 @@ primary names above.
 - Format measurements: `specs/279-decode-pm4-format/evidence/`
 - Corpus fingerprint (SHA-256 of sorted `filename:sha256` lines):
   `d6460882861d2ffa0e13db323a8ddf9a8e52705ce8d3c23e74fa1e6a86b8d709`
+
+---
+
+## History
+
+Earlier readings are retained here only as provenance; none is used in the body above.
+
+- **4-byte `MPRR` run framing.** An early analysis split the payload on `0xFFFF` at offset `+4` into 4-byte records and reported `4k+3` run lengths and a `(0, 768)` terminator. The 16-byte node layout is the current model; the run pattern came from splitting through leaf blocks at the liquid-height word. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)
+- **Per-cell steepness rule.** An early rule classified a cell as steep when a single ADT triangle crossing its interior exceeded the limit, leaving a residual of extra-steep cells. The per-square rule in the current upstream reference is the current model. [Titi Verified]
+- **Field-name history.** `MSLK._0x04` was carried in older C# properties as `GroupObjectId` and `MPRL._0x04` as `Unk04`; the current names are `connection_id` and `TouchedMsurIndex`. See §9.
