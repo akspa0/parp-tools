@@ -131,7 +131,7 @@ flowchart LR
 ```
 
 - Raw `WL*` vertex Z matches companion `MH2O` vertex Z bit-for-bit (`< 0.01` yd) on open-water blocks: `5,956/5,956` on `Test - DB Stream 01.wlw`, `1,673/1,673` on `Test - Thermal Pond .wlw`, `1,178/1,178` on `Test - Venture Co - 01.wlw`.
-- PM4 `MPRR` liquid leaves store height in **quarter yards**; external research measured `4 × MH2O` agreement on `534,752 / 534,786` cells across 14 tiles.
+- PM4 `MPRR` liquid leaves store height in **quarter yards**; external research measured `4 × MH2O` agreement on `534,752 / 534,786` cells across 14 tiles. MPRR leaves are variable-size power-of-two squares (1×1..32×32) in an adaptive quadtree, not a uniform grid — see [`pm4-pd4-draft.md` §3.6](pm4-pd4-draft.md).
 - Therefore `WL* Z ≈ MH2O Z ≈ PM4 liquid height / 4` — three independent sources agree on water elevation. This is the basis for regenerating missing development-map water from donor `WL*` files.
 
 ### 4.3 Cross-data gaps
@@ -189,11 +189,11 @@ Reverse `vertices[15-i]` to get `heights4x4`, bilinearly upsample to 9×9 (`u = 
 
 ## 7. Viewer implementation notes
 
-- Core models: `WowViewer.Core/Maps/WlFile.cs`, `WowViewer.Core.IO/Maps/WlFileReader.cs`. A duplicate IO model and converter (`WowViewer.Core.IO/Liquids/WlFile.cs`, `WlToLiquidConverter.cs`) still assigns one chunk via `Vertices[0]` and lacks round-trip tests — Spec 304 Phase 1 consolidates these.
+- Core models: canonical `WowViewer.Core/Maps/WlFile.cs` (`WlFileDocument` / `WlBlockRecord` / `WlWeldLink`), `WowViewer.Core.IO/Maps/WlFileReader.cs` and byte-exact `Maps/WlFileWriter.cs`. Spec 304 Phase 1 (2026-12-05) deleted the duplicate `WowViewer.Core.IO/Liquids/WlFile.cs` and migrated `Liquids/WlToLiquidConverter.cs`; the writer round-trips all 70/70 real WL* files byte-exactly.
 - Rasterizer: `WowViewer.Core.IO/Maps/WlLiquidRasterizer.cs`, `AdtTensorPackBuilder.cs`, `LiquidBasicTypePackBuilder.cs`.
 - Loader: `wow-viewer/src/viewer/WoWViewer/Terrain/WlLiquidLoader.cs` — default transform must be WoW-aligned; the legacy `SwapXYBeforeRotation = false` path is retained only as a diagnostic toggle.
 - Renderer: `LiquidRenderer.cs` currently uses flat normals `(0,0,1)`, applies wave animation uniformly to all types, and draws `_meshes` and `_wlMeshes` in one pass without sorting or deduplication.
-- Weld/Unweld editing (`WlEditService` + `WlOverlayWorkbench`) is Spec 304 Phase 3, gated on Phase 1 core consolidation.
+- Weld/Unweld editing (`WlEditService` + `WlOverlayWorkbench`) shipped in Spec 304 Phase 3 (2026-12-05) after Phase 1 core consolidation; live visual confirmation remains operator-owned.
 
 ---
 
@@ -203,4 +203,4 @@ Reverse `vertices[15-i]` to get `heights4x4`, bilinearly upsample to 9×9 (`u = 
 - `block2` payload layout (not present in this corpus; preserve bytes for round-trip).
 - MPRL edge-point sampling rule in PM4 (irregular, median 0.92 yd spacing).
 - Donor-map `WL*` overlay for the 30 tiles with PM4 liquid but no MH2O (operator idea).
-- Interactive Weld/Unweld UI and binary write-back (Spec 304 Phase 3).
+- Operator live visual proof of the weld/unweld editor (Spec 304 T042).

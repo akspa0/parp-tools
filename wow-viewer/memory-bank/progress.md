@@ -4,6 +4,14 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-06 — Documentation reality pass
+
+Audited 36 docs against current code/specs/receipts; 25 findings (14 High / 9 Med / 2 Low) registered in `docs/audits/2026-12-06-doc-reality-audit.md`. Remediated 8 `docs/wowdev-wiki/` claims (WL* consolidation, weld/unweld shipped, PM4 viewer gaps, class 0x04/0x14/0x15, extra-steep), 4 UI-control counts (194→198), refuted MPRR 4-byte framing in `docs/architecture/pm4-chunk-semantics.md`, and stale status headers in Specs 286/304. Historical release snapshots left intact. Doc-only; no runtime proof claimed.
+
+## 2026-12-05 — Spec 279 T022 MPRR adaptive quadtree
+
+Added read-only `inspect pm4 mprr-leaf-shape` probe; measured four fixtures: variable-size square leaves (1..32), 256-root quadtree forest with depth↔size mapping, exact 512x512 partition (262,144 cells, 0 gaps/overlaps). On 14_50, small-leaf steep fraction 0.1325 vs large 0.0023 (57.98x; shuffled control −0.0001); 13_28 flat control; no companion ADT for 33_38/42_49. Build 0 errors. Receipt: `specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md`. No runtime/visual proof claimed.
+
 ## 2026-12-05 — Harness consolidation
 
 Rewrote root `AGENTS.md` as a lean router with OpenRouter DeepSeek sub-agent defaults; added detail docs under `docs/agent/`; archived 31 completed specs; adopted weekly reconciliation. No runtime proof claimed.

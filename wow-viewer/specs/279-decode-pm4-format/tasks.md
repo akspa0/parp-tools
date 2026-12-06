@@ -55,7 +55,11 @@ so meaning remains unknown. Phase 2 is planned, not certified or started by this
   [Receipt](evidence/phase-3-path-nodes-2026-10-20.md): MPRL 178,588 points, 99.4% inside the mesh,
   `Unk02 = −1` and `Unk06 = 0x8000` constant; MPRR 17,150,640 records is a spatial grid, not an
   MPRL edge list (39.5%/62.4% in range), with `4k+3` run lengths and a `(0, 0x0300)` terminator.
-- [ ] T022 [US2] Test MPRR record/run relationships in a separately validated sub-step.
+- [x] T022 [US2] Test MPRR record/run relationships in a separately validated sub-step.
+  [Receipt](evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md): MPRR leaves are variable-size
+  power-of-two squares (1..32) in a 256-root adaptive quadtree; all four fixtures partition the
+  512x512 grid exactly once; small leaves correlate with steep donor normals on 14_50 (57.98x,
+  shuffled control −0.0001). No companion ADT for 33_38/42_49, so that correlation stays U there.
 - [ ] T023 [US2] Operator supplies/locates the relevant editor screenshots; verify any proposed
   authored-node correspondence, or leave that visual criterion explicitly unresolved.
 - [ ] T024 [US2] Write per-question real-data receipts and update the reference before Gate R2.

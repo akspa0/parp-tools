@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-04
 
-**Status**: Draft (Awaiting Operator Approval)
+**Status**: Phases 0–3, 4D and 4E source work landed with receipts; remaining gates are T073 visual proof, Phase 4 LIT and Phase 4C UI ([STATUS.md:47](../STATUS.md), [progress.md:27–29](../../memory-bank/progress.md)).
 
 **Related Epics & Specs**: [Epic 248](../248-epic-formats-and-conversion/spec.md) | [Epic 249](../249-epic-renderer-performance-and-correctness/spec.md) | [Epic 250](../250-epic-reconstruction-and-editor-platform/spec.md) | [Epic 251](../251-epic-viewer-ux-and-code-health/spec.md) | [Epic 253](../253-epic-pm4-navmesh-research/spec.md) | [Spec 270](../270-pm4-object-association-ledger-and-placement/spec.md) | [Spec 279](../279-decode-pm4-format/spec.md) | [Spec 303](../archived/303-pm4-connective-nodes-and-cross-tile-topology/spec.md)
 

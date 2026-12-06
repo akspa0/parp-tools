@@ -25,7 +25,7 @@ flowchart TD
     end
 
     subgraph Terrain["Terrain layer"]
-        MPRR["MPRR<br/>16 B quadtree nodes<br/>512x512 cells"]
+        MPRR["MPRR<br/>16 B adaptive quadtree<br/>variable 1x1..32x32 leaves"]
         MPRL["MPRL<br/>terrain contacts<br/>24 B each"]
     end
 
@@ -94,7 +94,7 @@ flowchart LR
     end
 
     subgraph Classification["Per-cell classification"]
-        SLOPE{"triangle normal Z >= 0.6?"}
+        SLOPE{"triangle normal Z >= 0.6018?"}
         WATER{"over liquid<br/>depth >= ~2.7 yd?"}
         OBJECT{"object collision<br/>over ground?"}
     end
@@ -135,7 +135,7 @@ flowchart LR
 2b. **Class bits (`MSUR._0x00`, operator research 2026-12-05):** `0x10` WMO surface (classes 16–21 key to a `MODF` row; class 3 = key 0 / M2 doodads), `0x02` outdoor (18/19 exterior `MOGP 0x8`, 16/17 interior `0x2000`), `0x04` floor under WMO liquid, `0xa1` tracks WMO group flag `0x8000` (meaning unknown). An up-facing WMO-group triangle under that group's own liquid becomes a `0x04` floor when its deepest vertex is >~1.5 yd below the surface (limit 1.45–1.61 yd), kept even when steep; otherwise it stays an ordinary walkable floor. Only the liquid's own group qualifies; WMOs with liquid <~1 yd deep get none. Links into water are ordinary (`0x01`/`0x02`/`0x0A` climbing out).
 3. **Adjacency** is per edge: full share → flag bit 0; partial share → bit 1 with a 2-yard portal quad; stepped → bit 3; non-collinear → bit 2. Connection ids are shared by both directions.
 4. **Path points** are polygon centroids (68% exact area centroids) followed by portal points in connection-id order.
-5. **Terrain** is classified per 1.0417-yard cell: steep when an ADT triangle crossing it has normal Z < 0.6; liquid from MH2O depth; object-covered from collision over ground. A minimal quadtree merges aligned squares of one type.
+5. **Terrain** is classified per 1.0417-yard cell: steep when an ADT triangle crossing it has normal Z < 0.6018 (53°); liquid from MH2O depth; object-covered from collision over ground. A minimal quadtree merges aligned squares of one type into variable-size leaves (1×1..32×32).
 6. **Contacts** are points where object polygons meet terrain — edge crossings with a step margin and interior points where a polygon lies just under ground — attached to the owning terrain leaf.
 
 ---
@@ -199,10 +199,10 @@ flowchart TD
 |---|---|---|---|
 | 0 | `0x01` | Working / unexplained — tracks WMO group flag `0x8000` (96% class 17, 83% class 19) | External research |
 | 1 | `0x02` | Outdoor — class 18/19 in exterior WMO groups 99–100% | External research |
-| 2 | `0x04` | Too steep — class 20 mean normal Z `0.590` vs `0.887` non-steep | Spec 304 Phase 0 |
+| 2 | `0x04` | WMO liquid floor (bottom of a WMO's water/slime where an agent swims) — **not** "too steep"; steepness is an MPRR cell classification (53°, normal Z `< 0.6018`) | Spec 304 Phase 0; corrected 2026-12-05 (Titi research) |
 | 4 | `0x10` | WMO surface — classes 16–21; class 3 (M2 doodads) has `_0x1C == 0` in 184,356/184,356 | Spec 304 Phase 0 |
 
-Common combinations: `0x03` = M2 doodad, `0x10` = interior WMO floor, `0x11` = interior WMO, `0x12` = exterior WMO, `0x13` = exterior upper, `0x14` = steep/roof, `0x15` = steep exterior.
+Common combinations: `0x03` = M2 doodad, `0x10` = interior WMO floor, `0x11` = interior WMO, `0x12` = exterior WMO, `0x13` = exterior upper, `0x14` = unplaced WMO, `0x15` = unplaced WMO liquid floor.
 
 ### 5.2 `MSLK._0x00` — connection-role flags
 
@@ -228,6 +228,8 @@ Bits 1 and 2 never co-occur. `0x0A` = bits 1+3 (stepped portal), `0x0C` = bits 2
 | `0x29` | Liquid with object in it (open) | 20,663 |
 
 Flag bits: `0x01` walkable, `0x02` steep, `0x08` liquid, `0x10` object-covered, `0x20` object-in-liquid. `0xFFFF` at `0x04` means non-liquid (height field sentinel).
+
+Leaf **shape** is adaptive: leaves are variable-size power-of-two squares in `{1,2,4,8,16,32}` on the 512×512 grid, with 256 roots (one per 32×32 MCNK-sized chunk) and depth `d` → side `32/2^d`. All four measured fixtures partition the grid exactly once. Receipt: [`Spec 279 T022`](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md).
 
 ### 5.4 `MPRL` fields
 
@@ -281,7 +283,7 @@ Flag bits: `0x01` walkable, `0x02` steep, `0x08` liquid, `0x10` object-covered, 
 
 - `MSUR._0x10` exact plane-distance convention.
 - `MSCN` centroid shifts (~32% of polygon points have small near-constant xy offsets).
-- `MPRR` types `0x19` / `0x29`; 0.6% extra-steep cells near cliffs.
+- `MPRR` types `0x19` / `0x29` (partly unexplained). The former "0.6% extra-steep cells near cliffs" were resolved by the per-quadrant 53° rule ([`pm4-pd4-draft.md` §3.6](pm4-pd4-draft.md)).
 - `MSHD` rectangle semantics.
 - `MSLK` flag `0x04` and bit `0x10` mechanisms.
 - MPRL edge-point sampling rule (irregular, median 0.92 yd spacing).

@@ -4,7 +4,7 @@
 
 **Created**: 2026-10-22
 
-**Status**: Planned (2026-10-22); task generation next. No implementation or new screenshots claimed.
+**Status**: U0–U5 source, tests and prose landed with receipts; runtime/screenshot proof T008/T016/T024/T032/T040/T043/T047/T057 still operator-owned ([STATUS.md:45](../STATUS.md), [U3–U5 receipt, lines 34/48](evidence/u3-u4-u5-v070-receipt.md)).
 
 **Input**: Operator: "this is very nice looking and pretty functional"; "the reset shell layout option
 does not also reset the font scale, but that should also be an option in the menu somewhere, maybe a

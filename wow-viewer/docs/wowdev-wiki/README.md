@@ -32,7 +32,7 @@ Confidence labels used in these drafts:
 |---|---|---|
 | **WDT (`MPHD`, `MAIN`, `MAID`)** | [WDT](https://wowdev.wiki/WDT) | `wow-viewer/src/core/WowViewer.Core.IO/Maps/WdtSummaryReader.cs`, `WdtTileIndexReader.cs`, `LkWdtWriter.cs`, `Casc/CascArchiveCatalog.cs` |
 | **WDL (`MVER`, `MAOF`, `MARE`, `MAHO`)** | [WDL](https://wowdev.wiki/WDL) | `wow-viewer/src/core/WowViewer.Core.IO/Maps/WdlSummaryReader.cs`, `WdlWriter.cs` |
-| **WL\* (`WLW`, `WLM`, `WLL`, `WLQ`)** | [WLW](https://wowdev.wiki/WLW) · [WLM](https://wowdev.wiki/WLM) · [WLQ](https://wowdev.wiki/WLQ) | `wow-viewer/src/core/WowViewer.Core.IO/Maps/WlFileReader.cs`, `WlLiquidRasterizer.cs`, `Liquids/WlFile.cs`, `Liquids/WlToLiquidConverter.cs` |
+| **WL\* (`WLW`, `WLM`, `WLL`, `WLQ`)** | [WLW](https://wowdev.wiki/WLW) · [WLM](https://wowdev.wiki/WLM) · [WLQ](https://wowdev.wiki/WLQ) | `wow-viewer/src/core/WowViewer.Core/Maps/WlFile.cs` (canonical model), `wow-viewer/src/core/WowViewer.Core.IO/Maps/WlFileReader.cs`, `Maps/WlFileWriter.cs`, `Maps/WlLiquidRasterizer.cs`, `Liquids/WlToLiquidConverter.cs` |
 | **PHYS (5.0.1+ `.phys` physics)** | [M2/.phys](https://wowdev.wiki/M2/.phys) | `wow-viewer/src/core/WowViewer.Core.IO/Phys/PhysReader.cs` |
 | **PM4 / PD4** | [PM4](https://wowdev.wiki/PM4) · [PD4](https://wowdev.wiki/PD4) | `wow-viewer/src/core/WowViewer.Core.PM4/Services/Pm4ResearchReader.cs`, `Pd4ResearchReader.cs`, `Pm4BinaryWriter.cs` |
 | **M2 / MDX / SKIN (`MDLX`, `1.0`–`12.x`)** | [M2](https://wowdev.wiki/M2) · [MDX](https://wowdev.wiki/MDX) | `wow-viewer/src/core/WowViewer.Core.IO/M2Chunked/M2ModelReaderDispatcher.cs`, `M2Era100/M2Era100ModelReader.cs`, `M2Era1121/M2Era1121ModelReader.cs`, `M2/M2ModelReader.cs`, `M2/M2SkinReader.cs`, `Mdx/MdxFile.cs` |

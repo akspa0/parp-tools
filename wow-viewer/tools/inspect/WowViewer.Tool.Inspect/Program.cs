@@ -2457,6 +2457,9 @@ case "export-adt-terrain":
 		case "mprr":
 			RunPm4Mprr(tail);
 			break;
+		case "mprr-leaf-shape":
+			WowViewer.Tool.Inspect.Pm4MprrLeafShapeSupport.Run(tail);
+			break;
 		case "export-json":
 			RunPm4ExportJson(tail);
 			break;
@@ -10997,6 +11000,7 @@ static void ShowPm4Usage()
 	Console.WriteLine("  pm4 mscn --input <directory> [--output <report.json>]");
 	Console.WriteLine("  pm4 unknowns --input <directory> [--output <report.json>]");
 	Console.WriteLine("  pm4 mshd --input <directory> [--output <report.json>]");
+	Console.WriteLine("  pm4 mprr-leaf-shape --input <file.pm4|directory> [--tiles <x_y[,x_y...]>] [--adt-dir <dir>]");
 	Console.WriteLine("  pm4 audit --input <file.pm4>");
 	Console.WriteLine("  pm4 audit-directory --input <directory>");
 	Console.WriteLine("  pm4 cross-tile --input <directory> [--output <report.json>]");

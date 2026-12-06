@@ -1,6 +1,6 @@
 # PM4 / PD4 — Format Reference
 
-**Status:** current reference, reconciled 2026-12-05. Baseline articles: [PM4](https://wowdev.wiki/PM4) · [PD4](https://wowdev.wiki/PD4). For Mermaid diagrams of chunk relationships, build-out, cross-tile topology, and query flow — plus consolidated flag tables — see [`pm4-data-relationships.md`](pm4-data-relationships.md).
+**Status:** current reference, reconciled 2026-12-05; updated 2026-12-06 with the Spec 279 T022 adaptive-leaf finding. Baseline articles: [PM4](https://wowdev.wiki/PM4) · [PD4](https://wowdev.wiki/PD4). For Mermaid diagrams of chunk relationships, build-out, cross-tile topology, and query flow — plus consolidated flag tables — see [`pm4-data-relationships.md`](pm4-data-relationships.md).
 
 **Sources:** local corpus measurements (`616` PM4 files, `502` structured, `309` with geometry; `2` PD4 v48 files), [Spec 304 Phase 0 receipt](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md), [anomaly sweep](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md), and operator-supplied external PM4 research (Titi, 2026-12-04). Claims are attributed to these sources, not to `wowdev.wiki` or unnamed groups.
 
@@ -161,9 +161,11 @@ Inner nodes hold four u32 child **node indices** (quadrants `(x,y)`, `(x+1,y)`, 
 
 Measured: **4,287,660 nodes** across 502 files — **3,247,873 leaves**, **1,039,787 inner nodes**. Leaf types: `3=1,483,949` walkable, `5=1,016,226` steep, `17=655,672`, `9=62,688` liquid, `41=20,663`, `25=8,675`. `76,463` liquid leaves carry a height; `3,155,847 / 3,155,847` non-liquid leaves have `0xFFFF`. All leaf rectangles are ordered and inside `0..511`. Leaf ranges cover **178,588 / 178,588** `MPRL` records exactly once (permuted control 63.62%).
 
+**Leaf shape (Spec 279 T022, 2026-12-05).** A read-only probe over four development fixtures confirmed that leaves are **variable-size power-of-two squares in `{1,2,4,8,16,32}`**, not a uniform 1×1 grid. The 256 roots are the tile's 16×16 array of 32×32 MCNK-sized chunks; subdivision depth `d` maps to leaf side `32/2^d` for `d=0..5`. In all four tiles the leaf rectangles partition the 512×512 grid exactly once (area sum 262,144, zero gaps, zero overlaps, max coverage 1). On `development_14_50`, small leaves (1×1+2×2) have steep-normal fraction 0.1325 vs 0.0023 for large leaves (16×16+32×32), ratio 57.98; a shuffled-label control gives −0.0001. No companion ADT exists for `33_38`/`42_49`, so the steepness correlation is untested there. Receipt: [`phase-2d-mprr-adaptive-quadtree-2026-12-05.md`](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md).
+
 Leaf type flags: `0x03` walkable, `0x05` steep, `0x08` liquid, `0x10` object-covered, `0x20` object-in-liquid. Types `0x19` and `0x29` are partly unexplained.
 
-Terrain types are regenerable from the ADT: a cell is steep when an ADT triangle crossing it has normal Z `< 0.6` (53°), reproducing 99.4% of cells; liquid height equals `4 × MH2O` height for `534,752 / 534,786` cells on 14 tiles. The residual 0.6% extra-steep cells near cliffs are unexplained.
+Terrain types are regenerable from the ADT: a cell is steep when an ADT triangle crossing it has normal Z `< 0.6018` (53°), reproducing 99.4% of cells under the simple rule; liquid height equals `4 × MH2O` height for `534,752 / 534,786` cells on 14 tiles. The per-quadrant (2×2-cell) rule below raises agreement to 99.95% and empties the former "0.6% extra-steep cells near cliffs" list.
 
 **Per-quadrant (2×2-cell) steepness rule (operator-supplied Titi research, 2026-12-05).** Steepness is set per `2×2`-cell square (a quarter of an ADT cell), and a square counts as steep if *either* of its two ADT triangles is steep. The limit is **53°**, i.e. normal Z `< 0.6018` (not `0.6`). Scoring this rule on the `27` tiles whose terrain has not changed since the bake reduced disagreements from `32,339` cells to `2,805` cells (agreement `99.41% → 99.95%` across `5.5M` cells); nearly all remaining disagreements sit at the limit (`normal.z 0.600–0.602`) or in squares holding liquid or objects, and the extra-steep list is now empty.
 
@@ -244,7 +246,7 @@ In the image, blue marks M2 floors (class `3`), yellow/orange marks WMO indoor g
 
 ### Viewer implementation notes
 
-Core algorithms live in `WowViewer.Core.PM4`; overlay rendering in `wow-viewer/src/viewer/WoWViewer/Terrain/Pm4/`. Known viewer gaps: loose `.pd4` routing, wall-buffer separation, world-space centroid pins, and complete VBO fingerprint hashing are tracked by Spec 304 Phase 2.
+Core algorithms live in `WowViewer.Core.PM4`; overlay rendering in `wow-viewer/src/viewer/WoWViewer/Terrain/Pm4/`. Spec 304 Phases 0–3 and 4D/4E landed the loose `.pd4` routing, wall-buffer separation, world-space centroid pins and VBO fingerprint hashing fixes. Remaining gates are operator live visual proof (T073), Phase 4 LIT rendering (T032–T040) and Phase 4C weak-signal UI (T059–T060).
 
 ---
 
@@ -277,7 +279,7 @@ dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug --
 - `MSUR._0x10` exact convention.
 - `MSCN` centroid shifts (~32% of polygon points have small near-constant xy offsets) and portal-centre reconstruction.
 - What sets the vertical extent of the stretched `_0x1C == 0` surfaces.
-- `MPRR` types `0x19` / `0x29`, the 0.6% extra-steep cells, and exact `MSHD` `a/b/c` semantics.
+- `MPRR` types `0x19` / `0x29` and exact `MSHD` `a/b/c` semantics. The former "0.6% extra-steep cells near cliffs" were resolved by the per-quadrant 53° rule in §3.6.
 - `MVER` high byte `0x30` on PM4.
 - `MSLK` flag `0x04` and bit `0x10` mechanisms.
 - Rotation for placement reconstruction; absolute rotation needs one instance with a known `MODF` row.

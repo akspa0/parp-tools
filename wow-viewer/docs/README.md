@@ -11,7 +11,7 @@ Canonical documentation router for `wow-viewer`. Start here for user guides, CLI
 ## Viewer, Core & CLI Tooling
 
 - [Viewer user guide](WoWViewer/USERGUIDE.md) — app controls, docks, shortcuts, and workflows.
-- [UI reference](WoWViewer/UI-REFERENCE.md) — build-enforced generated list of all 194 documented controls.
+- [UI reference](WoWViewer/UI-REFERENCE.md) — build-enforced generated list of all 198 documented controls.
 - [Development map restoration guide](WoWViewer/development-map-restoration.md) — PM4 restore inputs, safe batch commands, validation, and viewer overlay workflow.
 - [Viewer guide index](WoWViewer/README.md) — viewer documentation entry points (`src/viewer/WoWViewer/README.md` covers app structure).
 - [Core libraries](../src/core/README.md) — ownership boundaries for all 8 shared libraries in `src/core/`.

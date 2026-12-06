@@ -117,7 +117,7 @@ The 3D scene is framed by compact left and right pictogram action rails (`[` and
 - **Bottom toolbar & status bar**: non-scrolling toolbar with per-liquid-family toggles (`Water`, `Ocean`, `Magma`, `Slime`), `Doodads`, `WMOs`, `Terrain`, `PM4`, `Tile`/`Chunk`/`Cell` grids, `Mute` (muted by default), `Layers`, and `M2/MDX` + `WMO` opacity sliders; status bar below with coordinates and FPS-hover diagnostics disclosure.
 
 The control catalog is [`eng/ui/ui-controls.json`](eng/ui/ui-controls.json); the generated
-[`UI-REFERENCE.md`](docs/WoWViewer/UI-REFERENCE.md) (194 controls, searchable via `Help > UI Reference`) is build-enforced.
+[`UI-REFERENCE.md`](docs/WoWViewer/UI-REFERENCE.md) (198 controls, searchable via `Help > UI Reference`) is build-enforced.
 
 See the **[Desktop Viewer User Guide](docs/WoWViewer/USERGUIDE.md)** for a full manual detailing every keybinding, destination, and workflow, and the **[UI reference](docs/WoWViewer/UI-REFERENCE.md)** for the generated list of every control.
 

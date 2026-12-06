@@ -272,6 +272,23 @@ residues 0 and 2 are empty, and the only 497 exceptions are residue 1. A run plu
 therefore occupies a whole number of 4-entry (16-byte) blocks, and 75.5% are the minimal single
 block. See §4.7 for the run structure.
 
+#### Addendum A — adaptive 16-byte quadtree leaves (2026-12-05, Spec 279 T022)
+
+A read-only probe over four development fixtures measured the 16-byte `MPRR` block view used by
+`Pm4MprrAnalyzer` (a different framing from the 4-byte run view above). Leaves are variable-size
+power-of-two squares in {1,2,4,8,16,32} on the 512x512 tile grid: subdivided tiles contain all six
+sizes, while `development_13_28.pm4` contains only 256 32x32 leaves. The tree is a forest of 256
+roots (one per 32x32 MCNK-sized chunk); depth d maps to leaf side 32/2^d for d=0..5. In all four
+tiles the leaf rectangles partition the grid exactly once (area sum 262,144, zero gaps, zero
+overlaps, max coverage 1). On `development_14_50`, small leaves (1x1+2x2) have steep-normal fraction
+0.1325 versus 0.0023 for large leaves (16x16+32x32), ratio 57.98; a shuffled-label control gives
+−0.0001. No companion ADT exists for 33_38 or 42_49, so the steepness correlation is untested
+there.
+
+This is a measured structural finding; it does not revise the 4-byte run claims above or Spec 304's
+terrain classification. Receipt:
+[phase-2d-mprr-adaptive-quadtree-2026-12-05.md](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md).
+
 ### 3.13 Destructible-building family
 
 ```c
