@@ -171,6 +171,10 @@ internal static class Pm4ResearchHarnessSupport
         // "residual" are §2 bookkeeping/audit rows. Only format questions are eligible for
         // `next`, so a High-priority bookkeeping task cannot outrank a concrete format test.
         public string Kind { get; set; } = "format-question";
+
+        // True once a discriminating probe has been run for this row. `next` prefers unprobed
+        // rows so a question that has already been investigated cannot monopolise the ranking.
+        public bool Probed { get; set; }
     }
 
     internal sealed class StatusReport
@@ -479,6 +483,7 @@ internal static class Pm4ResearchHarnessSupport
             .Where(r => !r.OperatorBlocked && !IsClosed(r.Status) && IsOpenOrPartial(r))
             .Where(r => string.Equals(r.Kind, "format-question", StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(r => PriorityRank.TryGetValue(r.Priority, out int p) ? p : 0)
+            .ThenBy(r => r.Probed)
             .ThenByDescending(r => !string.IsNullOrWhiteSpace(r.ProbeCommand))
             .ThenBy(r => r.Id, StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault();
@@ -671,6 +676,9 @@ internal static class Pm4ResearchHarnessSupport
                 break;
             case "mshd-rectangle-origin":
                 Pm4MshdRectangleOriginSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
+                break;
+            case "msur-placement-z":
+                Pm4MsurPlacementZSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
                 break;
             case "mslk-adjacency":
                 Pm4MslkAdjacencySupport.Run(["--input", corpus, "--output", reportPath]);

@@ -21,6 +21,13 @@
       "description": "Read-only stored-vs-computed MSHD rectangle follow-up with wrong-group/shuffled controls and cross-axis reconciliation."
     },
     {
+      "command": "msur-placement-z",
+      "rowId": "Q05",
+      "invocation": "support-class",
+      "fixtures": ["corpus", "companion-adt"],
+      "description": "Read-only MSUR._0x1c placement-Z probe with 3x3-tile MODF/MDDF matching, equal-elevation/scaled counterexamples and bit-0x04 liquid floors."
+    },
+    {
       "command": "mslk-adjacency",
       "rowId": "Q19",
       "invocation": "support-class",
@@ -99,6 +106,7 @@
     },
     {
       "id": "Q02",
+      "probed": true,
       "question": "MSHD._0x00/_0x04/_0x08 exact meaning",
       "status": "Partially answered",
       "priority": "Med",
@@ -139,11 +147,12 @@
       "status": "Partially answered",
       "priority": "Med",
       "rivals": ["placement Z", "independent surface height", "ADT/PM4 build drift"],
-      "nextTest": "Build a counterexample set of equal-elevation and scaled placements from _obj0.adt MDDF/MODF rows; test whether _0x1c tracks the WMO MODF height bit-exactly for those cases. Positive: 1,057/1,061 bit-exact external claim; negative: shuffled placement rows. Read-only probe.",
+      "nextTest": "Classify the 56 equal-elevation residuals and the 41,323 unmatched values against a build-matched client root (operator-owned); read MLIQ/MH2O liquid records for the bit-0x04 population. Read-only once fixtures supplied.",
       "operatorBlocked": false,
-      "receiptPath": "phase-5-open-questions-2026-10-20.md",
-      "probeCommand": null,
-      "fixtures": ["corpus", "companion-adt"]
+      "receiptPath": "phase-2j-msur-placement-z-2026-12-06.md",
+      "probeCommand": "msur-placement-z",
+      "fixtures": ["corpus", "companion-adt"],
+      "probed": true
     },
     {
       "id": "Q06",
@@ -195,6 +204,7 @@
     },
     {
       "id": "Q10",
+      "probed": true,
       "question": "MSCN contour hypothesis",
       "status": "Partially answered",
       "priority": "Med",
@@ -207,6 +217,7 @@
     },
     {
       "id": "Q11",
+      "probed": true,
       "question": "MPRL._0x14 counter meaning",
       "status": "Resolved",
       "priority": "High",
@@ -219,6 +230,7 @@
     },
     {
       "id": "Q12",
+      "probed": true,
       "question": "MPRR referent and terminator",
       "status": "Resolved",
       "priority": "Low",
@@ -303,6 +315,7 @@
     },
     {
       "id": "Q19",
+      "probed": true,
       "question": "The 34.4% of MSLK entries with no adjacency component link",
       "status": "Refuted (claim); Resolved (metric + one-way classification)",
       "priority": "Low",

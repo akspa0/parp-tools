@@ -71,8 +71,9 @@ skip reason for every row that is operator-blocked or has no implemented probe.
 
 Recommends one analyzable **format question**: excludes Resolved, Refuted and operator-blocked rows,
 then excludes `kind: task` / `kind: residual` rows (§2 bookkeeping and audit items) so a High-priority
-bookkeeping task cannot outrank a concrete §7 discriminating test. Remaining rows rank by priority and
-then by whether a read-only probe is implemented. The result is advisory only.
+bookkeeping task cannot outrank a concrete §7 discriminating test. Remaining rows rank by priority,
+then `probed: false` before `probed: true` (so an already-investigated question cannot monopolise the
+ranking), then by whether a read-only probe is implemented. The result is advisory only.
 
 ## Manifest schema
 
@@ -85,6 +86,7 @@ Each `rows[]` entry:
 |---|---|
 | `id` | Register row id (`Q01`–`Q20`, `T021`, `U01-U17`, etc.). |
 | `kind` | `format-question` (default, §7 Q-row), `task` or `residual` (§2 bookkeeping/audit). Only format questions are eligible for `next`. |
+| `probed` | `true` once a discriminating probe has been run for the row. `next` prefers unprobed rows at equal priority. |
 | `question` | Question text from the register. |
 | `status` | Exact register status; do not invent new values. |
 | `priority` | `High`, `Med` or `Low` from the register. |

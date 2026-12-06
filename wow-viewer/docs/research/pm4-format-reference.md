@@ -619,7 +619,7 @@ ones that remain open.
 | Q02 | `MSHD._0x00`/`_0x04`/`_0x08` exact meaning | Header-only controls; span vs content tests |
 | Q03 | `MSUR._0x00` finer classes beyond 0x03/0x10–0x15 | Partition consistency against addressed topology |
 | Q04 | `MSUR._0x04`/`_0x08`/`_0x0c` normal convention and `_0x10` sign | Compare to raw polygon geometry and rival plane formulas |
-| Q05 | `MSUR._0x1c` when it is not a placement Z | Independent placements with equal-height/scaled counterexamples |
+| Q05 | `MSUR._0x1c` when it is not a placement Z | Placement Z strongly supported: `1052/1066 = 0.9869` bit-exact on the placement-object arm (external `1057/1061 = 0.9962`, not exactly reproduced), `920/993 = 0.9265` grouped; shuffled-row control `1/993 = 0.0010`; scaled counterexample unchanged, equal-elevation `453/509 = 0.8900`. Bit-0x04 class-20/21 floors carry a liquid height (0/2 placement matches, 6/10 near named heights). Build-drift rival untested (operator-owned). [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2j-msur-placement-z-2026-12-06.md) |
 | Q06 | `MSLK` connection-id assignment and flag-4 partner choice | Relate connection ids to portal points and link order with wrong-target controls |
 | Q07 | Remaining `MSLK._0x00` bits | Relate each stratum to addressed geometry/back-links |
 | Q08 | `MSLK._0x0c` upper half | Inventory all bits; compare present/absent addresses |

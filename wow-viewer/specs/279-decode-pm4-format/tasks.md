@@ -86,6 +86,13 @@ so meaning remains unknown. Phase 2 is planned, not certified or started by this
   for MSVT/MSCN/ADT-MODF (`r=0.9776/0.9776/0.8471`, wrong-group separation 3.3–13×, median margin
   `+28.53 yd`); three cross-axis correlations reconciled as shared-geometry effects. Exact origin U;
   no runtime/visual proof.
+- [x] T030D [US2] Test `MSUR._0x1c` placement-Z with equal-elevation and scaled counterexamples
+  (Q05, harness `next`): read-only `inspect pm4 msur-placement-z` probe with 3×3-tile MODF/MDDF
+  matching, bit-0x04 liquid floors and shuffled/wrong-tile controls. 6/6 focused tests, build 0 errors.
+  [Receipt](evidence/phase-2j-msur-placement-z-2026-12-06.md): **Partially answered** — placement Z
+  strongly supported (`1052/1066 = 0.9869` bit-exact placement-object arm, `920/993 = 0.9265` grouped,
+  shuffled control `1/993 = 0.0010`); bit-0x04 liquid-height reading supported on a small population.
+  Build-drift rival untested (operator-owned); no runtime/visual proof.
 - [ ] T031 [US2] Test proposed M2 ownership separators against independently authored Museum
   copies/transforms/scales, including merged/equal-value counterexamples and false controls.
 - [x] T031A [US2] Test the M2/WMO surface partition against authored `_obj0.adt` placements

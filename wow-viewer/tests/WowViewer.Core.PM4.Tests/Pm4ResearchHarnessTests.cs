@@ -207,6 +207,29 @@ public sealed class Pm4ResearchHarnessTests : IDisposable
     }
 
     [Fact]
+    public void RecommendNext_PrefersUnprobedOverProbedAtSamePriority()
+    {
+        string manifestPath = Write("probed-manifest.json", """
+            {
+              "schemaVersion": 1,
+              "seed": 20261206,
+              "rows": [
+                { "id": "Q02", "kind": "format-question", "probed": true, "question": "already probed", "status": "Partially answered", "priority": "Med", "rivals": [], "nextTest": "t", "operatorBlocked": false, "probeCommand": "probe-a", "fixtures": [] },
+                { "id": "Q07", "kind": "format-question", "probed": false, "question": "not probed", "status": "Partially answered", "priority": "Med", "rivals": [], "nextTest": "t", "operatorBlocked": false, "probeCommand": null, "fixtures": [] }
+              ]
+            }
+            """);
+        Pm4ResearchHarnessSupport.ResearchManifest manifest =
+            Pm4ResearchHarnessSupport.LoadManifest(manifestPath);
+
+        Pm4ResearchHarnessSupport.NextRecommendation? next =
+            Pm4ResearchHarnessSupport.RecommendNext(manifest);
+
+        Assert.NotNull(next);
+        Assert.Equal("Q07", next.Id);
+    }
+
+    [Fact]
     public void RecommendNext_ExcludesTaskAndResidualRows()
     {
         string manifestPath = Write("kind-manifest.json", """
