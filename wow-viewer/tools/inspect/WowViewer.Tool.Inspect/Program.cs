@@ -2472,6 +2472,9 @@ case "export-adt-terrain":
 		case "mslk-adjacency":
 			WowViewer.Tool.Inspect.Pm4MslkAdjacencySupport.Run(tail);
 			break;
+		case "research":
+			WowViewer.Tool.Inspect.Pm4ResearchHarnessSupport.Run(tail);
+			break;
 		case "export-json":
 			RunPm4ExportJson(tail);
 			break;
@@ -11014,6 +11017,7 @@ static void ShowPm4Usage()
 	Console.WriteLine("  pm4 mshd --input <directory> [--output <report.json>]");
 	Console.WriteLine("  pm4 mshd-rectangle --input <directory> [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 mslk-adjacency --input <directory> [--output <repo-relative.json>]");
+	Console.WriteLine("  pm4 research <status|validate|run|next> [--manifest <path>] [--output <json>] [--corpus <dir>] [--output-root <dir>]");
 	Console.WriteLine("  pm4 mprr-leaf-shape --input <file.pm4|directory> [--tiles <x_y[,x_y...]>] [--adt-dir <dir>]");
 	Console.WriteLine("  pm4 audit --input <file.pm4>");
 	Console.WriteLine("  pm4 audit-directory --input <directory>");
