@@ -78,6 +78,14 @@ so meaning remains unknown. Phase 2 is planned, not certified or started by this
   **Partially answered** — all three documented positive groups reproduce bit-exactly; fit `0.9019`
   vs shuffled `0.7370` and random `0.4977`; rival (c) Mdbh-count refuted under that metric; rival (b)
   clamped geometry spans not excluded, so exact semantic origin stays U. No runtime/visual proof.
+- [x] T030C [US2] Decide whether the shared MSHD rectangle is STORED or COMPUTED from geometry
+  (Q02 follow-up, harness `next`): read-only `inspect pm4 mshd-rectangle-origin` probe with wrong-group
+  and shuffled-label controls, companion-ADT MODF extents and cross-axis reconciliation. 8/8 focused
+  tests, build 0 errors. [Receipt](evidence/phase-2i-mshd-rectangle-origin-2026-12-06.md):
+  **Partially answered, leaning COMPUTED** — STORED refuted in three tested forms; COMPUTED supported
+  for MSVT/MSCN/ADT-MODF (`r=0.9776/0.9776/0.8471`, wrong-group separation 3.3–13×, median margin
+  `+28.53 yd`); three cross-axis correlations reconciled as shared-geometry effects. Exact origin U;
+  no runtime/visual proof.
 - [ ] T031 [US2] Test proposed M2 ownership separators against independently authored Museum
   copies/transforms/scales, including merged/equal-value counterexamples and false controls.
 - [x] T031A [US2] Test the M2/WMO surface partition against authored `_obj0.adt` placements

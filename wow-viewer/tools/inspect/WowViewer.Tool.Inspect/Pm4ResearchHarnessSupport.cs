@@ -669,6 +669,9 @@ internal static class Pm4ResearchHarnessSupport
             case "mshd-rectangle":
                 Pm4MshdRectangleSupport.Run(["--input", corpus, "--output", reportPath]);
                 break;
+            case "mshd-rectangle-origin":
+                Pm4MshdRectangleOriginSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
+                break;
             case "mslk-adjacency":
                 Pm4MslkAdjacencySupport.Run(["--input", corpus, "--output", reportPath]);
                 break;

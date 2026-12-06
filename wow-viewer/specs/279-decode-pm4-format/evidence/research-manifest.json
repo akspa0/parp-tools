@@ -14,6 +14,13 @@
       "description": "Read-only shared multi-tile MSHD rectangle probe with shuffled/random/zero-byte controls."
     },
     {
+      "command": "mshd-rectangle-origin",
+      "rowId": "Q02",
+      "invocation": "support-class",
+      "fixtures": ["corpus", "companion-adt"],
+      "description": "Read-only stored-vs-computed MSHD rectangle follow-up with wrong-group/shuffled controls and cross-axis reconciliation."
+    },
+    {
       "command": "mslk-adjacency",
       "rowId": "Q19",
       "invocation": "support-class",
@@ -96,10 +103,10 @@
       "status": "Partially answered",
       "priority": "Med",
       "rivals": ["shared multi-tile axis-aligned rectangle overlap", "clamped point-stream or placement spans", "Mdbh count proxy"],
-      "nextTest": "Decide stored-vs-computed rectangle: test whether fitted interval endpoints equal a stored rectangle object or are recomputed from shared geometry extent, using tiles with companion ADTs and a wrong-group control; reconcile the cross-axis correlations.",
+      "nextTest": "Classify the 19 margin outliers against the 55 non-contiguous groups; locate a byte-level rectangle record or exclude arbitrary-endpoint STORED with a per-component identity test; reconcile the two Mdbh metric definitions and placement-span r ranges. Read-only probe.",
       "operatorBlocked": false,
-      "receiptPath": "phase-2g-mshd-rectangle-2026-12-06.md",
-      "probeCommand": "mshd-rectangle",
+      "receiptPath": "phase-2i-mshd-rectangle-origin-2026-12-06.md",
+      "probeCommand": "mshd-rectangle-origin",
       "fixtures": ["corpus", "companion-adt"]
     },
     {
