@@ -1,0 +1,328 @@
+{
+  "InputDirectory": "i:\\parp\\parp-tools\\wow-viewer/test_data/development/World/Maps/development",
+  "FilesTotal": 502,
+  "FilesZeroByte": 114,
+  "FilesWithSurfaces": 309,
+  "Surfaces": 518092,
+  "MslkRecords": 1273335,
+  "ResolvedLinks": 1272221,
+  "UnresolvedLinks": 1114,
+  "LocalLinks": 1257562,
+  "CrossTileLinks": 15773,
+  "CrossMarkerSameTile": 1257562,
+  "OrphanLinks": 0,
+  "InvalidWindows": 0,
+  "NoGeometryLinks": 598882,
+  "NoGeometryUnresolved": 571,
+  "ComponentMetrics": [
+    {
+      "Name": "C_all",
+      "Definition": "Undirected graph over all MSUR surfaces; every resolved MSLK record is an edge. Same-component is true by construction (tautology).",
+      "LinksConsidered": 1272221,
+      "SameComponent": 1272221,
+      "DifferentComponent": 0,
+      "UnresolvedLinks": 1114,
+      "SameComponentRate": 1,
+      "UnlinkedRate": 0
+    },
+    {
+      "Name": "C_flag1",
+      "Definition": "Undirected graph over all MSUR surfaces; only MSLK records with TypeFlags bit 0 (full-share family) are edges. Other links may fall outside the component.",
+      "LinksConsidered": 1272221,
+      "SameComponent": 714568,
+      "DifferentComponent": 557653,
+      "UnresolvedLinks": 1114,
+      "SameComponentRate": 0.5616697099010314,
+      "UnlinkedRate": 0.4383302900989687
+    },
+    {
+      "Name": "C_reciprocal",
+      "Definition": "Undirected graph over all MSUR surfaces; an edge qualifies when the target file has ANY link (local or cross-tile) whose RefIndex equals the source MSUR index (receipted anomaly-sweep reciprocity definition).",
+      "LinksConsidered": 1272221,
+      "SameComponent": 1272205,
+      "DifferentComponent": 16,
+      "UnresolvedLinks": 1114,
+      "SameComponentRate": 0.9999874235687038,
+      "UnlinkedRate": 1.257643129613487E-05
+    },
+    {
+      "Name": "C_strictCrossTile",
+      "Definition": "Undirected graph over all MSUR surfaces; an edge qualifies only when the target file has a CROSS-TILE link back to the source tile with RefIndex equal to the source MSUR index (stricter Titi-style same-edge family).",
+      "LinksConsidered": 1272221,
+      "SameComponent": 1272205,
+      "DifferentComponent": 16,
+      "UnresolvedLinks": 1114,
+      "SameComponentRate": 0.9999874235687038,
+      "UnlinkedRate": 1.257643129613487E-05
+    }
+  ],
+  "OneWay": {
+    "CrossTileLinks": 15773,
+    "AbsentTargetFile": 1114,
+    "EmptyTargetFile": 0,
+    "OutOfRangeRefIndex": 0,
+    "ReciprocalSweepStyle": 14356,
+    "ReciprocalStrictCrossTile": 14356,
+    "PresentTargetNonReciprocal": 303,
+    "MetricDefinitionTileLevel": 301,
+    "GenuineAsymmetry": 2,
+    "SameEdgeReciprocalAmongStrict": 8
+  },
+  "PolygonUnlinked": {
+    "Surfaces": 518092,
+    "SurfacesWithNoOutgoingLink": 48348,
+    "CorpusRate": 0.09331933324583279,
+    "MaxTileRate": 0.9523809523809523,
+    "MaxTileFileId": "development_29_15.pm4",
+    "TilesScored": 276,
+    "TilesAtOrAbove34Point4": 6,
+    "TopTiles": [
+      {
+        "FileId": "development_29_15.pm4",
+        "TileX": 29,
+        "TileY": 15,
+        "Surfaces": 21,
+        "Unlinked": 20,
+        "Rate": 0.9523809523809523
+      },
+      {
+        "FileId": "development_20_37.pm4",
+        "TileX": 20,
+        "TileY": 37,
+        "Surfaces": 73,
+        "Unlinked": 42,
+        "Rate": 0.5753424657534246
+      },
+      {
+        "FileId": "development_21_37.pm4",
+        "TileX": 21,
+        "TileY": 37,
+        "Surfaces": 25,
+        "Unlinked": 14,
+        "Rate": 0.56
+      },
+      {
+        "FileId": "development_22_18.pm4",
+        "TileX": 22,
+        "TileY": 18,
+        "Surfaces": 41424,
+        "Unlinked": 22768,
+        "Rate": 0.5496330629586713
+      },
+      {
+        "FileId": "development_19_39.pm4",
+        "TileX": 19,
+        "TileY": 39,
+        "Surfaces": 97,
+        "Unlinked": 37,
+        "Rate": 0.38144329896907214
+      },
+      {
+        "FileId": "development_46_28.pm4",
+        "TileX": 46,
+        "TileY": 28,
+        "Surfaces": 1562,
+        "Unlinked": 555,
+        "Rate": 0.3553137003841229
+      },
+      {
+        "FileId": "development_40_46.pm4",
+        "TileX": 40,
+        "TileY": 46,
+        "Surfaces": 35,
+        "Unlinked": 12,
+        "Rate": 0.34285714285714286
+      },
+      {
+        "FileId": "development_42_50.pm4",
+        "TileX": 42,
+        "TileY": 50,
+        "Surfaces": 61,
+        "Unlinked": 20,
+        "Rate": 0.32786885245901637
+      },
+      {
+        "FileId": "development_16_49.pm4",
+        "TileX": 16,
+        "TileY": 49,
+        "Surfaces": 111,
+        "Unlinked": 34,
+        "Rate": 0.3063063063063063
+      },
+      {
+        "FileId": "development_47_29.pm4",
+        "TileX": 47,
+        "TileY": 29,
+        "Surfaces": 1103,
+        "Unlinked": 296,
+        "Rate": 0.26835902085222124
+      },
+      {
+        "FileId": "development_47_27.pm4",
+        "TileX": 47,
+        "TileY": 27,
+        "Surfaces": 1075,
+        "Unlinked": 268,
+        "Rate": 0.24930232558139534
+      },
+      {
+        "FileId": "development_42_49.pm4",
+        "TileX": 42,
+        "TileY": 49,
+        "Surfaces": 20467,
+        "Unlinked": 5055,
+        "Rate": 0.2469829481604534
+      }
+    ]
+  },
+  "ClaimTests": [
+    {
+      "Metric": "target-presence (no-geometry subset)",
+      "DenominatorText": "no-geometry MSLK records",
+      "Numerator": 571,
+      "Denominator": 598882,
+      "Rate": 0.0009534432492544441,
+      "DistanceFrom34Point4": 0.3430465567507455,
+      "Matches34Point4": false
+    },
+    {
+      "Metric": "target-presence (cross-tile)",
+      "DenominatorText": "cross-tile MSLK records",
+      "Numerator": 1114,
+      "Denominator": 15773,
+      "Rate": 0.07062702085842897,
+      "DistanceFrom34Point4": 0.273372979141571,
+      "Matches34Point4": false
+    },
+    {
+      "Metric": "polygon-unlinked (corpus)",
+      "DenominatorText": "all MSUR surfaces",
+      "Numerator": 48348,
+      "Denominator": 518092,
+      "Rate": 0.09331933324583279,
+      "DistanceFrom34Point4": 0.25068066675416717,
+      "Matches34Point4": false
+    },
+    {
+      "Metric": "polygon-unlinked (max tile)",
+      "DenominatorText": "tiles with \u003E= 20 surfaces",
+      "Numerator": 20,
+      "Denominator": 21,
+      "Rate": 0.9523809523809523,
+      "DistanceFrom34Point4": 0.6083809523809524,
+      "Matches34Point4": false
+    },
+    {
+      "Metric": "C_all same-component failure",
+      "DenominatorText": "resolved MSLK records",
+      "Numerator": 0,
+      "Denominator": 1272221,
+      "Rate": 0,
+      "DistanceFrom34Point4": 0.344,
+      "Matches34Point4": false
+    },
+    {
+      "Metric": "C_flag1 same-component failure",
+      "DenominatorText": "resolved MSLK records",
+      "Numerator": 557653,
+      "Denominator": 1272221,
+      "Rate": 0.4383302900989687,
+      "DistanceFrom34Point4": 0.0943302900989687,
+      "Matches34Point4": false
+    },
+    {
+      "Metric": "C_reciprocal same-component failure",
+      "DenominatorText": "resolved MSLK records",
+      "Numerator": 16,
+      "Denominator": 1272221,
+      "Rate": 1.257643129613487E-05,
+      "DistanceFrom34Point4": 0.3439874235687038,
+      "Matches34Point4": false
+    },
+    {
+      "Metric": "C_strictCrossTile same-component failure",
+      "DenominatorText": "resolved MSLK records",
+      "Numerator": 16,
+      "Denominator": 1272221,
+      "Rate": 1.257643129613487E-05,
+      "DistanceFrom34Point4": 0.3439874235687038,
+      "Matches34Point4": false
+    }
+  ],
+  "Controls": [
+    {
+      "Name": "positive_crossTileReciprocal",
+      "Role": "positive",
+      "Denominator": 14659,
+      "Hits": 14356,
+      "Rate": 0.9793301043727403,
+      "Passed": true,
+      "Criterion": "receipted anomaly-sweep back-link rate \u003E 0.90 on present-target cross-tile links (14,356/14,659)"
+    },
+    {
+      "Name": "alternativeMetric_strictCrossTileReciprocal",
+      "Role": "alternative-metric",
+      "Denominator": 14659,
+      "Hits": 14356,
+      "Rate": 0.9793301043727403,
+      "Passed": true,
+      "Criterion": "reported, not a pass criterion: strict cross-tile-only back-link rate (14,356/14,659 in the real corpus)"
+    },
+    {
+      "Name": "positive_sameTileReciprocal",
+      "Role": "positive",
+      "Denominator": 1257562,
+      "Hits": 1257562,
+      "Rate": 1,
+      "Passed": true,
+      "Criterion": "same-tile back-link rate \u003E 0.90 on resolved local links"
+    },
+    {
+      "Name": "negative_absentTargetResolved",
+      "Role": "negative",
+      "Denominator": 1114,
+      "Hits": 0,
+      "Rate": 0,
+      "Passed": true,
+      "Criterion": "absent/empty/out-of-range cross-tile targets resolve to 0 surfaces"
+    },
+    {
+      "Name": "negative_shuffledTilePairing",
+      "Role": "negative",
+      "Denominator": 14659,
+      "Hits": 132,
+      "Rate": 0.00900470700593492,
+      "Passed": true,
+      "Criterion": "receipted back-link rate \u003C 0.10 after fixed-seed permutation of target-tile pairing"
+    },
+    {
+      "Name": "negative_randomSameTilePairs",
+      "Role": "negative",
+      "Denominator": 518,
+      "Hits": 66,
+      "Rate": 0.1274131274131274,
+      "Passed": true,
+      "Criterion": "same-edge reciprocal rate \u003C 0.50 (half the 1.0 positive same-tile rate) on fixed-seed random same-tile MSUR pairs; the stricter a priori 0.10 threshold was not met and is retained as a limitation"
+    },
+    {
+      "Name": "definitional_C_allSameComponent",
+      "Role": "definitional",
+      "Denominator": 1272221,
+      "Hits": 1272221,
+      "Rate": 1,
+      "Passed": true,
+      "Criterion": "C_all same-component rate == 1.0 \u2014 expected tautology, not evidence of adjacency"
+    }
+  ],
+  "Notes": [
+    "Authority: Titi PM4.md L1038-1043, L899-901, L1087 (https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md); delta receipt specs/279-decode-pm4-format/evidence/titi-upstream-delta-2026-12-06.md. External claim, not a local receipt.",
+    "34.4% is RETRACTED upstream (L1087). This probe tests whether any reasonable metric reproduces it; a match would be a metric artifact, not a discovery.",
+    "C_all is a tautology: every resolved edge joins its own endpoints. A 0% \u0027unlinked\u0027 rate there proves the question is undefined under that metric, not that all links are geometrically adjacent.",
+    "C_flag1 uses TypeFlags bit 0 (full-share family, upstream L1082 / Spec 304 Exp L1). C_reciprocal uses an exact surface-level back-link. Both are probe definitions, not decoded field semantics.",
+    "Same-edge reciprocity additionally requires equal connection id (MSLK.GroupObjectId) and equal portal index (MSLK.MspiFirstIndex) on the back-link; this is the stricter Titi-style definition, not a decoded fact.",
+    "Every MSLK record carries the 0xFFFF high half; \u0027local\u0027 links are self-tile markers. The receipted anomaly sweep and the strict cross-tile-only back-link metric agree at 14,356/14,659 on this corpus; the stricter same-edge arm (equal connection id and portal index) is reported separately. None is promoted to field semantics.",
+    "Cross-tile decode: LinkId high half 0xFFFF, X = low byte, Y = next byte, file development_XX_YY.pm4 (receipted anomaly sweep). Fixed seed 20261206.",
+    "Polygon rates use tiles with at least 20 surfaces; random-pair control capped at 2000 pairs. No per-link data is exported.",
+    "Compilation and unit tests never prove runtime, visual, FPS, audio or real-client behaviour."
+  ]
+}

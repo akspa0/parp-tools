@@ -71,6 +71,13 @@ so meaning remains unknown. Phase 2 is planned, not certified or started by this
 - [x] T030A [US2] Analyze all eight MSHD words across the complete map.
   [Receipt](evidence/phase-3-mshd-2026-10-20.md): five words always zero; Field00/08 correlate with
   Mdbh at ~0.76–0.79; exact meaning remains U.
+- [x] T030B [US2] Test the shared multi-tile-rectangle hypothesis for `MSHD._0x00`/`_0x04`/`_0x08`
+  (coverage-gap Q02, rank 2) with shuffled-group, random-rectangle and zero-byte controls plus the
+  `b=1` no-geometry and `r=0.72` MSVT-span arms. Read-only `inspect pm4 mshd-rectangle` probe, 10/10
+  focused tests, build 0 errors. [Receipt](evidence/phase-2g-mshd-rectangle-2026-12-06.md):
+  **Partially answered** — all three documented positive groups reproduce bit-exactly; fit `0.9019`
+  vs shuffled `0.7370` and random `0.4977`; rival (c) Mdbh-count refuted under that metric; rival (b)
+  clamped geometry spans not excluded, so exact semantic origin stays U. No runtime/visual proof.
 - [ ] T031 [US2] Test proposed M2 ownership separators against independently authored Museum
   copies/transforms/scales, including merged/equal-value counterexamples and false controls.
 - [x] T031A [US2] Test the M2/WMO surface partition against authored `_obj0.adt` placements
@@ -82,6 +89,13 @@ so meaning remains unknown. Phase 2 is planned, not certified or started by this
   [Receipt](evidence/phase-3-m2-partition-2026-10-20.md): **negative** — 2,000 mixed-model
   components, 6,576 placements share vertices, 9,570 overlapping MSUR ranges, Padding always 0,
   7,315 placements multi-GroupObjectId. Per-object M2 ownership remains U.
+- [x] T032A [US2] Test the "34.4% unlinked MSLK" claim (coverage-gap Q19, rank 3) with six explicit
+  adjacency-component metrics, union-find components and named positive/negative controls. Read-only
+  `inspect pm4 mslk-adjacency` probe, 6/6 focused tests, build 0 errors.
+  [Receipt](evidence/phase-2h-mslk-adjacency-component-2026-12-06.md): **Refuted** for the 34.4% claim
+  (not reproducible under any metric; upstream retracts it; plausible origin is a per-tile polygon-level
+  maximum); metric definition and one-way classification **Resolved** (1,417 = 1,114 absent-target +
+  301 metric-definition + 2 genuine asymmetry). No runtime/visual proof.
 - [ ] T032 [US2] Record source-build/subset limits, failures and supported relationships; no field
   is called a global object ID without independent identity evidence.
 
