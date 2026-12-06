@@ -164,15 +164,15 @@ public static class Pm4PlacementMath
         for (int index = 0; index < positionRefs.Count; index++)
         {
             Pm4MprlEntry positionRef = positionRefs[index];
-            if (positionRef.Unk16 != 0)
+            if (positionRef.InteriorMarker != 0)
             {
                 terminatorCount++;
                 continue;
             }
 
             normalCount++;
-            floorMin = Math.Min(floorMin, positionRef.Unk14);
-            floorMax = Math.Max(floorMax, positionRef.Unk14);
+            floorMin = Math.Min(floorMin, positionRef.PolygonEdgeIndex);
+            floorMax = Math.Max(floorMax, positionRef.PolygonEdgeIndex);
 
             float headingDegrees = DecodeRawMprlPackedAngleRadians(positionRef) * (180f / MathF.PI);
             headingMinDegrees = Math.Min(headingMinDegrees, headingDegrees);
@@ -1020,7 +1020,7 @@ public static class Pm4PlacementMath
 
     private static float DecodeRawMprlPackedAngleRadians(Pm4MprlEntry positionRef)
     {
-        return positionRef.Unk04 * (2f * MathF.PI / 65536f);
+        return positionRef.TouchedMsurIndex * (2f * MathF.PI / 65536f);
     }
 
     private static bool TryComputeExpectedMprlYawRadians(IReadOnlyList<Pm4MprlEntry> positionRefs, out float yawRadians)

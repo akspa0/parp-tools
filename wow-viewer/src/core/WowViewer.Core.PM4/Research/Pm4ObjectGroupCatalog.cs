@@ -5,7 +5,10 @@ using WowViewer.Core.PM4.Services;
 
 namespace WowViewer.Core.PM4.Research;
 
-/// <summary>One MPRL object group (<c>Unk04</c> = <c>MSLK.GroupObjectId</c>) for a single tile.</summary>
+/// <summary>
+/// One MPRL group keyed by Titi's 0x04 "the MSUR polygon touched" (<see href="https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md"/>;
+/// receipt <c>wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md</c>) for a single tile.
+/// </summary>
 public sealed record Pm4ObjectGroupEntry(
     uint GroupObjectId,
     int PointCount,
@@ -19,7 +22,7 @@ public sealed record Pm4ObjectGroupEntry(
     bool Consistent);
 
 /// <summary>
-/// Builds the per-tile object-group catalog used by the viewer: each MPRL <c>Unk04</c> group with
+/// Builds the per-tile object-group catalog used by the viewer: each MPRL <c>TouchedMsurIndex</c> group with
 /// its point/surface counts, ground-surface class, nearest authored model and consistency flag.
 /// </summary>
 /// <remarks>
@@ -44,7 +47,7 @@ public static class Pm4ObjectGroupCatalog
                 .ToArray();
 
         var entries = new List<Pm4ObjectGroupEntry>();
-        foreach (var group in chunks.Mprl.GroupBy(p => p.Unk04))
+        foreach (var group in chunks.Mprl.GroupBy(p => p.TouchedMsurIndex))
         {
             var points = group.ToArray();
             Vector3 centroid = Vector3.Zero;

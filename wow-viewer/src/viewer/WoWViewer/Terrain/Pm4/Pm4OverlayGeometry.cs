@@ -887,10 +887,10 @@ internal static class Pm4OverlayGeometry
         for (int i = 0; i < positionRefs.Count; i++)
         {
             MprlEntry positionRef = positionRefs[i];
-            if (!positionRefsByConnectionId.TryGetValue(positionRef.Unk04, out List<MprlEntry>? matches))
+            if (!positionRefsByConnectionId.TryGetValue(positionRef.TouchedMsurIndex, out List<MprlEntry>? matches))
             {
                 matches = new List<MprlEntry>();
-                positionRefsByConnectionId[positionRef.Unk04] = matches;
+                positionRefsByConnectionId[positionRef.TouchedMsurIndex] = matches;
             }
 
             matches.Add(positionRef);

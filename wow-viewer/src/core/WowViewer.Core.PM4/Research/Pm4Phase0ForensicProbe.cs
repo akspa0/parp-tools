@@ -652,7 +652,7 @@ public static class Pm4Phase0ForensicProbe
 
         foreach (Pm4MprlEntry point in c.Mprl)
         {
-            int polygonIndex = point.Unk04;
+            int polygonIndex = point.TouchedMsurIndex;
             if (polygonIndex >= c.Msur.Count)
             {
                 acc.InvalidPolygonRefs++;
@@ -665,10 +665,10 @@ public static class Pm4Phase0ForensicProbe
             if (vertices.Count < 3)
                 continue;
 
-            if (point.Unk14 == -1)
+            if (point.PolygonEdgeIndex == -1)
             {
                 acc.InteriorPoints++;
-                if (point.Unk16 == 0x3FFF)
+                if (point.InteriorMarker == 0x3FFF)
                     acc.InteriorMarkerMatches++;
                 if (PointInPolygon(inMsvtFrame, vertices))
                     acc.InteriorInsidePolygon++;
@@ -676,7 +676,7 @@ public static class Pm4Phase0ForensicProbe
             }
 
             acc.EdgePoints++;
-            int edge = point.Unk14 % vertices.Count;
+            int edge = point.PolygonEdgeIndex % vertices.Count;
             Vector3 a = vertices[edge], b = vertices[(edge + 1) % vertices.Count];
             Vector3 ab = b - a;
             float lengthSquared = ab.LengthSquared();

@@ -104,6 +104,13 @@ public sealed record Pm4FieldSemanticsReport(
 /// Field-level tests for the open questions in the PM4 reference. Every test is corpus-wide and
 /// reports counts, not identity claims.
 /// </summary>
+/// <remarks>
+/// Historical probe: its MPRL counter/index candidates were refuted by Titi's MPRL field semantics
+/// (<see href="https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md"/>, section
+/// "Ground contacts: MPRL") and by the local receipt
+/// <c>wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md</c>.
+/// Computation and report schema are retained unchanged for reproducibility.
+/// </remarks>
 public static class Pm4FieldSemanticsProbe
 {
     public static Pm4FieldSemanticsReport Analyze(IReadOnlyList<Pm4PlacementAuditInput> input)
@@ -234,7 +241,7 @@ public static class Pm4FieldSemanticsProbe
             var groupOrder = new Dictionary<ushort, List<int>>();
             for (int i = 0; i < chunks.Mprl.Count; i++)
             {
-                ushort id = chunks.Mprl[i].Unk04;
+                ushort id = chunks.Mprl[i].TouchedMsurIndex;
                 if (!groupOrder.TryGetValue(id, out var list))
                     groupOrder[id] = list = new List<int>();
                 list.Add(i);
@@ -243,7 +250,7 @@ public static class Pm4FieldSemanticsProbe
             {
                 for (int k = 0; k < list.Count; k++)
                 {
-                    short value = chunks.Mprl[list[k]].Unk14;
+                    short value = chunks.Mprl[list[k]].PolygonEdgeIndex;
                     if (value == k) counterIndex++;
                     else if (value == list.Count - 1 - k) counterReverse++;
                     else counterOther++;
@@ -255,7 +262,7 @@ public static class Pm4FieldSemanticsProbe
                 var models = file.Placements.ModelPlacements.Select(p => (p.Position, p.ModelPath))
                     .Concat(file.Placements.WorldModelPlacements.Select(p => (p.Position, p.ModelPath)))
                     .ToArray();
-                foreach (var group in chunks.Mprl.GroupBy(p => p.Unk04))
+                foreach (var group in chunks.Mprl.GroupBy(p => p.TouchedMsurIndex))
                 {
                     var modelSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var point in group)

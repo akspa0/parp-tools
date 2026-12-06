@@ -158,8 +158,10 @@ public static class AdtPm4MaskBuilder
             {
                 foreach (var mprlEntry in known.Mprl)
                 {
-                    // Unk16 == 0 indicates a normal portal entry (non-terminator).
-                    if (mprlEntry.Unk16 != 0)
+                    // Titi's 0x16: 0x3FFF when 0x14 = -1 (interior point), else 0.
+                    // See https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md and
+                    // wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md.
+                    if (mprlEntry.InteriorMarker != 0)
                         continue;
 
                     // Deliberately NOT MprlToAdtPlacement. This builder works in a corner-relative

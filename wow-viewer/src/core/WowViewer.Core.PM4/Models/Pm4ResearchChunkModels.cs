@@ -85,14 +85,43 @@ public sealed record Pm4MsurEntry(
     public byte Ck24LowByte => (byte)(Ck24 & 0xFF);
 }
 
+/// <summary>
+/// One 24-byte <c>MPRL</c> record: a terrain cell to object polygon connection. A record is either
+/// an interior point (inside the polygon) or an edge point (on the polygon's edge). Field names follow
+/// Titi's PM4 reference verbatim; the byte order and widths below are unchanged.
+/// </summary>
+/// <remarks>
+/// Naming authority: <see href="https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md"/> section
+/// "Ground contacts: MPRL". Local verification receipt:
+/// <c>wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md</c>.
+/// </remarks>
+/// <param name="TileId">
+/// Titi's 0x00 "tile id": <c>y << 8 | x</c>. Verified 265/265 in Titi's corpus; the earlier
+/// "region/zone id" reading is refuted.
+/// </param>
+/// <param name="Unk02">Titi's 0x02: always <c>-1</c>; value recorded, meaning not named by Titi.</param>
+/// <param name="TouchedMsurIndex">
+/// Titi's 0x04 "the MSUR polygon touched": always less than <c>len(MSUR)</c>, and the point lies on
+/// that polygon's plane. The earlier "object group id" and "packed angle" readings are refuted.
+/// </param>
+/// <param name="Unk06">Titi's 0x06: always <c>0x8000</c>; value recorded, meaning not named by Titi.</param>
+/// <param name="Position">Titi's 0x08 "position, placement frame": the ADT placement frame.</param>
+/// <param name="PolygonEdgeIndex">
+/// Titi's 0x14 "the polygon's edge the point lies on; -1 for a point inside the polygon". The earlier
+/// "floor level", "counter" and "node type" readings are refuted.
+/// </param>
+/// <param name="InteriorMarker">
+/// Titi's 0x16: <c>0x3FFF</c> when 0x14 is <c>-1</c> (an interior point), else <c>0</c>. Verified
+/// 265/265 in Titi's corpus and 2406/2406 locally.
+/// </param>
 public sealed record Pm4MprlEntry(
-    ushort Unk00,
+    ushort TileId,
     short Unk02,
-    ushort Unk04,
+    ushort TouchedMsurIndex,
     ushort Unk06,
     Vector3 Position,
-    short Unk14,
-    ushort Unk16);
+    short PolygonEdgeIndex,
+    ushort InteriorMarker);
 
 public sealed record Pm4MprrEntry(
     ushort Value1,

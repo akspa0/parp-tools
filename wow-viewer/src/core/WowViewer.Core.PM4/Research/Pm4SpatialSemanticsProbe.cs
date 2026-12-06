@@ -104,7 +104,7 @@ public static class Pm4SpatialSemanticsProbe
                     .Concat(file.Placements.WorldModelPlacements.Select(p => (p.Position, p.ModelPath)))
                     .ToArray();
                 var surfacesByGroup = BuildSurfacesByGroup(chunks);
-                foreach (var group in chunks.Mprl.GroupBy(p => p.Unk04))
+                foreach (var group in chunks.Mprl.GroupBy(p => p.TouchedMsurIndex))
                 {
                     if (!surfacesByGroup.TryGetValue(group.Key, out var surfaces)) continue;
                     bool allUnattributed = surfaces.All(s => chunks.Msur[s].PackedParams == 0u);

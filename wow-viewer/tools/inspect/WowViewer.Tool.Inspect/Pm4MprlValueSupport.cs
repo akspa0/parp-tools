@@ -11,9 +11,13 @@ using WowViewer.Core.PM4.Services;
 /// footprint a point belongs to, so the first question for any index-like field here is whether its
 /// groups are spatially coherent.
 ///
-/// <para>The heading reading of <c>Unk04</c>, live in <c>Pm4ObjectPositionDecoder</c>, is tested the
-/// cheap decisive way first: a 16-bit angle uses its whole range. If the observed maximum sits far
-/// below 65535 then the field cannot be an angle scaled that way, whatever else it turns out to be.</para>
+/// <para>Historical probe: the heading reading of <c>Unk04</c> was refuted by Titi's MPRL field
+/// semantics (<see href="https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md"/>, section
+/// "Ground contacts: MPRL") and by
+/// <c>wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md</c>.
+/// Computation and report schema are retained unchanged for reproducibility. The test asks whether
+/// the field can be an angle scaled by 2*pi/65536: such an angle uses its whole range, so a maximum
+/// far below 65535 rules that reading out.</para>
 ///
 /// <para>Spatial coherence is mean pairwise distance inside a group, against a control of randomly
 /// assembled groups of the same size from the same file. Every point in a file is already within a
@@ -58,17 +62,17 @@ internal static class Pm4MprlValueSupport
             for (int i = 0; i < c.Mprl.Count; i++)
             {
                 Pm4MprlEntry e = c.Mprl[i];
-                uint u14 = unchecked((uint)(ushort)e.Unk14);
+                uint u14 = unchecked((uint)(ushort)e.PolygonEdgeIndex);
 
-                v00.Add(e.Unk00);
-                v04.Add(e.Unk04);
-                unk00.Observe(e.Unk00);
-                unk04.Observe(e.Unk04);
+                v00.Add(e.TileId);
+                v04.Add(e.TouchedMsurIndex);
+                unk00.Observe(e.TileId);
+                unk04.Observe(e.TouchedMsurIndex);
                 unk14.Observe(u14);
-                unk16.Observe(e.Unk16);
+                unk16.Observe(e.InteriorMarker);
 
                 Accumulate(byUnk14, u14, placed[i]);
-                Accumulate(byUnk16, e.Unk16, placed[i]);
+                Accumulate(byUnk16, e.InteriorMarker, placed[i]);
             }
 
             unk00.MeasureGrouping(v00, placed, rng);

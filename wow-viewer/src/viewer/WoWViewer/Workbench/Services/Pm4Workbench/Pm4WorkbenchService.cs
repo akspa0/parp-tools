@@ -317,7 +317,9 @@ internal sealed partial class Pm4WorkbenchService
     private bool _pm4OutlinerNamedOnly;
     private IReadOnlyList<Pm4OutlineRegion>? _pm4OutlineCache;
 
-    // -- PM4 object groups: MPRL Unk04 (= MSLK.GroupObjectId) per selected tile --
+    // -- PM4 object groups: MPRL TouchedMsurIndex (Titi's 0x04, the MSUR polygon touched) per tile --
+    // https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md
+    // wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md
     private string _pm4ObjectGroupFilter = string.Empty;
     private bool _pm4ObjectGroupConsistentOnly;
     private string? _pm4ObjectGroupSourcePath;
@@ -508,7 +510,9 @@ internal sealed partial class Pm4WorkbenchService
     }
 
     /// <summary>
-    /// Lists the MPRL object groups (<c>Unk04</c> = <c>MSLK.GroupObjectId</c>) of the selected PM4
+    /// Lists the MPRL object groups keyed by Titi's 0x04 "the MSUR polygon touched"
+    /// (<see href="https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md"/>; receipt
+    /// <c>wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md</c>) of the selected PM4
     /// tile, with point/surface counts, ground-surface class, nearest authored model and a
     /// class-consistency flag. Clicking a group focuses the camera on its bounds.
     /// </summary>

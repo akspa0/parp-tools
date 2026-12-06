@@ -37,6 +37,13 @@ public sealed record Pm4OpenQuestionFollowupReport(
 /// Follow-up tests for the questions the first sweep left open or partial: the MSUR plane frame,
 /// the MSHD span frame, the global placement-Z match, the MPRL counter, and the MPRR node bounds.
 /// </summary>
+/// <remarks>
+/// Historical probe: its MPRL counter candidates were refuted by Titi's MPRL field semantics
+/// (<see href="https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md"/>, section
+/// "Ground contacts: MPRL") and by the local receipt
+/// <c>wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md</c>.
+/// Computation and report schema are retained unchanged for reproducibility.
+/// </remarks>
 public static class Pm4OpenQuestionFollowupProbe
 {
     private const float MapOrigin = Pm4CoordinateService.MapOrigin;
@@ -122,13 +129,13 @@ public static class Pm4OpenQuestionFollowupProbe
             counterRunLength += mprr.CounterRunLength;
             counterOther += mprr.CounterOther;
 
-            var groupSizes = chunks.Mprl.GroupBy(p => p.Unk04).ToDictionary(g => g.Key, g => g.Count());
+            var groupSizes = chunks.Mprl.GroupBy(p => p.TouchedMsurIndex).ToDictionary(g => g.Key, g => g.Count());
             var linkCounts = chunks.Mslk.GroupBy(l => (ushort)l.GroupObjectId).ToDictionary(g => g.Key, g => g.Count());
             foreach (var point in chunks.Mprl)
             {
-                if (point.Unk14 == 0xFFFF) continue;
-                if (groupSizes.TryGetValue(point.Unk04, out int size) && point.Unk14 == size) counterGroupSize++;
-                else if (linkCounts.TryGetValue(point.Unk04, out int links) && point.Unk14 == links) counterLinkCount++;
+                if (point.PolygonEdgeIndex == 0xFFFF) continue;
+                if (groupSizes.TryGetValue(point.TouchedMsurIndex, out int size) && point.PolygonEdgeIndex == size) counterGroupSize++;
+                else if (linkCounts.TryGetValue(point.TouchedMsurIndex, out int links) && point.PolygonEdgeIndex == links) counterLinkCount++;
             }
         }
 
@@ -200,7 +207,7 @@ public static class Pm4OpenQuestionFollowupProbe
                     if (gx >= minX && gx <= maxX && gy >= minY && gy <= maxY)
                         middleInside++;
 
-                    short value = chunks.Mprl[index].Unk14;
+                    short value = chunks.Mprl[index].PolygonEdgeIndex;
                     if (value == i - 2) counterRunIndex++;
                     else if (value == level) counterNodeLevel++;
                     else if (value == current.Count - 3) counterRunLength++;

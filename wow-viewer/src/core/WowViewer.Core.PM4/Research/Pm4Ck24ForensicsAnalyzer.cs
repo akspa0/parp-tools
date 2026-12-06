@@ -177,15 +177,15 @@ public static class Pm4Ck24ForensicsAnalyzer
                 Pm4MprlEntry entry = document.KnownChunks.Mprl[index];
                 return new Pm4ForensicsMprlRow(
                     index,
-                    entry.Unk00,
+                    entry.TileId,
                     entry.Unk02,
-                    entry.Unk04,
+                    entry.TouchedMsurIndex,
                     entry.Unk06,
                     entry.Position,
-                    entry.Unk14,
-                    entry.Unk16,
-                    entry.Unk04 * (360f / 65536f),
-                    entry.Unk16 != 0);
+                    entry.PolygonEdgeIndex,
+                    entry.InteriorMarker,
+                    entry.TouchedMsurIndex * (360f / 65536f),
+                    entry.InteriorMarker != 0);
             })
             .ToList();
 
@@ -446,27 +446,27 @@ public static class Pm4Ck24ForensicsAnalyzer
             return new Pm4MprlFootprintSummary(
                 tileRefs.Count,
                 linkedRefs.Count,
-                linkedRefs.Count(static entry => entry.Unk16 == 0),
-                linkedRefs.Count(static entry => entry.Unk16 != 0),
+                linkedRefs.Count(static entry => entry.InteriorMarker == 0),
+                linkedRefs.Count(static entry => entry.InteriorMarker != 0),
                 0,
                 0,
                 0,
                 0,
-                linkedRefs.Where(static entry => entry.Unk16 == 0).Select(static entry => (short?)entry.Unk14).Min(),
-                linkedRefs.Where(static entry => entry.Unk16 == 0).Select(static entry => (short?)entry.Unk14).Max());
+                linkedRefs.Where(static entry => entry.InteriorMarker == 0).Select(static entry => (short?)entry.PolygonEdgeIndex).Min(),
+                linkedRefs.Where(static entry => entry.InteriorMarker == 0).Select(static entry => (short?)entry.PolygonEdgeIndex).Max());
         }
 
         return new Pm4MprlFootprintSummary(
             tileRefs.Count,
             linkedRefs.Count,
-            linkedRefs.Count(static entry => entry.Unk16 == 0),
-            linkedRefs.Count(static entry => entry.Unk16 != 0),
+            linkedRefs.Count(static entry => entry.InteriorMarker == 0),
+            linkedRefs.Count(static entry => entry.InteriorMarker != 0),
             CountRefsInBounds(tileRefs, bounds, padding: 0f),
             CountRefsInBounds(tileRefs, bounds, padding: BoundsPadding),
             CountRefsInBounds(linkedRefs, bounds, padding: 0f),
             CountRefsInBounds(linkedRefs, bounds, padding: BoundsPadding),
-            linkedRefs.Where(static entry => entry.Unk16 == 0).Select(static entry => (short?)entry.Unk14).Min(),
-            linkedRefs.Where(static entry => entry.Unk16 == 0).Select(static entry => (short?)entry.Unk14).Max());
+            linkedRefs.Where(static entry => entry.InteriorMarker == 0).Select(static entry => (short?)entry.PolygonEdgeIndex).Min(),
+            linkedRefs.Where(static entry => entry.InteriorMarker == 0).Select(static entry => (short?)entry.PolygonEdgeIndex).Max());
     }
 
     private static int CountRefsInBounds(IReadOnlyList<Pm4MprlEntry> refs, Pm4Bounds3 bounds, float padding)

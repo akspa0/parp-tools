@@ -14,9 +14,12 @@ namespace WowViewer.Tool.Inspect;
 /// <remarks>
 /// Reuses the exact P1 geometry from <c>Pm4Phase0ForensicProbe.ObserveP1</c>: MPRL (a,b,c) is read in
 /// the MSVT frame (c,a,b), the polygon is <c>MSVI[MSUR.MsviFirstIndex .. +IndexCount]</c> into MSVT,
-/// interior is <c>Unk14 == -1</c>, the recorded edge ordinal is <c>Unk14 % vertices.Count</c>, the
-/// interior marker is <c>Unk16 == 0x3FFF</c> and the on-edge tolerance is 0.05 yd. Every metric uses
-/// one denominator: MPRL records whose <c>Unk04</c> resolves to a non-degenerate MSUR polygon.
+/// interior is <c>PolygonEdgeIndex == -1</c>, the recorded edge ordinal is
+/// <c>PolygonEdgeIndex % vertices.Count</c>, the interior marker is <c>InteriorMarker == 0x3FFF</c>
+/// and the on-edge tolerance is 0.05 yd. Every metric uses one denominator: MPRL records whose
+/// <c>TouchedMsurIndex</c> resolves to a non-degenerate MSUR polygon. Names follow Titi's PM4
+/// reference (<see href="https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md"/>) and the
+/// local receipt <c>wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md</c>.
 /// The six-domain cross-tab reuses the MPRR run logic from <c>Pm4OpenQuestionFollowupProbe</c>
 /// (run index i-2, node level round(log2(width)), run length count-3) plus MPRL group size and MSLK
 /// link count. All shuffles use the fixed seed 20261206. No production code is modified.
@@ -147,13 +150,13 @@ internal static class Pm4Mprl0x14Support
             return vertices;
         }
 
-        // Unified denominator: valid Unk04 polygon ref with at least three usable vertices.
+        // Unified denominator: valid TouchedMsurIndex polygon ref with at least three usable vertices.
         var denominator = new List<DenormRecord>();
         var byFullIndex = new Dictionary<int, DenormRecord>();
         for (int i = 0; i < c.Mprl.Count; i++)
         {
             Pm4MprlEntry point = c.Mprl[i];
-            int polygonIndex = point.Unk04;
+            int polygonIndex = point.TouchedMsurIndex;
             if (polygonIndex >= c.Msur.Count)
             {
                 metrics.InvalidPolygonRefs++;
@@ -177,7 +180,7 @@ internal static class Pm4Mprl0x14Support
         metrics.Denominator = denominator.Count;
 
         Dictionary<int, MprrDomain> domainMap = BuildMprrDomainMap(c);
-        Dictionary<ushort, int> groupSizes = c.Mprl.GroupBy(static p => p.Unk04).ToDictionary(static g => g.Key, static g => g.Count());
+        Dictionary<ushort, int> groupSizes = c.Mprl.GroupBy(static p => p.TouchedMsurIndex).ToDictionary(static g => g.Key, static g => g.Count());
         Dictionary<ushort, int> linkCounts = c.Mslk.GroupBy(static l => (ushort)l.GroupObjectId).ToDictionary(static g => g.Key, static g => g.Count());
 
         CoreResult original = ComputeCore(denominator, domainMap, groupSizes, linkCounts);
@@ -188,7 +191,7 @@ internal static class Pm4Mprl0x14Support
         long shuffledMatches = 0, shuffledTotal = 0;
         foreach (DenormRecord record in denominator)
         {
-            if (record.Point.Unk14 == -1)
+            if (record.Point.PolygonEdgeIndex == -1)
                 continue;
             shuffledTotal++;
             if (rng.Next(record.Vertices.Count) == record.NearestEdge)
@@ -201,7 +204,7 @@ internal static class Pm4Mprl0x14Support
         long forcedMatches = 0, forcedTotal = 0;
         foreach (DenormRecord record in denominator)
         {
-            if (record.Point.Unk14 != -1)
+            if (record.Point.PolygonEdgeIndex != -1)
                 continue;
             forcedTotal++;
             if (rng.Next(record.Vertices.Count) == record.NearestEdge)
@@ -262,19 +265,19 @@ internal static class Pm4Mprl0x14Support
             else
                 geometricInterior++;
 
-            if (point.Unk14 == -1)
+            if (point.PolygonEdgeIndex == -1)
             {
                 recordedInterior++;
-                if (point.Unk16 == InteriorMarker)
+                if (point.InteriorMarker == InteriorMarker)
                     interiorMarker++;
-                AddCount(interiorUnk16, point.Unk16);
+                AddCount(interiorUnk16, point.InteriorMarker);
                 if (record.Inside)
                     interiorInside++;
             }
             else
             {
                 recordedEdge++;
-                int edge = point.Unk14 % record.Vertices.Count;
+                int edge = point.PolygonEdgeIndex % record.Vertices.Count;
                 if (record.NearestDistance <= EdgeTolerance)
                     edgeOnPolygon++;
                 if (record.NearestEdge == edge)
@@ -284,7 +287,7 @@ internal static class Pm4Mprl0x14Support
                 else
                 {
                     mismatch++;
-                    AddCount(mismatchUnk16, point.Unk16);
+                    AddCount(mismatchUnk16, point.InteriorMarker);
                     string bucket = record.NearestDistance <= 0.05 ? "<=0.05"
                         : record.NearestDistance <= 0.2 ? "0.05-0.2"
                         : record.NearestDistance <= 1.0 ? "0.2-1.0"
@@ -296,16 +299,16 @@ internal static class Pm4Mprl0x14Support
             bool matchedAny = false;
             if (domainMap.TryGetValue(record.Index, out MprrDomain md))
             {
-                if (point.Unk14 == md.RunIndex) { domains.RunIndex++; matchedAny = true; }
-                if (point.Unk14 == md.NodeLevel) { domains.NodeLevel++; matchedAny = true; }
-                if (point.Unk14 == md.RunLength) { domains.RunLength++; matchedAny = true; }
+                if (point.PolygonEdgeIndex == md.RunIndex) { domains.RunIndex++; matchedAny = true; }
+                if (point.PolygonEdgeIndex == md.NodeLevel) { domains.NodeLevel++; matchedAny = true; }
+                if (point.PolygonEdgeIndex == md.RunLength) { domains.RunLength++; matchedAny = true; }
             }
-            if (groupSizes.TryGetValue(point.Unk04, out int groupSize) && point.Unk14 == groupSize)
+            if (groupSizes.TryGetValue(point.TouchedMsurIndex, out int groupSize) && point.PolygonEdgeIndex == groupSize)
             {
                 domains.GroupSize++;
                 matchedAny = true;
             }
-            if (linkCounts.TryGetValue(point.Unk04, out int linkCount) && point.Unk14 == linkCount)
+            if (linkCounts.TryGetValue(point.TouchedMsurIndex, out int linkCount) && point.PolygonEdgeIndex == linkCount)
             {
                 domains.LinkCount++;
                 matchedAny = true;
@@ -359,7 +362,7 @@ internal static class Pm4Mprl0x14Support
                     int index = current[i].Value1;
                     if (index >= c.Mprl.Count)
                         continue;
-                    short value = c.Mprl[index].Unk14;
+                    short value = c.Mprl[index].PolygonEdgeIndex;
                     if (value == i - 2) result.RunIndex++;
                     else if (value == level) result.NodeLevel++;
                     else if (value == current.Count - 3) result.RunLength++;
@@ -378,14 +381,14 @@ internal static class Pm4Mprl0x14Support
         }
         Flush();
 
-        Dictionary<ushort, int> groupSizes = c.Mprl.GroupBy(static p => p.Unk04).ToDictionary(static g => g.Key, static g => g.Count());
+        Dictionary<ushort, int> groupSizes = c.Mprl.GroupBy(static p => p.TouchedMsurIndex).ToDictionary(static g => g.Key, static g => g.Count());
         Dictionary<ushort, int> linkCounts = c.Mslk.GroupBy(static l => (ushort)l.GroupObjectId).ToDictionary(static g => g.Key, static g => g.Count());
         foreach (Pm4MprlEntry point in c.Mprl)
         {
-            if (point.Unk14 == 0xFFFF)
+            if (point.PolygonEdgeIndex == 0xFFFF)
                 continue;
-            if (groupSizes.TryGetValue(point.Unk04, out int size) && point.Unk14 == size) result.GroupSize++;
-            else if (linkCounts.TryGetValue(point.Unk04, out int links) && point.Unk14 == links) result.LinkCount++;
+            if (groupSizes.TryGetValue(point.TouchedMsurIndex, out int size) && point.PolygonEdgeIndex == size) result.GroupSize++;
+            else if (linkCounts.TryGetValue(point.TouchedMsurIndex, out int links) && point.PolygonEdgeIndex == links) result.LinkCount++;
             else result.Other++;
         }
         return result;

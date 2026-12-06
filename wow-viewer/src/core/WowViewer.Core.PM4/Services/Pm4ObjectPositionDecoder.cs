@@ -194,14 +194,13 @@ public static class Pm4ObjectPositionDecoder
         // Compute world bounds from the sub-object's local bounds.
         Pm4Bounds3 worldBounds = subObj.Bounds ?? new Pm4Bounds3(Vector3.Zero, Vector3.Zero);
 
-        // MPRL.Unk04 is NOT a heading, and this used to treat it as one - reading it as a 16-bit
-        // angle via Unk04 * 2*pi/65536 and averaging per object. Two measurements refute that.
-        //
-        // A 16-bit angle uses its whole range; Unk04 spans 0..38317 over 141,218 records and never
-        // approaches 65535. And it behaves as a spatial GROUP key instead: points sharing a value sit
-        // a median 1.62 world units apart against 170.99 for random groups of the same size from the
-        // same file - about 105 times tighter than chance. It says which footprint a terrain-contact
-        // point belongs to.
+        // MPRL.TouchedMsurIndex (Titi's 0x04 "the MSUR polygon touched") is NOT a heading, and this
+        // used to treat it as one - reading it as a 16-bit angle via TouchedMsurIndex * 2*pi/65536
+        // and averaging per object. A 16-bit angle uses its whole range; the field spans 0..38317
+        // over 141,218 records and never approaches 65535. The earlier "spatial group key" reading
+        // is also refuted: Titi identifies it as an MSUR polygon index, always < len(MSUR), with the
+        // point on that polygon's plane. See https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md
+        // and wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md.
         //
         // No heading is emitted rather than a fabricated one. Rotation is genuinely not recovered
         // from PM4 yet, and a plausible wrong number is worse than an absent one.

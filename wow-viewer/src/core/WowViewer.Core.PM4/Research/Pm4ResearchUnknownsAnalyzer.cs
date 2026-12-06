@@ -100,7 +100,7 @@ public static class Pm4ResearchUnknownsAnalyzer
                 AddCount(mshdField08Counts, file.KnownChunks.Mshd.Field08.ToString());
             }
 
-            IReadOnlySet<ushort> mprlKeySet = file.KnownChunks.Mprl.Select(static entry => entry.Unk04).ToHashSet();
+            IReadOnlySet<ushort> mprlKeySet = file.KnownChunks.Mprl.Select(static entry => entry.TouchedMsurIndex).ToHashSet();
             int msurCount = file.KnownChunks.Msur.Count;
             int mprlCount = file.KnownChunks.Mprl.Count;
             int mspiCount = file.KnownChunks.Mspi.Count;
@@ -270,11 +270,11 @@ public static class Pm4ResearchUnknownsAnalyzer
             {
                 AddCount(mprlUnk02Counts, entry.Unk02.ToString());
                 AddCount(mprlUnk06Counts, $"0x{entry.Unk06:X4}");
-                AddCount(mprlUnk14Counts, entry.Unk14.ToString());
-                AddCount(mprlUnk16Counts, $"0x{entry.Unk16:X4}");
+                AddCount(mprlUnk14Counts, entry.PolygonEdgeIndex.ToString());
+                AddCount(mprlUnk16Counts, $"0x{entry.InteriorMarker:X4}");
 
-                mprlUnk14Min = !mprlUnk14Min.HasValue || entry.Unk14 < mprlUnk14Min ? entry.Unk14 : mprlUnk14Min;
-                mprlUnk14Max = !mprlUnk14Max.HasValue || entry.Unk14 > mprlUnk14Max ? entry.Unk14 : mprlUnk14Max;
+                mprlUnk14Min = !mprlUnk14Min.HasValue || entry.PolygonEdgeIndex < mprlUnk14Min ? entry.PolygonEdgeIndex : mprlUnk14Min;
+                mprlUnk14Max = !mprlUnk14Max.HasValue || entry.PolygonEdgeIndex > mprlUnk14Max ? entry.PolygonEdgeIndex : mprlUnk14Max;
             }
 
             foreach (Pm4MprrEntry entry in file.KnownChunks.Mprr)
@@ -346,8 +346,8 @@ public static class Pm4ResearchUnknownsAnalyzer
             BuildDistribution("MSUR.GroupKey", msurGroupKeyCounts, null, "Grouping/diagnostic semantics still open."),
             BuildDistribution("MPRL.Unk02", mprlUnk02Counts, null, "Often -1, but still not semantically closed."),
             BuildDistribution("MPRL.Unk06", mprlUnk06Counts, null, "Often 0x8000, likely a constant flag/status field."),
-            BuildDistribution("MPRL.Unk14", mprlUnk14Counts, mprlUnk14Min.HasValue && mprlUnk14Max.HasValue ? $"{mprlUnk14Min}..{mprlUnk14Max}" : null, "Looks floor- or level-like in current evidence."),
-            BuildDistribution("MPRL.Unk16", mprlUnk16Counts, null, "May encode entry class such as normal vs terminator."),
+            BuildDistribution("MPRL.Unk14", mprlUnk14Counts, mprlUnk14Min.HasValue && mprlUnk14Max.HasValue ? $"{mprlUnk14Min}..{mprlUnk14Max}" : null, "Titi's 0x14: the polygon's edge the point lies on; -1 for a point inside the polygon. See https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md and wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md."),
+            BuildDistribution("MPRL.Unk16", mprlUnk16Counts, null, "Titi's 0x16: 0x3FFF when 0x14 = -1 (interior point), else 0. See https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md and wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md."),
             BuildDistribution("MPRR.Value2", mprrValue2Counts, null, "Secondary MPRR field still open.")
         ];
 
@@ -387,7 +387,7 @@ public static class Pm4ResearchUnknownsAnalyzer
             new("MSLK.RefIndex semantics", "open", $"{mslkToMsurMisses} entries do not fit MSUR; mismatch domains strongest in MSPI/MSVI/MSCN/MSLK and weak in MPRL ({mismatchDomainFits["MPRL"]} fits).", "Group mismatches by LinkId, TypeFlags, and repeated RefIndex bands to isolate alternate target domains."),
             new("MSLK.MspiIndexCount interpretation", (mspiTrianglesOnly > 0 && mspiIndicesOnly > 0) || mspiBoth > 0 ? "open" : "partial", $"active={mspiActiveLinks}, indicesOnly={mspiIndicesOnly}, trianglesOnly={mspiTrianglesOnly}, both={mspiBoth}, neither={mspiNeither}", "Use mismatch clusters and old rollback traces to determine whether count is indices, triangles, or mode-dependent."),
             new("MSLK.TypeFlags and Subtype meaning", "partial", $"Observed guided buckets: 0x03=M2 tops, 0x10=interior WMO floors, 0x12=exterior WMO solids; TypeFlags distinct={typeFlagsCounts.Count}, Subtype distinct={subtypeCounts.Count}", "Verify the observed buckets corpus-wide, then disambiguate how Subtype refines them and whether any offset ownership assumptions need revision."),
-            new("MPRL.Unk14 / Unk16 semantics", "open", $"Unk14 range={mprlUnk14Min}..{mprlUnk14Max}, Unk16 distinct={mprlUnk16Counts.Count}", "Compare per-object distributions against external ADT/object floor truth on trusted tiles."),
+            new("MPRL.Unk14 / Unk16 semantics", "resolved", $"Unk14 range={mprlUnk14Min}..{mprlUnk14Max}, Unk16 distinct={mprlUnk16Counts.Count}. Titi: 0x14 = the polygon's edge the point lies on (-1 for a point inside the polygon); 0x16 = 0x3FFF when 0x14 = -1, else 0. Sources: https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md ; wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md", "No further semantic test needed; this probe is retained only as a historical counter-candidate record."),
             new("MSHD header field meaning", "open", $"Field00 distinct={mshdField00Counts.Count}, Field04 distinct={mshdField04Counts.Count}, Field08 distinct={mshdField08Counts.Count}", "Tile-coordinate packing has now been ruled out for Field04 on the development corpus; next step is correlating the reusable Field04 buckets with object families, nav-region archetypes, and authoring patterns."),
             new("MPRR field semantics", "open", $"Value1 fits: MPRL={mprrToMprlFits}, MSVT={mprrToMsvtFits}; Value2 distinct={mprrValue2Counts.Count}", "Cluster non-sentinel Value1/Value2 pairs by tile and compare with MSLK/scene-node usage."),
             new("Destructible payload integration", mdosToMdbhMisses > 0 ? "partial" : "open", $"MDBH/MDOS/MDSF are populated on one tile; MDOS->MDBH has fits={mdosToMdbhFits}, misses={mdosToMdbhMisses}", "Use development_00_00 and external Wintergrasp truth to determine whether MDOS.buildingIndex is a direct slot, indirection, or hashed id."),

@@ -513,15 +513,15 @@ public static partial class Pm4ResearchHierarchyAnalyzer
         for (int i = 0; i < linkedRefs.Count; i++)
         {
             Pm4MprlEntry entry = linkedRefs[i];
-            if (entry.Unk16 == 0)
+            if (entry.InteriorMarker == 0)
                 linkedNormalCount++;
             else
                 linkedTerminatorCount++;
 
-            if (!linkedFloorMin.HasValue || entry.Unk14 < linkedFloorMin.Value)
-                linkedFloorMin = entry.Unk14;
-            if (!linkedFloorMax.HasValue || entry.Unk14 > linkedFloorMax.Value)
-                linkedFloorMax = entry.Unk14;
+            if (!linkedFloorMin.HasValue || entry.PolygonEdgeIndex < linkedFloorMin.Value)
+                linkedFloorMin = entry.PolygonEdgeIndex;
+            if (!linkedFloorMax.HasValue || entry.PolygonEdgeIndex > linkedFloorMax.Value)
+                linkedFloorMax = entry.PolygonEdgeIndex;
         }
 
         return new Pm4MprlFootprintSummary(

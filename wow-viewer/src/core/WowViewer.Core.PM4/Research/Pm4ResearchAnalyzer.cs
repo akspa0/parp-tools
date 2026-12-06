@@ -137,17 +137,17 @@ public static class Pm4ResearchAnalyzer
         for (int index = 0; index < entries.Count; index++)
         {
             Pm4MprlEntry entry = entries[index];
-            if (entry.Unk16 == 0)
+            if (entry.InteriorMarker == 0)
                 normalCount++;
             else
                 terminatorCount++;
 
-            if (entry.Unk14 < floorMin)
-                floorMin = entry.Unk14;
-            if (entry.Unk14 > floorMax)
-                floorMax = entry.Unk14;
+            if (entry.PolygonEdgeIndex < floorMin)
+                floorMin = entry.PolygonEdgeIndex;
+            if (entry.PolygonEdgeIndex > floorMax)
+                floorMax = entry.PolygonEdgeIndex;
 
-            float degrees = entry.Unk04 * (360f / 65536f);
+            float degrees = entry.TouchedMsurIndex * (360f / 65536f);
             if (degrees < rotationMin)
                 rotationMin = degrees;
             if (degrees > rotationMax)

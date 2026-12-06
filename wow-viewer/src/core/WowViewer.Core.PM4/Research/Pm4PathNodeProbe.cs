@@ -162,11 +162,11 @@ public static class Pm4PathNodeProbe
             var groupKeys = new HashSet<uint>(chunks.Msur.Select(s => (uint)s.GroupKey));
             foreach (var point in chunks.Mprl)
             {
-                if (mslkIds.Contains(point.Unk04)) unk04Mslk++;
-                if (ck24Ids.Contains(point.Unk04)) unk04Ck24++;
-                if (groupKeys.Contains(point.Unk04)) unk04GroupKey++;
-                if (point.Unk04 < chunks.Mscn.Count) unk04Mscn++;
-                if (surfacesByGroup.TryGetValue(point.Unk04, out var groupSurfaces))
+                if (mslkIds.Contains(point.TouchedMsurIndex)) unk04Mslk++;
+                if (ck24Ids.Contains(point.TouchedMsurIndex)) unk04Ck24++;
+                if (groupKeys.Contains(point.TouchedMsurIndex)) unk04GroupKey++;
+                if (point.TouchedMsurIndex < chunks.Mscn.Count) unk04Mscn++;
+                if (surfacesByGroup.TryGetValue(point.TouchedMsurIndex, out var groupSurfaces))
                 {
                     withGroupSurfaces++;
                     Vector3 groupPlacement = Pm4CoordinateService.MprlToAdtPlacement(point.Position);
@@ -199,12 +199,12 @@ public static class Pm4PathNodeProbe
                 if (bestMspv <= 0.1f * 0.1f) nearMspvTight++;
                 else if (bestMspv <= 1f) nearMspvLoose++;
                 else farFromMspv++;
-                Increment(unk00, point.Unk00.ToString());
+                Increment(unk00, point.TileId.ToString());
                 Increment(unk02, point.Unk02.ToString());
-                Increment(unk04, point.Unk04.ToString());
+                Increment(unk04, point.TouchedMsurIndex.ToString());
                 Increment(unk06, point.Unk06.ToString());
-                Increment(unk14, point.Unk14.ToString());
-                Increment(unk16, point.Unk16.ToString());
+                Increment(unk14, point.PolygonEdgeIndex.ToString());
+                Increment(unk16, point.InteriorMarker.ToString());
 
                 Vector3 placement = Pm4CoordinateService.MprlToAdtPlacement(point.Position);
                 if (!float.IsFinite(placement.X) || !float.IsFinite(placement.Y) || !float.IsFinite(placement.Z))
@@ -213,16 +213,19 @@ public static class Pm4PathNodeProbe
                 if (polygons.Any(p => Contains(p, placement))) inside++; else outside++;
             }
 
-            // Scene-graph hierarchy: Unk00 (region) -> Unk04 (object) -> Unk14/Unk16 (node type).
-            distinctUnk00 += chunks.Mprl.Select(p => p.Unk00).Distinct().Count();
-            distinctUnk04 += chunks.Mprl.Select(p => p.Unk04).Distinct().Count();
-            distinctUnk14 += chunks.Mprl.Select(p => p.Unk14).Distinct().Count();
-            distinctUnk16 += chunks.Mprl.Select(p => p.Unk16).Distinct().Count();
-            foreach (var group in chunks.Mprl.GroupBy(p => p.Unk04))
+            // Titi's MPRL semantics: TileId (0x00) -> TouchedMsurIndex (0x04) ->
+            // PolygonEdgeIndex (0x14) / InteriorMarker (0x16). The earlier "region -> object ->
+            // node type" reading is refuted; see https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md
+            // and wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md.
+            distinctUnk00 += chunks.Mprl.Select(p => p.TileId).Distinct().Count();
+            distinctUnk04 += chunks.Mprl.Select(p => p.TouchedMsurIndex).Distinct().Count();
+            distinctUnk14 += chunks.Mprl.Select(p => p.PolygonEdgeIndex).Distinct().Count();
+            distinctUnk16 += chunks.Mprl.Select(p => p.InteriorMarker).Distinct().Count();
+            foreach (var group in chunks.Mprl.GroupBy(p => p.TouchedMsurIndex))
             {
-                if (group.Select(p => p.Unk00).Distinct().Count() == 1) groupSingleUnk00++; else groupMultipleUnk00++;
-                if (group.Select(p => p.Unk14).Distinct().Count() == 1) groupSingleUnk14++; else groupMultipleUnk14++;
-                if (group.Select(p => p.Unk16).Distinct().Count() == 1) groupSingleUnk16++; else groupMultipleUnk16++;
+                if (group.Select(p => p.TileId).Distinct().Count() == 1) groupSingleUnk00++; else groupMultipleUnk00++;
+                if (group.Select(p => p.PolygonEdgeIndex).Distinct().Count() == 1) groupSingleUnk14++; else groupMultipleUnk14++;
+                if (group.Select(p => p.InteriorMarker).Distinct().Count() == 1) groupSingleUnk16++; else groupMultipleUnk16++;
             }
 
             int run = 0;
@@ -371,8 +374,10 @@ public static class Pm4PathNodeProbe
         if (allMprl) validMprlIndices++;
         if (allZero) zeroMiddleV2++;
 
-        // Object-partition hypothesis: the middle records are MPRL indices and all share one
-        // MPRL.Unk04 (or Unk00) group id.
+        // Historical object-partition hypothesis: the middle records are MPRL indices and all share
+        // one MPRL group key. Titi identifies 0x04 as "the MSUR polygon touched" and 0x00 as the
+        // tile id; see https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md and
+        // wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md.
         var unk04 = new HashSet<ushort>();
         var unk00 = new HashSet<ushort>();
         bool anyMprl = false;
@@ -382,8 +387,8 @@ public static class Pm4PathNodeProbe
                 continue;
             anyMprl = true;
             var point = chunks.Mprl[run[i].Value1];
-            unk04.Add(point.Unk04);
-            unk00.Add(point.Unk00);
+            unk04.Add(point.TouchedMsurIndex);
+            unk00.Add(point.TileId);
         }
         if (anyMprl)
         {

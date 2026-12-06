@@ -83,12 +83,12 @@ public static class Pm4FieldSweepAnalyzer
 
             foreach (Pm4MprlEntry e in c.Mprl)
             {
-                Get("MPRL.Unk00").Observe(e.Unk00); File("MPRL.Unk00", e.Unk00);
+                Get("MPRL.Unk00").Observe(e.TileId); File("MPRL.Unk00", e.TileId);
                 Get("MPRL.Unk02").Observe(unchecked((uint)(ushort)e.Unk02)); File("MPRL.Unk02", unchecked((uint)(ushort)e.Unk02));
-                Get("MPRL.Unk04").Observe(e.Unk04); File("MPRL.Unk04", e.Unk04);
+                Get("MPRL.Unk04").Observe(e.TouchedMsurIndex); File("MPRL.Unk04", e.TouchedMsurIndex);
                 Get("MPRL.Unk06").Observe(e.Unk06); File("MPRL.Unk06", e.Unk06);
-                Get("MPRL.Unk14").Observe(unchecked((uint)(ushort)e.Unk14)); File("MPRL.Unk14", unchecked((uint)(ushort)e.Unk14));
-                Get("MPRL.Unk16").Observe(e.Unk16); File("MPRL.Unk16", e.Unk16);
+                Get("MPRL.Unk14").Observe(unchecked((uint)(ushort)e.PolygonEdgeIndex)); File("MPRL.Unk14", unchecked((uint)(ushort)e.PolygonEdgeIndex));
+                Get("MPRL.Unk16").Observe(e.InteriorMarker); File("MPRL.Unk16", e.InteriorMarker);
             }
 
             // Per-file uniqueness is the meaningful measure: an id that is unique WITHIN a file

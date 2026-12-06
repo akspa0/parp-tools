@@ -88,8 +88,10 @@ public sealed partial class Pm4OverlayScene
 
     /// <summary>
     /// Builds the per-tile MPRL object-group catalog for one PM4 source path. The groups are keyed
-    /// by <c>MPRL.Unk04</c> (= <c>MSLK.GroupObjectId</c>) and carry the nearest authored model and a
-    /// class-consistency flag. Read-only; returns an empty list when the source is unavailable.
+    /// by Titi's 0x04 "the MSUR polygon touched" (<see href="https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md"/>;
+    /// receipt <c>wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md</c>)
+    /// and carry the nearest authored model and a class-consistency flag. Read-only; returns an empty
+    /// list when the source is unavailable.
     /// </summary>
     public IReadOnlyList<WowViewer.Core.PM4.Research.Pm4ObjectGroupEntry> BuildPm4ObjectGroups(string sourcePath)
     {

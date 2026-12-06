@@ -50,7 +50,8 @@ public sealed record Pm4ObjectModelReport(
     IReadOnlyList<Pm4ObjectModelRow> Samples);
 
 /// <summary>
-/// Joins the MPRL object groups (<c>Unk04</c> = <c>MSLK.GroupObjectId</c>) to the authored ADT
+/// Joins MPRL records by Titi's 0x04 "the MSUR polygon touched" (<see href="https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md"/>;
+/// receipt <c>wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md</c>) to the authored ADT
 /// placements whose origin lies on the ground surfaces containing the group's points.
 /// </summary>
 /// <remarks>
@@ -103,7 +104,7 @@ public static class Pm4ObjectModelProbe
                 }
             }
 
-            foreach (var group in chunks.Mprl.GroupBy(p => p.Unk04))
+            foreach (var group in chunks.Mprl.GroupBy(p => p.TouchedMsurIndex))
             {
                 groups++;
                 var surfaces = new HashSet<int>();
