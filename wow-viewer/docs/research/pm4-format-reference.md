@@ -634,6 +634,19 @@ ones that remain open.
 | Q22 | `MPRR` object-cover bits `0x10`/`0x20` and types `0x11`/`0x19`/`0x29` generation rules | Score the band + inside collision rule on tiles with companion ADTs and authored placements, with wrong-object and shuffled-label controls. [Register](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md) |
 | Q23 | M2 placement/scale from PM4 walkable corridors | Untested, operator-originated; see the research-direction section at the top of [`pm4-pd4-draft.md`](../wowdev-wiki/pm4-pd4-draft.md) |
 
+**Follow-up (2026-12-06, corrected same day):** a read-only probe of the operator's placement/scale
+hypothesis (Q23) is receipted at
+[`phase-2f-m2-terrain-footprint-2026-12-06.md`](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md).
+Disposition **supported as a coarse placement/scale constraint**: on 10 real tiles the object-covered
+mask aligns with MDDF/MODF footprints under the MPRR cell-axis convention of §Coordinates (cell x
+along world −Y, cell y along world −X, cell (0,0) at the largest-world corner).
+`PlacementAlignmentService.ProjectFootprintCells` was corrected to this convention on 2026-12-06 (see
+the receipt's correction section): micro recall 0.6191 vs 0.1035 shuffled-placement and 0.2956
+shuffled-label controls; walkable-cell depletion is weak (0.1942 vs 0.2220). The probe's initial
+numbers (recall 0.2862 as-is / 0.6191 transposed) had measured a transposed convention and are
+superseded. This is a spatial-constraint signal, not a reconstruction or per-object-identity result —
+Q16 is unchanged.
+
 ---
 
 ## 8. Parser behaviour

@@ -4,6 +4,10 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-06 — M2 footprint axis-convention fix (Spec 279 phase-2f)
+
+The phase-2f probe's axis discrepancy was resolved: Titi's MPRR cell axes (cell x along world −Y, cell y along world −X, cell (0,0) at the tile's largest-world corner) require grid x from the placement's Y — `PlacementAlignmentService.ProjectFootprintCells` and the probe's WMO projection had the swap. Fixed both and added a convention-pinning test (`ProjectFootprintCellsFollowsMprrAxisConvention`). Probe re-run on the same 10 tiles: micro recall 0.6191 (pre-fix as-is 0.2862; equals the pre-fix transposed diagnostic exactly), precision 0.2264, walkable-in-footprint 0.1942 vs 0.2220 shuffled-placement control; 7/10 tiles recall > 0.6. Disposition: SUPPORTED as a coarse placement/scale constraint signal; Q16 unchanged. Receipt correction section, Spec 305 US3 amendment and reference §7 follow-up updated. Build 0 errors; PM4 tests 236/236; Core footprint tests 5/5.
+
 ## 2026-12-06 — PM4 core integration (Titi naming)
 
 Operator directed new knowledge into code with Titi's names. Renamed `Pm4MprlEntry` fields to `TileId`/`TouchedMsurIndex`/`PolygonEdgeIndex`/`InteriorMarker` (24-byte layout unchanged) across all call sites; added Titi-named `MprrLeaf`/`MprrInnerNode`, `Leaves`, `InnerNodes`, `LeafSizeHistogram`, `MaxDepth`, `LeafAt(x,y)` to `MprrTerrainGrid` additively; corrected stale Unk14 semantics in research analyzers. 15 focused tests pass, full PM4 suite 236/236, build 0 errors. No rendering change; visual proof operator-owned.

@@ -29,6 +29,38 @@ public sealed class Pm4PlacementFootprintTests
     }
 
     [Fact]
+    public void ProjectFootprintCellsFollowsMprrAxisConvention()
+    {
+        // MPRR cell x runs along world −Y and cell y along world −X, with cell (0,0) at the tile's
+        // corner of largest world X and Y (Titi PM4.md §Coordinates). Tile-local (0,0) is the
+        // minimum-world corner, so it must project near cell (511, 511); a placement at maximum
+        // world X / minimum world Y (local X = TileSpan, Y = 0) must project near cell x≈511, y≈0.
+        // The pre-2026-12-06 convention (grid x from local X) failed this test.
+        var atMinCorner = new AuthenticatedPlacement(
+            "m2-min", new Vector2(0f, 0f), 1f, false, PlacementCase.Isolated);
+        IReadOnlyList<(int X, int Y)> minCells =
+            PlacementAlignmentService.ProjectFootprintCells(atMinCorner);
+        Assert.NotEmpty(minCells);
+        Assert.All(minCells, c =>
+        {
+            Assert.InRange(c.X, 508, 511);
+            Assert.InRange(c.Y, 508, 511);
+        });
+
+        var atMaxXMinY = new AuthenticatedPlacement(
+            "m2-maxx", new Vector2(PlacementAlignmentService.TileSpanYards, 0f), 1f, false,
+            PlacementCase.Isolated);
+        IReadOnlyList<(int X, int Y)> maxXCells =
+            PlacementAlignmentService.ProjectFootprintCells(atMaxXMinY);
+        Assert.NotEmpty(maxXCells);
+        Assert.All(maxXCells, c =>
+        {
+            Assert.InRange(c.X, 508, 511);
+            Assert.InRange(c.Y, 0, 3);
+        });
+    }
+
+    [Fact]
     public void CellMetricsUseSeparatePrecisionRecallAndIoU()
     {
         var predicted = new bool[4, 4];

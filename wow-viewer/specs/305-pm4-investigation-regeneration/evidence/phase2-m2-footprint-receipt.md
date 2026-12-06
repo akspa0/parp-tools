@@ -39,3 +39,29 @@ Existing `Pm4FootprintExtruder`, `Pm4GeometricShapeDescriptor` and placement pip
 - This slice establishes the measurement contract and controls. Full cohort-level precision/recall/abstention reporting across all eligible labeled placements remains open pending the frozen dataset (US4).
 - No claim is made about actual M2 footprint accuracy on real tiles; the mask is an MPRR object-covered proxy, not a verified decode.
 - No runtime, visual or client claim is made from this receipt.
+
+---
+
+## Amendment (2026-12-06): placement→cell axis convention corrected upstream of this receipt
+
+`PlacementAlignmentService.ProjectFootprintCells` was corrected on 2026-12-06 to follow the MPRR
+cell-axis convention — grid x from the placement's Y (world −Y), grid y from its X (world −X), cell
+(0,0) at the tile's largest-world corner (Titi PM4.md §Coordinates, verified unchanged upstream that
+day). Evidence: the correction section of
+[`../../279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md`](../../279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md)
+— post-fix micro recall 0.6191 vs 0.1035 shuffled-placement / 0.2956 shuffled-label controls on 10
+tiles, where the pre-fix convention scored 0.2862 (at/below the shuffled-label control).
+
+Impact on this receipt: **none of the receipted numbers change.** The receipted evidence is
+convention-invariant as receipted: the SC-003 abstention test uses an empty predicted mask (every
+placement abstains under any convention), the FR-005 mask test asserts only non-zero/non-saturated
+coverage of `BuildObjectCoveredMask` (unchanged), and the real-ADT stratification test feeds raw world
+positions, which project to zero in-range cells under either convention (all placements abstain;
+invariants hold). Re-run 2026-12-06 after the fix:
+`dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug --nologo -v q --filter "FullyQualifiedName~Pm4PlacementFootprintTests"` —
+exit 0, `Passed! - Failed: 0, Passed: 5` (the 4 receipted tests plus the new
+`ProjectFootprintCellsFollowsMprrAxisConvention`, which pins the corrected mapping).
+
+Forward requirement: any future real-mask cohort metrics (US4) must use the corrected convention.
+Per-tile footprint-overlap numbers computed before 2026-12-06 with the old convention are transposed
+relative to the MPRR grid and must not be compared to post-fix numbers.

@@ -2460,6 +2460,9 @@ case "export-adt-terrain":
 		case "mprr-leaf-shape":
 			WowViewer.Tool.Inspect.Pm4MprrLeafShapeSupport.Run(tail);
 			break;
+		case "m2-terrain-footprint":
+			WowViewer.Tool.Inspect.Pm4M2TerrainFootprintSupport.Run(tail);
+			break;
 		case "mprl-0x14":
 			WowViewer.Tool.Inspect.Pm4Mprl0x14Support.Run(tail);
 			break;
