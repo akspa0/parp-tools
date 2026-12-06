@@ -6,7 +6,8 @@ Read this first. Every item below has a local §9.2 receipt.
 
 - **MPRR leaves are adaptive, and small leaves are enriched on steep donor normals.** Power-of-two square leaves in `{1,2,4,8,16,32}` under 256 roots partition the 512×512 grid exactly once in four fixtures. On `14_50`, small leaves have steep-normal fraction `0.1325` vs `0.0023` for large leaves (ratio `57.98`); shuffled control `−0.0001`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md)
 - **`MPRL.PolygonEdgeIndex` is a polygon edge ordinal.** `4,153/4,714` (`88.10%`) nearest-edge matches against `26.16%` shuffled on one denominator; `InteriorMarker == 0x3FFF` on `2,406/2,406` interior points; permuted order leaves the rate unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md)
-- **Coverage is not complete.** 37 questions: 3 Resolved, 2 candidates rejected with controls, 17 Partial, 12 Open, 3 operator-blocked; SC-005 full comprehension withheld. [Receipt](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md)
+- **M2/MODF footprints align with PM4 object-covered cells after the MPRR axis convention is applied.** On 10 real tiles, covered-in-footprint recall `0.6191` vs `0.1035` shuffled-placement and `0.2956` shuffled-label; walkable-in-footprint `0.1942` vs `0.2220` shuffled. Placement/scale constraint signal only; Q16 unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md)
+- **Coverage is not complete.** 37 questions: 3 Resolved, 2 Refuted, 17 Partial, 12 Open, 3 operator-blocked; SC-005 full comprehension withheld. [Receipt](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md)
 
 ---
 
@@ -232,7 +233,7 @@ Bits 1 and 2 never co-occur. `0x0A` = bits 1+3 (stepped portal), `0x0C` = bits 2
 | `0x03` | Walkable ground | 1,483,949 |
 | `0x05` | Too steep | 1,016,226 |
 | `0x09` | Liquid, deep enough to swim | 62,688 |
-| `0x11` | Ground covered by object | 655,672 |
+| `0x11` | Ground covered by object (Working) | 655,672 |
 | `0x19` | Liquid under an object floor (Working) | 8,675 |
 | `0x29` | Liquid with an object in it (Working) | 20,663 |
 
@@ -303,11 +304,11 @@ Each row is unverified by a local receipt or a Titi Verified label; the next tes
 | `MSLK` flag `0x04` and bit `0x10` mechanisms | Partial | Re-derive from endpoint-on-target rate, collinearity and height delta with shuffled-flag controls. |
 | MPRL edge-point sampling rule | Open | Test candidate rules on the same denominator with shuffled-edge controls. |
 | Rotation for placement reconstruction | Open | One instance with a known `MODF` row; operator-owned if a client root is needed. |
-| M2 placement/scale from PM4 walkable corridors | Untested, operator-originated | See the research-direction section at the top of [`pm4-pd4-draft.md`](pm4-pd4-draft.md). |
+| M2 placement/scale from PM4 walkable corridors | Supported as a placement/scale constraint signal | Covered-in-footprint recall `0.6191` vs `0.1035` shuffled-placement and `0.2956` shuffled-label; per-object identity (Q16) unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md) |
 | Overlay `WL*` from donor maps to regenerate missing development-map water | Operator idea | Operator-supplied donor set; no local receipt. |
 
 ---
 
 ## History
 
-The 4-byte `MPRR` run framing was an early reading of the payload; the 16-byte node layout is the current model. The run pattern came from splitting through leaf blocks at the `0xFFFF` liquid-height word. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)
+Older artifacts record a 4-byte `MPRR` run framing produced by splitting through leaf blocks at the `0xFFFF` liquid-height word. The current model is the 16-byte node layout in §5.3. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)

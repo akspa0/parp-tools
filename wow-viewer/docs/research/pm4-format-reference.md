@@ -6,7 +6,8 @@ Read this first. Every item below has a local §9.2 receipt.
 
 - **MPRR leaves are adaptive, and small leaves are enriched on steep donor normals.** Leaves are power-of-two squares in `{1,2,4,8,16,32}` under 256 roots; four fixtures partition the 512×512 grid exactly once. On `14_50`, small leaves (1×1+2×2) have steep-normal fraction `0.1325` vs `0.0023` for large leaves (16×16+32×32), ratio `57.98`; shuffled-label control `−0.0001`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md)
 - **`MPRL.PolygonEdgeIndex` is a polygon edge ordinal.** On one 7,120-record denominator, recorded edge points match the nearest polygon edge `4,153/4,714` (`88.10%`) against `1,233/4,714` (`26.16%`) shuffled; `InteriorMarker == 0x3FFF` on `2,406/2,406` interior points; permuted order leaves the rate unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md)
-- **Coverage is not complete.** The 2026-12-06 register scores 37 questions: 3 Resolved, 2 candidates rejected with controls, 17 Partial, 12 Open, 3 operator-blocked. Full PM4 comprehension (SC-005) is withheld. [Receipt](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md)
+- **M2/MODF footprints align with PM4 object-covered cells after the MPRR axis convention is applied.** On 10 real tiles, covered-in-footprint recall `0.6191` vs `0.1035` shuffled-placement and `0.2956` shuffled-label; walkable-in-footprint `0.1942` vs `0.2220` shuffled. Placement/scale constraint signal only; Q16 unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md)
+- **Coverage is not complete.** The 2026-12-06 register scores 37 questions: 3 Resolved, 2 Refuted, 17 Partial, 12 Open, 3 operator-blocked. Full PM4 comprehension (SC-005) is withheld. [Receipt](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md)
 
 ---
 
@@ -99,10 +100,10 @@ struct {
   They saturate on 27.5% of tiles with geometry and 76.2% of empty tiles. Against the tile's geometry
   extents they correlate crossed, in the same axis order as the rest of PM4: `_0x00` vs Y extent
   +0.780, `_0x08` vs X extent +0.847. They are not the extent of any single point stream: against
-  `MSCN`, `MSPV` or `MSVT` the median difference is +42 to +96 units.
+  `MSCN`, `MSPV` or `MSVT` the median difference is +42 to +96 units. [Receipt: Spec 304 Phase 3](../../specs/279-decode-pm4-format/evidence/phase-3-mshd-2026-10-20.md)
 - `_0x04 == 1` marks a tile with no surfaces: 140 of 193 empty tiles, 0 of 309 tiles with geometry.
-  Otherwise it has 207 distinct values over 309 geometry tiles, 62 shared by more than one tile.
-- Exact meaning of `_0x00`, `_0x04` and `_0x08` is not closed.
+  Otherwise it has 207 distinct values over 309 geometry tiles, 62 shared by more than one tile. [Receipt: Spec 304 anomaly sweep](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md)
+- Exact meaning of `_0x00`, `_0x04` and `_0x08` is not closed; next test in §7 (Q21). [Register](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md)
 
 ### 3.4 `MSPV`
 
@@ -142,6 +143,7 @@ C3Vector mscn[];   // positions, not normals
 - Not doodad data: the nearest `MSCN` point to a real `MDDF` row has a median of 10.5 units (15.1%
   within 1.0), against a random-point control of 25.2 units (3.3%).
 - `MSCN` holds polygon points and portal points; the count identity is Verified 309/309. [Titi Verified]
+- Measurements above: [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) and [Receipt: Spec 279 Phase 5](../../specs/279-decode-pm4-format/evidence/phase-5-open-questions-2026-10-20.md).
 
 ### 3.7 `MSLK` — 20 bytes
 
@@ -174,6 +176,7 @@ struct {
   scores 0.00%. The high 16 bits are `0xFFFF` in 305 of 305 files. 82.5% of links target the same
   tile, 17.5% an adjacent tile, 0% a more distant tile.
 - `_0x12` is constant `0x8000` across 486,819 records.
+- Measurements above: [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) and [Receipt: Spec 279 Phase 5](../../specs/279-decode-pm4-format/evidence/phase-5-open-questions-2026-10-20.md).
 
 > **PD4 (`Pd4ResearchReader.cs`) differences:** In the v48 PD4 sample (`MVER = 48`), `MSLK` records have a **24-byte stride** (`Pd4MslkEntry`: `Flags`, `Unknown01`, `Unknown02`, `Index04`, and four raw `uint32` fields `Field08..Field14`) rather than the 20-byte PM4 layout, `MSHD` is not parsed, and `ParsePd4Msvt` reads `(y, x, z)` into object-local `(x, y, z)`.
 
@@ -232,7 +235,7 @@ WMO-only surfaces (2.9%); WMO-only surfaces are dominated by `0x10`–`0x13` (16
 control matches 2.10%. `_0x1c == 0.0f` is the unattributed bucket (no placement join).
 
 The top byte of the `_0x1c` float is the exponent band: `0x00` for `0.0f`, `0x40`–`0x43` (64–67) for
-typical placement heights.
+typical placement heights. Measurements above: [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) and [Receipt: Spec 304 Phase 3](../../specs/279-decode-pm4-format/evidence/phase-3-mshd-2026-10-20.md).
 
 ### 3.11 `MPRL` — 24 bytes
 
@@ -268,19 +271,19 @@ struct {
 
 ```c
 struct {
-  uint16_t pair0Low;   // leaf: first MPRL index; internal: child block index 0
-  uint16_t pair0High;  // low byte: MPRL count; high byte: node type/flags (0 = internal)
-  uint16_t pair1Low;   // leaf: liquid height in quarter yards (0xFFFF when absent); internal: child 1
-  uint16_t pair1High;  // leaf: 0; internal: child 2
-  uint16_t minX;       // leaf: inclusive cell bound; internal: child 3
+  uint16_t pair0Low;   // leaf: first MPRL index; inner node: child block index 0
+  uint16_t pair0High;  // low byte: MPRL count; high byte: node type/flags (0 = inner node)
+  uint16_t pair1Low;   // leaf: liquid height in quarter yards (0xFFFF when absent); inner node: child 1
+  uint16_t pair1High;  // leaf: 0; inner node: child 2
+  uint16_t minX;       // leaf: inclusive cell bound; inner node: child 3
   uint16_t minY;
   uint16_t maxX;
   uint16_t maxY;
 } mprr[];
 ```
 
-The byte at `+0x03` (high byte of `pair0High`) is the node type: `0` marks an internal quadtree node
-whose four low words are child block indices; any non-zero value marks a leaf. A leaf carries an
+The byte at `+0x03` (high byte of `pair0High`) is the node type: `0` marks an inner node
+whose four low words are child block indices; any non-zero value marks an `MprrLeaf`. A leaf carries an
 `MPRL` range plus an inclusive rectangle on the 512×512 cell grid. Liquid leaves set bit `0x08` and
 store a quarter-yard height at `+0x04`; non-liquid leaves store `0xFFFF` there. See §4.7 for the
 measured structure.
@@ -369,15 +372,15 @@ vertices in `MSVI`-window order, ordinal `e` selects vertices `e` and `(e + 1) m
 
 ### 4.7 `MPRR` is an adaptive quadtree over `MPRL`
 
-`MPRR` is a sequence of fixed 16-byte blocks (§3.12), not 4-byte records. Two block kinds matter:
+`MPRR` is a sequence of fixed 16-byte blocks (§3.12). Two block kinds matter:
 
-- **Internal node** (`+0x03 == 0`): four child block indices in the low words of each pair.
-- **Leaf** (`+0x03 != 0`): first `MPRL` index, `MPRL` count, type flags, optional quarter-yard
+- **Inner node** (`+0x03 == 0`): four child block indices in the low words of each pair.
+- **`MprrLeaf`** (`+0x03 != 0`): first `MPRL` index, `MPRL` count, type flags, optional quarter-yard
   liquid height, and an inclusive `min/max` rectangle on the 512×512 cell grid.
 
 Measured on the development corpus:
 
-- 3,247,873 leaves and 1,039,787 internal nodes (Spec 304 Phase 0 Exp M1); every leaf bound is
+- 3,247,873 leaves and 1,039,787 inner nodes (Spec 304 Phase 0 Exp M1); every leaf bound is
   ordered and inside 0..511.
 - 178,588/178,588 `MPRL` records are covered exactly once by leaf ranges — zero gaps, zero
   overlaps (Exp M2).
@@ -394,6 +397,8 @@ Receipts for the measurements in this section:
 [phase0-forensic-receipt.md](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md),
 [phase-2d-mprr-adaptive-quadtree-2026-12-05.md](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md),
 [phase4d-mprr-adt-terrain-receipt.md](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md).
+
+Receipts for §4.8–§4.12: [Spec 270 evidence](../../specs/270-pm4-object-association-ledger-and-placement/evidence/), [Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) and [Spec 304 Phase 4D](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md).
 
 ### 4.8 M2 and WMO surface populations
 
@@ -542,7 +547,7 @@ Corpus-wide tests for the questions in §7. Counts are over 616 files (502 struc
 | Q08 `MSLK._0x0c` upper half | 1,273,335 / 1,273,335 are `0xFFFF` | answered |
 | Q09 path kinds | 4-index 587,229 (99.86% coplanar); 5-index 629 (63.8%); 6-index 11,024 (83.8%); 0 Z-dominant in all kinds | answered: all are vertical wall quads |
 | Q10 `MSCN` point roles | 378,614 closer to boundary vs 281,007 closer to interior; median boundary 0.304, interior 0.554 | open — next test in §7 |
-| Q11 `MPRL.PolygonEdgeIndex` | Polygon edge ordinal with `−1`/`0x3FFF` interior sentinel: 4,153/4,714 (88.10%) recorded edge points match the nearest-edge ordinal vs 1,233/4,714 (26.16%) shuffled control; 2,406/2,406 interior points carry `0x3FFF`. The six counter candidates are at or near chance on the same 7,120-record denominator (best: link count 996, 14.0%). [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md) | resolved |
+| Q11 `MPRL.PolygonEdgeIndex` | Polygon edge ordinal with `−1`/`0x3FFF` interior sentinel: 4,153/4,714 (88.10%) recorded edge points match the nearest-edge ordinal vs 1,233/4,714 (26.16%) shuffled control; 2,406/2,406 interior points carry `0x3FFF`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md) | resolved |
 | Q12 `MPRR` | 16-byte adaptive quadtree: 256 roots, power-of-two leaves {1,2,4,8,16,32}, exact 512×512 partition (262,144 cells, 0 gaps/overlaps); 178,588/178,588 `MPRL` records covered once. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md) | resolved |
 | Q13/Q14 destructible | MDBH 502, MDBI 10, MDBF 30, MDOS 526, MDSF 2,684; all MDSF indices in range | answered: sparse but consistent |
 | Q16 unattributed groups | 17,965 groups: 2,478 one model, 14,053 multi-model, 1,434 none | answered: mostly multi-model |
@@ -620,7 +625,7 @@ ones that remain open.
 | Q08 | `MSLK._0x0c` upper half | Inventory all bits; compare present/absent addresses |
 | Q09 | `MSPV`/`MSPI` path kinds | Addressed-target contact/plane tests per raw kind |
 | Q10 | `MSCN` point roles beyond polygon points and portal points | Distance to nearest `MSUR` edge vs interior with a shuffled-point control |
-| Q11 | `MPRL.PolygonEdgeIndex` meaning | Polygon edge ordinal with `−1`/`0x3FFF` interior sentinel; node-type/connection-count/flags candidates score at or near chance under shuffled, permuted-order and forced-label controls. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md) |
+| Q11 | `MPRL.PolygonEdgeIndex` meaning | Polygon edge ordinal with `−1`/`0x3FFF` interior sentinel; 88.10% nearest-edge agreement vs 26.16% shuffled, 2,406/2,406 interior markers, permuted-order control. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md) |
 | Q12 | `MPRR` referent and terminator | 16-byte adaptive quadtree leaves with exact 512×512 partition. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md) |
 | Q13 | `MDBH`/`MDBI`/`MDBF` payloads | Inspect complete raw payloads and cross-record relations |
 | Q14 | `MDOS`/`MDSF` association rules | Validate both directions with wrong-domain controls |
@@ -632,20 +637,13 @@ ones that remain open.
 | Q20 | Whether `MSUR` floor surfaces are a further terrain-height source | Compare to `MPRL` samples |
 | Q21 | `MSHD` `a/b/c` exact meaning | Regress `a`/`c` on shared multi-tile rectangle overlap and check `b` constant per tile group, with shuffled-group control. [Register](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md) |
 | Q22 | `MPRR` object-cover bits `0x10`/`0x20` and types `0x11`/`0x19`/`0x29` generation rules | Score the band + inside collision rule on tiles with companion ADTs and authored placements, with wrong-object and shuffled-label controls. [Register](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md) |
-| Q23 | M2 placement/scale from PM4 walkable corridors | Untested, operator-originated; see the research-direction section at the top of [`pm4-pd4-draft.md`](../wowdev-wiki/pm4-pd4-draft.md) |
+| Q23 | M2 placement/scale from PM4 walkable corridors | Supported as a placement/scale constraint signal; covered-in-footprint recall `0.6191` vs `0.1035` shuffled-placement and `0.2956` shuffled-label; per-object identity (Q16) unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md) |
 
-**Follow-up (2026-12-06, corrected same day):** a read-only probe of the operator's placement/scale
-hypothesis (Q23) is receipted at
-[`phase-2f-m2-terrain-footprint-2026-12-06.md`](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md).
-Disposition **supported as a coarse placement/scale constraint**: on 10 real tiles the object-covered
-mask aligns with MDDF/MODF footprints under the MPRR cell-axis convention of §Coordinates (cell x
-along world −Y, cell y along world −X, cell (0,0) at the largest-world corner).
-`PlacementAlignmentService.ProjectFootprintCells` was corrected to this convention on 2026-12-06 (see
-the receipt's correction section): micro recall 0.6191 vs 0.1035 shuffled-placement and 0.2956
-shuffled-label controls; walkable-cell depletion is weak (0.1942 vs 0.2220). The probe's initial
-numbers (recall 0.2862 as-is / 0.6191 transposed) had measured a transposed convention and are
-superseded. This is a spatial-constraint signal, not a reconstruction or per-object-identity result —
-Q16 is unchanged.
+On 10 real tiles the object-covered mask aligns with MDDF/MODF footprints under the MPRR cell-axis
+convention of §5 (cell x along world −Y, cell y along world −X, cell (0,0) at the largest-world
+corner): micro recall `0.6191` vs `0.1035` shuffled-placement and `0.2956` shuffled-label controls;
+walkable-in-footprint `0.1942` vs `0.2220` shuffled. This is a spatial-constraint signal, not a
+reconstruction or per-object-identity result — Q16 is unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md)
 
 ---
 
@@ -724,8 +722,6 @@ primary names above.
 
 ## History
 
-Earlier readings are retained here only as provenance; none is used in the body above.
+Provenance notes for readers of older artifacts; none is used in the body above.
 
-- **4-byte `MPRR` run framing.** An early analysis split the payload on `0xFFFF` at offset `+4` into 4-byte records and reported `4k+3` run lengths and a `(0, 768)` terminator. The 16-byte node layout is the current model; the run pattern came from splitting through leaf blocks at the liquid-height word. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)
-- **Per-cell steepness rule.** An early rule classified a cell as steep when a single ADT triangle crossing its interior exceeded the limit, leaving a residual of extra-steep cells. The per-square rule in the current upstream reference is the current model. [Titi Verified]
-- **Field-name history.** `MSLK._0x04` was carried in older C# properties as `GroupObjectId` and `MPRL._0x04` as `Unk04`; the current names are `connection_id` and `TouchedMsurIndex`. See §9.
+- **4-byte `MPRR` run framing.** Older artifacts split the payload on `0xFFFF` at offset `+4` into 4-byte records and report `4k+3` run lengths and a `(0, 768)` terminator. The current model is the 16-byte node layout in §3.12. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)

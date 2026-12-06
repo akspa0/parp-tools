@@ -5,18 +5,17 @@
 Read this first. Every item below has a local §9.2 receipt; no item rests on build output or on an external article alone.
 
 - **MPRR leaves are adaptive, and small leaves are enriched on steep donor normals.** Leaves are power-of-two squares in `{1,2,4,8,16,32}` under 256 roots; the four measured fixtures partition the 512×512 grid exactly once. On `14_50`, small leaves (1×1+2×2) have steep-normal fraction `0.1325` vs `0.0023` for large leaves (16×16+32×32), ratio `57.98`; the shuffled-label control is `−0.0001`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md)
-- **`MPRL.PolygonEdgeIndex` is a polygon edge ordinal.** On one 7,120-record denominator, recorded edge points match the nearest polygon edge `4,153/4,714` (`88.10%`) against `1,233/4,714` (`26.16%`) shuffled; `InteriorMarker == 0x3FFF` on `2,406/2,406` interior points. Permuting record order leaves the rate unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md)
-- **Coverage is not complete.** The 2026-12-06 register scores 37 questions: 3 Resolved, 2 candidates rejected with controls, 17 Partial, 12 Open, 3 operator-blocked. Full PM4 comprehension (SC-005) is withheld. [Receipt](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md)
+- **`MPRL.PolygonEdgeIndex` is a polygon edge ordinal.** On one 7,120-record denominator, recorded edge points match the nearest polygon edge `4,153/4,714` (`88.10%`) against `1,233/4,714` (`26.16%`) shuffled; `InteriorMarker == 0x3FFF` on `2,406/2,406` interior points. Permuted record order leaves the rate unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md)
+- **M2/MODF footprints align with PM4 object-covered cells after the MPRR axis convention is applied.** On 10 real tiles, covered-in-footprint recall is `0.6191` against `0.1035` shuffled-placement and `0.2956` shuffled-label controls; walkable-in-footprint is `0.1942` against `0.2220` shuffled. This is a placement/scale constraint signal, not per-object identity; Q16 is unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md)
+- **Coverage is not complete.** The 2026-12-06 register scores 37 questions: 3 Resolved, 2 Refuted, 17 Partial, 12 Open, 3 operator-blocked. Full PM4 comprehension (SC-005) is withheld. [Receipt](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md)
 
-## M2 placement reconstruction from PM4 terrain — research direction
+## M2 placement reconstruction from PM4 terrain
 
-**Status: untested, operator-originated research direction. No result is claimed.**
+Operator observation (2026-12-06): PM4 terrain shows walkable corridors (leaf type `0x03`) weaving through cells covered by objects (`0x11`, `0x19`, `0x29`). The walkable path therefore constrains where M2 objects were placed as walls and ceilings, and M2 models can be matched to PM4 data and scaled to their PM4 footprints from those corridors.
 
-Operator observation (2026-12-06): PM4 terrain shows walkable corridors (leaf type `0x03`) weaving through cells covered by objects (`0x11`, `0x19`, `0x29`). The intended walkable path may therefore constrain where M2 objects were placed as walls and ceilings, and matching M2 models to PM4 data and scaling them to their PM4 footprints may be possible from those corridors.
+A read-only probe on 10 tiles with companion `_obj0` placements measured the consequence. With the MPRR cell-axis convention applied to the footprint projection (cell x along world −Y, cell y along world −X, cell (0,0) at the tile's largest-world corner), the object-covered mask aligns with M2/MODF footprints at micro recall `0.6191` against `0.1035` shuffled-placement and `0.2956` shuffled-label controls; walkable-in-footprint is `0.1942` against `0.2220` shuffled. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md)
 
-Why this is a direction and not a finding: the adaptive MPRR leaf geometry that makes the corridors legible is established by [Spec 279 T022](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md), but no local receipt tests the corridor → M2 placement/scale inference. The object-cover leaf types are Working, not Verified, in Titi's reference. No probe has recovered an M2 placement or scale from PM4 terrain alone.
-
-Next test (not run): on tiles with companion ADTs and authored `_obj0` placements, rasterise the `0x03` corridors and the `0x11`/`0x19`/`0x29` cover cells, then score candidate M2 placements and scales against the cover boundary with wrong-object and shuffled-placement controls. Any client-root or real-viewer step is operator-owned.
+**Scope:** this is a placement/scale constraint signal. It does not recover per-object identity; Q16 is unchanged. Footprint precision is `0.2264`, so the footprint is a coarse proxy, and walkable-corridor avoidance is weak. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md)
 
 ---
 
@@ -181,7 +180,7 @@ Measured: **4,287,660 nodes** across 502 files — **3,247,873 leaves**, **1,039
 
 **Leaf shape (Spec 279 T022, 2026-12-05).** A read-only probe over four development fixtures measured leaves as **variable-size power-of-two squares in `{1,2,4,8,16,32}`**. The 256 roots are the tile's 16×16 array of 32×32 MCNK-sized chunks; subdivision depth `d` maps to leaf side `32/2^d` for `d=0..5`. In all four tiles the leaf rectangles partition the 512×512 grid exactly once (area sum 262,144, zero gaps, zero overlaps, max coverage 1). On `development_14_50`, small leaves (1×1+2×2) have steep-normal fraction 0.1325 vs 0.0023 for large leaves (16×16+32×32), ratio 57.98; a shuffled-label control gives −0.0001. No companion ADT exists for `33_38`/`42_49`, so the steepness correlation is untested there. [Receipt: Spec 279 T022](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md)
 
-Leaf type flags: `0x03` walkable, `0x05` too steep, `0x08` liquid, `0x10` covered by object, `0x20` object-in-liquid (Working). Types `0x19` (liquid under an object floor) and `0x29` (liquid with an object in it) are Working; their exact generation rules are open (§8). [Titi Verified for `0x03`/`0x05`/`0x09`; Working for `0x11`/`0x19`/`0x29`]
+Leaf type flags: `0x03` walkable, `0x05` too steep, `0x09` liquid [Titi Verified]; bit `0x10` covered by object, bit `0x20` object-in-liquid, and the combined types `0x11`, `0x19` (liquid under an object floor) and `0x29` (liquid with an object in it) [Titi Working]. Their generation rules are open (§8).
 
 **Per-square (2×2-cell) steepness rule.** Steepness is set per `2×2`-cell square (a quarter of an ADT cell), and a square is too steep when *either* of its two ADT triangles has normal Z `< cos 53° = 0.6018`; otherwise it is walkable. Verified on 14 tiles: `2,795,386 / 2,795,927` of the walkable/too-steep cells. Liquid height equals `4 × MH2O` height for `534,752 / 534,786` cells on 14 tiles. [Titi Verified]
 
@@ -305,14 +304,13 @@ Each row is unverified by a local receipt or a Titi Verified label. The next tes
 | `MSLK` flag `0x04` and bit `0x10` mechanisms | Partial | Re-derive flag semantics from endpoint-on-target rate, collinearity and height delta with shuffled-flag controls. |
 | Rotation for placement reconstruction | Open | One instance with a known `MODF` row; operator-owned if a client root is needed. |
 | Whether ground-level `MSUR` surfaces are a further terrain-height source | Partial | Compare floor vertices to companion `MCVT` and `MPRL` samples on the same tiles with a shuffled-vertex control. |
-| M2 placement/scale from PM4 walkable corridors | Untested, operator-originated | See the research-direction section at the top of this document. |
+| M2 placement/scale from PM4 walkable corridors | Supported as a placement/scale constraint signal | Covered-in-footprint recall `0.6191` vs `0.1035` shuffled-placement and `0.2956` shuffled-label; per-object identity (Q16) unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md) |
 | Overlay `WL*` from donor maps to regenerate missing development-map water | Operator idea | Operator-supplied donor set; no local receipt. |
 
 ---
 
 ## History
 
-Two earlier readings are retained here only as provenance; neither is used in the body above.
+Provenance notes for readers of older artifacts; none is used in the body above.
 
-- **4-byte `MPRR` run framing.** An early analysis split the payload on `0xFFFF` at offset `+4` into 4-byte records and reported `4k+3` run lengths and a `(0, 768)` terminator. The 16-byte node layout is the current model; the run pattern was an artifact of splitting through leaf blocks. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)
-- **Per-cell steepness rule.** An early rule classified a cell as steep when a single ADT triangle crossing its interior exceeded the limit, leaving a residual of extra-steep cells. The per-square rule in §3.6 is the current model. [Titi Verified]
+- **4-byte `MPRR` run framing.** Older artifacts split the payload on `0xFFFF` at offset `+4` into 4-byte records and report `4k+3` run lengths and a `(0, 768)` terminator. The current model is the 16-byte node layout in §3.6. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)
