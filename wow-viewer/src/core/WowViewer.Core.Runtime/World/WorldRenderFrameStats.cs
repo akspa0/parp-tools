@@ -94,6 +94,19 @@ public readonly record struct WorldRenderFrameStats(
     /// <summary>Scene-light workload and the WMO batch partition it drove (Epic 249 R-10a).</summary>
     public SceneLightingFrameStats SceneLighting { get; init; }
 
+    /// <summary>
+    /// Spec 304: allocation-free sub-probes inside WmoSubmission (current + peak since reset).
+    /// Peaks persist across frames so a transient hitch survives until the UI samples it.
+    /// </summary>
+    public double WmoSubResolveMs { get; init; }
+    public double WmoSubPlanMs { get; init; }
+    public double WmoSubLitFallbackMs { get; init; }
+    public double WmoSubBatchesDoodadsMs { get; init; }
+    public double WmoSubResolvePeakMs { get; init; }
+    public double WmoSubPlanPeakMs { get; init; }
+    public double WmoSubLitFallbackPeakMs { get; init; }
+    public double WmoSubBatchesDoodadsPeakMs { get; init; }
+
     public static WorldRenderFrameStats Empty { get; } = new(
         0,
         0,

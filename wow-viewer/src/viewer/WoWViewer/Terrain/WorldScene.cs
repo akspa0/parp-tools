@@ -359,6 +359,10 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
         ObjectPhasePreparePeakMs = 0;
         AudioRuntimeUpdatePeakMs = 0;
         Pm4OverlayWindowPeakMs = 0;
+        _renderFrame.WmoSubResolvePeakMs = 0;
+        _renderFrame.WmoSubPlanPeakMs = 0;
+        _renderFrame.WmoSubLitFallbackPeakMs = 0;
+        _renderFrame.WmoSubBatchesDoodadsPeakMs = 0;
     }
 
     // Per-frame scratch, reused rather than reallocated. Named scratch, not cache: they are rebuilt
@@ -3273,6 +3277,8 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                             frame.WmoBatchCandidateScratch;
                         _worldFrameWmoRenderers.Clear();
                         WmoRenderedCount = 0;
+
+                        long wmoSubResolveStart = Stopwatch.GetTimestamp();
                         for (int visibleIndex = 0; visibleIndex < frame.Visibility.VisibleWmos.Count; visibleIndex++)
                         {
                             VisibleWmoInstance visible = frame.Visibility.VisibleWmos[visibleIndex];
@@ -3299,18 +3305,24 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                                 reachedByLight,
                                 renderer?.EmitsSceneLights ?? false));
                         }
+                        frame.WmoSubResolveMs = TicksToMs(Stopwatch.GetTimestamp() - wmoSubResolveStart);
+                        frame.WmoSubResolvePeakMs = Math.Max(frame.WmoSubResolvePeakMs, frame.WmoSubResolveMs);
 
                         foreach (WmoRenderer renderer in _worldFrameWmoRenderers)
                             renderer.BeginWorldFrame();
 
+                        long wmoSubPlanStart = Stopwatch.GetTimestamp();
                         WorldObjectPassCoordinator.WorldWmoOpaqueBatchPlan wmoBatchPlan =
                             WorldObjectPassCoordinator.PlanOpaqueWmoBatches(wmoBatchCandidates);
+                        frame.WmoSubPlanMs = TicksToMs(Stopwatch.GetTimestamp() - wmoSubPlanStart);
+                        frame.WmoSubPlanPeakMs = Math.Max(frame.WmoSubPlanPeakMs, frame.WmoSubPlanMs);
                         _sceneLightManager.RecordWmoPartition(
                             wmoBatchPlan.BatchedPlacementCount,
                             wmoBatchPlan.LitFallbackCount,
                             wmoBatchPlan.SelfLitFallbackCount);
                         Dictionary<IModelRenderer, List<Matrix4x4>> wmoDoodadBatchGroups = frame.WmoDoodadBatchGroupScratch;
                         List<WmoOpaqueDoodadBatchItem> wmoDoodadUnbatched = frame.WmoDoodadUnbatchedScratch;
+                        long wmoSubLitFallbackStart = Stopwatch.GetTimestamp();
                         foreach (int visibleIndex in wmoBatchPlan.FallbackVisibleIndices)
                         {
                             VisibleWmoInstance visible = frame.Visibility.VisibleWmos[visibleIndex];
@@ -3324,7 +3336,10 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                                 _sceneLightManager);
                             AccumulateWmoRenderStats(frame, renderer.LastRenderStats, renderer.LastGroupAdmission);
                         }
+                        frame.WmoSubLitFallbackMs = TicksToMs(Stopwatch.GetTimestamp() - wmoSubLitFallbackStart);
+                        frame.WmoSubLitFallbackPeakMs = Math.Max(frame.WmoSubLitFallbackPeakMs, frame.WmoSubLitFallbackMs);
 
+                        long wmoSubBatchesStart = Stopwatch.GetTimestamp();
                         foreach (WorldObjectPassCoordinator.WorldWmoOpaqueBatch batch in wmoBatchPlan.Batches)
                         {
                             int firstVisibleIndex = batch.VisibleIndices[0];
@@ -3391,6 +3406,8 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                                 lighting.AmbientColor,
                                 _sceneLightManager);
                         }
+                        frame.WmoSubBatchesDoodadsMs = TicksToMs(Stopwatch.GetTimestamp() - wmoSubBatchesStart);
+                        frame.WmoSubBatchesDoodadsPeakMs = Math.Max(frame.WmoSubBatchesDoodadsPeakMs, frame.WmoSubBatchesDoodadsMs);
 
                         foreach ((IModelRenderer renderer, List<Matrix4x4> transforms) in wmoDoodadBatchGroups)
                         {

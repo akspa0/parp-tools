@@ -121,6 +121,20 @@ internal sealed class WorldRenderFrame
     public double TerrainMs { get; set; }
     public double WmoVisibilityMs { get; set; }
     public double WmoSubmissionMs { get; set; }
+
+    // Spec 304 perf instrumentation: allocation-free sub-probes inside WmoSubmission, the stage
+    // that owns the recurring 121-138 ms hitch. Peaks are NOT cleared by Reset() — hitches are
+    // transient and a live reading almost never lands on the bad frame. The existing
+    // WorldScene.ResetRenderRegionPeaks() clears them on demand.
+    public double WmoSubResolveMs { get; set; }
+    public double WmoSubPlanMs { get; set; }
+    public double WmoSubLitFallbackMs { get; set; }
+    public double WmoSubBatchesDoodadsMs { get; set; }
+    public double WmoSubResolvePeakMs { get; set; }
+    public double WmoSubPlanPeakMs { get; set; }
+    public double WmoSubLitFallbackPeakMs { get; set; }
+    public double WmoSubBatchesDoodadsPeakMs { get; set; }
+
     public double WmoTransparentSubmissionMs { get; set; }
     public double MdxAnimationMs { get; set; }
     public double MdxVisibilityMs { get; set; }
@@ -279,6 +293,14 @@ internal sealed class WorldRenderFrame
             WmoAdmission = WmoAdmission.ToStats(),
             OpaqueModelSubmission = OpaqueModelSubmission.ToStats(),
             TransparentModelSubmission = TransparentModelSubmission.ToStats(),
+            WmoSubResolveMs = WmoSubResolveMs,
+            WmoSubPlanMs = WmoSubPlanMs,
+            WmoSubLitFallbackMs = WmoSubLitFallbackMs,
+            WmoSubBatchesDoodadsMs = WmoSubBatchesDoodadsMs,
+            WmoSubResolvePeakMs = WmoSubResolvePeakMs,
+            WmoSubPlanPeakMs = WmoSubPlanPeakMs,
+            WmoSubLitFallbackPeakMs = WmoSubLitFallbackPeakMs,
+            WmoSubBatchesDoodadsPeakMs = WmoSubBatchesDoodadsPeakMs,
         };
     }
 }

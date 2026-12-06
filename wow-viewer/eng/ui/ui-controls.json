@@ -1555,6 +1555,14 @@
       "visible": true
     },
     {
+      "id": "weak-signal-rail-icon",
+      "label": "Weak Signal",
+      "region": "Right action bar",
+      "shortcut": null,
+      "help": "Open Archaeology page 0: Weak Signal & Stratigraphy (amplifier, restore, Z range, auto-scale, factor presets)",
+      "visible": true
+    },
+    {
       "id": "workspace",
       "label": "Workspace",
       "region": "Left action bar",

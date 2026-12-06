@@ -86,6 +86,7 @@ internal sealed class ViewerActionBarsService
         ImGui.Separator();
         DrawActionBarIcon("Editor", "ActionEditor", IconKind.Editor, size, "Open the Editor workbench: placement authoring, terrain tools, data I/O, and converters", () => _host.UiManager.ToggleDestinationDock(WorkbenchTab.Editor), dockOpen && destination == WorkbenchTab.Editor);
         DrawActionBarIcon("Archaeology", "ActionArchaeology", IconKind.Archaeology, size, "Open the Archaeology workbench: weak signal, UniqueId timeline, layers, playback, and cartography", () => _host.UiManager.ToggleDestinationDock(WorkbenchTab.Archaeology), dockOpen && destination == WorkbenchTab.Archaeology);
+        DrawActionBarIcon("Weak Signal", "ActionWeakSignal", IconKind.Diagnostics, size, "Open Archaeology page 0: Weak Signal & Stratigraphy (amplifier, restore, Z range, auto-scale, factor presets)", () => _host.UiManager.OpenDestinationPage(WorkbenchTab.Archaeology, 0), dockOpen && destination == WorkbenchTab.Archaeology && _host.ActiveBottomTabIndex == 0);
     }
 
     internal void DrawToolWindows()

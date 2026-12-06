@@ -208,8 +208,20 @@ internal sealed partial class PerfPanelService
             double objectPhaseResidualNow = Math.Max(0,
                 _worldScene.ObjectPhasePrepareMs - _worldScene.AudioRuntimeUpdateMs - _worldScene.Pm4OverlayWindowMs);
             ImGui.Text($"{"    other (unprobed remainder)",-32} now {objectPhaseResidualNow,7:0.00}       (peak: subdivide)");
+
+            // Spec 304: sub-probes inside WmoSubmission, the stage that owns the recurring
+            // 121-138 ms hitch. Peaks persist across frames; the reset button below clears them.
+            ImGui.Separator();
+            ImGui.TextDisabled("Inside WmoSubmission (also in the stage table)");
+            WorldRenderFrameStats wmoSubStats = _worldScene.LastRenderFrameStats;
+            ImGui.Text($"{"  WmoSub resolve+lights",-32} now {wmoSubStats.WmoSubResolveMs,7:0.00}  peak {wmoSubStats.WmoSubResolvePeakMs,8:0.00} ms");
+            ImGui.Text($"{"  WmoSub plan batches",-32} now {wmoSubStats.WmoSubPlanMs,7:0.00}  peak {wmoSubStats.WmoSubPlanPeakMs,8:0.00} ms");
+            ImGui.Text($"{"  WmoSub lit-fallback draws",-32} now {wmoSubStats.WmoSubLitFallbackMs,7:0.00}  peak {wmoSubStats.WmoSubLitFallbackPeakMs,8:0.00} ms");
+            ImGui.Text($"{"  WmoSub batches+doodads",-32} now {wmoSubStats.WmoSubBatchesDoodadsMs,7:0.00}  peak {wmoSubStats.WmoSubBatchesDoodadsPeakMs,8:0.00} ms");
+
             if (ImGui.Button("Reset region peaks"))
                 _worldScene.ResetRenderRegionPeaks();
+            ImGui.TextDisabled("Reset also clears the WmoSub peaks above.");
             ImGui.TreePop();
         }
 
@@ -235,6 +247,14 @@ internal sealed partial class PerfPanelService
         if (snapshot.Hitches.Count > 0
             && ImGui.TreeNode($"Recent hitches ({snapshot.Hitches.Count})###FrameHistoryHitches"))
         {
+            // Spec 304 Proposal 3: current-frame scene-light counters on the hitch line so one
+            // screenshot separates unbatched lit-fallback draws from light-query cost. The suffix
+            // is the live frame's counters, not a per-hitch capture (WorldRenderHitch carries no
+            // lighting stats), so read it as context for the frozen hitch list.
+            SceneLightingFrameStats hitchLightStats = _worldScene.LastRenderFrameStats.SceneLighting;
+            string hitchLightSuffix = $"  | litFB {hitchLightStats.WmoPlacementsLitFallback} batched {hitchLightStats.WmoPlacementsBatched} q {hitchLightStats.QueryCount} cand {hitchLightStats.CandidatesTested}";
+            ImGui.TextDisabled("Suffix = live scene-light counters (current frame, not the hitch frame).");
+
             int shown = 0;
             for (int i = snapshot.Hitches.Count - 1; i >= 0 && shown < 12; i--, shown++)
             {
@@ -242,11 +262,11 @@ internal sealed partial class PerfPanelService
                 if (hitch.IsDominatedByUnaccountedTime)
                 {
                     ImGui.TextColored(new Vector4(1f, 0.55f, 0.2f, 1f),
-                        $"frame {hitch.FrameIndex}: {hitch.TotalCpuMs:0.0} ms  <- UNACCOUNTED ({hitch.UnaccountedMs:0.0} ms, no timer)  GC {hitch.GcPauseMs:0.0} ms");
+                        $"frame {hitch.FrameIndex}: {hitch.TotalCpuMs:0.0} ms  <- UNACCOUNTED ({hitch.UnaccountedMs:0.0} ms, no timer)  GC {hitch.GcPauseMs:0.0} ms{hitchLightSuffix}");
                 }
                 else
                 {
-                    ImGui.Text($"frame {hitch.FrameIndex}: {hitch.TotalCpuMs:0.0} ms  <- {hitch.DominantStage} ({hitch.DominantStageMs:0.0} ms)  GC {hitch.GcPauseMs:0.0} ms");
+                    ImGui.Text($"frame {hitch.FrameIndex}: {hitch.TotalCpuMs:0.0} ms  <- {hitch.DominantStage} ({hitch.DominantStageMs:0.0} ms)  GC {hitch.GcPauseMs:0.0} ms{hitchLightSuffix}");
                 }
             }
             ImGui.TreePop();
