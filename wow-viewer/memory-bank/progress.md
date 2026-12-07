@@ -4,6 +4,20 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — `2D residuals` probe + live driver run (Spec 279)
+
+Implemented `Pm4SteepnessGeneralityProbe` (`pm4 2d-residuals-whole-map-steepness-generality-mcnr`, `0ffd8186`) and
+ran `pm4 research drive --max-iterations 5 --stop-on-failure` live (driver outputs committed `81486368`, then
+emitted `probe-spec.json` for **`P3 nodes`**). Across `502` MPRR tiles (`280` with companion root ADTs, `222` without;
+`33_38`/`42_49` confirmed absent): **whole-map steepness generality confirmed** — `201/207` subdivided steep tiles have
+`small > large` (`187` at ratio ≥ `2×`), corpus small-leaf (`1x1`+`2x2`) steep rate `664,218/2,583,904 = 0.2571` vs
+large-leaf (`16x16`+`32x32`) `1,472,622/58,650,368 = 0.0251` (`10.24×` enrichment; `14_50` reproduces `57.98×`;
+all 6 controls pass). **`MVER`/`MCNR` conflict resolved:** across `280/280` companion ADTs (`71,680` `MCNK`s,
+`3,512,320` interior samples), `MVER` chunk size at `+4` is `4` (misread in Phase 2D) while `MVER` payload at `+8` is
+`18`, and `MCVT` heightfield finite-difference `nz` matches `MCNR` byte `+2` at `MAE = 0.0152` (vs `0.8663`/`0.8660`
+for `+0`/`+1`). Receipt stub `research-drive-2D_residuals-2026-12-07.md`; build `0` errors; `36/36` focused tests pass;
+`pm4 research docs --check` `current`; `status` `0` drift. No runtime/visual proof.
+
 ## 2026-12-07 — Harness `research-question` unlock + T021 live driver run (Spec 279)
 
 Extended `Pm4ResearchHarnessSupport` and `Pm4ResearchDriveSupport` (`IsAnalyzableKind`) so `next`/`spec`/`drive`
