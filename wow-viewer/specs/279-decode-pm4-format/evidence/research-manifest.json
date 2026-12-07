@@ -35,6 +35,13 @@
       "description": "Read-only MSLK adjacency-component metrics and one-way link classification."
     },
     {
+      "command": "generator-stage",
+      "rowId": null,
+      "invocation": "support-class",
+      "fixtures": ["corpus", "companion-adt"],
+      "description": "Read-only Titi L313-355 stage-1 per-model ring probe: MSUR rings mapped to WMO model coordinates via inverse MODF transform, with self/different-model/shuffled controls (no register row; new upstream claim)."
+    },
+    {
       "command": "mprl-0x14",
       "rowId": "Q11",
       "invocation": "support-class",

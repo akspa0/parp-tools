@@ -4,6 +4,22 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — Titi upstream delta + stage-1 generator probe (Spec 279)
+
+Operator-relayed Titi quotes reframed the research toward pre-M2/WMO mesh export optimization.
+Re-fetched the authority doc: 42,112 bytes vs prior 101,885 (469 insertions / 1,050 deletions);
+new `How the generator was built` section (L313–355) states a two-stage reconstruction — stage 1
+per model in model coordinates (WMOs only, shared by every placement), stage 2 per placement in
+float32 world coordinates. Delta receipt `titi-upstream-delta-2026-12-07.md`. Delegated a read-only
+`Pm4GeneratorStageProbe` + `inspect pm4 generator-stage` CLI + 9 focused tests: inverse MODF transform
+maps MSUR rings to model coordinates, grouped by resolved model, with self/different-model/shuffled
+controls. **Partially answered**: real per-model signal `3,236/36,442 = 0.0888` vs 0/1,815
+different-model and 0/22,335 shuffled; too low to confirm stage 1 as stated. 50.5% polygons
+unmatched, 39% of matched rings ambiguous, 88 models excluded by caps; PM4 stores only post-stage-2
+rings. Receipt `phase-2k-generator-stage-2026-12-07.md`; manifest row added (`rowId: null`);
+register unchanged. Build 0 errors; 9/9 focused tests. No runtime/visual proof. An unrequested
+About-box credit line added by the delegated slice was reverted.
+
 ## 2026-12-07 — Ground-effects perf regression fix (Spec 259)
 
 Operator A/B: ground effects ON → sub-1 FPS, OFF → 60 FPS on `Azeroth.wdt` tile `34_24`. Ranked code
