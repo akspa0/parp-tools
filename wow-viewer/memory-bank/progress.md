@@ -4,6 +4,20 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — Q18 stretched-surface vertical-extent probe + third live driver run (Spec 279)
+
+Implemented the probe the driver emitted (`Pm4StretchedSurfaceVerticalExtentProbe` +
+`pm4 q18-what-sets-the-vertical-extent-of-stretched-0`), registered it, and ran
+`pm4 research drive --max-iterations 5 --stop-on-failure` live: Q18 ran (exit 0), receipt stub written,
+manifest `probed=true`, committed (`6f0b32a5`), then the driver hit Q20 (no probe) and emitted its spec.
+**Neither named rival explains the vertex Z:** on 100,920 stretched `_0x1c == 0` surfaces (352,219
+vertices), ground (MCVT) median residual `42.10` yd / within-0.1 rate `0.0009`; water (MH2O) median
+`18.82` yd / within-0.1 rate `0.0055`. Water is the better rival but both are far above tolerance, so
+the result supports the "other vertical extent source" rival. Controls separate (shuffled ground
+`+65.18`, shuffled water `+82.42`, wrong-tile `+5.72`/`+9.14`); missing companion does not crash. Q18
+stays `Partially answered`. Receipt `phase-2v-stretched-surface-vertical-extent-2026-12-07.md`; driver
+stub `research-drive-Q18-2026-12-07.md`. Build 0 errors; 10/10 focused tests. No runtime/visual proof.
+
 ## 2026-12-07 — Q09 MSPV/MSPI path-kind probe + second live driver run (Spec 279)
 
 Implemented the probe the driver emitted (`Pm4MspvMspiPathKindProbe` + `pm4 q09-mspv-mspi-path-kinds`),
