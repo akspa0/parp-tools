@@ -491,11 +491,13 @@ internal static class Pm4ResearchHarnessSupport
 
     internal static NextRecommendation? RecommendNext(ResearchManifest manifest)
     {
+        // Unprobed questions outrank probed ones regardless of priority, so the automated driver
+        // always advances to a question that still needs a probe before re-running a probed one.
         ResearchRow? best = manifest.Rows
             .Where(r => !r.OperatorBlocked && !IsClosed(r.Status) && IsOpenOrPartial(r))
             .Where(r => string.Equals(r.Kind, "format-question", StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(r => PriorityRank.TryGetValue(r.Priority, out int p) ? p : 0)
-            .ThenBy(r => r.Probed)
+            .OrderBy(r => r.Probed)
+            .ThenByDescending(r => PriorityRank.TryGetValue(r.Priority, out int p) ? p : 0)
             .ThenByDescending(r => !string.IsNullOrWhiteSpace(r.ProbeCommand))
             .ThenBy(r => r.Id, StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault();
