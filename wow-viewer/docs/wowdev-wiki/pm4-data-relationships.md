@@ -179,6 +179,8 @@ flowchart LR
 
 `LinkId` packs `0xFFFF0000 | (tileY << 8) | tileX`. `RefIndex` is the target tile's `MSUR` index. Cross-tile links are structurally sound: 0 out-of-range target indices, 91% reciprocal. The only gap is 1,114 links to tiles with no PM4 on disk.
 
+The upper half of `LinkId` is `0xFFFF` in `1,273,335 / 1,273,335` records — `1,272,221 / 1,272,221` present-target and `1,114 / 1,114` absent-target — with zero rate spread, zero chi-square and zero shuffled/wrong-target control deltas. It is a constant marker, not a bit field varying by target presence; the out-of-range group is empty. [Receipt: Spec 279 phase 2Y](../../specs/279-decode-pm4-format/evidence/phase-2y-mslk-upper-half-2026-12-07.md)
+
 ---
 
 ## 4. Query / consumption flow
@@ -306,6 +308,7 @@ Each row is unverified by a local receipt or a Titi Verified label; the next tes
 | `MSUR._0x10` exact plane-distance convention | Open | Compare rival plane formulas against raw polygon geometry with a wrong-formula control. |
 | `MSCN` centroid shifts (~32% of polygon points) | Partial | Area-centroid arm plus addressed-target contact test with shuffled-point control. |
 | `MSLK` flag `0x04` and bit `0x10` mechanisms | Partial | Re-derive from endpoint-on-target rate, collinearity and height delta with shuffled-flag controls. |
+| `MSLK._0x0c` upper half | Constant `0xFFFF` marker supported; semantic role open | Group comparison and contingency complete (zero spread, zero chi-square, zero control deltas); what the marker denotes remains unestablished. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2y-mslk-upper-half-2026-12-07.md) |
 | MPRL edge-point sampling rule | Open | Test candidate rules on the same denominator with shuffled-edge controls. |
 | Rotation for placement reconstruction | Open | One instance with a known `MODF` row; operator-owned if a client root is needed. |
 | M2 placement/scale from PM4 walkable corridors | Supported as a placement/scale constraint signal | Covered-in-footprint recall `0.6191` vs `0.1035` shuffled-placement and `0.2956` shuffled-label; per-object identity (Q16) unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md) |

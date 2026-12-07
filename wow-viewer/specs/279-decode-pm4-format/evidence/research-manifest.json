@@ -64,6 +64,15 @@
       "description": "Read-only probe for Q07: Remaining MSLK._0x00 bits"
     },
     {
+      "command": "q08-mslk-0x0c-upper-half",
+      "rowId": "Q08",
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus"
+      ],
+      "description": "Read-only probe for Q08: MSLK._0x0c upper half"
+    },
+    {
       "command": "q09-mspv-mspi-path-kinds",
       "rowId": "Q09",
       "invocation": "support-class",
@@ -334,7 +343,7 @@
       "nextTest": "Compare upper-half bits across present-target, absent-target and out-of-range groups with a shuffled-address control; then reconcile reference section 4.2 with section 4.13. Read-only probe.",
       "operatorBlocked": false,
       "receiptPath": "phase-5-open-questions-2026-10-20.md",
-      "probeCommand": null,
+      "probeCommand": "q08-mslk-0x0c-upper-half",
       "fixtures": [
         "corpus"
       ]

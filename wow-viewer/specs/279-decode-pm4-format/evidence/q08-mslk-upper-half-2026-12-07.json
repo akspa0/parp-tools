@@ -1,0 +1,123 @@
+{
+  "InputDirectory": "i:\\parp\\parp-tools\\wow-viewer/test_data/development/World/Maps/development",
+  "FilesTotal": 502,
+  "FilesZeroByte": 114,
+  "FilesWithMslk": 305,
+  "MslkRecords": 1273335,
+  "ShuffleSeed": 20261206,
+  "Groups": [
+    {
+      "Label": "present-target",
+      "Links": 1272221,
+      "FffffCount": 1272221,
+      "NonFffffCount": 0,
+      "FffffRate": 1,
+      "DistinctUpperHalves": 1,
+      "Distribution": [
+        {
+          "UpperHalf": 65535,
+          "Count": 1272221,
+          "Rate": 1
+        }
+      ],
+      "Inconclusive": false,
+      "Note": ""
+    },
+    {
+      "Label": "absent-target",
+      "Links": 1114,
+      "FffffCount": 1114,
+      "NonFffffCount": 0,
+      "FffffRate": 1,
+      "DistinctUpperHalves": 1,
+      "Distribution": [
+        {
+          "UpperHalf": 65535,
+          "Count": 1114,
+          "Rate": 1
+        }
+      ],
+      "Inconclusive": false,
+      "Note": ""
+    },
+    {
+      "Label": "out-of-range",
+      "Links": 0,
+      "FffffCount": 0,
+      "NonFffffCount": 0,
+      "FffffRate": 0,
+      "DistinctUpperHalves": 0,
+      "Distribution": [],
+      "Inconclusive": true,
+      "Note": "below minimum denominator 100; rate reported but not treated as a result"
+    }
+  ],
+  "Contingency": {
+    "TotalLinks": 1273335,
+    "FffffTotal": 1273335,
+    "NonFffffTotal": 0,
+    "FffffRate": 1,
+    "RateSpread": 0,
+    "ChiSquare": 0,
+    "CramersV": 0,
+    "VariesWithPresence": false,
+    "Note": "no non-0xFFFF upper half in any group; chi-square and Cramer\u0027s V are 0 by definition (constant marker)"
+  },
+  "Controls": [
+    {
+      "Name": "positive_presentTargetFFFF",
+      "Role": "positive",
+      "Denominator": 1272221,
+      "Hits": 1272221,
+      "Rate": 1,
+      "Delta": 0,
+      "Passed": true,
+      "Criterion": "present-target group upper half == 0xFFFF rate \u003E 0.99 (the discriminating population in the register next test)"
+    },
+    {
+      "Name": "negative_shuffledAddresses",
+      "Role": "negative",
+      "Denominator": 1273335,
+      "Hits": 1273335,
+      "Rate": 1,
+      "Delta": 0,
+      "Passed": true,
+      "Criterion": "max per-group |rate - shuffled rate| \u003C 0.01 after fixed-seed (20261206) permutation of target-group labels"
+    },
+    {
+      "Name": "negative_wrongTarget",
+      "Role": "wrong-target",
+      "Denominator": 1273335,
+      "Hits": 1273335,
+      "Rate": 1,
+      "Delta": 0,
+      "Passed": true,
+      "Criterion": "max per-group |rate - wrong-target rate| \u003C 0.01 after reclassifying with X = (X\u002B1) mod 256"
+    },
+    {
+      "Name": "fixture_zeroByteMissingCompanion",
+      "Role": "fixture",
+      "Denominator": 1,
+      "Hits": 1,
+      "Rate": 1,
+      "Delta": 0,
+      "Passed": true,
+      "Criterion": "zero-byte PM4 skipped=114; companion present=False, files=0, zero-byte=0; probe completed without crash"
+    }
+  ],
+  "Companion": {
+    "Present": false,
+    "FilesTotal": 0,
+    "FilesZeroByte": 0
+  },
+  "Notes": [
+    "Field layout verified against Pm4ResearchReader.ParseMslk (20-byte stride): 0x0c is u32 LinkId; upper half = (LinkId \u003E\u003E 16) \u0026 0xFFFF.",
+    "Target presence is classified from the LOW 16 bits only (X = low byte, Y = next byte) plus RefIndex vs the addressed tile\u0027s MSUR count; the upper half under test is never used to classify, so a varying upper half cannot hide from the group assignment.",
+    "present-target: addressed tile exists and RefIndex \u003C its MSUR count; absent-target: addressed tile missing from corpus; out-of-range: addressed tile exists but RefIndex \u003E= its MSUR count.",
+    "Contingency is a 3x2 chi-square (group x {0xFFFF, other}), df=2; Cramer\u0027s V = sqrt(chi2/N). When no non-0xFFFF value exists, chi2 and V are 0 by definition.",
+    "Groups below 100 links are marked inconclusive; rates are still reported with denominators.",
+    "Shuffled-address and wrong-target controls use the fixed manifest seed 20261206; wrong target = (X\u002B1) mod 256 with the same Y.",
+    "The companion fixture is census-only: no companion bytes are read; a missing or zero-byte companion directory must not crash the probe.",
+    "Read-only: no production reader, writer, viewer, client root, GPU or training path is touched. Compilation and unit tests never prove runtime, visual, FPS, audio or real-client behaviour."
+  ]
+}

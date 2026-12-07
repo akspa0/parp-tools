@@ -2484,6 +2484,9 @@ case "export-adt-terrain":
 		case "q07-remaining-mslk-0x00-bits":
 			WowViewer.Tool.Inspect.Pm4MslkFlagBitSupport.Run(tail);
 			break;
+		case "q08-mslk-0x0c-upper-half":
+			WowViewer.Tool.Inspect.Pm4MslkUpperHalfSupport.Run(tail);
+			break;
 		case "q09-mspv-mspi-path-kinds":
 			WowViewer.Tool.Inspect.Pm4MspvMspiPathKindSupport.Run(tail);
 			break;
@@ -11048,6 +11051,7 @@ static void ShowPm4Usage()
 	Console.WriteLine("  pm4 q03-msur-0x00-finer-classes-beyond-0x03-0x10-0x1 --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 mslk-adjacency --input <directory> [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 q07-remaining-mslk-0x00-bits --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
+	Console.WriteLine("  pm4 q08-mslk-0x0c-upper-half --input <directory> [--companion-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 q09-mspv-mspi-path-kinds --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 q18-what-sets-the-vertical-extent-of-stretched-0 --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 q20-whether-msur-floor-surfaces-are-a-further-te --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");

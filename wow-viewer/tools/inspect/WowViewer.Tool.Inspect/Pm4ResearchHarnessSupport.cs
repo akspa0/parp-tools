@@ -718,6 +718,9 @@ internal static class Pm4ResearchHarnessSupport
             case "q07-remaining-mslk-0x00-bits":
                 Pm4MslkFlagBitSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
                 break;
+            case "q08-mslk-0x0c-upper-half":
+                Pm4MslkUpperHalfSupport.Run(["--input", corpus, "--output", reportPath]);
+                break;
             case "q09-mspv-mspi-path-kinds":
                 Pm4MspvMspiPathKindSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
                 break;

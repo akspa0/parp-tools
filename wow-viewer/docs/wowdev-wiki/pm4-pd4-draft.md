@@ -128,6 +128,8 @@ Titi's renderer shows these floors with its `Unplaced WMOs` toggle and marks cla
 
 Each `MSUR` owns the contiguous run `MSLK[0x18 .. +0x02)`. `RefIndex` names a neighbouring surface. Same-tile reciprocity is 98.76%; cross-tile reciprocity is 91.0% (`14,356 / 15,773`). `1,114` cross-tile links target a tile with no PM4 on disk. [Receipt: Spec 304 anomaly sweep](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md)
 
+The upper half of `0x0C` is `0xFFFF` in `1,273,335 / 1,273,335` records: `1,272,221 / 1,272,221` present-target and `1,114 / 1,114` absent-target, with zero rate spread and zero chi-square in the 3x2 contingency. Shuffled-address and wrong-target controls both have delta `0.0000`, so the upper half is a constant marker, not a bit field varying by target presence. The out-of-range group is empty on this corpus. [Receipt: Spec 279 phase 2Y](../../specs/279-decode-pm4-format/evidence/phase-2y-mslk-upper-half-2026-12-07.md)
+
 Connection flags: bit `0` = fully shared edge, no portal; bit `1` = partly shared edge with a 2-yard vertical portal quad; bit `3` (`0x08`) = target is higher (median `+0.98` yd); bit `2` (`0x04`) = non-collinear target edges; bit `4` (`0x10`) = local WMO-only (meaning open). [Titi Verified for bits 0/1/2/3; Working for bit 4] Spec 304 verified `672,246 / 672,246` flag-1 edge ordinals. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)
 
 `47.03%` of links carry an `MSPI`/`MSPV` portal window — vertical quads (0% Z-dominant). The rest are open passages.
@@ -304,6 +306,7 @@ Each row is unverified by a local receipt or a Titi Verified label. The next tes
 | What sets the vertical extent of stretched `_0x1C == 0` surfaces | Partial | Per-vertex over-water test against `MH2O` and ADT ground with a shuffled-vertex control. |
 | `MVER` high byte `0x30` on PM4 | Partial | Fingerprint a second independently identified build and compare version words. |
 | `MSLK` flag `0x04` and bit `0x10` mechanisms | Partial | Re-derive flag semantics from endpoint-on-target rate, collinearity and height delta with shuffled-flag controls. |
+| `MSLK._0x0c` upper half | Constant `0xFFFF` marker supported; semantic role open | Group comparison and contingency complete (zero spread, zero chi-square, zero control deltas); what the marker denotes remains unestablished. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2y-mslk-upper-half-2026-12-07.md) |
 | Rotation for placement reconstruction | Open | One instance with a known `MODF` row; operator-owned if a client root is needed. |
 | Whether ground-level `MSUR` surfaces are a further terrain-height source | Partial | Compare floor vertices to companion `MCVT` and `MPRL` samples on the same tiles with a shuffled-vertex control. |
 | M2 placement/scale from PM4 walkable corridors | Supported as a placement/scale constraint signal | Covered-in-footprint recall `0.6191` vs `0.1035` shuffled-placement and `0.2956` shuffled-label; per-object identity (Q16) unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md) |
