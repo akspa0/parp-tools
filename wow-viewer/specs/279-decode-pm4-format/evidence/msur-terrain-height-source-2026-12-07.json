@@ -1,0 +1,123 @@
+{
+  "InputDirectory": "i:\\parp\\parp-tools\\wow-viewer/test_data/development/World/Maps/development",
+  "AdtDirectory": "i:\\parp\\parp-tools\\wow-viewer/test_data/development/World/Maps/development",
+  "FilesTotal": 616,
+  "FilesZeroByte": 114,
+  "FilesWithMsur": 309,
+  "TilesWithCompanionAdt": 123,
+  "FloorSurfaces": 184356,
+  "FloorVertices": 366632,
+  "MprlContacts": 178588,
+  "ToleranceYards": 0.1,
+  "Sources": [
+    {
+      "Name": "msur-floor-vertices",
+      "Source": "MSUR floor vertices (class 0x03) as terrain-height samples",
+      "TotalSamples": 366632,
+      "Denominator": 108785,
+      "WithinTolerance": 129,
+      "Coverage": 0.29671441663575465,
+      "Rate": 0.0011858252516431494,
+      "MedianAbsResidual": 53.30601119995117,
+      "MeanAbsResidual": 91.46679019015855,
+      "Detail": "bilinear MCVT ground at each distinct floor-vertex XY; within \u002B/-0.1 yd = 129/108785; coverage = 108785/366632",
+      "Verdict": "does-not-support-msur-floor-vertices-as-terrain-height"
+    },
+    {
+      "Name": "mprl-contacts",
+      "Source": "MPRL ground-contact samples as terrain-height source",
+      "TotalSamples": 178588,
+      "Denominator": 69652,
+      "WithinTolerance": 1450,
+      "Coverage": 0.39001500660738686,
+      "Rate": 0.020817779819674954,
+      "MedianAbsResidual": 24.724562644958496,
+      "MeanAbsResidual": 67.83216549716632,
+      "Detail": "bilinear MCVT ground at each MPRL contact XY; within \u002B/-0.1 yd = 1450/69652; coverage = 69652/178588",
+      "Verdict": "does-not-support-mprl-contacts-as-terrain-height"
+    },
+    {
+      "Name": "mprr-quadtree",
+      "Source": "MPRR terrain quadtree (no terrain Z)",
+      "TotalSamples": 0,
+      "Denominator": 0,
+      "WithinTolerance": 0,
+      "Coverage": null,
+      "Rate": null,
+      "MedianAbsResidual": null,
+      "MeanAbsResidual": null,
+      "Detail": "MPRR is a 16-byte adaptive quadtree; it carries classification and a quarter-yard liquid height, not a terrain Z. Structurally not a terrain-height source.",
+      "Verdict": "not-applicable (no terrain Z)"
+    }
+  ],
+  "Controls": [
+    {
+      "Name": "control-shuffled-vertex-msur",
+      "Role": "shuffled MSUR vertex Z (seed 20261206)",
+      "Denominator": 108785,
+      "WithinTolerance": 83,
+      "Rate": 0.0007629728363285379,
+      "MedianAbsResidual": 130.4717254638672,
+      "Delta": 77.16571426391602,
+      "Passed": true,
+      "Criterion": "control median absolute residual must exceed the true pairing"
+    },
+    {
+      "Name": "control-shuffled-vertex-mprl",
+      "Role": "shuffled MPRL contact Z (seed 20261206)",
+      "Denominator": 69652,
+      "WithinTolerance": 347,
+      "Rate": 0.004981910067191179,
+      "MedianAbsResidual": 57.77349090576172,
+      "Delta": 33.04892826080322,
+      "Passed": true,
+      "Criterion": "control median absolute residual must exceed the true pairing"
+    },
+    {
+      "Name": "control-wrong-tile-msur",
+      "Role": "wrong-tile companion ADT (MSUR)",
+      "Denominator": 108561,
+      "WithinTolerance": 252,
+      "Rate": 0.002321275596208583,
+      "MedianAbsResidual": 65.55201721191406,
+      "Delta": 12.24600601196289,
+      "Passed": true,
+      "Criterion": "control median absolute residual must exceed the true pairing"
+    },
+    {
+      "Name": "control-wrong-tile-mprl",
+      "Role": "wrong-tile companion ADT (MPRL)",
+      "Denominator": 69649,
+      "WithinTolerance": 904,
+      "Rate": 0.01297936797369668,
+      "MedianAbsResidual": 27.928512573242188,
+      "Delta": 3.2039499282836914,
+      "Passed": true,
+      "Criterion": "control median absolute residual must exceed the true pairing"
+    },
+    {
+      "Name": "control-missing-companion",
+      "Role": "missing/zero-byte companion ADT",
+      "Denominator": 0,
+      "WithinTolerance": 0,
+      "Rate": null,
+      "MedianAbsResidual": null,
+      "Delta": 0,
+      "Passed": true,
+      "Criterion": "a missing or zero-byte companion file must not crash the probe; tiles without a companion contribute no samples"
+    }
+  ],
+  "BetterSource": "MPRL contacts",
+  "BetterSourceDetail": "MPRL median 24.7246 \u003C MSUR median 53.3060 (den 69652/178588 vs 108785/366632)",
+  "Notes": [
+    "Authority: Titi PM4.md (https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md), the phase-2j MSUR placement-Z receipt and the phase-2v stretched-surface receipt; external/earlier claims, not local receipts.",
+    "Floor population = MSUR._0x00 == 0x03 (M2 doodad / ordinary floor) with \u003E= 3 indices; residual tolerance = \u002B/-0.1 yd; shuffle seed = 20261206.",
+    "MSUR floor vertices are distinct (file, MSVT index) pairs across the floor polygons; MPRL contacts are every MPRL record on the same tile. Both are converted to ADT placement space before sampling.",
+    "Companion ADT ground is bilinear from the 9x9 MCVT outer grid; the development corpus\u0027s ADTs are an older reversed-fourCC format with absolute, non-interleaved MCVT heights.",
+    "Coordinate mapping: MSVT placement = (MapOrigin - X, MapOrigin - Y, Z); MPRL placement = (MapOrigin - Z, MapOrigin - X, Y).",
+    "MPRR is reported as structurally inapplicable: it is a 16-byte adaptive quadtree with classification and a quarter-yard liquid height, not a terrain Z.",
+    "Wrong-tile control samples the same local position in a deterministically different tile; shuffled control permutes Z values with the fixed seed while keeping XY fixed.",
+    "A source with denominator 0 is reported as inconclusive, not as a result. No status is changed by this probe.",
+    "Read-only: no production reader, writer, viewer, client root, GPU or training path is touched. Compilation and synthetic unit tests never prove runtime, visual, FPS, audio or real-client behaviour."
+  ]
+}

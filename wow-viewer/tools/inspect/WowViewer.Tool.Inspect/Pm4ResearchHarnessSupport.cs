@@ -719,6 +719,9 @@ internal static class Pm4ResearchHarnessSupport
             case "q18-what-sets-the-vertical-extent-of-stretched-0":
                 Pm4StretchedSurfaceVerticalExtentSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
                 break;
+            case "q20-whether-msur-floor-surfaces-are-a-further-te":
+                Pm4MsurTerrainHeightSourceSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
+                break;
             case "mprl-0x14":
                 // The probe's own JSON writer uses default options and throws on NaN rates produced
                 // by zero-denominator files. Capture its deterministic console report instead.

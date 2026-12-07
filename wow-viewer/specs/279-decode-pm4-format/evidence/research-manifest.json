@@ -74,6 +74,16 @@
       "description": "Read-only probe for Q18: What sets the vertical extent of stretched _0x1c == 0 surfaces"
     },
     {
+      "command": "q20-whether-msur-floor-surfaces-are-a-further-te",
+      "rowId": "Q20",
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus",
+        "companion-adt"
+      ],
+      "description": "Read-only probe for Q20: Whether MSUR floor surfaces are a further terrain-height source"
+    },
+    {
       "command": "generator-stage",
       "rowId": null,
       "invocation": "support-class",
@@ -542,7 +552,7 @@
       "nextTest": "Compare MSUR floor vertices to companion ADT/MCVT heights and to MPRL samples on the same tiles, with a shuffled-vertex control; report coverage and median error for all three sources. Read-only probe.",
       "operatorBlocked": false,
       "receiptPath": "phase-5-open-questions-2026-10-20.md",
-      "probeCommand": null,
+      "probeCommand": "q20-whether-msur-floor-surfaces-are-a-further-te",
       "fixtures": [
         "corpus",
         "companion-adt"
