@@ -994,6 +994,13 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
         {
             LazyLoadWlLiquids();
         }
+
+        // Spec 304: resolve the active skybox model here, during scene construction, so the
+        // cold FileExists probes (stars fallback + canonical-path fallbacks) prime the data
+        // source cache before the first rendered frame. The per-frame Lighting call then
+        // short-circuits on the unchanged source path and costs ~0 ms. No skybox selection,
+        // LIT/DBC, fog or visual semantics change: this is the same call, just earlier.
+        _atmosphere.UpdateActiveSkyboxModel();
     }
 
     private TerrainAssetLoadPolicy ResolveTerrainAssetLoadPolicy(ITerrainAdapter adapter)
