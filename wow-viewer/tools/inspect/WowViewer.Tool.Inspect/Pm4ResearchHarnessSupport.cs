@@ -763,6 +763,9 @@ internal static class Pm4ResearchHarnessSupport
             case "t021-point-reference":
                 Pm4PointReferenceSupport.Run(["--input", corpus, "--output", reportPath]);
                 break;
+            case "2d-residuals-whole-map-steepness-generality-mcnr":
+                Pm4SteepnessGeneralitySupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
+                break;
             case "mprl-0x14":
                 // The probe's own JSON writer uses default options and throws on NaN rates produced
                 // by zero-denominator files. Capture its deterministic console report instead.

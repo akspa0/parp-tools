@@ -2505,6 +2505,9 @@ case "export-adt-terrain":
 		case "t021-point-reference":
 			WowViewer.Tool.Inspect.Pm4PointReferenceSupport.Run(tail);
 			break;
+		case "2d-residuals-whole-map-steepness-generality-mcnr":
+			WowViewer.Tool.Inspect.Pm4SteepnessGeneralitySupport.Run(tail);
+			break;
 		case "generator-stage":
 			WowViewer.Tool.Inspect.Pm4GeneratorStageSupport.Run(tail);
 			break;
@@ -11067,6 +11070,7 @@ static void ShowPm4Usage()
 	Console.WriteLine("  pm4 q18-what-sets-the-vertical-extent-of-stretched-0 --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 q20-whether-msur-floor-surfaces-are-a-further-te --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 t021-point-reference --input <directory> [--skip-point-candidates] [--output <repo-relative.json>]");
+	Console.WriteLine("  pm4 2d-residuals-whole-map-steepness-generality-mcnr --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 generator-stage --input <directory> [--adt-dir <dir>] [--transform <generator|no-half-turn|translation-only>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 stage1-reconstruct --input <directory> --wmo-dir <directory> [--mpq-dir <directory>] [--adt-dir <dir>] [--max-triangles-per-group <n>] [--no-cut|--cut <on|none>] [--single-placement] [--face-rule <current|authority>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 research <status|validate|run|next|drive|spec|docs> [--manifest <path>] [--output <json>] [--corpus <dir>] [--output-root <dir>]");

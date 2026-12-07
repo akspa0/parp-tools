@@ -130,6 +130,16 @@
       "description": "Read-only T021 MSCN/MPRL point-domain and subtype edge-ordinal probe (Pm4PointReferenceProbe)."
     },
     {
+      "command": "2d-residuals-whole-map-steepness-generality-mcnr",
+      "rowId": "2D residuals",
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus",
+        "companion-adt"
+      ],
+      "description": "Read-only probe for 2D residuals: Whole-map steepness generality, MCNR up-byte conflict, no companion ADT for 33_38/42_49"
+    },
+    {
       "command": "generator-stage",
       "rowId": null,
       "invocation": "support-class",
@@ -759,7 +769,7 @@
       "nextTest": "Extend the leaf-shape/steepness probe to the 29 tiles with companion ADTs; resolve MCNR up-byte with a known-normal control. Read-only probe.",
       "operatorBlocked": false,
       "receiptPath": "phase-2d-mprr-adaptive-quadtree-2026-12-05.md",
-      "probeCommand": null,
+      "probeCommand": "2d-residuals-whole-map-steepness-generality-mcnr",
       "fixtures": [
         "corpus",
         "companion-adt"
