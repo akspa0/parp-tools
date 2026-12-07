@@ -107,6 +107,23 @@ public readonly record struct WorldRenderFrameStats(
     public double WmoSubLitFallbackPeakMs { get; init; }
     public double WmoSubBatchesDoodadsPeakMs { get; init; }
 
+    /// <summary>
+    /// Spec 304: allocation-free sub-probes inside Lighting (current + peak since reset).
+    /// Peaks persist across frames so the one-time frame-0 stall survives until the UI samples it.
+    /// </summary>
+    public double LightingSubTimeOfDayMs { get; init; }
+    public double LightingSubLightServiceMs { get; init; }
+    public double LightingSubSkyboxMs { get; init; }
+    public double LightingSubLitEvalMs { get; init; }
+    public double LightingSubGlobalUpdateMs { get; init; }
+    public double LightingSubOverlayFogMs { get; init; }
+    public double LightingSubTimeOfDayPeakMs { get; init; }
+    public double LightingSubLightServicePeakMs { get; init; }
+    public double LightingSubSkyboxPeakMs { get; init; }
+    public double LightingSubLitEvalPeakMs { get; init; }
+    public double LightingSubGlobalUpdatePeakMs { get; init; }
+    public double LightingSubOverlayFogPeakMs { get; init; }
+
     public static WorldRenderFrameStats Empty { get; } = new(
         0,
         0,

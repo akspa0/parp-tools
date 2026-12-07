@@ -135,6 +135,21 @@ internal sealed class WorldRenderFrame
     public double WmoSubLitFallbackPeakMs { get; set; }
     public double WmoSubBatchesDoodadsPeakMs { get; set; }
 
+    // Spec 304: allocation-free sub-probes inside Lighting (current + peak since reset). Frame 0
+    // is the only frame with a ~500 ms Lighting value; these name which sub-step owns that cold path.
+    public double LightingSubTimeOfDayMs { get; set; }
+    public double LightingSubLightServiceMs { get; set; }
+    public double LightingSubSkyboxMs { get; set; }
+    public double LightingSubLitEvalMs { get; set; }
+    public double LightingSubGlobalUpdateMs { get; set; }
+    public double LightingSubOverlayFogMs { get; set; }
+    public double LightingSubTimeOfDayPeakMs { get; set; }
+    public double LightingSubLightServicePeakMs { get; set; }
+    public double LightingSubSkyboxPeakMs { get; set; }
+    public double LightingSubLitEvalPeakMs { get; set; }
+    public double LightingSubGlobalUpdatePeakMs { get; set; }
+    public double LightingSubOverlayFogPeakMs { get; set; }
+
     public double WmoTransparentSubmissionMs { get; set; }
     public double MdxAnimationMs { get; set; }
     public double MdxVisibilityMs { get; set; }
@@ -301,6 +316,18 @@ internal sealed class WorldRenderFrame
             WmoSubPlanPeakMs = WmoSubPlanPeakMs,
             WmoSubLitFallbackPeakMs = WmoSubLitFallbackPeakMs,
             WmoSubBatchesDoodadsPeakMs = WmoSubBatchesDoodadsPeakMs,
+            LightingSubTimeOfDayMs = LightingSubTimeOfDayMs,
+            LightingSubLightServiceMs = LightingSubLightServiceMs,
+            LightingSubSkyboxMs = LightingSubSkyboxMs,
+            LightingSubLitEvalMs = LightingSubLitEvalMs,
+            LightingSubGlobalUpdateMs = LightingSubGlobalUpdateMs,
+            LightingSubOverlayFogMs = LightingSubOverlayFogMs,
+            LightingSubTimeOfDayPeakMs = LightingSubTimeOfDayPeakMs,
+            LightingSubLightServicePeakMs = LightingSubLightServicePeakMs,
+            LightingSubSkyboxPeakMs = LightingSubSkyboxPeakMs,
+            LightingSubLitEvalPeakMs = LightingSubLitEvalPeakMs,
+            LightingSubGlobalUpdatePeakMs = LightingSubGlobalUpdatePeakMs,
+            LightingSubOverlayFogPeakMs = LightingSubOverlayFogPeakMs,
         };
     }
 }

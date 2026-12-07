@@ -219,9 +219,20 @@ internal sealed partial class PerfPanelService
             ImGui.Text($"{"  WmoSub lit-fallback draws",-32} now {wmoSubStats.WmoSubLitFallbackMs,7:0.00}  peak {wmoSubStats.WmoSubLitFallbackPeakMs,8:0.00} ms");
             ImGui.Text($"{"  WmoSub batches+doodads",-32} now {wmoSubStats.WmoSubBatchesDoodadsMs,7:0.00}  peak {wmoSubStats.WmoSubBatchesDoodadsPeakMs,8:0.00} ms");
 
+            // Spec 304: frame 0 Lighting is a one-time ~500 ms stall (median 0.01 ms). Peaks are
+            // the only way to read it after the fact; the reset button below clears them too.
+            ImGui.Separator();
+            ImGui.TextDisabled("Inside Lighting (also in the stage table) - frame 0 cold path");
+            ImGui.Text($"{"  Lighting time-of-day",-32} now {wmoSubStats.LightingSubTimeOfDayMs,7:0.00}  peak {wmoSubStats.LightingSubTimeOfDayPeakMs,8:0.00} ms");
+            ImGui.Text($"{"  Lighting light-service",-32} now {wmoSubStats.LightingSubLightServiceMs,7:0.00}  peak {wmoSubStats.LightingSubLightServicePeakMs,8:0.00} ms");
+            ImGui.Text($"{"  Lighting skybox resolve",-32} now {wmoSubStats.LightingSubSkyboxMs,7:0.00}  peak {wmoSubStats.LightingSubSkyboxPeakMs,8:0.00} ms");
+            ImGui.Text($"{"  Lighting LIT evaluate",-32} now {wmoSubStats.LightingSubLitEvalMs,7:0.00}  peak {wmoSubStats.LightingSubLitEvalPeakMs,8:0.00} ms");
+            ImGui.Text($"{"  Lighting global+skydome",-32} now {wmoSubStats.LightingSubGlobalUpdateMs,7:0.00}  peak {wmoSubStats.LightingSubGlobalUpdatePeakMs,8:0.00} ms");
+            ImGui.Text($"{"  Lighting DBC/LIT+fog",-32} now {wmoSubStats.LightingSubOverlayFogMs,7:0.00}  peak {wmoSubStats.LightingSubOverlayFogPeakMs,8:0.00} ms");
+
             if (ImGui.Button("Reset region peaks"))
                 _worldScene.ResetRenderRegionPeaks();
-            ImGui.TextDisabled("Reset also clears the WmoSub peaks above.");
+            ImGui.TextDisabled("Reset also clears the WmoSub and Lighting peaks above.");
             ImGui.TreePop();
         }
 

@@ -363,6 +363,12 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
         _renderFrame.WmoSubPlanPeakMs = 0;
         _renderFrame.WmoSubLitFallbackPeakMs = 0;
         _renderFrame.WmoSubBatchesDoodadsPeakMs = 0;
+        _renderFrame.LightingSubTimeOfDayPeakMs = 0;
+        _renderFrame.LightingSubLightServicePeakMs = 0;
+        _renderFrame.LightingSubSkyboxPeakMs = 0;
+        _renderFrame.LightingSubLitEvalPeakMs = 0;
+        _renderFrame.LightingSubGlobalUpdatePeakMs = 0;
+        _renderFrame.LightingSubOverlayFogPeakMs = 0;
     }
 
     // Per-frame scratch, reused rather than reallocated. Named scratch, not cache: they are rebuilt
@@ -3023,7 +3029,12 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                     {
                         LitLoader.LitLightingSample? litSample = null;
                         string fogRecommendationSource;
+                        long lightSubTimeOfDayStart = Stopwatch.GetTimestamp();
                         AdvanceAutomaticTimeOfDay(lighting);
+                        frame.LightingSubTimeOfDayMs = TicksToMs(Stopwatch.GetTimestamp() - lightSubTimeOfDayStart);
+                        frame.LightingSubTimeOfDayPeakMs = Math.Max(frame.LightingSubTimeOfDayPeakMs, frame.LightingSubTimeOfDayMs);
+
+                        long lightSubServiceStart = Stopwatch.GetTimestamp();
                         if (_atmosphere._lightService != null)
                         {
                             // Light.dbc and LIT use the same native 0..2880 clock. Keep the DBC
@@ -3031,20 +3042,33 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                             _atmosphere._lightService.TimeOfDay = lighting.TimeOfDayUnits;
                             _atmosphere._lightService.Update(camPos);
                         }
-                        _atmosphere.UpdateActiveSkyboxModel();
+                        frame.LightingSubLightServiceMs = TicksToMs(Stopwatch.GetTimestamp() - lightSubServiceStart);
+                        frame.LightingSubLightServicePeakMs = Math.Max(frame.LightingSubLightServicePeakMs, frame.LightingSubLightServiceMs);
 
+                        long lightSubSkyboxStart = Stopwatch.GetTimestamp();
+                        _atmosphere.UpdateActiveSkyboxModel();
+                        frame.LightingSubSkyboxMs = TicksToMs(Stopwatch.GetTimestamp() - lightSubSkyboxStart);
+                        frame.LightingSubSkyboxPeakMs = Math.Max(frame.LightingSubSkyboxPeakMs, frame.LightingSubSkyboxMs);
+
+                        long lightSubLitEvalStart = Stopwatch.GetTimestamp();
                         if (_atmosphere._litLoader != null && _atmosphere._litLoader.HasData)
                             litSample = _atmosphere._litLoader.EvaluateLighting(camPos, lighting.GameTime);
+                        frame.LightingSubLitEvalMs = TicksToMs(Stopwatch.GetTimestamp() - lightSubLitEvalStart);
+                        frame.LightingSubLitEvalPeakMs = Math.Max(frame.LightingSubLitEvalPeakMs, frame.LightingSubLitEvalMs);
 
                         // The viewer global sun is unconditional. DBC/LightData colors and fog
                         // are spatial overlays; a missing record is therefore an identity case,
                         // never a reason to darken the terrain or retain a departed zone's fog.
+                        long lightSubGlobalStart = Stopwatch.GetTimestamp();
                         _atmosphere.RestoreGlobalViewerFogRange(lighting);
                         lighting.ClearExternalLighting();
                         lighting.Update();
                         _skyDome.UpdateFromLighting(lighting.GameTime, lighting.LightDirection);
+                        frame.LightingSubGlobalUpdateMs = TicksToMs(Stopwatch.GetTimestamp() - lightSubGlobalStart);
+                        frame.LightingSubGlobalUpdatePeakMs = Math.Max(frame.LightingSubGlobalUpdatePeakMs, frame.LightingSubGlobalUpdateMs);
                         fogRecommendationSource = "Global viewer light";
 
+                        long lightSubOverlayFogStart = Stopwatch.GetTimestamp();
                         if (_atmosphere._useLocalDbcLightingOverlay
                             && _atmosphere._lightService is { HasActiveLocalOverlay: true } localLighting)
                         {
@@ -3120,6 +3144,8 @@ public class WorldScene : ISceneRenderer, IPm4OverlayHost, IWorldSceneHost
                         fogStart = lighting.FogStart;
                         fogEnd = lighting.FogEnd;
                         _atmosphere._lastLitSample = litSample;
+                        frame.LightingSubOverlayFogMs = TicksToMs(Stopwatch.GetTimestamp() - lightSubOverlayFogStart);
+                        frame.LightingSubOverlayFogPeakMs = Math.Max(frame.LightingSubOverlayFogPeakMs, frame.LightingSubOverlayFogMs);
                     });
 
                     _lastHoverPickFogEnd = fogEnd;
