@@ -452,7 +452,8 @@
       "fixtures": [
         "corpus",
         "companion-adt"
-      ]
+      ],
+      "probed": true
     },
     {
       "id": "Q14",
