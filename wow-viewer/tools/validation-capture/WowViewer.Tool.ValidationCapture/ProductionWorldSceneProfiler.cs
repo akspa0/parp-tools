@@ -183,6 +183,14 @@ internal static class ProductionWorldSceneProfiler
                 wdtInput);
         }
 
+        if (IsAlphaWdt(bytes))
+        {
+            throw new NotSupportedException(
+                "Alpha 0.5.3 WDT input was resolved from the client archive. AlphaTerrainAdapter requires " +
+                "a local WDT path. Pass the extracted WDT file directly, e.g. " +
+                "--map-input \"<client-root>\\World\\Maps\\Azeroth\\Azeroth.wdt\".");
+        }
+
         return new ResolvedWdt(virtualPath, bytes, IsLocalFile: false);
     }
 

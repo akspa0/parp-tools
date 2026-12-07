@@ -408,16 +408,26 @@ The remaining seven CLI projects under `wow-viewer/tools/` follow the same `dotn
 
 Operator-owned command (agents must use `--dry-run` only; do not run GPU/client captures):
 
+**0.5.3 Alpha WDT — use a LOCAL WDT file path.** Alpha 0.5.3 stores every tile inside one monolithic
+`.wdt`; `AlphaTerrainAdapter` requires a local path, so an archive virtual path such as
+`World\Maps\Azeroth\Azeroth.wdt` is rejected. Point `--map-input` at the extracted local WDT:
+
 ```powershell
 dotnet run --project wow-viewer/tools/validation-capture/WowViewer.Tool.ValidationCapture/WowViewer.Tool.ValidationCapture.csproj -c Debug -- `
   profile-coldstart `
   --client-root "<client-root>" `
-  --map-input "World\Maps\Azeroth\Azeroth.wdt" `
+  --map-input "<client-root>\World\Maps\Azeroth\Azeroth.wdt" `
   --tile-x 38 --tile-y 23 `
   --output "wow-viewer/output/tmp/lighting-coldstart-38_23.json"
 ```
 
-`--tile-x 38 --tile-y 23` targets ADT `Azeroth_23_38.adt` (the profiler composes `Map_Y_X.adt`); use `--tile-x 39` for the alternate tile. `--frames` defaults to 5 and `--warmup-frames` defaults to 0. `--dry-run` validates inputs without creating a GL context. Supply an `--output` path inside the repository or an operator-managed output root — never a desktop or drive root.
+For a standard (non-Alpha) client, `--map-input` may instead be a virtual path inside the configured
+client, e.g. `World\Maps\Azeroth\Azeroth.wdt`. The profiler detects the WDT family from its bytes.
+
+`--tile-x 38 --tile-y 23` targets tile `38_23`; Alpha WDT skips the companion-ADT check because tiles
+live inside the WDT. `--frames` defaults to 5 and `--warmup-frames` defaults to 0. `--dry-run`
+validates inputs without creating a GL context. Supply an `--output` path inside the repository or an
+operator-managed output root — never a desktop or drive root.
 
 Expected JSON fields (default `System.Text.Json` naming — PascalCase, no custom converter):
 
