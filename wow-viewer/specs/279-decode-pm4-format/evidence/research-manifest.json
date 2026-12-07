@@ -346,7 +346,8 @@
       "probeCommand": "q08-mslk-0x0c-upper-half",
       "fixtures": [
         "corpus"
-      ]
+      ],
+      "probed": true
     },
     {
       "id": "Q09",
