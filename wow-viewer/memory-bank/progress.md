@@ -4,6 +4,17 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — Stage-1 matched-pair shape audit (Spec 279 phase-2q)
+
+Follow-up to phase-2p. New `Pm4Stage1ShapeAudit.cs` classifies the 28,105 non-matching exact-rule
+rings by nearest-centroid pairing: **over-merge 3,998 (14.23%)**, **under-merge 3,087 (10.98%)**,
+**cut remainder 266 (0.95%)**, **stage-2 alteration 2,516 (8.95%)**, **unclassified 18,238
+(64.89%)**. All four attributed classes separate from the shuffled control (real/shuffled
+2.80×/2.35×/36.6×/15.3×); matching control is 0 in every non-match bucket. **Over-merge is the
+largest attributed cause; cut remainder is negligible.** The dominant outcome is unclassified, so the
+classifier does not close the gap. Receipt `phase-2q-stage1-shape-audit-2026-12-07.md`. Build 0
+errors; 47/47 focused tests. No runtime/visual proof.
+
 ## 2026-12-07 — Stage-1 exact face rule + transform fit (Spec 279 phase-2p)
 
 Follow-up to phase-2o. Implemented Titi's exact collidable predicate `0x08 OR (0x20 AND NOT 0x04)`

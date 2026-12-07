@@ -738,6 +738,141 @@ public sealed class Pm4Stage1ReconstructionProbeTests
         Assert.Equal(1, report.Diagnostics.ReconstructedRings);
     }
 
+    [Fact]
+    public void ShapeAuditClassifiesOverMergeByContainment()
+    {
+        IReadOnlyList<Vector3> reconstructed = Quad(0, 0, 8, 0); // area 64
+        IReadOnlyList<Vector3> pm4 = Quad(0, 0, 4, 0); // area 16, inside the reconstructed ring
+
+        Pm4Stage1ShapeClass shape = Pm4Stage1ReconstructionProbe.ClassifyRingShape(
+            reconstructed, pm4, [pm4], reconstructedRingsSharingPm4Ring: 1);
+
+        Assert.Equal(Pm4Stage1ShapeClass.OverMerge, shape);
+    }
+
+    [Fact]
+    public void ShapeAuditClassifiesOverMergeByCoverage()
+    {
+        IReadOnlyList<Vector3> reconstructed = Quad(0, 0, 4, 0); // area 16
+        IReadOnlyList<Vector3> first = Quad(0, 0, 3.4f, 0); // area 11.56, ratio 1.38 < 1.5
+        IReadOnlyList<Vector3> second = Quad(0.5f, 0.5f, 3.4f, 0); // centroid inside the reconstructed ring
+
+        Pm4Stage1ShapeClass shape = Pm4Stage1ReconstructionProbe.ClassifyRingShape(
+            reconstructed, first, [first, second], reconstructedRingsSharingPm4Ring: 1);
+
+        Assert.Equal(Pm4Stage1ShapeClass.OverMerge, shape);
+    }
+
+    [Fact]
+    public void ShapeAuditClassifiesUnderMerge()
+    {
+        IReadOnlyList<Vector3> reconstructed = Quad(0, 0, 2, 0); // area 4
+        IReadOnlyList<Vector3> pm4 = Quad(0, 0, 4, 0); // area 16
+
+        Pm4Stage1ShapeClass shape = Pm4Stage1ReconstructionProbe.ClassifyRingShape(
+            reconstructed, pm4, [pm4], reconstructedRingsSharingPm4Ring: 2);
+
+        Assert.Equal(Pm4Stage1ShapeClass.UnderMerge, shape);
+    }
+
+    [Fact]
+    public void ShapeAuditClassifiesCutRemainder()
+    {
+        IReadOnlyList<Vector3> reconstructed = Quad(0, 0, 2, 0); // area 4, three corners on the PM4 boundary
+        IReadOnlyList<Vector3> pm4 = Quad(0, 0, 4, 0); // area 16
+
+        Pm4Stage1ShapeClass shape = Pm4Stage1ReconstructionProbe.ClassifyRingShape(
+            reconstructed, pm4, [pm4], reconstructedRingsSharingPm4Ring: 1);
+
+        Assert.Equal(Pm4Stage1ShapeClass.CutRemainder, shape);
+    }
+
+    [Fact]
+    public void ShapeAuditClassifiesStage2Alteration()
+    {
+        IReadOnlyList<Vector3> reconstructed = Quad(0.5f, 0, 4, 0); // same corner count, shifted 0.5 yd
+        IReadOnlyList<Vector3> pm4 = Quad(0, 0, 4, 0);
+
+        Pm4Stage1ShapeClass shape = Pm4Stage1ReconstructionProbe.ClassifyRingShape(
+            reconstructed, pm4, [pm4], reconstructedRingsSharingPm4Ring: 1);
+
+        Assert.Equal(Pm4Stage1ShapeClass.Stage2Alteration, shape);
+    }
+
+    [Fact]
+    public void ShapeAuditClassifiesUnclassified()
+    {
+        IReadOnlyList<Vector3> reconstructed = Tri((1, 1, 0), (2, 1, 0), (1, 2, 0)); // interior, 3 corners
+        IReadOnlyList<Vector3> pm4 = Quad(0, 0, 4, 0); // 4 corners, area 16
+
+        Pm4Stage1ShapeClass shape = Pm4Stage1ReconstructionProbe.ClassifyRingShape(
+            reconstructed, pm4, [pm4], reconstructedRingsSharingPm4Ring: 1);
+
+        Assert.Equal(Pm4Stage1ShapeClass.Unclassified, shape);
+    }
+
+    [Fact]
+    public void ShapeAuditMatchingControlIsNotBucketed()
+    {
+        IReadOnlyList<Vector3> square = Quad(0, 0, 4, 0);
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [square],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(square)],
+        };
+
+        Pm4Stage1ShapeAudit audit = Pm4Stage1ReconstructionProbe.BuildShapeAudit(reconstructed, pm4);
+
+        Assert.Equal(1, audit.ModelsAudited);
+        Assert.Equal(0, audit.NonMatchingRings);
+        Assert.Equal(1, audit.MatchingRings);
+        Assert.Equal(1, audit.MatchingControlMatches);
+        Assert.Equal(0, audit.MatchingControl.Total);
+    }
+
+    [Fact]
+    public void ShapeAuditShuffledControlDoesNotMatch()
+    {
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Quad(0, 0, 4, 0)],
+            ["b"] = [Quad(100, 0, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Quad(0, 0, 4, 0))],
+            ["b"] = [Ring(Quad(100, 0, 4, 0))],
+        };
+
+        Pm4Stage1ShapeAudit audit = Pm4Stage1ReconstructionProbe.BuildShapeAudit(reconstructed, pm4);
+
+        Assert.Equal(2, audit.ShuffledRings);
+        Assert.Equal(0, audit.ShuffledMatches);
+    }
+
+    [Fact]
+    public void ShapeAuditCountsOverMergeInModel()
+    {
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Quad(0, 0, 8, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Quad(0, 0, 4, 0))],
+        };
+
+        Pm4Stage1ShapeAudit audit = Pm4Stage1ReconstructionProbe.BuildShapeAudit(reconstructed, pm4);
+
+        Assert.Equal(1, audit.NonMatchingRings);
+        Assert.Equal(1, audit.NonMatching.OverMerge);
+        Assert.Single(audit.Examples);
+        Assert.Equal(Pm4Stage1ShapeClass.OverMerge, audit.Examples[0].Class);
+    }
+
     private static Pm4GeneratorStagePlacement Placement(string model, int index)
         => new(index, "0_0", 0, 0, index, model, index,
             Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero);

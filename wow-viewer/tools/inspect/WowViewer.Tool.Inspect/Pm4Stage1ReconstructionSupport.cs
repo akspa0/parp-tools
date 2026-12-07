@@ -87,6 +87,7 @@ internal static class Pm4Stage1ReconstructionSupport
             }
         }
         bool fitTransform = args.Contains("--fit-transform", StringComparer.OrdinalIgnoreCase);
+        bool shapeAudit = args.Contains("--shape-audit", StringComparer.OrdinalIgnoreCase);
         string? output = Option(args, "--output", "-o");
 
         // Method-scoped using keeps the catalog alive for the whole analysis and disposes on every
@@ -114,7 +115,7 @@ internal static class Pm4Stage1ReconstructionSupport
 
         Pm4Stage1Report report = Pm4Stage1ReconstructionProbe.AnalyzeDirectory(
             input, adtDir, wmoDir!, archive, maxTrianglesPerGroup,
-            applyCut, singlePlacementOnly, faceRule, fitTransform);
+            applyCut, singlePlacementOnly, faceRule, fitTransform, shapeAudit);
 
         Console.WriteLine("Stage-1 direct reconstruction probe (read-only; Spec 279, Titi L313-355)");
         Console.WriteLine($"input:   {report.InputDirectory}");
@@ -140,6 +141,15 @@ internal static class Pm4Stage1ReconstructionSupport
                 Console.WriteLine(Invariant($"diagnostics: transform-fit models={fit.ModelsFitted} denominator={fit.Denominator} mean-offset=({fit.MeanOffsetX:F4},{fit.MeanOffsetY:F4},{fit.MeanOffsetZ:F4}) mean-length={fit.MeanOffsetLength:F4} max-length={fit.MaxOffsetLength:F4} offset-spread={fit.OffsetSpreadLength:F4}"));
                 Console.WriteLine(Invariant($"diagnostics: transform-fit residual before={fit.ResidualBefore:F4} after-translation={fit.ResidualAfterTranslation:F4} after-translation-and-yaw={fit.ResidualAfterTranslationAndYaw:F4}"));
                 Console.WriteLine(Invariant($"diagnostics: transform-fit near before={fit.NearMatchesBefore} after-translation={fit.NearMatchesAfterTranslation} after-translation-and-yaw={fit.NearMatchesAfterTranslationAndYaw}"));
+            }
+            if (d.ShapeAudit is { } audit)
+            {
+                Console.WriteLine(Invariant($"diagnostics: shape-audit models={audit.ModelsAudited} non-matching={audit.NonMatchingRings} matching={audit.MatchingRings} over-merge={audit.NonMatching.OverMerge} under-merge={audit.NonMatching.UnderMerge} cut-remainder={audit.NonMatching.CutRemainder} stage2={audit.NonMatching.Stage2Alteration} unclassified={audit.NonMatching.Unclassified}"));
+                Console.WriteLine(Invariant($"diagnostics: shape-audit shares over-merge={Share(audit.NonMatching.OverMerge, audit.NonMatchingRings)} under-merge={Share(audit.NonMatching.UnderMerge, audit.NonMatchingRings)} cut-remainder={Share(audit.NonMatching.CutRemainder, audit.NonMatchingRings)} stage2={Share(audit.NonMatching.Stage2Alteration, audit.NonMatchingRings)} unclassified={Share(audit.NonMatching.Unclassified, audit.NonMatchingRings)}"));
+                Console.WriteLine(Invariant($"diagnostics: shape-audit control-matching match={audit.MatchingControlMatches} over-merge={audit.MatchingControl.OverMerge} under-merge={audit.MatchingControl.UnderMerge} cut-remainder={audit.MatchingControl.CutRemainder} stage2={audit.MatchingControl.Stage2Alteration} unclassified={audit.MatchingControl.Unclassified}"));
+                Console.WriteLine(Invariant($"diagnostics: shape-audit control-shuffled rings={audit.ShuffledRings} match={audit.ShuffledMatches} over-merge={audit.ShuffledControl.OverMerge} under-merge={audit.ShuffledControl.UnderMerge} cut-remainder={audit.ShuffledControl.CutRemainder} stage2={audit.ShuffledControl.Stage2Alteration} unclassified={audit.ShuffledControl.Unclassified}"));
+                foreach (Pm4Stage1ShapeExample example in audit.Examples)
+                    Console.WriteLine(Invariant($"diagnostics: shape-audit example class={example.Class} model={example.ModelPath} ring={example.RingIndex} corners={example.ReconstructedCorners}/{example.Pm4Corners} area={example.ReconstructedArea:F4}/{example.Pm4Area:F4} ratio={example.AreaRatio:F4} centroid-distance={example.CentroidDistance:F4} detail={example.Detail}"));
             }
         }
         Console.WriteLine(Invariant($"controls: shuffle seed={Pm4Stage1ReconstructionProbe.ShuffleSeed}; near tolerance=+/-{Pm4Stage1ReconstructionProbe.NearToleranceYards} yd; exact tolerance=+/-{Pm4Stage1ReconstructionProbe.ExactToleranceYards} yd"));
@@ -181,6 +191,9 @@ internal static class Pm4Stage1ReconstructionSupport
     private static string F(double? value)
         => value.HasValue ? value.Value.ToString("0.0000", CultureInfo.InvariantCulture) : "-";
 
+    private static string Share(int count, int denominator)
+        => denominator == 0 ? "n/a" : (count / (double)denominator).ToString("0.0000", CultureInfo.InvariantCulture);
+
     private static string Invariant(FormattableString value) => value.ToString(CultureInfo.InvariantCulture);
 
     private static string? Option(string[] args, params string[] names)
@@ -193,7 +206,7 @@ internal static class Pm4Stage1ReconstructionSupport
 
     private static void PrintUsage()
     {
-        Console.WriteLine("Usage: wowviewer-inspect pm4 stage1-reconstruct --input <directory> --wmo-dir <directory> [--mpq-dir <directory>] [--adt-dir <dir>] [--max-triangles-per-group <n>] [--no-cut|--cut <on|none>] [--single-placement] [--face-rule <exact|collidable-only|current|authority>] [--fit-transform] [--output <repo-relative.json>]");
+        Console.WriteLine("Usage: wowviewer-inspect pm4 stage1-reconstruct --input <directory> --wmo-dir <directory> [--mpq-dir <directory>] [--adt-dir <dir>] [--max-triangles-per-group <n>] [--no-cut|--cut <on|none>] [--single-placement] [--face-rule <exact|collidable-only|current|authority>] [--fit-transform] [--shape-audit] [--output <repo-relative.json>]");
         Console.WriteLine("  Read-only Spec 279: do stage-1 reconstructed WMO model-space rings match PM4 rings mapped back to model coordinates?");
         Console.WriteLine("  --wmo-dir is a read-only loose WMO source root; --mpq-dir is an optional read-only MPQ archive root (Data dir or client root).");
         Console.WriteLine("  Loose files are tried first; MPQ virtual paths are used only for unresolved models. No client path is baked into source.");
