@@ -69,6 +69,7 @@ internal sealed partial class TerrainControlsPanelService
     private bool _terrainWorkbenchChunkSelectionActive;
     private (int chunkX, int chunkY)? _terrainWorkbenchChunkSelectionAnchor;
     private bool _stratigraphyStitchBoundaries = true;
+    private int _weakSignalSelectedTileIndex;
 
     private void SetLayoutObjectPreviewMode(bool enabled)
     {

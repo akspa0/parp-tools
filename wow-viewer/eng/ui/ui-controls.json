@@ -1609,6 +1609,46 @@
       "shortcut": null,
       "help": "Set the restoration gradient factor to 100x, the ADT tile span (1600/3 = 533.333) divided by the operator's 5.333 doubled Z band. Operator hypothesis, unverified; see docs/research/scaled-band-erasure-hypothesis-2026-12-06.md.",
       "visible": true
+    },
+    {
+      "id": "weak-signal-tile-scope",
+      "label": "Weak Signal Tile Scope",
+      "region": "Right sidebar > Archaeology > Workbench > Temporal Stratigraphy > Tile Scope",
+      "shortcut": null,
+      "help": "Choose which ADT tiles weak-signal restoration and the simplified-layer export apply to: current tile, loaded tiles, whole map, hand-picked selected tiles, or a row/column range. The active mode and affected tile count are shown above this control.",
+      "visible": true
+    },
+    {
+      "id": "weak-signal-add-current-tile",
+      "label": "Add Current Tile",
+      "region": "Right sidebar > Archaeology > Workbench > Temporal Stratigraphy > Tile Scope > Selected tiles",
+      "shortcut": null,
+      "help": "Add the camera's current ADT tile to the hand-picked selected-tile set used by weak-signal restoration and layer export.",
+      "visible": true
+    },
+    {
+      "id": "weak-signal-remove-selected-tile",
+      "label": "Remove Selected Tile",
+      "region": "Right sidebar > Archaeology > Workbench > Temporal Stratigraphy > Tile Scope > Selected tiles",
+      "shortcut": null,
+      "help": "Remove the highlighted tile from the hand-picked selected-tile set.",
+      "visible": true
+    },
+    {
+      "id": "weak-signal-clear-selected-tiles",
+      "label": "Clear Selected Tiles",
+      "region": "Right sidebar > Archaeology > Workbench > Temporal Stratigraphy > Tile Scope > Selected tiles",
+      "shortcut": null,
+      "help": "Empty the hand-picked selected-tile set so no tiles are targeted by that scope.",
+      "visible": true
+    },
+    {
+      "id": "weak-signal-save-simplified-layer",
+      "label": "Save Simplified Layer...",
+      "region": "Right sidebar > Archaeology > Workbench > Temporal Stratigraphy > Actions",
+      "shortcut": null,
+      "help": "Write the restored 257x257 height lattice for the currently scoped tiles as per-tile JSON plus a deterministic manifest (format simplified-signal-layer-v1). Source ADTs are never overwritten; the existing Save Restored ADT / WDT Tiles action is unchanged.",
+      "visible": true
     }
   ]
 }

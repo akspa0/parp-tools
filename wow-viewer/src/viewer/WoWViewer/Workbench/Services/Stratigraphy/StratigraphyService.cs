@@ -245,4 +245,108 @@ internal sealed class StratigraphyService
         _terrainWeakSignalRestoreStatus = $"Successfully exported {exported} restored tile(s) and companion WDL to '{outputMapDir}'.";
         _statusMessage = $"Exported {exported} restored stratigraphy tiles + WDL.";
     }
+
+    private string _simplifiedLayerOutputDirectory = string.Empty;
+
+    /// <summary>
+    /// Opens the folder picker for the simplified signal-layer export. The existing
+    /// "Save Restored ADT / WDT Tiles..." path above is deliberately untouched.
+    /// </summary>
+    internal void OpenSimplifiedLayerSaveDialog()
+    {
+        string initial = string.IsNullOrEmpty(_simplifiedLayerOutputDirectory)
+            ? Directory.GetCurrentDirectory()
+            : _simplifiedLayerOutputDirectory;
+
+        ImGuiPathPicker.Instance.Open(
+            "Select Output Directory to Save Simplified Signal Layer",
+            pickFolder: true,
+            initialPath: initial,
+            filterExtension: null,
+            selectedPath =>
+            {
+                if (!string.IsNullOrEmpty(selectedPath))
+                {
+                    _simplifiedLayerOutputDirectory = selectedPath;
+                    ExportSimplifiedSignalLayer(selectedPath);
+                }
+            });
+    }
+
+    /// <summary>
+    /// Writes the restored 257x257 height lattice for the currently scoped tiles as
+    /// per-tile JSON plus a deterministic manifest. Source ADTs are never opened for write.
+    /// </summary>
+    private void ExportSimplifiedSignalLayer(string outputDir)
+    {
+        if (string.IsNullOrWhiteSpace(outputDir)) return;
+
+        var tiles = _host.TerrainWeakSignalRestore.GetScopedTilesForExport()
+            .OrderBy(t => t.tileX).ThenBy(t => t.tileY).ToList();
+        if (tiles.Count == 0)
+        {
+            _terrainWeakSignalRestoreStatus = "No tiles in the current weak-signal scope; nothing to save.";
+            return;
+        }
+
+        string mapName = _terrainManager?.MapName ?? _dataSourceSession.GetCurrentSessionMapName() ?? "CustomMap";
+        string layerDir = Path.Combine(outputDir, "SimplifiedSignalLayer", mapName);
+        Directory.CreateDirectory(layerDir);
+
+        var manifestTiles = new List<object>();
+        int written = 0;
+        try
+        {
+            foreach (var (tileX, tileY) in tiles)
+            {
+                IReadOnlyList<Terrain.TerrainChunkData>? chunks = null;
+                if (_terrainManager != null && _terrainManager.TryGetTileLoadResult(tileX, tileY, out var result))
+                    chunks = result.Chunks;
+                else if (_vlmTerrainManager != null && _vlmTerrainManager.TryGetTileLoadResult(tileX, tileY, out var vlmResult))
+                    chunks = vlmResult.Chunks;
+
+                if (chunks == null || chunks.Count == 0) continue;
+
+                var tileHeightmap = Export.TerrainHeightmapIo.BuildTileHeightmap257(chunks);
+                float[,] lattice257 = WowViewer.Core.IO.Maps.StratigraphyTileExporter.ExpandHeights257(tileHeightmap.Heights);
+                float[] flat = WowViewer.Core.IO.Maps.StratigraphyTileExporter.FlattenHeights257(lattice257);
+
+                string fileName = $"tile_{tileX}_{tileY}.json";
+                File.WriteAllText(
+                    Path.Combine(layerDir, fileName),
+                    JsonSerializer.Serialize(new { tileX, tileY, width = 257, height = 257, heights = flat }));
+
+                manifestTiles.Add(new { tileX, tileY, file = fileName, heightCount = flat.Length });
+                written++;
+            }
+
+            var manifest = new
+            {
+                format = "simplified-signal-layer-v1",
+                sourceMap = mapName,
+                scope = _host.TerrainTileScope.ToString(),
+                tileCount = written,
+                zRange = new
+                {
+                    min = _host.TerrainWeakSignalRestoreCandidateMinHeight,
+                    max = _host.TerrainWeakSignalRestoreCandidateMaxHeight,
+                },
+                factor = _host.TerrainWeakSignalRestoreManualFactor,
+                autoFactor = _host.TerrainWeakSignalRestoreUseAutoFactor,
+                tiles = manifestTiles,
+            };
+            File.WriteAllText(
+                Path.Combine(layerDir, "manifest.json"),
+                JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception ex)
+        {
+            ViewerLog.Error(ViewerLog.Category.Terrain, $"Failed to save simplified signal layer: {ex.Message}");
+            _terrainWeakSignalRestoreStatus = $"Simplified layer save failed: {ex.Message}";
+            return;
+        }
+
+        _terrainWeakSignalRestoreStatus = $"Saved simplified signal layer for {written} tile(s) to '{layerDir}'.";
+        _statusMessage = $"Saved simplified signal layer ({written} tile(s)).";
+    }
 }

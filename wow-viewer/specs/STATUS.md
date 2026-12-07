@@ -56,9 +56,9 @@ receipts under [`archived/`](archived/README.md).
 
 ## Release line
 
-`eng/Version.props` = `0.7.1` (release-ready, verified 2026-11-30; notes at
-[`../docs/releases/v0.7.1.md`](../docs/releases/v0.7.1.md); CI publishes 4 viewer ZIPs + 4 ten-tool
-CLI ZIPs). Previous stable: `v0.7.0` (2026-11-27), `v0.6.0.1` (2026-10-14).
+`eng/Version.props` = `0.7.2` (release prepared 2026-12-07, awaiting operator tag/push; notes at
+[`../docs/releases/v0.7.2.md`](../docs/releases/v0.7.2.md); CI publishes 4 viewer ZIPs + 4 ten-tool
+CLI ZIPs). Previous stable: `v0.7.1` (2026-11-30), `v0.7.0` (2026-11-27).
 
 ## Status rules
 

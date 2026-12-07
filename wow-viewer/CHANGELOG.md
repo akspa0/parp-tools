@@ -3,6 +3,12 @@
 Release notes for each tagged version live in [`docs/releases/`](docs/releases/) and are what the
 GitHub Release publishes. This file is the index and the short version.
 
+## v0.7.2 — 2026-12-07
+
+Feature release: **evidence-based PM4 format comprehension with a 12-probe automated research harness, renderer performance fixes (ground-effects GPU instancing, cold-start Lighting instrumentation), and a rebuilt weak-signal workflow with explicit tile selection and simplified-layer export.** Includes constant-derived amplifier presets, a direct Weak Signal action-bar entry, and a headless `profile-coldstart` diagnostic. Four platform viewer ZIPs + four 10-tool CLI ZIPs.
+
+Full notes: [`docs/releases/v0.7.2.md`](docs/releases/v0.7.2.md)
+
 ## v0.7.1 — 2026-11-30
 
 Hotfix release: **resolves the immediate standalone startup stack-overflow crash (`0xc00000fd`) in `v0.7.0` release binaries** caused by mutual recursion between `SqlSpawnStreamingService.TryAutoPopulateAlphaCoreRoot()` and `EnsureDatasetRootConfigured()` when launched outside a repository tree. Replaces the hardcoded `alpha-core` fallback path with portable ancestor probing in `DialogueSpawnPolicy.ResolveAlphaCoreSqlRoot` and adds missing-root regression tests. Four platform viewer ZIPs + four 10-tool CLI ZIPs.

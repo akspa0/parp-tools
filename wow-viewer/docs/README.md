@@ -4,7 +4,7 @@ Canonical documentation router for `wow-viewer`. Start here for user guides, CLI
 
 ## Fresh-Chat Reading Order (Development & Specs)
 
-1. [`../specs/STATUS.md`](../specs/STATUS.md) — active epics, active specs, release line (`v0.7.1`), and operator-owned proof gates.
+1. [`../specs/STATUS.md`](../specs/STATUS.md) — active epics, active specs, release line (`v0.7.2`), and operator-owned proof gates.
 2. [`../memory-bank/activeContext.md`](../memory-bank/activeContext.md) — current handoff, constraints, and recent changes (`progress.md` holds session history).
 3. Selected spec's `spec.md`, `plan.md`, and `tasks.md` under `../specs/<spec-id>/`.
 
@@ -32,4 +32,4 @@ Canonical documentation router for `wow-viewer`. Start here for user guides, CLI
 ## Active Architecture vs. Historical Reference
 
 - **Active architecture docs (`architecture/`)**: [`pm4-chunk-semantics.md`](architecture/pm4-chunk-semantics.md), [`pm4-color-palette.md`](architecture/pm4-color-palette.md), [`adt-v26-format.md`](architecture/adt-v26-format.md).
-- **Historical & release records**: `archive/` and `releases/` (e.g. [`releases/v0.7.1.md`](releases/v0.7.1.md)) record shipped snapshots and superseded design packs; do not treat archived docs as active specification authority unless linked from a live spec.
+- **Historical & release records**: `archive/` and `releases/` (e.g. [`releases/v0.7.2.md`](releases/v0.7.2.md)) record shipped snapshots and superseded design packs; do not treat archived docs as active specification authority unless linked from a live spec.

@@ -528,6 +528,115 @@ internal sealed partial class TerrainControlsPanelService
         DrawTemporalStratigraphySubTab();
     }
 
+    /// <summary>
+    /// Compact tile-scope header for the weak-signal panel. The active mode and the exact
+    /// affected tile count come from the restore service so the UI cannot disagree with
+    /// what restoration actually applies to.
+    /// </summary>
+    private void DrawWeakSignalTileScopeSection()
+    {
+        var scopedTiles = _terrainWeakSignalRestore.GetScopedTilesForExport();
+        string scopeName = _terrainTileScope switch
+        {
+            TerrainTileScope.CurrentTile => "Current tile",
+            TerrainTileScope.CustomList => "Selected tiles",
+            TerrainTileScope.RectRange => "Row/Column range",
+            TerrainTileScope.LoadedTiles => "Loaded tiles",
+            TerrainTileScope.WholeMap => "Whole map",
+            _ => _terrainTileScope.ToString(),
+        };
+        ImGui.TextColored(new Vector4(0.3f, 0.8f, 1f, 1f), $"Tile scope: {scopeName} — {scopedTiles.Count} tile(s) affected");
+
+        int scopeIndex = (int)_terrainTileScope;
+        string[] scopeLabels = ["Current tile", "Loaded tiles", "Whole map", "Selected tiles", "Row/Column range"];
+        if (scopeIndex < 0 || scopeIndex >= scopeLabels.Length)
+            scopeIndex = (int)TerrainTileScope.LoadedTiles;
+        SharedUiWidgets.SetNextItemWidth(220f);
+        if (ImGui.Combo("Weak Signal Tile Scope##weakSignalScope", ref scopeIndex, scopeLabels, scopeLabels.Length))
+        {
+            _terrainTileScope = (TerrainTileScope)scopeIndex;
+            _terrainWeakSignalRestore.MarkTerrainWeakSignalRestoreDirty();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Choose which ADT tiles weak-signal restoration and the simplified-layer export apply to.");
+
+        if (_terrainTileScope == TerrainTileScope.RectRange)
+        {
+            int startX = _terrainTileRangeStartX;
+            int startY = _terrainTileRangeStartY;
+            int endX = _terrainTileRangeEndX;
+            int endY = _terrainTileRangeEndY;
+            SharedUiWidgets.SetNextItemWidth(90f);
+            if (ImGui.InputInt("Column Start##weakSignalRange", ref startX))
+            {
+                _terrainTileRangeStartX = Math.Clamp(startX, 0, 63);
+                _terrainWeakSignalRestore.MarkTerrainWeakSignalRestoreDirty();
+            }
+            ImGui.SameLine();
+            SharedUiWidgets.SetNextItemWidth(90f);
+            if (ImGui.InputInt("Column End##weakSignalRange", ref endX))
+            {
+                _terrainTileRangeEndX = Math.Clamp(endX, 0, 63);
+                _terrainWeakSignalRestore.MarkTerrainWeakSignalRestoreDirty();
+            }
+            SharedUiWidgets.SetNextItemWidth(90f);
+            if (ImGui.InputInt("Row Start##weakSignalRange", ref startY))
+            {
+                _terrainTileRangeStartY = Math.Clamp(startY, 0, 63);
+                _terrainWeakSignalRestore.MarkTerrainWeakSignalRestoreDirty();
+            }
+            ImGui.SameLine();
+            SharedUiWidgets.SetNextItemWidth(90f);
+            if (ImGui.InputInt("Row End##weakSignalRange", ref endY))
+            {
+                _terrainTileRangeEndY = Math.Clamp(endY, 0, 63);
+                _terrainWeakSignalRestore.MarkTerrainWeakSignalRestoreDirty();
+            }
+        }
+
+        if (_terrainTileScope == TerrainTileScope.CustomList)
+        {
+            var selectedTiles = _terrainTileIo.GetCustomTiles();
+            if (_weakSignalSelectedTileIndex >= selectedTiles.Count)
+                _weakSignalSelectedTileIndex = selectedTiles.Count > 0 ? selectedTiles.Count - 1 : 0;
+
+            ImGui.TextDisabled($"Selected tiles: {selectedTiles.Count} (first {Math.Min(8, selectedTiles.Count)} shown)");
+            for (int i = 0; i < Math.Min(8, selectedTiles.Count); i++)
+            {
+                var tile = selectedTiles[i];
+                if (ImGui.Selectable($"({tile.tileY}, {tile.tileX})##weakSignalTile{i}", i == _weakSignalSelectedTileIndex))
+                    _weakSignalSelectedTileIndex = i;
+            }
+
+            if (SharedUiWidgets.ActionButton("Add Current Tile", small: true, help: "Add the camera's current ADT tile to the selected-tile set."))
+            {
+                var cameraTile = GetCameraTile();
+                var updated = selectedTiles.ToList();
+                if (!updated.Contains(cameraTile))
+                {
+                    updated.Add(cameraTile);
+                    _terrainTileIo.SetCustomTiles(updated);
+                }
+            }
+            ImGui.SameLine();
+            if (SharedUiWidgets.ActionButton("Remove Selected Tile", small: true, help: "Remove the highlighted tile from the selected-tile set.", enabled: selectedTiles.Count > 0))
+            {
+                var updated = selectedTiles.Where((_, i) => i != _weakSignalSelectedTileIndex).ToList();
+                _terrainTileIo.SetCustomTiles(updated);
+                if (_weakSignalSelectedTileIndex >= updated.Count)
+                    _weakSignalSelectedTileIndex = Math.Max(0, updated.Count - 1);
+            }
+            ImGui.SameLine();
+            if (SharedUiWidgets.ActionButton("Clear Selected Tiles", small: true, help: "Empty the selected-tile set.", enabled: selectedTiles.Count > 0))
+            {
+                _terrainTileIo.SetCustomTiles([]);
+                _weakSignalSelectedTileIndex = 0;
+            }
+        }
+
+        ImGui.Spacing();
+    }
+
     internal void DrawTemporalStratigraphySubTab()
     {
         if (_terrainManager == null && _vlmTerrainManager == null && _worldScene == null)
@@ -539,6 +648,8 @@ internal sealed partial class TerrainControlsPanelService
         ImGui.Text("Temporal Stratigraphy & Dev Mesh Restoration");
         ImGui.TextDisabled("Recover compressed historical development terrain (1/0.03 = 33.334x) & hidden HoleMask dev geometry.");
         ImGui.Spacing();
+
+        DrawWeakSignalTileScopeSection();
 
         // 1. Live Camera Tile & Analysis Summary
         var cameraTile = GetCameraTile();
@@ -679,6 +790,13 @@ internal sealed partial class TerrainControlsPanelService
         }
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Exports pre-computed loose LK ADT files and monolithic Alpha WDT maps to disk with current stratigraphy restorations applied.");
+
+        if (ImGui.Button("Save Simplified Layer..."))
+        {
+            _stratigraphy.OpenSimplifiedLayerSaveDialog();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Writes the restored 257x257 height lattice for the currently scoped tiles as per-tile JSON plus a deterministic manifest. Source ADTs are never overwritten.");
 
         if (!string.IsNullOrWhiteSpace(_terrainWeakSignalRestoreStatus))
         {

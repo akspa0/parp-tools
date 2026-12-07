@@ -28,7 +28,7 @@ dotnet run --project I:/parp/parp-tools/wow-viewer/src/viewer/WoWViewer/WoWViewe
 configuration. Do not bake it into source code, tests, or portable documentation examples that
 are meant to run elsewhere.
 
-## Main Surfaces (`ViewerUiManager` v0.7.1)
+## Main Surfaces (`ViewerUiManager` v0.7.2)
 
 | Surface | Role |
 |---|---|

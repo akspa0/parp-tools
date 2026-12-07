@@ -234,6 +234,23 @@ internal sealed class TerrainTileIoService
         }
     }
 
+    /// <summary>
+    /// Returns the hand-picked tile set backing <see cref="TerrainTileScope.CustomList"/>.
+    /// The set lives in this owned service, not in ViewerApp/WorldScene.
+    /// </summary>
+    internal IReadOnlyList<(int tileX, int tileY)> GetCustomTiles()
+        => ParseCustomTileList(_terrainCustomTilesText).Distinct().ToList();
+
+    /// <summary>
+    /// Replaces the hand-picked tile set and invalidates weak-signal restoration so the
+    /// new scope is applied on the next update.
+    /// </summary>
+    internal void SetCustomTiles(IReadOnlyList<(int tileX, int tileY)> tiles)
+    {
+        _terrainCustomTilesText = string.Join(Environment.NewLine, tiles.Select(t => $"{t.tileX} {t.tileY}"));
+        _terrainWeakSignalRestore.MarkTerrainWeakSignalRestoreDirty();
+    }
+
     internal void GetTerrainTileRange(out int startX, out int startY, out int endX, out int endY)
     {
         startX = Math.Clamp(Math.Min(_terrainTileRangeStartX, _terrainTileRangeEndX), 0, 63);

@@ -259,8 +259,25 @@ internal sealed class TerrainWeakSignalRestoreService
 
     internal string GetTerrainWeakSignalRestoreScopeSummary()
     {
-        return "camera tile + 4 neighbors";
+        var tiles = GetTerrainWeakSignalRestoreScopedTiles();
+        string mode = _terrainTileScope switch
+        {
+            TerrainTileScope.CurrentTile => "current tile",
+            TerrainTileScope.CustomList => "selected tiles",
+            TerrainTileScope.RectRange => "row/column range",
+            TerrainTileScope.LoadedTiles => "loaded tiles",
+            TerrainTileScope.WholeMap => "whole map",
+            _ => "camera tile",
+        };
+        return $"{mode} ({tiles.Count} tile(s))";
     }
+
+    /// <summary>
+    /// Read-only view of the tiles this service will restore, shared by the scope UI and
+    /// the simplified-layer exporter so both report the same affected set.
+    /// </summary>
+    internal IReadOnlyList<(int tileX, int tileY)> GetScopedTilesForExport()
+        => GetTerrainWeakSignalRestoreScopedTiles();
 
     internal void UpdateTerrainWeakSignalRestoreForCamera()
     {
