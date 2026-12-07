@@ -4,6 +4,23 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — Ground-effects perf regression fix (Spec 259)
+
+Operator A/B: ground effects ON → sub-1 FPS, OFF → 60 FPS on `Azeroth.wdt` tile `34_24`. Ranked code
+diagnosis: (1) per-instance `RenderInstance` GL churn — thousands of admitted instances at 120 yd /
+density 1.0, ~10 GL state calls each plus `RenderGeosets`, not GPU instancing; (2) `GetMdx` forced
+synchronous archive read + CPU decode + GL upload on the render thread for uncached detail-doodad
+models, bypassing the Spec 275 off-thread worker and upload budget — the world scene itself uses
+`TryGetLoadedMdx`; (3) per-frame dictionary/list allocations; (4) `SyncState()` negligible. Fixed in
+`GroundEffectSceneService.cs` only: use the existing `IGpuInstancedModelRenderer` contract (same
+pattern as `WmoDoodadController`, guarded by `SupportsGpuInstancedOpaque` with CPU fallback, fade
+preserved via `QueueGpuInstance(matrix, fade)`); `TryGetLoadedMdx` + `QueueMdxLoad` instead of `GetMdx`;
+persistent batch scratch cleared per frame. No density/distance/placement/fade/default change, no
+instance cap, no `WorldScene`/`ViewerApp` member, no renderer/reader/tint/UI change. File 616 lines.
+Build `dotnet build wow-viewer/WowViewer.slnx -c Debug` exit 0, 0 errors (555 pre-existing warnings).
+Receipt `specs/259-ground-effects-and-wmo-detail-doodads/evidence/perf-regression-fix-2026-12-07.md`.
+Runtime/FPS/visual proof operator-owned; A/B re-test steps in receipt.
+
 ## 2026-12-06 — Harness `next` fix + Q05 placement-Z probe (Spec 279)
 
 Continued research work. Re-fetched upstream Titi PM4.md (byte-identical). Fixed a harness ranking flaw: `next` kept surfacing Q02 because it was Partially answered with an implemented probe; added a `probed` flag to manifest rows (Q02/Q10/Q11/Q12/Q19 marked true), ranked unprobed first at equal priority, added a focused test and README docs. `next` then recommended Q05 (`MSUR._0x1c` when it is not a placement Z). Delegated a read-only `Pm4MsurPlacementZProbe` + `inspect pm4 msur-placement-z` CLI + 6 focused tests. Corpus premise correction: PM4 names are zero-padded while ADT names are not; a first run resolving 0 ADTs was discarded, corrected run resolves 263 companion ADTs / 64,388 placement rows. **Partially answered**: placement Z strongly supported (`1052/1066 = 0.9869` bit-exact placement-object arm vs external `1057/1061 = 0.9962` not exactly reproduced; `920/993 = 0.9265` grouped; shuffled control `1/993 = 0.0010`, 50× MAE increase); scaled counterexample unchanged, equal-elevation `453/509 = 0.8900`; bit-0x04 class-20/21 liquid-height reading supported on a small population (0/2 placement matches, 6/10 near named heights). Build-drift rival untested (operator-owned); 56 residuals unclassified; no MLIQ/MH2O bytes read. Receipt `phase-2j-msur-placement-z-2026-12-06.md`; T030D added; register Q05 + reference §7 Q05 + manifest updated; harness dispatch extended. Build 0 errors; 6/6 focused tests. No runtime/visual proof claimed.

@@ -20,6 +20,13 @@ internal sealed partial class GroundEffectSceneService : IDisposable
     private GroundEffectLookup _lookup = new();
     private readonly Dictionary<(int TileX, int TileY), List<DetailDoodadInstance>> _tileDoodads = new();
     private readonly List<DetailDoodadInstance> _globalWmoDoodads = new();
+
+    // Persistent per-frame batch scratch. Cleared and reused; never reallocated per frame.
+    private readonly Dictionary<string, List<(Matrix4x4 Matrix, float Fade)>> _renderBatches =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<List<(Matrix4x4 Matrix, float Fade)>> _renderBatchListPool = new();
+    private int _renderBatchListCount;
+
     private TerrainManager? _hookedTerrainManager;
     private IDataSource? _hookedDataSource;
 
@@ -464,10 +471,11 @@ internal sealed partial class GroundEffectSceneService : IDisposable
         if (assetManager == null)
             return;
 
-        float maxDistSq = GroundEffectDistance * GroundEffectDistance;
         float fadeStartDist = Math.Max(10.0f, GroundEffectDistance - 25.0f);
 
-        var batches = new Dictionary<string, List<(Matrix4x4 Matrix, float Fade)>>(StringComparer.OrdinalIgnoreCase);
+        // Reuse persistent scratch instead of allocating a dictionary and per-model lists each frame.
+        _renderBatches.Clear();
+        _renderBatchListCount = 0;
 
         lock (_tileDoodads)
         {
@@ -476,8 +484,7 @@ internal sealed partial class GroundEffectSceneService : IDisposable
                 for (int i = 0; i < instances.Count; i++)
                 {
                     var inst = instances[i];
-                    float distSq = Vector3.DistanceSquared(cameraPos, inst.Position);
-                    if (distSq > maxDistSq)
+                    if (!GroundEffectRenderPolicy.IsWithinDistance(cameraPos, inst.Position, GroundEffectDistance))
                         continue;
 
                     string? modelPath = inst.ModelPath;
@@ -490,19 +497,27 @@ internal sealed partial class GroundEffectSceneService : IDisposable
 
                     string modelKey = WorldAssetManager.NormalizeKey(modelPath);
 
-                    float dist = MathF.Sqrt(distSq);
-                    float fade = dist > fadeStartDist
-                        ? Math.Clamp(1.0f - (dist - fadeStartDist) / (GroundEffectDistance - fadeStartDist), 0.0f, 1.0f)
-                        : 1.0f;
+                    float dist = MathF.Sqrt(Vector3.DistanceSquared(cameraPos, inst.Position));
+                    float fade = GroundEffectRenderPolicy.ComputeFade(dist, fadeStartDist, GroundEffectDistance);
 
                     var matrix = Matrix4x4.CreateScale(inst.Scale)
                         * Matrix4x4.CreateFromQuaternion(inst.Orientation)
                         * Matrix4x4.CreateTranslation(inst.Position);
 
-                    if (!batches.TryGetValue(modelKey, out var list))
+                    if (!_renderBatches.TryGetValue(modelKey, out var list))
                     {
-                        list = new List<(Matrix4x4 Matrix, float Fade)>();
-                        batches[modelKey] = list;
+                        if (_renderBatchListCount < _renderBatchListPool.Count)
+                        {
+                            list = _renderBatchListPool[_renderBatchListCount];
+                            list.Clear();
+                        }
+                        else
+                        {
+                            list = new List<(Matrix4x4 Matrix, float Fade)>();
+                            _renderBatchListPool.Add(list);
+                        }
+                        _renderBatchListCount++;
+                        _renderBatches[modelKey] = list;
                     }
                     list.Add((matrix, fade));
                 }
@@ -519,26 +534,71 @@ internal sealed partial class GroundEffectSceneService : IDisposable
             }
         }
 
-        foreach (var (modelKey, transforms) in batches)
+        foreach (var (modelKey, transforms) in _renderBatches)
         {
-            var renderer = assetManager.GetMdx(modelKey);
-            if (renderer == null)
-                continue;
+            // GetMdx() forces a synchronous file read + CPU decode + GL upload on the render thread
+            // for any uncached detail-doodad model. The world scene itself never does this on the
+            // render path: it uses the loaded-only query and lets the off-thread decode worker fill
+            // the cache under ProcessPendingLoads' budget. Do the same here. A queued model appears
+            // on the next frame once its package is uploaded; no placement/fade/appearance change.
+            bool modelLoaded = assetManager.TryGetLoadedMdx(modelKey, out var renderer) && renderer != null;
+            var gpuRenderer = renderer as IGpuInstancedModelRenderer;
+            bool supportsGpuInstancedOpaque = modelLoaded
+                && gpuRenderer != null
+                && gpuRenderer.SupportsGpuInstancedOpaque;
 
-            renderer.BeginBatch(
-                view,
-                proj,
-                fogColor,
-                fogStart,
-                fogEnd,
-                cameraPos,
-                lightDir,
-                lightColor,
-                ambientColor);
-
-            for (int i = 0; i < transforms.Count; i++)
+            // Path selection is owned by the pure policy so it can be tested headlessly.
+            // The three branches below are byte-for-byte the previous behaviour.
+            GroundEffectRenderPath renderPath =
+                GroundEffectRenderPolicy.SelectRenderPath(modelLoaded, supportsGpuInstancedOpaque);
+            if (renderPath == GroundEffectRenderPath.DeferredLoad)
             {
-                renderer.RenderInstance(transforms[i].Matrix, RenderPass.Opaque, transforms[i].Fade);
+                assetManager.QueueMdxLoad(modelKey);
+                continue;
+            }
+
+            // Use the existing GPU-instancing contract already used by WmoDoodadController.
+            // SupportsGpuInstancedOpaque excludes models whose per-instance state cannot be
+            // represented (local lights, wireframe, reduced global opacity), so the fallback
+            // below keeps their exact previous per-instance path. SupportsGpuInstancedOpaque
+            // also routes faded instances into a separate faded pass, preserving fade.
+            if (renderPath == GroundEffectRenderPath.GpuInstanced)
+            {
+                gpuRenderer!.BeginGpuInstanceBatch(
+                    view,
+                    proj,
+                    fogColor,
+                    fogStart,
+                    fogEnd,
+                    cameraPos,
+                    lightDir,
+                    lightColor,
+                    ambientColor);
+
+                for (int i = 0; i < transforms.Count; i++)
+                {
+                    gpuRenderer!.QueueGpuInstance(transforms[i].Matrix, transforms[i].Fade);
+                }
+
+                gpuRenderer!.EndGpuInstanceBatch();
+            }
+            else
+            {
+                renderer!.BeginBatch(
+                    view,
+                    proj,
+                    fogColor,
+                    fogStart,
+                    fogEnd,
+                    cameraPos,
+                    lightDir,
+                    lightColor,
+                    ambientColor);
+
+                for (int i = 0; i < transforms.Count; i++)
+                {
+                    renderer!.RenderInstance(transforms[i].Matrix, RenderPass.Opaque, transforms[i].Fade);
+                }
             }
         }
 
