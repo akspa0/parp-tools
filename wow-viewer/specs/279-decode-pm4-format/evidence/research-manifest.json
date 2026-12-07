@@ -243,7 +243,8 @@
       "probeCommand": "q03-msur-0x00-finer-classes-beyond-0x03-0x10-0x1",
       "fixtures": [
         "corpus"
-      ]
+      ],
+      "probed": true
     },
     {
       "id": "Q04",
