@@ -2493,6 +2493,9 @@ case "export-adt-terrain":
 		case "q13-mdbh-mdbi-mdbf-payloads":
 			WowViewer.Tool.Inspect.Pm4MdbhPayloadSupport.Run(tail);
 			break;
+		case "q14-mdos-mdsf-association-rules":
+			WowViewer.Tool.Inspect.Pm4MdosMdsfAssociationSupport.Run(tail);
+			break;
 		case "q18-what-sets-the-vertical-extent-of-stretched-0":
 			WowViewer.Tool.Inspect.Pm4StretchedSurfaceVerticalExtentSupport.Run(tail);
 			break;
@@ -11057,6 +11060,7 @@ static void ShowPm4Usage()
 	Console.WriteLine("  pm4 q08-mslk-0x0c-upper-half --input <directory> [--companion-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 q09-mspv-mspi-path-kinds --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 q13-mdbh-mdbi-mdbf-payloads --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
+	Console.WriteLine("  pm4 q14-mdos-mdsf-association-rules --input <directory> [--companion-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 q18-what-sets-the-vertical-extent-of-stretched-0 --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 q20-whether-msur-floor-surfaces-are-a-further-te --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 generator-stage --input <directory> [--adt-dir <dir>] [--transform <generator|no-half-turn|translation-only>] [--output <repo-relative.json>]");

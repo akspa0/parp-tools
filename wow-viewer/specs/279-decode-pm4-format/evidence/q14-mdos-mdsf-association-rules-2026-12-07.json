@@ -1,0 +1,209 @@
+{
+  "InputDirectory": "i:\\parp\\parp-tools\\wow-viewer/test_data/development/World/Maps/development",
+  "FilesTotal": 502,
+  "FilesZeroByte": 114,
+  "TilesWithMdsf": 1,
+  "MdsfRecords": 2684,
+  "MdosRecords": 526,
+  "MsurRecords": 518092,
+  "DestructibleMsurRecords": 333736,
+  "ShuffleSeed": 20261206,
+  "Groups": [
+    {
+      "Label": "MDSF.word0 in MSUR range",
+      "Denominator": 2684,
+      "Hits": 2684,
+      "Rate": 1,
+      "Note": "word0 \u003C MSUR.Count on the same tile"
+    },
+    {
+      "Label": "MDSF.word0 -\u003E destructible MSUR class 0x10-0x15",
+      "Denominator": 2684,
+      "Hits": 2684,
+      "Rate": 1,
+      "Note": "in-range word0 whose MSUR.GroupKey is 0x10..0x15"
+    },
+    {
+      "Label": "MDSF.word1 in MDOS range",
+      "Denominator": 2684,
+      "Hits": 2684,
+      "Rate": 1,
+      "Note": "word1 \u003C MDOS.Count on the same tile"
+    },
+    {
+      "Label": "MDSF.word1 -\u003E MDOS.word0 is a placement uniqueId",
+      "Denominator": 2684,
+      "Hits": 2684,
+      "Rate": 1,
+      "Note": "in-range word1 whose MDOS.word0 is in the tile\u0027s 3x3 MDBI pool"
+    },
+    {
+      "Label": "MDSF.word1 in state enum 0..3",
+      "Denominator": 2684,
+      "Hits": 681,
+      "Rate": 0.253725782414307,
+      "Note": "diagnostic for the rival that word1 is a state value rather than an MDOS index"
+    },
+    {
+      "Label": "MDSF (word0,word1) modal-pair consistency",
+      "Denominator": 2684,
+      "Hits": 2684,
+      "Rate": 1,
+      "Note": "records whose word1 equals the modal word1 for their word0"
+    },
+    {
+      "Label": "legacy MDOS.word0 \u003C MDBH.count",
+      "Denominator": 526,
+      "Hits": 1,
+      "Rate": 0.0019011406844106464,
+      "Note": "the refuted legacy invalid-index reading; low rate supports the MODF-uniqueId reading"
+    }
+  ],
+  "MdosDirection": {
+    "Label": "MDOS -\u003E incoming MDSF references",
+    "Population": 526,
+    "Referenced": 24,
+    "Unreferenced": 502,
+    "ReferencedRate": 0.045627376425855515,
+    "TotalReferences": 2684,
+    "MaxReferencesPerTarget": 250,
+    "Note": "every MDOS record is a potential target of MDSF.word1"
+  },
+  "MsurDirection": {
+    "Label": "destructible MSUR -\u003E incoming MDSF references",
+    "Population": 333736,
+    "Referenced": 2684,
+    "Unreferenced": 331052,
+    "ReferencedRate": 0.008042284919816862,
+    "TotalReferences": 2684,
+    "MaxReferencesPerTarget": 1,
+    "Note": "only MSUR surfaces with class 0x10..0x15 are in the population"
+  },
+  "Controls": [
+    {
+      "Name": "positive_mdsfToMsurDestructible",
+      "Role": "positive",
+      "Denominator": 2684,
+      "Hits": 2684,
+      "Rate": 1,
+      "Delta": 0,
+      "Passed": true,
+      "Criterion": "MDSF.word0 addresses a destructible MSUR at rate \u003E= 0.9"
+    },
+    {
+      "Name": "positive_mdsfToMdosPlacementId",
+      "Role": "positive",
+      "Denominator": 2684,
+      "Hits": 2684,
+      "Rate": 1,
+      "Delta": 0,
+      "Passed": true,
+      "Criterion": "MDSF.word1 addresses an MDOS whose word0 is a placement uniqueId at rate \u003E= 0.9"
+    },
+    {
+      "Name": "negative_shuffledMsurLabels",
+      "Role": "negative",
+      "Denominator": 2684,
+      "Hits": 2684,
+      "Rate": 1,
+      "Delta": 0,
+      "Passed": false,
+      "Criterion": "fixed-seed (20261206) shuffle of MDSF.word0 labels; positive minus shuffled destructible rate \u003E= 0.5. Note: a marginal class rate is distribution-preserving under a shuffle, so no separation is expected here."
+    },
+    {
+      "Name": "negative_shuffledMdosLabels",
+      "Role": "negative",
+      "Denominator": 2684,
+      "Hits": 2684,
+      "Rate": 1,
+      "Delta": 0,
+      "Passed": false,
+      "Criterion": "fixed-seed (20261206) shuffle of MDSF.word1 labels against the placement pool; positive minus shuffled rate \u003E= 0.5. Also distribution-preserving when every MDOS.word0 is a valid placement id."
+    },
+    {
+      "Name": "negative_shuffledPairLabels",
+      "Role": "negative",
+      "Denominator": 2684,
+      "Hits": 2684,
+      "Rate": 1,
+      "Delta": 0,
+      "Passed": false,
+      "Criterion": "fixed-seed (20261206) shuffle of MDSF.word1 labels measured by modal-pair consistency; positive minus shuffled rate \u003E= 0.5"
+    },
+    {
+      "Name": "wrongDomain_randomMsurIndex",
+      "Role": "wrong-domain",
+      "Denominator": 2684,
+      "Hits": 2678,
+      "Rate": 0.9977645305514158,
+      "Delta": 0.0022354694485842153,
+      "Passed": false,
+      "Criterion": "deterministic random in-range MSUR index different from the recorded one; positive minus random destructible rate \u003E= 0.5"
+    },
+    {
+      "Name": "wrongDomain_randomMdosIndex",
+      "Role": "wrong-domain",
+      "Denominator": 2684,
+      "Hits": 2575,
+      "Rate": 0.9593889716840537,
+      "Delta": 0.04061102831594632,
+      "Passed": false,
+      "Criterion": "deterministic random in-range MDOS index different from the recorded one; positive minus random placement-id rate \u003E= 0.5"
+    },
+    {
+      "Name": "wrongDomain_randomMdosState",
+      "Role": "wrong-domain",
+      "Denominator": 2684,
+      "Hits": 676,
+      "Rate": 0.2518628912071535,
+      "Delta": 0.7481371087928466,
+      "Passed": true,
+      "Criterion": "a random in-range MDOS index must not reproduce the recorded record\u0027s DestructionState (rate \u003C 0.5)"
+    },
+    {
+      "Name": "wrongTarget_wrongTilePlacementPool",
+      "Role": "wrong-target",
+      "Denominator": 2684,
+      "Hits": 0,
+      "Rate": 0,
+      "Delta": 1,
+      "Passed": true,
+      "Criterion": "same placement-id measurement against a deterministically different tile\u0027s MDBI pool; positive minus wrong-target rate \u003E= 0.5"
+    },
+    {
+      "Name": "legacy_invalidIndexReading",
+      "Role": "wrong-domain",
+      "Denominator": 526,
+      "Hits": 1,
+      "Rate": 0.0019011406844106464,
+      "Delta": 0.9980988593155894,
+      "Passed": true,
+      "Criterion": "legacy reading MDOS.word0 \u003C MDBH.count must stay below 0.5; the MODF-uniqueId reading is the positive group"
+    },
+    {
+      "Name": "fixture_zeroByteMissingCompanion",
+      "Role": "fixture",
+      "Denominator": 1,
+      "Hits": 1,
+      "Rate": 1,
+      "Delta": 0,
+      "Passed": true,
+      "Criterion": "companion present=False, files=0, zero-byte=0; PM4 zero-byte skipped=114; probe completed without crash"
+    }
+  ],
+  "Companion": {
+    "Present": false,
+    "FilesTotal": 0,
+    "FilesZeroByte": 0
+  },
+  "Notes": [
+    "Layout verified against Pm4ResearchReader: MDOS/MDSF are 8-byte records (word0, word1); MSUR is 32 bytes with GroupKey at byte 0; classes 0x10..0x15 are destructible-building (WMO) surfaces (reference \u00A75.1/\u00A75.6).",
+    "Placement truth is the union of MDBI words over the measured tile and its eight neighbours (Q13 established MDBI = MODF uniqueIds). No companion ADT bytes are read or exported.",
+    "Both directions are reported: incoming MDSF reference counts per MDOS record and per destructible MSUR surface, with referenced/unreferenced denominators.",
+    "The modal-pair group measures the pairwise association (word0 -\u003E modal word1). Marginal class rates are invariant to a label shuffle; the modal-pair control is the discriminating negative for the word1 association only when a surface has more than one MDSF record. With exactly one record per addressed surface it is 1.0 by construction and cannot separate; the direction counts expose that property.",
+    "All random and shuffled controls use the fixed manifest seed 20261206 with independent derived streams; wrong-domain indices are uniform over in-range indices excluding the recorded one.",
+    "The legacy invalid-index reading (MDOS.word0 \u003C MDBH.count) is reported as a wrong-domain rival, not as a positive group; the prior receipt refuted it.",
+    "The companion fixture is census-only: a missing or zero-byte companion file contributes no measurement and must not crash the probe.",
+    "Read-only: no production reader, writer, viewer, client root, GPU or training path is touched. Compilation and synthetic unit tests never prove runtime, visual, FPS, audio or real-client behaviour."
+  ]
+}

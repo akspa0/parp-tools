@@ -92,6 +92,15 @@
       "description": "Read-only probe for Q13: MDBH/MDBI/MDBF payloads"
     },
     {
+      "command": "q14-mdos-mdsf-association-rules",
+      "rowId": "Q14",
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus"
+      ],
+      "description": "Read-only probe for Q14: MDOS/MDSF association rules"
+    },
+    {
       "command": "q18-what-sets-the-vertical-extent-of-stretched-0",
       "rowId": "Q18",
       "invocation": "support-class",
@@ -468,7 +477,7 @@
       "nextTest": "Validate MDSF->MSUR and MDSF->MDOS in both directions with wrong-domain controls (random MSUR index, random state index) on tile 00_00. Read-only probe.",
       "operatorBlocked": false,
       "receiptPath": "phase-5-open-questions-2026-10-20.md",
-      "probeCommand": null,
+      "probeCommand": "q14-mdos-mdsf-association-rules",
       "fixtures": [
         "corpus"
       ]
