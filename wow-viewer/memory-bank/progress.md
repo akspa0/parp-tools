@@ -4,6 +4,19 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — Q09 MSPV/MSPI path-kind probe + second live driver run (Spec 279)
+
+Implemented the probe the driver emitted (`Pm4MspvMspiPathKindProbe` + `pm4 q09-mspv-mspi-path-kinds`),
+registered it, and ran `pm4 research drive --max-iterations 5 --stop-on-failure` live: Q09 ran (exit 0),
+receipt stub written, manifest `probed=true`, committed (`846fb561`), then the driver hit Q18 (no probe)
+and emitted its spec. **Verticality confirmed** (99.98–100% vertical wall quads); **portal-centre rival
+reproduced exactly** (`447,759/824,318 = 0.5432`, complement `0.4568`); strict bottom-on-source/
+top-on-target contact **not supported** (`0.0001` for 4-index) but secondary any-edge metrics show ~half
+the quads touch both boundaries. Drops/jumps/portals/traversability roles remain unlabeled, so Q09 stays
+`Partially answered`. Controls: positive `0.5432` pass, shuffled `0.0000` pass, wrong-target `0.0000`
+pass. Receipt `phase-2u-mspv-mspi-path-kinds-2026-12-07.md`; driver stub
+`research-drive-Q09-2026-12-07.md`. Build 0 errors; 11/11 focused tests. No runtime/visual proof.
+
 ## 2026-12-07 — Q07 MSLK flag-bit probe + first live driver run (Spec 279)
 
 Implemented the probe the driver emitted (`Pm4MslkFlagBitProbe` + `pm4 q07-remaining-mslk-0x00-bits`),
