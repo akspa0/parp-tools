@@ -4,6 +4,19 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — Stage-1 exact face rule + transform fit (Spec 279 phase-2p)
+
+Follow-up to phase-2o. Implemented Titi's exact collidable predicate `0x08 OR (0x20 AND NOT 0x04)`
+plus the separate walkable filter (unit normal z ≥ 0.6), and added a per-model translation/yaw fit.
+**The exact rule is a real correction:** 60,904 faces (current 290,331; phase-2o authority 12,314),
+30,934 rings vs 34,453 PM4 (0.90×), near-match `2,829/30,934 = 0.0915` (5.3× the current 0.0173),
+histograms aligned (sub-0.01 yd² fragments 11,910 → 109). **The transform is ruled out as a per-model
+translation:** offset spread 37.96 yd (not constant) and applying the fitted translation drops near
+matches 2,829 → 0; a yaw fit also gives 0. Remaining gap is shape/selection (merge/cut/stage-2), not a
+rigid transform. New `Pm4Stage1ReconstructionWmoSource.cs` keeps the probe at 1,662 lines. Receipt
+`phase-2p-stage1-face-rule-transform-2026-12-07.md`. Build 0 errors; 38/38 focused tests. No
+runtime/visual proof.
+
 ## 2026-12-07 — Stage-1 controlled fixture: cut vs transform vs face rule (Spec 279 phase-2o)
 
 Follow-up to phase-2n. Added `--no-cut`/`--cut none`, `--single-placement`, `--face-rule

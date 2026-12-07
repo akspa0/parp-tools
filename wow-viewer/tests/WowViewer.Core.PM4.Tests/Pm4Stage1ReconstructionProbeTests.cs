@@ -613,6 +613,112 @@ public sealed class Pm4Stage1ReconstructionProbeTests
     }
 
     [Fact]
+    public void ExactFaceRuleRequiresCollidableAndWalkable()
+    {
+        Vector3 a = new(0, 0, 0), b = new(2, 0, 0), c = new(0, 2, 0); // normal +Z
+        Vector3 wall = new(0, 0, 2); // normal -Y, vertical
+
+        // F_COLLISION (0x08), upward -> selected.
+        Assert.True(Pm4Stage1ReconstructionProbe.IsWalkableFace(
+            0x08, a, b, c, Pm4Stage1FaceRule.Exact));
+        // F_RENDER (0x20) without 0x04, upward -> selected. The phase-2O authority arm dropped this.
+        Assert.True(Pm4Stage1ReconstructionProbe.IsWalkableFace(
+            0x20, a, b, c, Pm4Stage1FaceRule.Exact));
+        // F_RENDER with no-collide (0x04) -> excluded by the collidable predicate.
+        Assert.False(Pm4Stage1ReconstructionProbe.IsWalkableFace(
+            0x24, a, b, c, Pm4Stage1FaceRule.Exact));
+        // Collision bit wins over 0x04, as in Pm4Generator.IsWmoCollidableFace.
+        Assert.True(Pm4Stage1ReconstructionProbe.IsWalkableFace(
+            0x0C, a, b, c, Pm4Stage1FaceRule.Exact));
+        // Collidable but vertical -> excluded by the separate walkable filter.
+        Assert.False(Pm4Stage1ReconstructionProbe.IsWalkableFace(
+            0x08, a, b, wall, Pm4Stage1FaceRule.Exact));
+        Assert.False(Pm4Stage1ReconstructionProbe.IsWalkableFace(
+            0x20, a, b, wall, Pm4Stage1FaceRule.Exact));
+        // Not collidable at all.
+        Assert.False(Pm4Stage1ReconstructionProbe.IsWalkableFace(
+            0x00, a, b, c, Pm4Stage1FaceRule.Exact));
+    }
+
+    [Fact]
+    public void CollidableOnlyRuleMatchesCurrentRule()
+    {
+        Vector3 a = new(0, 0, 0), b = new(2, 0, 0), c = new(0, 2, 0);
+        foreach (byte flags in new byte[] { 0x00, 0x04, 0x08, 0x0C, 0x20, 0x24, 0x28, 0x2C })
+        {
+            bool expected = Pm4Stage1ReconstructionProbe.IsWalkableFace(flags);
+            Assert.Equal(expected, Pm4Stage1ReconstructionProbe.IsWalkableFace(
+                flags, a, b, c, Pm4Stage1FaceRule.CollidableOnly));
+            Assert.Equal(expected, Pm4Stage1ReconstructionProbe.IsWalkableFace(
+                flags, a, b, c, Pm4Stage1FaceRule.Current));
+        }
+    }
+
+    [Fact]
+    public void WalkableFilterUsesUnitNormalZThreshold()
+    {
+        Assert.Equal(0.6, Pm4Stage1ReconstructionProbe.WalkableNormalZ, 6);
+        Vector3 a = Vector3.Zero, b = new(1, 0, 0);
+        // normal (0,-4,3): z/len = 3/5 = 0.6 exactly -> walkable boundary.
+        Assert.True(Pm4Stage1ReconstructionProbe.IsWalkableNormal(a, b, new Vector3(0, 3, 4)));
+        // normal (0,-3,4): z/len = 4/5 = 0.8 -> walkable.
+        Assert.True(Pm4Stage1ReconstructionProbe.IsWalkableNormal(a, b, new Vector3(0, 4, 3)));
+        // normal (0,-5,1): z/len = 1/sqrt(26) = 0.196 -> steep, not walkable.
+        Assert.False(Pm4Stage1ReconstructionProbe.IsWalkableNormal(a, b, new Vector3(0, 1, 5)));
+        // Degenerate face -> not walkable.
+        Assert.False(Pm4Stage1ReconstructionProbe.IsWalkableNormal(a, b, new Vector3(2, 0, 0)));
+    }
+
+    [Fact]
+    public void PerModelTranslationFitCollapsesCentroidOffset()
+    {
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Quad(5, 0, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Quad(0, 0, 4, 0))],
+        };
+
+        Pm4Stage1TransformFitSummary fit =
+            Pm4Stage1ReconstructionProbe.BuildTransformFit(reconstructed, pm4);
+
+        Assert.Equal(1, fit.ModelsFitted);
+        Assert.Equal(1, fit.Denominator);
+        Assert.Equal(-5.0, fit.MeanOffsetX, 4);
+        Assert.Equal(5.0, fit.MeanOffsetLength, 4);
+        Assert.Equal(0.0, fit.OffsetSpreadLength, 4);
+        Assert.Equal(0, fit.NearMatchesBefore);
+        Assert.Equal(1, fit.NearMatchesAfterTranslation);
+    }
+
+    [Fact]
+    public void PerModelYawFitRecoversRotation()
+    {
+        IReadOnlyList<Vector3> t1 = Tri((0, 0, 0), (4, 0, 0), (0, 2, 0));
+        IReadOnlyList<Vector3> t2 = Tri((10, 0, 0), (14, 0, 0), (10, 2, 0));
+        IReadOnlyList<Vector3> t3 = Tri((0, 10, 0), (4, 10, 0), (0, 12, 0));
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [t1, t2, t3],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(RotateZ(t1, 90)), Ring(RotateZ(t2, 90)), Ring(RotateZ(t3, 90))],
+        };
+
+        Pm4Stage1TransformFitSummary fit =
+            Pm4Stage1ReconstructionProbe.BuildTransformFit(reconstructed, pm4);
+
+        Assert.Equal(1, fit.ModelsFitted);
+        Assert.Equal(3, fit.Denominator);
+        Assert.True(fit.ResidualAfterTranslationAndYaw < fit.ResidualAfterTranslation,
+            $"yaw residual {fit.ResidualAfterTranslationAndYaw} should beat translation-only {fit.ResidualAfterTranslation}");
+        Assert.Equal(3, fit.NearMatchesAfterTranslationAndYaw);
+    }
+
+    [Fact]
     public void AnalyzeIncludesFixtureDiagnostics()
     {
         IReadOnlyList<Vector3> square = Quad(0, 0, 4, 0);
@@ -740,4 +846,18 @@ public sealed class Pm4Stage1ReconstructionProbeTests
             new(x, y, z), new(x + size, y, z),
             new(x + size, y + size, z), new(x, y + size, z),
         ];
+
+    private static IReadOnlyList<Vector3> RotateZ(IReadOnlyList<Vector3> ring, double degrees)
+    {
+        double radians = degrees * Math.PI / 180.0;
+        float cos = (float)Math.Cos(radians);
+        float sin = (float)Math.Sin(radians);
+        var result = new Vector3[ring.Count];
+        for (int i = 0; i < ring.Count; i++)
+        {
+            Vector3 p = ring[i];
+            result[i] = new Vector3(p.X * cos - p.Y * sin, p.X * sin + p.Y * cos, p.Z);
+        }
+        return result;
+    }
 }
