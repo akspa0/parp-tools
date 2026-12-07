@@ -1,4 +1,5 @@
-﻿using WowViewer.Core.Renderer.Validation;
+using WowViewer.Core.Renderer.Validation;
+using WowViewer.Core.Runtime.World;
 using WowViewer.Core.Runtime.World.Validation;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -25,6 +26,8 @@ internal static class ValidationCaptureCommand
                 return RunCaptureBatch(tail);
             case "profile-render":
                 return RunProductionRendererProfile(tail);
+            case "profile-coldstart":
+                return RunProductionColdStartProfile(tail);
             default:
                 Console.Error.WriteLine($"Unknown validation-capture command '{command}'.");
                 ShowUsage();
@@ -116,6 +119,102 @@ internal static class ValidationCaptureCommand
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Production WorldScene profile failed: {ex.GetType().Name}: {ex.Message}");
+            return 2;
+        }
+    }
+
+    /// <summary>
+    /// Cold-start variant of profile-render: zero warmup frames by default so measured frame 0 is
+    /// the cold start, and the report names the dominant frame-0 Lighting sub-probe owner.
+    /// </summary>
+    private static int RunProductionColdStartProfile(string[] args)
+    {
+        if (args.Length == 0 || HasFlag(args, "--help", "-h"))
+        {
+            ShowProductionColdStartProfileUsage();
+            return 0;
+        }
+
+        string? clientRoot = GetOption(args, "--client-root", "-c");
+        string? wdtPath = GetOption(args, "--map-input", "-m");
+        string? outputPath = GetOption(args, "--output", "-o");
+        string? buildLabel = GetOption(args, "--build", "-b");
+        string? listfilePath = GetOption(args, "--listfile");
+        string? looseOverlayRoot = GetOption(args, "--loose-overlay-root");
+        int resolution = GetIntOption(args, "--resolution", "-r") ?? 512;
+        int warmupFrames = GetIntOption(args, "--warmup-frames") ?? 0;
+        int frames = GetIntOption(args, "--frames") ?? 5;
+        int? tileX = GetIntOption(args, "--tile-x");
+        int? tileY = GetIntOption(args, "--tile-y");
+        bool loadAllTiles = HasFlag(args, "--load-all-tiles");
+        bool dryRun = HasFlag(args, "--dry-run");
+
+        if (string.IsNullOrWhiteSpace(clientRoot)
+            || string.IsNullOrWhiteSpace(wdtPath)
+            || string.IsNullOrWhiteSpace(outputPath))
+        {
+            Console.Error.WriteLine("Error: profile-coldstart requires --client-root, --map-input, and --output.");
+            ShowProductionColdStartProfileUsage();
+            return 1;
+        }
+
+        if (resolution <= 0 || warmupFrames < 0 || frames <= 0)
+        {
+            Console.Error.WriteLine("Error: --resolution and --frames must be positive; --warmup-frames cannot be negative.");
+            return 1;
+        }
+
+        if (tileX.HasValue != tileY.HasValue || tileX is < 0 or > 63 || tileY is < 0 or > 63)
+        {
+            Console.Error.WriteLine("Error: --tile-x and --tile-y must be supplied together and each must be in [0, 63].");
+            return 1;
+        }
+
+        if (dryRun)
+        {
+            try
+            {
+                string resolved = ProductionWorldSceneProfiler.ValidateWdtInput(clientRoot, wdtPath, listfilePath, looseOverlayRoot, tileX, tileY);
+                Console.WriteLine("Lighting cold-start profile dry-run succeeded (no GL context created).");
+                Console.WriteLine($"Client root: {clientRoot}");
+                Console.WriteLine($"Resolved: {resolved}");
+                Console.WriteLine($"Output: {outputPath}");
+                Console.WriteLine($"Frames: warmup={warmupFrames}, measured={frames}, tile={tileX?.ToString() ?? "map-default"}_{tileY?.ToString() ?? "map-default"}, loadAllTiles={loadAllTiles}");
+                Console.WriteLine($"Owner finding: findings[].code == 'lighting_coldstart_owner' when a frame-0 Lighting sub-probe peak exceeds {WorldRenderDiagnostics.ColdStartLightingDominantThresholdMs:F1} ms.");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Lighting cold-start profile dry-run failed: {ex.GetType().Name}: {ex.Message}");
+                return 2;
+            }
+        }
+
+        try
+        {
+            WorldRenderDiagnosticReport report = ProductionWorldSceneProfiler.Run(
+                clientRoot,
+                wdtPath,
+                outputPath,
+                buildLabel,
+                listfilePath,
+                looseOverlayRoot,
+                resolution,
+                warmupFrames,
+                frames,
+                loadAllTiles,
+                tileX,
+                tileY,
+                coldStart: true);
+            Console.WriteLine($"Lighting cold-start profile completed: {report.Frames.Count} measured frames, {report.Findings.Count} findings.");
+            foreach (WorldRenderDiagnosticFinding finding in report.Findings.Where(static finding => finding.Code.StartsWith("lighting_coldstart", StringComparison.Ordinal)))
+                Console.WriteLine($"  {finding.Code} [{finding.Severity}] {finding.Detail}");
+            Console.WriteLine($"Report: {outputPath}");
+            return report.Findings.Any(static finding => finding.Severity == "error") ? 2 : 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Lighting cold-start profile failed: {ex.GetType().Name}: {ex.Message}");
             return 2;
         }
     }
@@ -732,8 +831,10 @@ private static ValidationCaptureScenePolicy CreateDefaultScenePolicy(int resolut
               capture        Validate one bounded validation-capture request and build a shared-runtime session
               capture-batch  Execute a manifest/ledger-driven bounded validation-capture batch
               profile-render Render the production WorldScene in a hidden OpenGL context and emit stage diagnostics
+              profile-coldstart Render frame 0 as the cold start and name the dominant Lighting sub-probe owner
 
-            Use 'capture --help', 'capture-batch --help', or 'profile-render --help' for argument details.
+            Use 'capture --help', 'capture-batch --help', 'profile-render --help', or
+            'profile-coldstart --help' for argument details.
             """);
     }
 
@@ -769,7 +870,42 @@ private static ValidationCaptureScenePolicy CreateDefaultScenePolicy(int resolut
             """);
     }
 
-private static void ShowCaptureUsage()
+    private static void ShowProductionColdStartProfileUsage()
+    {
+        Console.WriteLine("""
+            Usage: WowViewer.Tool.ValidationCapture profile-coldstart [options]
+
+            Runs the production WorldScene with zero warmup frames by default so measured frame 0
+            is the cold start, and emits a finding that names the dominant Lighting sub-probe.
+
+            Required:
+              --client-root <dir>    Client directory used by the production MpqDataSource
+              --map-input <path>     Local WDT file or WDT virtual path inside the configured client
+              --output <path>        JSON diagnostic report to write (repo-relative or operator path)
+
+            Optional:
+              --build <label>        Format-build hint passed to WorldScene
+              --listfile <path>      Supplemental MPQ listfile
+              --loose-overlay-root <dir>
+              --resolution <int>     Hidden render target size; default: 512
+              --warmup-frames <int>  Production frames before sampling; default: 0 (frame 0 is cold start)
+              --frames <int>         Production frames to measure; default: 5
+              --tile-x <int>         Target ADT tile column; pair with --tile-y
+              --tile-y <int>         Target ADT tile row; pair with --tile-x
+              --load-all-tiles       Opt into synchronous full terrain residency before sampling
+              --dry-run              Verify client/map input without opening a GPU context
+
+            Owner finding:
+              findings[].code == "lighting_coldstart_owner" (severity "warning") when the largest
+              frame-0 Lighting sub-probe peak exceeds 50.0 ms; findings[].detail names the sub-step.
+              Otherwise findings[].code == "lighting_coldstart_no_dominant_substep" (severity "info").
+
+            This command opens a hidden OpenGL context unless --dry-run is supplied. The operator owns
+            GPU/client runs; agents must use --dry-run only.
+            """);
+    }
+
+    private static void ShowCaptureUsage()
     {
         Console.WriteLine("""
             Usage: WowViewer.Tool.ValidationCapture capture [options]

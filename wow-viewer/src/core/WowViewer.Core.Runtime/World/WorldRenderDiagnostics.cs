@@ -64,11 +64,18 @@ public static class WorldRenderDiagnostics
 {
     public const string Schema = "world-render-diagnostic-v1";
 
+    /// <summary>
+    /// Frame-0 Lighting sub-probe peak (ms) above which the cold-start finding names a dominant
+    /// sub-step and assigns the <c>lighting_coldstart_owner</c> id. Documented in docs/CLI-TOOLS.md.
+    /// </summary>
+    public const double ColdStartLightingDominantThresholdMs = 50.0;
+
     public static WorldRenderDiagnosticReport Build(
         string renderer,
         int warmupFrameCount,
         IReadOnlyList<WorldRenderDiagnosticFrame> frames,
-        WorldRenderDiagnosticWorkload workload)
+        WorldRenderDiagnosticWorkload workload,
+        bool includeColdStartLightingFinding = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(renderer);
         ArgumentOutOfRangeException.ThrowIfNegative(warmupFrameCount);
@@ -80,7 +87,7 @@ public static class WorldRenderDiagnostics
         WorldRenderDiagnosticOverlayOwnerSummary[] overlayOwners = WorldOverlayOwners.All
             .Select(ownerId => SummarizeOverlayOwner(ownerId, frames))
             .ToArray();
-        WorldRenderDiagnosticFinding[] findings = BuildFindings(frames, workload, stages, overlayOwners).ToArray();
+        WorldRenderDiagnosticFinding[] findings = BuildFindings(frames, workload, stages, overlayOwners, includeColdStartLightingFinding).ToArray();
         return new WorldRenderDiagnosticReport(
             Schema,
             renderer,
@@ -96,12 +103,20 @@ public static class WorldRenderDiagnostics
         IReadOnlyList<WorldRenderDiagnosticFrame> frames,
         WorldRenderDiagnosticWorkload workload,
         IReadOnlyList<WorldRenderDiagnosticStageSummary> stages,
-        IReadOnlyList<WorldRenderDiagnosticOverlayOwnerSummary> overlayOwners)
+        IReadOnlyList<WorldRenderDiagnosticOverlayOwnerSummary> overlayOwners,
+        bool includeColdStartLightingFinding)
     {
         if (frames.Count == 0)
         {
             yield return new("no-measured-frames", "error", "The renderer produced no measured frames.");
             yield break;
+        }
+
+        if (includeColdStartLightingFinding)
+        {
+            WorldRenderDiagnosticFinding? coldStartFinding = BuildColdStartLightingFinding(frames);
+            if (coldStartFinding.HasValue)
+                yield return coldStartFinding.Value;
         }
 
         double p95FrameMs = Percentile(frames.Select(static frame => frame.Stats.TotalCpuMs).ToArray(), 0.95);
@@ -159,6 +174,54 @@ public static class WorldRenderDiagnostics
             "info",
             "This report executes the production OpenGL path and attributes every existing CPU frame stage; GPU timer-query attribution remains a separate proof gap.");
     }
+
+    /// <summary>
+    /// Names the frame-0 Lighting sub-step that owns a cold-start stall. Uses the persisted peak
+    /// values (on frame 0 they equal the current values) so a transient hitch is not lost.
+    /// </summary>
+    private static WorldRenderDiagnosticFinding BuildColdStartLightingFinding(
+        IReadOnlyList<WorldRenderDiagnosticFrame> frames)
+    {
+        WorldRenderFrameStats firstFrame = frames[0].Stats;
+        (string Id, double PeakMs, double CurrentMs) dominant = ColdStartLightingSubProbes
+            .Select(probe => (
+                Id: probe.Id,
+                PeakMs: probe.SelectPeak(firstFrame),
+                CurrentMs: probe.SelectCurrent(firstFrame)))
+            .OrderByDescending(static probe => probe.PeakMs)
+            .First();
+
+        if (dominant.PeakMs > ColdStartLightingDominantThresholdMs)
+        {
+            return new(
+                "lighting_coldstart_owner",
+                "warning",
+                $"Frame 0 dominant Lighting sub-step is {dominant.Id} at {dominant.PeakMs:F2} ms peak ({dominant.CurrentMs:F2} ms current), above the {ColdStartLightingDominantThresholdMs:F1} ms threshold. Owner id: lighting_coldstart_owner.");
+        }
+
+        return new(
+            "lighting_coldstart_no_dominant_substep",
+            "info",
+            $"No Lighting sub-step on frame 0 exceeded {ColdStartLightingDominantThresholdMs:F1} ms (largest: {dominant.Id} at {dominant.PeakMs:F2} ms peak); no cold-start owner named.");
+    }
+
+    private sealed record ColdStartLightingSubProbe(
+        string Id,
+        Func<WorldRenderFrameStats, double> SelectPeak,
+        Func<WorldRenderFrameStats, double> SelectCurrent);
+
+    /// <summary>
+    /// Ids mirror the Perf-panel labels recorded in the 2026-12-06 cold-start receipt.
+    /// </summary>
+    private static readonly ColdStartLightingSubProbe[] ColdStartLightingSubProbes =
+    [
+        new("lighting_time_of_day", static stats => stats.LightingSubTimeOfDayPeakMs, static stats => stats.LightingSubTimeOfDayMs),
+        new("lighting_light_service", static stats => stats.LightingSubLightServicePeakMs, static stats => stats.LightingSubLightServiceMs),
+        new("lighting_skybox_resolve", static stats => stats.LightingSubSkyboxPeakMs, static stats => stats.LightingSubSkyboxMs),
+        new("lighting_lit_evaluate", static stats => stats.LightingSubLitEvalPeakMs, static stats => stats.LightingSubLitEvalMs),
+        new("lighting_global_skydome", static stats => stats.LightingSubGlobalUpdatePeakMs, static stats => stats.LightingSubGlobalUpdateMs),
+        new("lighting_overlay_fog", static stats => stats.LightingSubOverlayFogPeakMs, static stats => stats.LightingSubOverlayFogMs),
+    ];
 
     private static WorldRenderDiagnosticStageSummary Summarize(
         string name,

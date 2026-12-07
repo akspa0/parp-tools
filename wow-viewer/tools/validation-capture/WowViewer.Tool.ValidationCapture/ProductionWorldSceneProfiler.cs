@@ -47,7 +47,8 @@ internal static class ProductionWorldSceneProfiler
         int measuredFrameCount,
         bool loadAllTiles,
         int? targetTileX,
-        int? targetTileY)
+        int? targetTileY,
+        bool coldStart = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clientRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(wdtInput);
@@ -130,10 +131,11 @@ internal static class ProductionWorldSceneProfiler
                         sourceStats.ReadCacheMisses,
                         sourceStats.AverageUncachedReadMs);
                     WorldRenderDiagnosticReport report = WorldRenderDiagnostics.Build(
-                        "headless-production-world-scene",
+                        coldStart ? "headless-production-world-scene-coldstart" : "headless-production-world-scene",
                         warmupFrameCount,
                         frames,
-                        workload);
+                        workload,
+                        includeColdStartLightingFinding: coldStart);
 
                     WriteJsonAtomically(outputPath, report);
                     Console.WriteLine("[Profile] Completed and wrote final diagnostic JSON.");

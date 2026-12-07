@@ -1,3 +1,4 @@
+using System.Text.Json;
 using WowViewer.Core.Runtime.World;
 
 namespace WowViewer.Core.Tests;
@@ -91,5 +92,111 @@ public sealed class WorldRenderDiagnosticsTests
             Assert.Equal(0, owner.DeferredCount);
             Assert.Equal(0, owner.DurationMs);
         });
+    }
+
+    [Fact]
+    public void Build_ColdStartFindingNamesDominantLightingSubStep()
+    {
+        WorldRenderFrameStats stats = WorldRenderFrameStats.Empty with
+        {
+            LightingSubSkyboxPeakMs = 500.23,
+            LightingSubSkyboxMs = 500.23,
+            LightingSubLightServicePeakMs = 0.02,
+        };
+
+        WorldRenderDiagnosticReport report = WorldRenderDiagnostics.Build(
+            "headless-production-world-scene-coldstart",
+            warmupFrameCount: 0,
+            [new WorldRenderDiagnosticFrame(0, stats)],
+            new WorldRenderDiagnosticWorkload(0, 0, 0, 0, 0, 0, 0, 0, false, null, null, 0, 0, 0, 0),
+            includeColdStartLightingFinding: true);
+
+        WorldRenderDiagnosticFinding finding = Assert.Single(report.Findings, f => f.Code == "lighting_coldstart_owner");
+        Assert.Equal("warning", finding.Severity);
+        Assert.Contains("lighting_skybox_resolve", finding.Detail, StringComparison.Ordinal);
+        Assert.Contains("500.23", finding.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Build_ColdStartFindingIsInformationalWhenNoSubStepDominates()
+    {
+        WorldRenderFrameStats stats = WorldRenderFrameStats.Empty with
+        {
+            LightingSubSkyboxPeakMs = 0.02,
+        };
+
+        WorldRenderDiagnosticReport report = WorldRenderDiagnostics.Build(
+            "headless-production-world-scene-coldstart",
+            warmupFrameCount: 0,
+            [new WorldRenderDiagnosticFrame(0, stats)],
+            new WorldRenderDiagnosticWorkload(0, 0, 0, 0, 0, 0, 0, 0, false, null, null, 0, 0, 0, 0),
+            includeColdStartLightingFinding: true);
+
+        WorldRenderDiagnosticFinding finding = Assert.Single(report.Findings, f => f.Code == "lighting_coldstart_no_dominant_substep");
+        Assert.Equal("info", finding.Severity);
+        Assert.DoesNotContain(report.Findings, f => f.Code == "lighting_coldstart_owner");
+    }
+
+    [Fact]
+    public void Build_OmitsColdStartFindingByDefault()
+    {
+        WorldRenderFrameStats stats = WorldRenderFrameStats.Empty with
+        {
+            LightingSubSkyboxPeakMs = 500.23,
+        };
+
+        WorldRenderDiagnosticReport report = WorldRenderDiagnostics.Build(
+            "headless-production-world-scene",
+            warmupFrameCount: 8,
+            [new WorldRenderDiagnosticFrame(0, stats)],
+            new WorldRenderDiagnosticWorkload(0, 0, 0, 0, 0, 0, 0, 0, false, null, null, 0, 0, 0, 0));
+
+        Assert.DoesNotContain(report.Findings, f => f.Code.StartsWith("lighting_coldstart", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Serialize_ReportIncludesAllLightingSubProbeFields()
+    {
+        WorldRenderFrameStats stats = WorldRenderFrameStats.Empty with
+        {
+            LightingSubTimeOfDayMs = 1,
+            LightingSubLightServiceMs = 2,
+            LightingSubSkyboxMs = 3,
+            LightingSubLitEvalMs = 4,
+            LightingSubGlobalUpdateMs = 5,
+            LightingSubOverlayFogMs = 6,
+            LightingSubTimeOfDayPeakMs = 11,
+            LightingSubLightServicePeakMs = 12,
+            LightingSubSkyboxPeakMs = 500.23,
+            LightingSubLitEvalPeakMs = 14,
+            LightingSubGlobalUpdatePeakMs = 15,
+            LightingSubOverlayFogPeakMs = 16,
+        };
+
+        WorldRenderDiagnosticReport report = WorldRenderDiagnostics.Build(
+            "headless-production-world-scene-coldstart",
+            warmupFrameCount: 0,
+            [new WorldRenderDiagnosticFrame(0, stats)],
+            new WorldRenderDiagnosticWorkload(0, 0, 0, 0, 0, 0, 0, 0, false, null, null, 0, 0, 0, 0),
+            includeColdStartLightingFinding: true);
+
+        // Mirrors ProductionWorldSceneProfiler.WriteJsonAtomically: default options, no converter.
+        string json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
+        using JsonDocument document = JsonDocument.Parse(json);
+        JsonElement frameStats = document.RootElement.GetProperty("Frames")[0].GetProperty("Stats");
+
+        string[] expected =
+        [
+            "LightingSubTimeOfDayMs", "LightingSubLightServiceMs", "LightingSubSkyboxMs",
+            "LightingSubLitEvalMs", "LightingSubGlobalUpdateMs", "LightingSubOverlayFogMs",
+            "LightingSubTimeOfDayPeakMs", "LightingSubLightServicePeakMs", "LightingSubSkyboxPeakMs",
+            "LightingSubLitEvalPeakMs", "LightingSubGlobalUpdatePeakMs", "LightingSubOverlayFogPeakMs",
+        ];
+        Assert.All(expected, name => Assert.True(frameStats.TryGetProperty(name, out _), $"Missing JSON field {name}"));
+        Assert.Equal(500.23, frameStats.GetProperty("LightingSubSkyboxPeakMs").GetDouble());
+        Assert.Contains(
+            document.RootElement.GetProperty("Findings").EnumerateArray().ToArray(),
+            finding => finding.GetProperty("Code").GetString() == "lighting_coldstart_owner"
+                && finding.GetProperty("Severity").GetString() == "warning");
     }
 }

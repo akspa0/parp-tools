@@ -395,12 +395,39 @@ The remaining seven CLI projects under `wow-viewer/tools/` follow the same `dotn
 | Project | Folder | Primary Verbs / Flags |
 |---|---|---|
 | `WowViewer.Tool.Capture` | `tools/capture/` | `render` — headless terrain tile rendering |
-| `WowViewer.Tool.ValidationCapture` | `tools/validation-capture/` | `capture`, `capture-batch`, `profile-render` — production scene capture & profiling |
+| `WowViewer.Tool.ValidationCapture` | `tools/validation-capture/` | `capture`, `capture-batch`, `profile-render`, `profile-coldstart` — production scene capture & profiling |
 | `WowViewer.Tool.MaskValidate` | `tools/mask-validate/` | `<adt-path> <client-root> [output-dir] [listfile]` or `--archive <client-root> <adt-virtual-path> ...` |
 | `WowViewer.Tool.PopulationExtractor` | `tools/population/` | `--sql`, `--alpha-sql`, `--dbc`, `--version`, `--output`, `--maps`, `--no-transpose-corners` |
 | `WowViewer.Tool.WdlRead` | `tools/wdl-read/` | `read`, `synth` — WDL `MARE` parsing & synthetic lattice generation |
 | `WowViewer.Tool.WmoMinimap` | `tools/wmo-minimap/` | `list-minimap-blps`, `probe-dbc-chain`, `extract-wmo-minimaps` |
 | `WowViewer.Tool.V22Enrich` | `tools/enrich/` | `--v18-store`, `--client-root`, `--output`, `--build-key`, `[--limit]`, `[--verbose]` |
+
+### Lighting cold-start profile (`profile-coldstart`)
+
+`profile-coldstart` runs the production `WorldScene` with **zero warmup frames** by default, so measured frame 0 is the cold start. It writes the same `world-render-diagnostic-v1` report as `profile-render`, plus a finding that names the dominant frame-0 Lighting sub-probe when its peak exceeds 50.0 ms. `profile-render` is unchanged.
+
+Operator-owned command (agents must use `--dry-run` only; do not run GPU/client captures):
+
+```powershell
+dotnet run --project wow-viewer/tools/validation-capture/WowViewer.Tool.ValidationCapture/WowViewer.Tool.ValidationCapture.csproj -c Debug -- `
+  profile-coldstart `
+  --client-root "<client-root>" `
+  --map-input "World\Maps\Azeroth\Azeroth.wdt" `
+  --tile-x 38 --tile-y 23 `
+  --output "wow-viewer/output/tmp/lighting-coldstart-38_23.json"
+```
+
+`--tile-x 38 --tile-y 23` targets ADT `Azeroth_23_38.adt` (the profiler composes `Map_Y_X.adt`); use `--tile-x 39` for the alternate tile. `--frames` defaults to 5 and `--warmup-frames` defaults to 0. `--dry-run` validates inputs without creating a GL context. Supply an `--output` path inside the repository or an operator-managed output root — never a desktop or drive root.
+
+Expected JSON fields (default `System.Text.Json` naming — PascalCase, no custom converter):
+
+- `Frames[0].Stats.LightingSubTimeOfDayMs`, `LightingSubLightServiceMs`, `LightingSubSkyboxMs`, `LightingSubLitEvalMs`, `LightingSubGlobalUpdateMs`, `LightingSubOverlayFogMs` — current frame-0 values.
+- `Frames[0].Stats.LightingSubTimeOfDayPeakMs`, `LightingSubLightServicePeakMs`, `LightingSubSkyboxPeakMs`, `LightingSubLitEvalPeakMs`, `LightingSubGlobalUpdatePeakMs`, `LightingSubOverlayFogPeakMs` — persisted peaks; on frame 0 these equal the current values.
+- `Findings[].Code` = `lighting_coldstart_owner` with `Severity` = `warning` when the largest frame-0 peak exceeds 50.0 ms. `Findings[].Detail` names the sub-step (`lighting_time_of_day`, `lighting_light_service`, `lighting_skybox_resolve`, `lighting_lit_evaluate`, `lighting_global_skydome`, `lighting_overlay_fog`) with its peak and current ms.
+- Otherwise `Findings[].Code` = `lighting_coldstart_no_dominant_substep` with `Severity` = `info`.
+- `Renderer` = `headless-production-world-scene-coldstart`, `WarmupFrameCount` = 0.
+
+The finding names an owner for investigation only; it does not prescribe a fix. No runtime, visual, FPS or GPU proof is implied by the report.
 
 ---
 
