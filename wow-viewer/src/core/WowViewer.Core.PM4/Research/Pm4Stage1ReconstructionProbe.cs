@@ -1074,7 +1074,8 @@ public static partial class Pm4Stage1ReconstructionProbe
         int currentRuleFaces = 0, int authorityRuleFaces = 0,
         double maxTransformConventionDelta = 0.0, int transformConventionSamples = 0,
         int exactRuleFaces = 0, Pm4Stage1TransformFitSummary? transformFit = null,
-        Pm4Stage1ShapeAudit? shapeAudit = null)
+        Pm4Stage1ShapeAudit? shapeAudit = null,
+        Pm4Stage1RingSetAlignment? ringSetAlignment = null)
     {
         ArgumentNullException.ThrowIfNull(reconstructedByModel);
         ArgumentNullException.ThrowIfNull(pm4ByModel);
@@ -1225,7 +1226,7 @@ public static partial class Pm4Stage1ReconstructionProbe
             maxTransformResidual, transformResidualSamples,
             currentRuleFaces, authorityRuleFaces,
             maxTransformConventionDelta, transformConventionSamples,
-            exactRuleFaces, transformFit, shapeAudit);
+            exactRuleFaces, transformFit, shapeAudit, ringSetAlignment);
 
         return new Pm4Stage1Report(
             inputDirectory, adtDirectory, wmoDirectory,
@@ -1297,7 +1298,7 @@ public static partial class Pm4Stage1ReconstructionProbe
         Pm4WmoArchiveSource? archive = null, int maxTrianglesPerGroup = 0,
         bool applyCut = true, bool singlePlacementOnly = false,
         Pm4Stage1FaceRule faceRule = Pm4Stage1FaceRule.Current,
-        bool fitTransform = false, bool shapeAudit = false)
+        bool fitTransform = false, bool shapeAudit = false, bool shapeAuditMany = false)
     {
         string resolved = Pm4CoordinateService.ResolveMapDirectory(inputDirectory);
         string resolvedAdt = string.IsNullOrWhiteSpace(adtDirectory)
@@ -1459,6 +1460,9 @@ public static partial class Pm4Stage1ReconstructionProbe
         Pm4Stage1ShapeAudit? shapeAuditResult = shapeAudit
             ? BuildShapeAudit(reconstructedByModel, pm4RingsByModel)
             : null;
+        Pm4Stage1RingSetAlignment? ringSetAlignmentResult = shapeAuditMany
+            ? BuildRingSetAlignment(reconstructedByModel, pm4RingsByModel)
+            : null;
 
         return Analyze(reconstructedByModel, pm4RingsByModel,
             resolved, resolvedAdt, wmoDirectory, files.Length, filesWithMsur, msurPolygons,
@@ -1467,7 +1471,7 @@ public static partial class Pm4Stage1ReconstructionProbe
             singlePlacementModels, maxTransformResidual, transformResidualSamples,
             currentRuleFaces, authorityRuleFaces,
             maxTransformConventionDelta, transformConventionSamples,
-            exactRuleFaces, transformFit, shapeAuditResult);
+            exactRuleFaces, transformFit, shapeAuditResult, ringSetAlignmentResult);
     }
 
     private static bool TryBuildRing(

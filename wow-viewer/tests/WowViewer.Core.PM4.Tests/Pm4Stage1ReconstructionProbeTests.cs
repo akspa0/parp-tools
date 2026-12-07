@@ -873,6 +873,170 @@ public sealed class Pm4Stage1ReconstructionProbeTests
         Assert.Equal(Pm4Stage1ShapeClass.OverMerge, audit.Examples[0].Class);
     }
 
+    [Fact]
+    public void RingSetAlignmentClassifiesOverMergeUnionOfTwoPm4Rings()
+    {
+        // One reconstructed ring is exactly the union of two PM4 rings.
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Rect(0, 0, 8, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Rect(0, 0, 4, 4, 0)), Ring(Rect(4, 0, 4, 4, 0))],
+        };
+
+        Pm4Stage1RingSetAlignment audit =
+            Pm4Stage1ReconstructionProbe.BuildRingSetAlignment(reconstructed, pm4);
+
+        Assert.Equal(1, audit.NonMatchingRings);
+        Assert.Equal(1, audit.NonMatching.OverMerge);
+        Assert.Equal(0, audit.NonMatching.UnderMerge);
+        Assert.Equal(0, audit.NonMatching.CutRemainder);
+        Assert.Equal(0, audit.NonMatching.Stage2Alteration);
+        Assert.Equal(0, audit.NonMatching.Unclassified);
+    }
+
+    [Fact]
+    public void RingSetAlignmentClassifiesUnderMergeUnionOfTwoReconstructedRings()
+    {
+        // One PM4 ring is exactly the union of two reconstructed rings.
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Rect(0, 0, 4, 4, 0), Rect(4, 0, 4, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Rect(0, 0, 8, 4, 0))],
+        };
+
+        Pm4Stage1RingSetAlignment audit =
+            Pm4Stage1ReconstructionProbe.BuildRingSetAlignment(reconstructed, pm4);
+
+        Assert.Equal(2, audit.NonMatchingRings);
+        Assert.Equal(2, audit.NonMatching.UnderMerge);
+        Assert.Equal(0, audit.NonMatching.OverMerge);
+        Assert.Equal(0, audit.NonMatching.CutRemainder);
+        Assert.Equal(0, audit.NonMatching.Stage2Alteration);
+        Assert.Equal(0, audit.NonMatching.Unclassified);
+    }
+
+    [Fact]
+    public void RingSetAlignmentClassifiesCutRemainderSubset()
+    {
+        // The reconstructed ring is a strict subset of the PM4 ring.
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Rect(0, 0, 4, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Rect(0, 0, 8, 4, 0))],
+        };
+
+        Pm4Stage1RingSetAlignment audit =
+            Pm4Stage1ReconstructionProbe.BuildRingSetAlignment(reconstructed, pm4);
+
+        Assert.Equal(1, audit.NonMatchingRings);
+        Assert.Equal(1, audit.NonMatching.CutRemainder);
+        Assert.Equal(0, audit.NonMatching.OverMerge);
+        Assert.Equal(0, audit.NonMatching.UnderMerge);
+        Assert.Equal(0, audit.NonMatching.Stage2Alteration);
+        Assert.Equal(0, audit.NonMatching.Unclassified);
+    }
+
+    [Fact]
+    public void RingSetAlignmentClassifiesStage2Shifted()
+    {
+        // Same corner count, high two-way overlap, shifted beyond the near tolerance.
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Quad(0.5f, 0, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Quad(0, 0, 4, 0))],
+        };
+
+        Pm4Stage1RingSetAlignment audit =
+            Pm4Stage1ReconstructionProbe.BuildRingSetAlignment(reconstructed, pm4);
+
+        Assert.Equal(1, audit.NonMatchingRings);
+        Assert.Equal(1, audit.NonMatching.Stage2Alteration);
+        Assert.Equal(0, audit.NonMatching.OverMerge);
+        Assert.Equal(0, audit.NonMatching.UnderMerge);
+        Assert.Equal(0, audit.NonMatching.CutRemainder);
+        Assert.Equal(0, audit.NonMatching.Unclassified);
+    }
+
+    [Fact]
+    public void RingSetAlignmentClassifiesUnclassifiedPartialOverlap()
+    {
+        // Partial overlap: neither ring covers the other, so no class applies.
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Quad(0, 0, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Quad(2, 2, 4, 0))],
+        };
+
+        Pm4Stage1RingSetAlignment audit =
+            Pm4Stage1ReconstructionProbe.BuildRingSetAlignment(reconstructed, pm4);
+
+        Assert.Equal(1, audit.NonMatchingRings);
+        Assert.Equal(1, audit.NonMatching.Unclassified);
+        Assert.Equal(0, audit.NonMatching.OverMerge);
+        Assert.Equal(0, audit.NonMatching.UnderMerge);
+        Assert.Equal(0, audit.NonMatching.CutRemainder);
+        Assert.Equal(0, audit.NonMatching.Stage2Alteration);
+    }
+
+    [Fact]
+    public void RingSetAlignmentMatchingControlIsNotBucketed()
+    {
+        IReadOnlyList<Vector3> square = Quad(0, 0, 4, 0);
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [square],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(square)],
+        };
+
+        Pm4Stage1RingSetAlignment audit =
+            Pm4Stage1ReconstructionProbe.BuildRingSetAlignment(reconstructed, pm4);
+
+        Assert.Equal(1, audit.ModelsAudited);
+        Assert.Equal(0, audit.NonMatchingRings);
+        Assert.Equal(1, audit.MatchingRings);
+        Assert.Equal(1, audit.MatchingControlMatches);
+        Assert.Equal(0, audit.MatchingControl.Total);
+    }
+
+    [Fact]
+    public void RingSetAlignmentShuffledControlDoesNotMatch()
+    {
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Quad(0, 0, 4, 0)],
+            ["b"] = [Quad(100, 0, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Quad(0, 0, 4, 0))],
+            ["b"] = [Ring(Quad(100, 0, 4, 0))],
+        };
+
+        Pm4Stage1RingSetAlignment audit =
+            Pm4Stage1ReconstructionProbe.BuildRingSetAlignment(reconstructed, pm4);
+
+        Assert.Equal(2, audit.ShuffledRings);
+        Assert.Equal(0, audit.ShuffledMatches);
+    }
+
     private static Pm4GeneratorStagePlacement Placement(string model, int index)
         => new(index, "0_0", 0, 0, index, model, index,
             Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero);
@@ -980,6 +1144,13 @@ public sealed class Pm4Stage1ReconstructionProbeTests
         [
             new(x, y, z), new(x + size, y, z),
             new(x + size, y + size, z), new(x, y + size, z),
+        ];
+
+    private static IReadOnlyList<Vector3> Rect(float x, float y, float width, float height, float z)
+        =>
+        [
+            new(x, y, z), new(x + width, y, z),
+            new(x + width, y + height, z), new(x, y + height, z),
         ];
 
     private static IReadOnlyList<Vector3> RotateZ(IReadOnlyList<Vector3> ring, double degrees)
