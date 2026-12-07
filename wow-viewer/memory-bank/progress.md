@@ -4,6 +4,19 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — Q07 MSLK flag-bit probe + first live driver run (Spec 279)
+
+Implemented the probe the driver emitted (`Pm4MslkFlagBitProbe` + `pm4 q07-remaining-mslk-0x00-bits`),
+registered it, and ran `pm4 research drive --max-iterations 1` live: Q07 ran (exit 0), a receipt stub
+was written, the manifest `probed` flag set, and the driver committed (`f6841725`). **Geometry rivals
+resolved:** flag `0x01` fully shared edge (`669,956/669,956 = 1.0000` on-target and collinear, zero
+separation), flag `0x04` non-collinear (`0.27%` collinear), bit `0x08` higher target (`95.92%` higher,
+mean `+1.08` yd). Flag `0x02` partly supported (`54.25%` collinear vs `0.27%` for `0x04`). Bit `0x10`
+locality untested, so Q07 stays `Partially answered`. Positive control `673,910/673,910 = 1.0000`;
+shuffled-label separation `0.3445` (absolute `<0.50` arm not met because the corpus base rate is
+`65.56%`). Receipt `phase-2t-mslk-flag-bits-2026-12-07.md`; driver stub
+`research-drive-Q07-2026-12-07.md`. Build 0 errors; 9/9 focused tests. No runtime/visual proof.
+
 ## 2026-12-07 — Research driver + probe-spec emitter (Spec 279)
 
 New `pm4 research drive` and `pm4 research spec` orchestration layer (`Pm4ResearchDriveSupport.cs`).
