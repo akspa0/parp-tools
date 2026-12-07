@@ -49,6 +49,38 @@ internal static class Pm4Stage1ReconstructionSupport
             Environment.ExitCode = 1;
             return;
         }
+
+        bool applyCut = true;
+        string? cutText = Option(args, "--cut");
+        if (!string.IsNullOrWhiteSpace(cutText))
+        {
+            if (string.Equals(cutText, "none", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(cutText, "off", StringComparison.OrdinalIgnoreCase))
+                applyCut = false;
+            else if (!string.Equals(cutText, "on", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.Error.WriteLine("Error: --cut must be 'on' or 'none'.");
+                Environment.ExitCode = 1;
+                return;
+            }
+        }
+        if (args.Contains("--no-cut", StringComparer.OrdinalIgnoreCase))
+            applyCut = false;
+        bool singlePlacementOnly = args.Contains("--single-placement", StringComparer.OrdinalIgnoreCase);
+
+        Pm4Stage1FaceRule faceRule = Pm4Stage1FaceRule.Current;
+        string? faceRuleText = Option(args, "--face-rule");
+        if (!string.IsNullOrWhiteSpace(faceRuleText))
+        {
+            if (string.Equals(faceRuleText, "authority", StringComparison.OrdinalIgnoreCase))
+                faceRule = Pm4Stage1FaceRule.Authority;
+            else if (!string.Equals(faceRuleText, "current", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.Error.WriteLine("Error: --face-rule must be 'current' or 'authority'.");
+                Environment.ExitCode = 1;
+                return;
+            }
+        }
         string? output = Option(args, "--output", "-o");
 
         // Method-scoped using keeps the catalog alive for the whole analysis and disposes on every
@@ -75,18 +107,29 @@ internal static class Pm4Stage1ReconstructionSupport
         }
 
         Pm4Stage1Report report = Pm4Stage1ReconstructionProbe.AnalyzeDirectory(
-            input, adtDir, wmoDir!, archive, maxTrianglesPerGroup);
+            input, adtDir, wmoDir!, archive, maxTrianglesPerGroup,
+            applyCut, singlePlacementOnly, faceRule);
 
         Console.WriteLine("Stage-1 direct reconstruction probe (read-only; Spec 279, Titi L313-355)");
         Console.WriteLine($"input:   {report.InputDirectory}");
         Console.WriteLine($"adt:     {report.AdtDirectory}");
         Console.WriteLine($"wmo:     {report.WmoDirectory}");
+        Console.WriteLine(Invariant($"mode: cut={(applyCut ? "on" : "off")} single-placement-only={(singlePlacementOnly ? "true" : "false")} face-rule={faceRule}"));
         Console.WriteLine(Invariant($"files: {report.FilesTotal} (with MSUR {report.FilesWithMsur}); MSUR polygons: {report.MsurPolygons}"));
         Console.WriteLine(Invariant($"models: distinct={report.DistinctModels} source-available={report.ModelsWithSource} missing-source={report.ModelsMissingSource}"));
         Console.WriteLine(Invariant($"sources: loose={report.SourcesLoose} mpq={report.SourcesMpq} missing={report.SourcesMissing}"));
         Console.WriteLine(Invariant($"stage1: triangles-in={report.TrianglesIn} groups-in={report.GroupsIn} after-merge={report.PolygonsAfterMerge} after-cut={report.PolygonsAfterCut} step-groups-removed={report.GroupsRemoved}"));
         Console.WriteLine(Invariant($"rings: reconstructed={report.ReconstructedRings} pm4-compared={report.Pm4RingsCompared} exact={report.ExactMatches} near={report.NearMatches} unmerged-baseline={report.UnmergedBaselineMatches}"));
         Console.WriteLine(Invariant($"diagnostics: merge-pair-checks={report.MergePairChecks} cutter-tests={report.CutterTests} match-comparisons={report.MatchComparisons} degenerate-rings={report.DegenerateRings}"));
+        if (report.Diagnostics is { } d)
+        {
+            Console.WriteLine(Invariant($"diagnostics: fixture single-placement-models={d.SinglePlacementModels} models-compared={d.ModelsCompared} reconstructed-rings={d.ReconstructedRings} pm4-rings={d.Pm4Rings}"));
+            Console.WriteLine(Invariant($"diagnostics: corners reconstructed=[{string.Join(',', d.ReconstructedCornerHistogram)}] pm4=[{string.Join(',', d.Pm4CornerHistogram)}]"));
+            Console.WriteLine(Invariant($"diagnostics: areas reconstructed=[{string.Join(',', d.ReconstructedAreaHistogram)}] pm4=[{string.Join(',', d.Pm4AreaHistogram)}]"));
+            Console.WriteLine(Invariant($"diagnostics: centroid reconstructed=({d.ReconstructedCentroidX:F4},{d.ReconstructedCentroidY:F4},{d.ReconstructedCentroidZ:F4}) pm4=({d.Pm4CentroidX:F4},{d.Pm4CentroidY:F4},{d.Pm4CentroidZ:F4}) offset=({d.CentroidOffsetX:F4},{d.CentroidOffsetY:F4},{d.CentroidOffsetZ:F4}) length={d.CentroidOffsetLength:F4}"));
+            Console.WriteLine(Invariant($"diagnostics: transform round-trip-max-residual={d.MaxTransformResidual:F6} samples={d.TransformResidualSamples} convention-max-delta={d.MaxTransformConventionDelta:F6} convention-samples={d.TransformConventionSamples}"));
+            Console.WriteLine(Invariant($"diagnostics: face-rule current={d.CurrentRuleFaces} authority={d.AuthorityRuleFaces}"));
+        }
         Console.WriteLine(Invariant($"controls: shuffle seed={Pm4Stage1ReconstructionProbe.ShuffleSeed}; near tolerance=+/-{Pm4Stage1ReconstructionProbe.NearToleranceYards} yd; exact tolerance=+/-{Pm4Stage1ReconstructionProbe.ExactToleranceYards} yd"));
         Console.WriteLine();
 
@@ -138,7 +181,7 @@ internal static class Pm4Stage1ReconstructionSupport
 
     private static void PrintUsage()
     {
-        Console.WriteLine("Usage: wowviewer-inspect pm4 stage1-reconstruct --input <directory> --wmo-dir <directory> [--mpq-dir <directory>] [--adt-dir <dir>] [--max-triangles-per-group <n>] [--output <repo-relative.json>]");
+        Console.WriteLine("Usage: wowviewer-inspect pm4 stage1-reconstruct --input <directory> --wmo-dir <directory> [--mpq-dir <directory>] [--adt-dir <dir>] [--max-triangles-per-group <n>] [--no-cut|--cut <on|none>] [--single-placement] [--face-rule <current|authority>] [--output <repo-relative.json>]");
         Console.WriteLine("  Read-only Spec 279: do stage-1 reconstructed WMO model-space rings match PM4 rings mapped back to model coordinates?");
         Console.WriteLine("  --wmo-dir is a read-only loose WMO source root; --mpq-dir is an optional read-only MPQ archive root (Data dir or client root).");
         Console.WriteLine("  Loose files are tried first; MPQ virtual paths are used only for unresolved models. No client path is baked into source.");

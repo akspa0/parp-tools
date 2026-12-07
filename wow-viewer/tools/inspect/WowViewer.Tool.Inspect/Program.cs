@@ -11032,7 +11032,7 @@ static void ShowPm4Usage()
 	Console.WriteLine("  pm4 msur-placement-z --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 mslk-adjacency --input <directory> [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 generator-stage --input <directory> [--adt-dir <dir>] [--transform <generator|no-half-turn|translation-only>] [--output <repo-relative.json>]");
-	Console.WriteLine("  pm4 stage1-reconstruct --input <directory> --wmo-dir <directory> [--mpq-dir <directory>] [--adt-dir <dir>] [--max-triangles-per-group <n>] [--output <repo-relative.json>]");
+	Console.WriteLine("  pm4 stage1-reconstruct --input <directory> --wmo-dir <directory> [--mpq-dir <directory>] [--adt-dir <dir>] [--max-triangles-per-group <n>] [--no-cut|--cut <on|none>] [--single-placement] [--face-rule <current|authority>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 research <status|validate|run|next> [--manifest <path>] [--output <json>] [--corpus <dir>] [--output-root <dir>]");
 	Console.WriteLine("  pm4 mprr-leaf-shape --input <file.pm4|directory> [--tiles <x_y[,x_y...]>] [--adt-dir <dir>]");
 	Console.WriteLine("  pm4 audit --input <file.pm4>");

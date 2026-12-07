@@ -488,6 +488,164 @@ public sealed class Pm4Stage1ReconstructionProbeTests
         Assert.True(tests < cutters.Count); // the far cutter was excluded by the index
     }
 
+    [Fact]
+    public void ReconstructWithoutCutSkipsCutStep()
+    {
+        var groups = new[]
+        {
+            new Pm4Stage1GroupTriangles(0,
+                [.. QuadTriangles(0, 0, 0, 4, 0), .. QuadTriangles(0, 10, 0, 4, 0)]),
+            new Pm4Stage1GroupTriangles(1,
+                [.. QuadTriangles(1, 1, 1, 2, 0.5f), .. QuadTriangles(1, 11, 1, 2, 0.5f)]),
+        };
+
+        Pm4Stage1ReconstructionResult withCut =
+            Pm4Stage1ReconstructionProbe.Reconstruct(groups, applyCut: true);
+        Pm4Stage1ReconstructionResult withoutCut =
+            Pm4Stage1ReconstructionProbe.Reconstruct(groups, applyCut: false);
+
+        Assert.True(withCut.CutterTests > 0);
+        Assert.Equal(0, withoutCut.CutterTests);
+        Assert.Equal(withoutCut.PolygonsAfterMerge, withoutCut.PolygonsAfterCut);
+        Assert.True(TotalArea(withCut.Rings) < TotalArea(withoutCut.Rings));
+    }
+
+    [Fact]
+    public void SinglePlacementFilterSelectsModelsWithExactlyOnePlacement()
+    {
+        var placements = new[]
+        {
+            Placement("world/wmo/a/a.wmo", 0),
+            Placement("world/wmo/b/b.wmo", 1),
+            Placement("world/wmo/b/b.wmo", 2),
+            Placement("world/wmo/c/c.wmo", 3),
+        };
+
+        IReadOnlyList<string> selected =
+            Pm4Stage1ReconstructionProbe.SelectSinglePlacementModels(placements);
+
+        Assert.Equal(new[] { "world/wmo/a/a.wmo", "world/wmo/c/c.wmo" }, selected);
+    }
+
+    [Fact]
+    public void FixtureDiagnosticsReportsCornerAndAreaHistograms()
+    {
+        IReadOnlyList<Vector3> quad = Quad(0, 0, 4, 0);
+        IReadOnlyList<Vector3> triangle = Tri((10, 0, 0), (12, 0, 0), (10, 2, 0));
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [quad, triangle],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(quad), Ring(triangle)],
+        };
+
+        Pm4Stage1FixtureDiagnostics diagnostics =
+            Pm4Stage1ReconstructionProbe.BuildFixtureDiagnostics(
+                reconstructed, pm4, singlePlacementModels: 1);
+
+        Assert.Equal(1, diagnostics.SinglePlacementModels);
+        Assert.Equal(1, diagnostics.ModelsCompared);
+        Assert.Equal(2, diagnostics.ReconstructedRings);
+        Assert.Equal(2, diagnostics.Pm4Rings);
+        Assert.Equal(1, diagnostics.ReconstructedCornerHistogram[0]); // 3 corners
+        Assert.Equal(1, diagnostics.ReconstructedCornerHistogram[1]); // 4 corners
+        Assert.Equal(1, diagnostics.Pm4CornerHistogram[0]);
+        Assert.Equal(1, diagnostics.Pm4CornerHistogram[1]);
+        Assert.Equal(1, diagnostics.ReconstructedAreaHistogram[3]); // 2 yd^2 -> <10
+        Assert.Equal(1, diagnostics.ReconstructedAreaHistogram[4]); // 16 yd^2 -> <100
+        Assert.Equal(0.0, diagnostics.CentroidOffsetLength, 6);
+    }
+
+    [Fact]
+    public void FixtureDiagnosticsDetectsConstantCentroidOffset()
+    {
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Quad(5, 0, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Quad(0, 0, 4, 0))],
+        };
+
+        Pm4Stage1FixtureDiagnostics diagnostics =
+            Pm4Stage1ReconstructionProbe.BuildFixtureDiagnostics(reconstructed, pm4);
+
+        Assert.Equal(5.0, diagnostics.CentroidOffsetX, 5);
+        Assert.Equal(0.0, diagnostics.CentroidOffsetY, 5);
+        Assert.Equal(5.0, diagnostics.CentroidOffsetLength, 5);
+    }
+
+    [Fact]
+    public void ToPlacementCoordinatesRoundTripsModelCoordinates()
+    {
+        var position = new Vector3(100, 200, 30);
+        var rotation = new Vector3(0.1f, 0.2f, 0.3f);
+        var placement = new Vector3(105, 203, 31);
+
+        Vector3 model = Pm4GeneratorStageProbe.ToModelCoordinates(
+            placement, position, rotation, Pm4GeneratorStageTransform.Generator);
+        Vector3 back = Pm4Stage1ReconstructionProbe.ToPlacementCoordinates(
+            model, position, rotation, Pm4GeneratorStageTransform.Generator);
+
+        Assert.Equal(placement.X, back.X, 3);
+        Assert.Equal(placement.Y, back.Y, 3);
+        Assert.Equal(placement.Z, back.Z, 3);
+    }
+
+    [Fact]
+    public void AuthorityFaceRuleRequiresUpwardCollisionFace()
+    {
+        Assert.True(Pm4Stage1ReconstructionProbe.IsWalkableFace(
+            0x08, new Vector3(0, 0, 0), new Vector3(2, 0, 0), new Vector3(0, 2, 0),
+            Pm4Stage1FaceRule.Authority));
+        Assert.False(Pm4Stage1ReconstructionProbe.IsWalkableFace(
+            0x08, new Vector3(0, 0, 0), new Vector3(2, 0, 0), new Vector3(0, 0, 2),
+            Pm4Stage1FaceRule.Authority));
+        Assert.False(Pm4Stage1ReconstructionProbe.IsWalkableFace(
+            0x20, new Vector3(0, 0, 0), new Vector3(2, 0, 0), new Vector3(0, 2, 0),
+            Pm4Stage1FaceRule.Authority));
+        Assert.False(Pm4Stage1ReconstructionProbe.IsWalkableFace(
+            0x0C, new Vector3(0, 0, 0), new Vector3(2, 0, 0), new Vector3(0, 2, 0),
+            Pm4Stage1FaceRule.Authority));
+    }
+
+    [Fact]
+    public void AnalyzeIncludesFixtureDiagnostics()
+    {
+        IReadOnlyList<Vector3> square = Quad(0, 0, 4, 0);
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [square],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(square)],
+        };
+
+        Pm4Stage1Report report = Pm4Stage1ReconstructionProbe.Analyze(reconstructed, pm4);
+
+        Assert.NotNull(report.Diagnostics);
+        Assert.Equal(1, report.Diagnostics!.ModelsCompared);
+        Assert.Equal(1, report.Diagnostics.ReconstructedRings);
+    }
+
+    private static Pm4GeneratorStagePlacement Placement(string model, int index)
+        => new(index, "0_0", 0, 0, index, model, index,
+            Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero);
+
+    private static Pm4Stage1Triangle[] QuadTriangles(int group, float x, float y, float size, float z)
+        =>
+        [
+            new(group, new(x, y, z), new(x + size, y, z), new(x, y + size, z), 0x08),
+            new(group, new(x + size, y, z), new(x + size, y + size, z), new(x, y + size, z), 0x08),
+        ];
+
+    private static double TotalArea(IReadOnlyList<IReadOnlyList<Vector3>> rings)
+        => rings.Sum(static r => Math.Abs(Pm4GeneratorStageProbe.SignedArea(r)));
+
     private sealed class FakeArchiveCatalog : IArchiveCatalog
     {
         private readonly Dictionary<string, byte[]> _files = new(StringComparer.OrdinalIgnoreCase);

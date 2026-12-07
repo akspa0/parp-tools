@@ -9,8 +9,13 @@ namespace WowViewer.Core.PM4.Research;
 /// <summary>One walkable WMO source triangle in model coordinates, with its MOPY face flags.</summary>
 public sealed record Pm4Stage1Triangle(int GroupIndex, Vector3 A, Vector3 B, Vector3 C, byte Flags);
 
-/// <summary>All source triangles of one WMO group, in MOVI order.</summary>
-public sealed record Pm4Stage1GroupTriangles(int GroupIndex, IReadOnlyList<Pm4Stage1Triangle> Triangles);
+/// <summary>
+/// All source triangles of one WMO group, in MOVI order, plus the face counts under the current
+/// MOPY-flag rule and the authority rule (collision 0x08, no 0x04, unit normal z >= 0.6).
+/// </summary>
+public sealed record Pm4Stage1GroupTriangles(
+    int GroupIndex, IReadOnlyList<Pm4Stage1Triangle> Triangles,
+    int CurrentRuleFaces = 0, int AuthorityRuleFaces = 0);
 
 /// <summary>Result of applying Titi's stage-1 pipeline to one WMO model.</summary>
 public sealed record Pm4Stage1ReconstructionResult(
@@ -42,7 +47,7 @@ public sealed record Pm4Stage1Report(
     IReadOnlyList<Pm4Stage1Criterion> Criteria,
     IReadOnlyList<string> Notes,
     int DegenerateRings = 0, int MergePairChecks = 0, int CutterTests = 0,
-    int MatchComparisons = 0);
+    int MatchComparisons = 0, Pm4Stage1FixtureDiagnostics? Diagnostics = null);
 
 /// <summary>How a model's WMO source bytes were obtained.</summary>
 public enum Pm4Stage1SourceMethod
@@ -50,6 +55,15 @@ public enum Pm4Stage1SourceMethod
     Missing,
     Loose,
     Mpq,
+}
+
+/// <summary>Which source-face rule selects walkable WMO triangles.</summary>
+public enum Pm4Stage1FaceRule
+{
+    /// <summary>MOPY 0x08 collision or 0x20 render without 0x04 (the phase-2L/2M rule).</summary>
+    Current,
+    /// <summary>Authority PM4.md: collision faces (0x08) without 0x04 and unit normal z >= 0.6.</summary>
+    Authority,
 }
 
 /// <summary>Resolved WMO source location and the method used to obtain it.</summary>
@@ -107,7 +121,7 @@ public sealed class Pm4WmoArchiveSource
 /// Multi-piece remainders are reported as one ring. This is documented as a limitation, not hidden.
 /// </para>
 /// </remarks>
-public static class Pm4Stage1ReconstructionProbe
+public static partial class Pm4Stage1ReconstructionProbe
 {
     /// <summary>Plane tolerance for the directed merge, in yards (Titi: 1/6 yd).</summary>
     public const double PlaneToleranceYards = 1.0 / 6.0;
@@ -145,10 +159,30 @@ public static class Pm4Stage1ReconstructionProbe
 
     // ── Public geometry primitives (focused tests call these directly) ──────────────────────
 
-    /// <summary>True when a MOPY face is walkable under Titi's source-face rule.</summary>
+    /// <summary>Authority walkable threshold: unit normal z at or above this value (PM4.md).</summary>
+    public const double WalkableNormalZ = 0.6;
+
+    /// <summary>True when a MOPY face is walkable under the current MOPY-flag rule.</summary>
     public static bool IsWalkableFace(byte flags)
         => (flags & WmoMopyCollisionFace) != 0
            || ((flags & WmoMopyRenderFace) != 0 && (flags & WmoMopyNoCollide) == 0);
+
+    /// <summary>
+    /// Face selection under an explicit rule. The authority rule is PM4.md's recipe: take collision
+    /// faces (0x08), leave out 0x04, and keep only faces whose unit normal z is at least
+    /// <see cref="WalkableNormalZ"/>. The current rule is the phase-2L/2M MOPY-flag rule.
+    /// </summary>
+    public static bool IsWalkableFace(
+        byte flags, Vector3 a, Vector3 b, Vector3 c, Pm4Stage1FaceRule rule)
+    {
+        if (rule == Pm4Stage1FaceRule.Current)
+            return IsWalkableFace(flags);
+        if ((flags & WmoMopyCollisionFace) == 0 || (flags & WmoMopyNoCollide) != 0)
+            return false;
+        Vector3 normal = Vector3.Cross(b - a, c - a);
+        double length = normal.Length();
+        return length > 1e-12 && normal.Z / length >= WalkableNormalZ;
+    }
 
     /// <summary>Newell normal of a ring; zero vector for a degenerate ring.</summary>
     public static Vector3 NewellNormal(IReadOnlyList<Vector3> ring)
@@ -935,6 +969,15 @@ public static class Pm4Stage1ReconstructionProbe
     /// </summary>
     public static Pm4Stage1ReconstructionResult Reconstruct(
         IReadOnlyList<Pm4Stage1GroupTriangles> groups)
+        => Reconstruct(groups, applyCut: true);
+
+    /// <summary>
+    /// Stage-1 pipeline with an explicit cut switch. <paramref name="applyCut"/> = false skips the
+    /// cut step (the controlled-fixture arm) but keeps the per-group merge, step-group removal and
+    /// final merge, so only the cut is removed from the comparison.
+    /// </summary>
+    public static Pm4Stage1ReconstructionResult Reconstruct(
+        IReadOnlyList<Pm4Stage1GroupTriangles> groups, bool applyCut)
     {
         ArgumentNullException.ThrowIfNull(groups);
         int trianglesIn = groups.Sum(static g => g.Triangles.Count);
@@ -957,8 +1000,16 @@ public static class Pm4Stage1ReconstructionProbe
         }
         int polygonsAfterMerge = allMerged.Count;
 
-        IReadOnlyList<IReadOnlyList<Vector3>> cut = Cut(allMerged, allMerged, out int cutChecks);
-        cutterTests += cutChecks;
+        IReadOnlyList<IReadOnlyList<Vector3>> cut;
+        if (applyCut)
+        {
+            cut = Cut(allMerged, allMerged, out int cutChecks);
+            cutterTests += cutChecks;
+        }
+        else
+        {
+            cut = allMerged;
+        }
         int polygonsAfterCut = cut.Count;
 
         IReadOnlyList<IReadOnlyList<Vector3>> finalRings = Merge(cut, out int finalChecks);
@@ -980,7 +1031,11 @@ public static class Pm4Stage1ReconstructionProbe
         int polygonsAfterMerge = 0, int polygonsAfterCut = 0, int groupsRemoved = 0,
         IReadOnlyList<string>? notes = null,
         IReadOnlyDictionary<string, Pm4Stage1SourceResolution>? sourceResolutionByModel = null,
-        int mergePairChecks = 0, int cutterTests = 0)
+        int mergePairChecks = 0, int cutterTests = 0,
+        int singlePlacementModels = 0, double maxTransformResidual = 0.0,
+        int transformResidualSamples = 0,
+        int currentRuleFaces = 0, int authorityRuleFaces = 0,
+        double maxTransformConventionDelta = 0.0, int transformConventionSamples = 0)
     {
         ArgumentNullException.ThrowIfNull(reconstructedByModel);
         ArgumentNullException.ThrowIfNull(pm4ByModel);
@@ -1126,6 +1181,12 @@ public static class Pm4Stage1ReconstructionProbe
             ? sourceResolutionByModel.Values.Count(static r => r.Method == Pm4Stage1SourceMethod.Missing)
             : pm4ByModel.Keys.Count() - models.Count;
 
+        Pm4Stage1FixtureDiagnostics diagnostics = BuildFixtureDiagnostics(
+            reconstructedByModel, pm4ByModel, singlePlacementModels,
+            maxTransformResidual, transformResidualSamples,
+            currentRuleFaces, authorityRuleFaces,
+            maxTransformConventionDelta, transformConventionSamples);
+
         return new Pm4Stage1Report(
             inputDirectory, adtDirectory, wmoDirectory,
             filesTotal < 0 ? reconstructedByModel.Keys.Count() : filesTotal,
@@ -1138,7 +1199,7 @@ public static class Pm4Stage1ReconstructionProbe
             trianglesIn, groupsIn, polygonsAfterMerge, polygonsAfterCut, groupsRemoved,
             reconstructedByModel.Values.Sum(static l => l.Count), pm4Compared,
             exactMatches, nearMatches, baselineMatches, models, criteria, finalNotes,
-            degenerateRings, mergePairChecks, cutterTests, matchComparisons);
+            degenerateRings, mergePairChecks, cutterTests, matchComparisons, diagnostics);
     }
 
     private static (int Denominator, int Matches, int Comparisons) EvaluateShuffled(
@@ -1193,7 +1254,9 @@ public static class Pm4Stage1ReconstructionProbe
     /// </param>
     public static Pm4Stage1Report AnalyzeDirectory(
         string inputDirectory, string? adtDirectory, string wmoDirectory,
-        Pm4WmoArchiveSource? archive = null, int maxTrianglesPerGroup = 0)
+        Pm4WmoArchiveSource? archive = null, int maxTrianglesPerGroup = 0,
+        bool applyCut = true, bool singlePlacementOnly = false,
+        Pm4Stage1FaceRule faceRule = Pm4Stage1FaceRule.Current)
     {
         string resolved = Pm4CoordinateService.ResolveMapDirectory(inputDirectory);
         string resolvedAdt = string.IsNullOrWhiteSpace(adtDirectory)
@@ -1224,10 +1287,21 @@ public static class Pm4Stage1ReconstructionProbe
             }
         }
 
+        var placementCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (Pm4GeneratorStagePlacement placement in placements)
+        {
+            string model = NormalizeModel(placement.ModelPath);
+            if (model.Length == 0)
+                continue;
+            placementCounts[model] = placementCounts.TryGetValue(model, out int count) ? count + 1 : 1;
+        }
+
         var byTile = placements.GroupBy(static p => (p.TileX, p.TileY))
             .ToDictionary(static g => g.Key, static g => g.ToList());
         var pm4ByModel = new Dictionary<string, List<Pm4GeneratorStageRing>>(StringComparer.Ordinal);
         int filesWithMsur = 0, msurPolygons = 0;
+        double maxTransformResidual = 0.0, maxTransformConventionDelta = 0.0;
+        int transformResidualSamples = 0, transformConventionSamples = 0;
 
         foreach (string path in files)
         {
@@ -1244,8 +1318,14 @@ public static class Pm4Stage1ReconstructionProbe
             for (int i = 0; i < chunks.Msur.Count; i++)
             {
                 msurPolygons++;
-                if (!TryBuildRing(chunks, i, fileId, tileX, tileY, byTile, out Pm4GeneratorStageRing? ring))
+                if (!TryBuildRing(chunks, i, fileId, tileX, tileY, byTile,
+                        out Pm4GeneratorStageRing? ring,
+                        out double transformResidual, out double transformConventionDelta))
                     continue;
+                maxTransformResidual = Math.Max(maxTransformResidual, transformResidual);
+                transformResidualSamples++;
+                maxTransformConventionDelta = Math.Max(maxTransformConventionDelta, transformConventionDelta);
+                transformConventionSamples++;
                 string model = NormalizeModel(ring!.ModelPath);
                 if (model.Length == 0)
                     continue;
@@ -1255,11 +1335,22 @@ public static class Pm4Stage1ReconstructionProbe
             }
         }
 
-        var resolver = new WmoSourceResolver(wmoDirectory, archive);
+        int singlePlacementModels = pm4ByModel.Keys.Count(
+            k => placementCounts.TryGetValue(k, out int count) && count == 1);
+        if (singlePlacementOnly)
+        {
+            foreach (string model in pm4ByModel.Keys
+                         .Where(k => !placementCounts.TryGetValue(k, out int count) || count != 1)
+                         .ToArray())
+                pm4ByModel.Remove(model);
+        }
+
+        var resolver = new WmoSourceResolver(wmoDirectory, archive, faceRule);
         var reconstructedByModel = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>(StringComparer.Ordinal);
         var sourceResolutionByModel = new Dictionary<string, Pm4Stage1SourceResolution>(StringComparer.Ordinal);
         int trianglesIn = 0, groupsIn = 0, polygonsAfterMerge = 0, polygonsAfterCut = 0, groupsRemoved = 0;
         int truncatedGroups = 0, mergePairChecks = 0, cutterTests = 0;
+        int currentRuleFaces = 0, authorityRuleFaces = 0;
 
         foreach (string model in pm4ByModel.Keys.OrderBy(static k => k, StringComparer.Ordinal))
         {
@@ -1277,7 +1368,8 @@ public static class Pm4Stage1ReconstructionProbe
                     if (group.Triangles.Count > maxTrianglesPerGroup)
                     {
                         bounded.Add(new Pm4Stage1GroupTriangles(
-                            group.GroupIndex, group.Triangles.Take(maxTrianglesPerGroup).ToArray()));
+                            group.GroupIndex, group.Triangles.Take(maxTrianglesPerGroup).ToArray(),
+                            group.CurrentRuleFaces, group.AuthorityRuleFaces));
                         truncatedGroups++;
                     }
                     else
@@ -1285,7 +1377,12 @@ public static class Pm4Stage1ReconstructionProbe
                 }
                 groups = bounded;
             }
-            Pm4Stage1ReconstructionResult result = Reconstruct(groups!);
+            foreach (Pm4Stage1GroupTriangles group in groups!)
+            {
+                currentRuleFaces += group.CurrentRuleFaces;
+                authorityRuleFaces += group.AuthorityRuleFaces;
+            }
+            Pm4Stage1ReconstructionResult result = Reconstruct(groups!, applyCut);
             trianglesIn += result.TrianglesIn;
             groupsIn += result.GroupsIn;
             polygonsAfterMerge += result.PolygonsAfterMerge;
@@ -1308,21 +1405,29 @@ public static class Pm4Stage1ReconstructionProbe
             $"PM4 distinct models={pm4ByModel.Count}; models with a resolved source file={looseCount + mpqCount}; models missing source={missingCount}; models entering reconstruction={reconstructedByModel.Count}.",
             $"Source resolution method counts: loose={looseCount}; mpq={mpqCount}; missing={missingCount}. Loose files are always tried before MPQ virtual paths.",
             $"Bounded sample: max triangles per group={maxTrianglesPerGroup} (0=unlimited); groups truncated={truncatedGroups}. A positive cap samples the first N triangles of each group; it is not a whole-geometry census.",
+            $"Fixture: cut={(applyCut ? "on" : "off")}; single-placement-only={singlePlacementOnly}; face-rule={faceRule}; single-placement models among PM4 models={singlePlacementModels}; models compared={pm4ByModel.Count}.",
+            $"Constants audit: current-rule faces={currentRuleFaces}; authority-rule faces={authorityRuleFaces} (collision 0x08, no 0x04, unit normal z >= {WalkableNormalZ}); transform round-trip max residual={maxTransformResidual:F6} over {transformResidualSamples} rings; current-vs-authority transform max delta={maxTransformConventionDelta:F6} over {transformConventionSamples} rings.",
         ];
 
         return Analyze(reconstructedByModel,
             pm4ByModel.ToDictionary(static kv => kv.Key, static kv => (IReadOnlyList<Pm4GeneratorStageRing>)kv.Value),
             resolved, resolvedAdt, wmoDirectory, files.Length, filesWithMsur, msurPolygons,
             reconstructedByModel.Count, trianglesIn, groupsIn, polygonsAfterMerge, polygonsAfterCut,
-            groupsRemoved, coverageNotes, sourceResolutionByModel, mergePairChecks, cutterTests);
+            groupsRemoved, coverageNotes, sourceResolutionByModel, mergePairChecks, cutterTests,
+            singlePlacementModels, maxTransformResidual, transformResidualSamples,
+            currentRuleFaces, authorityRuleFaces,
+            maxTransformConventionDelta, transformConventionSamples);
     }
 
     private static bool TryBuildRing(
         Pm4KnownChunkSet chunks, int surfaceIndex, string fileId, int tileX, int tileY,
         IReadOnlyDictionary<(int TileX, int TileY), List<Pm4GeneratorStagePlacement>> byTile,
-        out Pm4GeneratorStageRing? ring)
+        out Pm4GeneratorStageRing? ring,
+        out double transformResidual, out double transformConventionDelta)
     {
         ring = null;
+        transformResidual = 0.0;
+        transformConventionDelta = 0.0;
         Pm4MsurEntry surface = chunks.Msur[surfaceIndex];
         long start = surface.MsviFirstIndex, end = start + surface.IndexCount;
         if (end > chunks.Msvi.Count || surface.IndexCount < 3)
@@ -1374,6 +1479,25 @@ public static class Pm4Stage1ReconstructionProbe
         foreach (Vector3 v in placementCorners)
             modelCorners.Add(Pm4GeneratorStageProbe.ToModelCoordinates(
                 v, best.Position, best.RotationRadians, Pm4GeneratorStageTransform.Generator));
+
+        // Constants audit: (1) the current inverse must round-trip to the placement corner;
+        // (2) the authority PM4.md transform is Rz(rot[1] + 180) * local + position, so its inverse
+        // is a single Z rotation. The delta quantifies how far the current 3-axis inverse is from it.
+        float authorityAngle = -(best.RotationRadians.Z + MathF.PI);
+        Matrix4x4 authorityInverse = Matrix4x4.CreateRotationZ(authorityAngle);
+        double residual = 0.0, conventionDelta = 0.0;
+        for (int i = 0; i < placementCorners.Count; i++)
+        {
+            Vector3 roundTrip = ToPlacementCoordinates(
+                modelCorners[i], best.Position, best.RotationRadians,
+                Pm4GeneratorStageTransform.Generator);
+            residual = Math.Max(residual, Vector3.Distance(placementCorners[i], roundTrip));
+            Vector3 authority = Vector3.Transform(
+                placementCorners[i] - best.Position, authorityInverse);
+            conventionDelta = Math.Max(conventionDelta, Vector3.Distance(modelCorners[i], authority));
+        }
+        transformResidual = residual;
+        transformConventionDelta = conventionDelta;
 
         ring = new Pm4GeneratorStageRing(fileId, tileX, tileY, surfaceIndex, surface.GroupKey,
             best.Index, best.ModelPath, best.UniqueId, centroid, modelCorners,
@@ -1598,11 +1722,15 @@ public static class Pm4Stage1ReconstructionProbe
         private readonly WmoSourceIndex _loose;
         private readonly Pm4WmoArchiveSource? _archive;
         private readonly IReadOnlyList<string> _archiveWmoPaths;
+        private readonly Pm4Stage1FaceRule _faceRule;
 
-        public WmoSourceResolver(string wmoDirectory, Pm4WmoArchiveSource? archive)
+        public WmoSourceResolver(
+            string wmoDirectory, Pm4WmoArchiveSource? archive,
+            Pm4Stage1FaceRule faceRule = Pm4Stage1FaceRule.Current)
         {
             _loose = WmoSourceIndex.Build(wmoDirectory);
             _archive = archive;
+            _faceRule = faceRule;
             _archiveWmoPaths = archive is null
                 ? []
                 : archive.GetAllKnownFiles()
@@ -1633,14 +1761,15 @@ public static class Pm4Stage1ReconstructionProbe
         {
             groups = null;
             if (resolution.Method == Pm4Stage1SourceMethod.Loose)
-                return TryReadWmoGroups(resolution.SourcePath, out groups);
+                return TryReadWmoGroups(resolution.SourcePath, _faceRule, out groups);
             if (resolution.Method == Pm4Stage1SourceMethod.Mpq && _archive is not null)
-                return TryReadArchiveGroups(resolution.SourcePath, out groups);
+                return TryReadArchiveGroups(resolution.SourcePath, _faceRule, out groups);
             return false;
         }
 
         private bool TryReadArchiveGroups(
-            string rootVirtualPath, out List<Pm4Stage1GroupTriangles>? groups)
+            string rootVirtualPath, Pm4Stage1FaceRule faceRule,
+            out List<Pm4Stage1GroupTriangles>? groups)
         {
             groups = null;
             string normalizedRoot = NormalizeModel(rootVirtualPath);
@@ -1663,16 +1792,21 @@ public static class Pm4Stage1ReconstructionProbe
             for (int i = 0; i < groupPaths.Length; i++)
             {
                 byte[]? bytes = _archive!.ReadFile(groupPaths[i]);
-                if (bytes is null || !TryReadGroupTriangles(bytes, i, out List<Pm4Stage1Triangle>? triangles))
+                if (bytes is null || !TryReadGroupTriangles(
+                        bytes, i, faceRule, out List<Pm4Stage1Triangle>? triangles,
+                        out int currentRuleFaces, out int authorityRuleFaces))
                     continue;
-                result.Add(new Pm4Stage1GroupTriangles(i, triangles!));
+                result.Add(new Pm4Stage1GroupTriangles(
+                    i, triangles!, currentRuleFaces, authorityRuleFaces));
             }
             groups = result;
             return true;
         }
     }
 
-    private static bool TryReadWmoGroups(string rootPath, out List<Pm4Stage1GroupTriangles>? groups)
+    private static bool TryReadWmoGroups(
+        string rootPath, Pm4Stage1FaceRule faceRule,
+        out List<Pm4Stage1GroupTriangles>? groups)
     {
         groups = null;
         try
@@ -1689,9 +1823,12 @@ public static class Pm4Stage1ReconstructionProbe
             for (int i = 0; i < groupPaths.Length; i++)
             {
                 byte[] bytes = File.ReadAllBytes(groupPaths[i]);
-                if (!TryReadGroupTriangles(bytes, i, out List<Pm4Stage1Triangle>? triangles))
+                if (!TryReadGroupTriangles(
+                        bytes, i, faceRule, out List<Pm4Stage1Triangle>? triangles,
+                        out int currentRuleFaces, out int authorityRuleFaces))
                     continue;
-                result.Add(new Pm4Stage1GroupTriangles(i, triangles!));
+                result.Add(new Pm4Stage1GroupTriangles(
+                    i, triangles!, currentRuleFaces, authorityRuleFaces));
             }
             groups = result;
             return true;
@@ -1702,9 +1839,14 @@ public static class Pm4Stage1ReconstructionProbe
         }
     }
 
-    private static bool TryReadGroupTriangles(byte[] bytes, int groupIndex, out List<Pm4Stage1Triangle>? triangles)
+    private static bool TryReadGroupTriangles(
+        byte[] bytes, int groupIndex, Pm4Stage1FaceRule faceRule,
+        out List<Pm4Stage1Triangle>? triangles,
+        out int currentRuleFaces, out int authorityRuleFaces)
     {
         triangles = null;
+        currentRuleFaces = 0;
+        authorityRuleFaces = 0;
         Dictionary<string, (int Offset, int Size)> top = ScanTopLevelChunks(bytes);
         if (!top.TryGetValue("MOGP", out (int Offset, int Size) mogp))
             return false;
@@ -1741,8 +1883,6 @@ public static class Pm4Stage1ReconstructionProbe
         for (int f = 0; f < faceCount; f++)
         {
             byte flags = mopy[f * mopyStride];
-            if (!IsWalkableFace(flags))
-                continue;
             int baseIndex = f * 6;
             if (baseIndex + 5 >= movi.Length)
                 break;
@@ -1750,6 +1890,15 @@ public static class Pm4Stage1ReconstructionProbe
             int i1 = BinaryPrimitives.ReadUInt16LittleEndian(movi.AsSpan(baseIndex + 2, 2));
             int i2 = BinaryPrimitives.ReadUInt16LittleEndian(movi.AsSpan(baseIndex + 4, 2));
             if (i0 >= vertexCount || i1 >= vertexCount || i2 >= vertexCount)
+                continue;
+            bool current = IsWalkableFace(flags);
+            bool authority = IsWalkableFace(
+                flags, vertices[i0], vertices[i1], vertices[i2], Pm4Stage1FaceRule.Authority);
+            if (current)
+                currentRuleFaces++;
+            if (authority)
+                authorityRuleFaces++;
+            if (faceRule == Pm4Stage1FaceRule.Authority ? !authority : !current)
                 continue;
             result.Add(new Pm4Stage1Triangle(groupIndex, vertices[i0], vertices[i1], vertices[i2], flags));
         }

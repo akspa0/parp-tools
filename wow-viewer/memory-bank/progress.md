@@ -4,6 +4,21 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — Stage-1 controlled fixture: cut vs transform vs face rule (Spec 279 phase-2o)
+
+Follow-up to phase-2n. Added `--no-cut`/`--cut none`, `--single-placement`, `--face-rule
+current|authority`, a single-placement MODF filter, corner/area histograms, centroid offset, a
+model→placement→model round-trip residual and a current-vs-authority transform delta. New
+`Pm4Stage1ReconstructionDiagnostics.cs` keeps the probe at 1,964 lines. **92 single-placement
+models** (≥5 floor). Cut ON vs OFF: near `2,243/129,841 = 0.0173` vs `2,857/154,603 = 0.0185`
+(+0.12 pp), exact `0.0099` vs `0.0109`, centroid offset `11.45` vs `10.58` yd — **the cut is not the
+primary cause**. Constants audit: current face rule selects `290,331` faces vs authority `12,314`
+(23.6×); current-vs-authority transform max delta `139.85` yd; round-trip residual `0.0033` yd.
+Authority-rule arm: near `177/6,218 = 0.0285`, but only 6,218 rings vs 34,453 PM4 rings (under-selects).
+Evidence points to **(a) the transform plus the source-face rule**, not (b) the cut; stage-2 is not
+needed to explain the gap. Receipt `phase-2o-stage1-controlled-fixture-2026-12-07.md`. Build 0 errors;
+33/33 focused tests. No runtime/visual proof.
+
 ## 2026-12-07 — Stage-1 performance + ring-identity fix (Spec 279 phase-2n)
 
 Follow-up to phase-2m. `Pm4Stage1ReconstructionProbe` now uses an adjacency-indexed merge
