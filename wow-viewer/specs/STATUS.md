@@ -1,15 +1,19 @@
 # Spec Status Router
 
-**Reconciled 2026-12-05.** Only unimplemented or partially implemented work is registered here.
+**Reconciled 2026-12-07.** Only unimplemented or partially implemented work is registered here.
 Completed specs are in [`archived/README.md`](archived/README.md); the 2026-09-23 full audit is in
 [`archived/reconciliation-2026-09-23/README.md`](archived/reconciliation-2026-09-23/README.md).
-Receipt for this pass: [`251-epic-viewer-ux-and-code-health/evidence/reconciliation-2026-12-05.md`](251-epic-viewer-ux-and-code-health/evidence/reconciliation-2026-12-05.md).
+Receipt for this pass: [`../docs/audits/2026-12-07-doc-reality-pass.md`](../docs/audits/2026-12-07-doc-reality-pass.md);
+prior 2026-12-05 reconciliation: [`251-epic-viewer-ux-and-code-health/evidence/reconciliation-2026-12-05.md`](251-epic-viewer-ux-and-code-health/evidence/reconciliation-2026-12-05.md).
 
 ## Current step — operator triage
 
 Nothing new is scheduled. The operator marks each epic backlog item **Want / Drop / Later** in
 [`TRIAGE.md`](TRIAGE.md); only then does an epic get phased `tasks.md` and a chosen approach.
-Live implementation lanes are Specs 304 and 305; both need operator visual proof.
+Live implementation lanes are Specs 279, 304 and 305. Spec 279's PM4 research lane is active through
+phases 2K–2R (two-stage generation probe, exact collidable face rule, stage-1 reconstruction and
+shape audit); its open question is the ~57% unclassified stage-1 ring gap. Specs 304 and 305 still
+need operator visual proof.
 
 ## Active epics
 
@@ -37,7 +41,7 @@ Live implementation lanes are Specs 304 and 305; both need operator visual proof
 | [273 Client Ground-Truth Renderer Performance](273-client-ground-truth-renderer-performance/spec.md) | Decompilation renderer refinements; WMO portal occlusion | Partially shipped; lights/streaming committed; WMO culling quarantined |
 | [275 Improved Asset Streaming for MPQ and CASC](275-asset-streaming-mpq-casc/spec.md) | Off-thread decode, prefetch, priority queue, DXT streaming | Phases 0/1/3/4/5 + CASC-2 landed; Phase 2 MPQ lookahead and captures T020/T027 open |
 | [278 World Dialogue, NPC Barks & Population Dashboard](278-world-dialogue-quest-flavor-and-quick-population/spec.md) | Proximity barks, chat overlay, quest inspector, dashboard | Active; Phase 1 underway |
-| [279 PM4 Format Comprehension & Evidence Reference](279-decode-pm4-format/spec.md) | Raw-field/claim/unknown register; falsifiable research | Phases 0–1 + 2A validated; next 2B reciprocal-edge test; point layer/decode open |
+| [279 PM4 Format Comprehension & Evidence Reference](279-decode-pm4-format/spec.md) | Raw-field/claim/unknown register; falsifiable research | Phases 0–1, 2A–2R validated; two-stage generation probed (stage-1 near 9.15%, 57.15% unclassified); point layer/decode open |
 | [281 Offline WoWMuseum ADT Patcher](281-museum-adt-patcher/spec.md) | Batch CLI matching PM4 segments to Museum placements | Spec/plan/tasks authored; P0–P6 queued; no implementation |
 | [283 v0.7.0 UI Presets and the Explore Museum](283-v070-ui-presets-and-explore/spec.md) | Scene-first shell, scoped presets, Explore museum | v7 dual-dock shell landed; standalone Explore preset and visual proof open |
 | [284 Map and Object Converter Revitalization](284-map-object-converter-revitalization/spec.md) | Separate Map/Model/WMO CLI + Editor; 1.60.1 → 0.5.3 | Planning only; 74 pending tasks; no implementation |

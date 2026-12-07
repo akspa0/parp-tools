@@ -1,6 +1,6 @@
 # PM4 Chunk Semantics
 
-**Status**: Active (reconciled 2026-12-04 against Specs 270, 279, 288–303) | **Owner**: WoWViewer PM4 lane
+**Status**: Active (reconciled 2026-12-07 against Specs 270, 279, 288–303) | **Owner**: WoWViewer PM4 lane
 
 > **Source of truth**: Baseline `wowdev.wiki` pages are [PM4](https://wowdev.wiki/PM4) and [PD4](https://wowdev.wiki/PD4). For corpus-wide measurements, wiki-assumption deltas, and open questions, see [PM4 Format Reference](../research/pm4-format-reference.md), [PM4/PD4 wowdev.wiki draft](../wowdev-wiki/pm4-pd4-draft.md), and [Spec 279](../../specs/279-decode-pm4-format/spec.md). This document summarizes the verified stream relationships and rendering semantics in general terms, with `wow-viewer`-specific implementation notes separated at the end.
 
@@ -37,6 +37,18 @@ Earlier 2026-06 docs conflated `MSUR` surface classes with `MSLK.TypeFlags`. Cor
    - **Bit 0 (`0x01`)**: record carries **no** `MSPI`/`MSPV` wall geometry (`0x01` and `0x11` have `MspiFirstIndex == -1` `100%` of the time; open passage).
    - **Bits 1 & 2**: mutually exclusive two-state selector (`bits 3` and `4` act as modifiers).
    - **Bit 4 (`0x10`)**: local-only link (`0` cross-tile links for `0x11/0x12/0x14/0x1A/0x1C`).
+
+---
+
+## Generation (two-stage reconstruction, 2026-12-07)
+
+Titi's 2026-12-07 upstream adds a `How the generator was built` section describing one directed merge and one cut run in two stages. This is an external claim, not a local receipt; the local stage-1 probe is `partially-answered`.
+
+- **Stage 1 — per model, model coordinates, WMOs only.** Merge the kept walkable triangles per group, cut the merged polygons under the WMO's own merged floors, merge the pieces. Shared by every placement of the model.
+- **Stage 2 — per placement, float32 world coordinates, every object.** Cut the triangle list under its own merged floors (M2s) and other objects' merged floors, clip to tile, merge. M2 list = walkable triangles ≥1 yd²; WMO list = stage-1 polygons fanned from vertex 0.
+- **Exact collidable face rule.** `F_COLLISION (0x08) OR (F_RENDER (0x20) AND NOT F_DETAIL/no-collide (0x04))`, then keep the walkable ones (unit normal z ≥ 0.6). The walkable filter is a separate step; the liquid rule (bit `0x04`, >~1.5 yd under the group's own liquid) is separate again. Implementing the exact rule selects `60,904` faces and `30,934` rings vs `34,453` PM4 rings (near-match `0.0915`); a per-model rigid transform is ruled out. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2p-stage1-face-rule-transform-2026-12-07.md)
+- **Local result.** Reading real WMO source from MPQ archives (`251/251` models), the uncapped stage-1 reconstruction near-matches `4,288/435,806 = 0.0098` vs a `0.0043` unmerged baseline; the many-to-many shape audit leaves `57.15%` of non-matching rings unclassified. The two-stage claim is not established. [Receipts](../../specs/279-decode-pm4-format/evidence/phase-2n-stage1-performance-2026-12-07.md), [2R](../../specs/279-decode-pm4-format/evidence/phase-2r-stage1-ring-set-alignment-2026-12-07.md)
+- **Byte-reversed WMO chunk tags.** The 3.3.5 WMOs in `H:\CLIENTS\WoW335` carry `REVM`/`PGOM`/`YPOM`/`IVOM`/`TVOM` (reversed `MVER`/`MOGP`/`MOPY`/`MOVI`/`MOVT`); a reader that only accepts forward tags sees zero groups. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2m-stage1-mpq-coverage-2026-12-07.md)
 
 ---
 

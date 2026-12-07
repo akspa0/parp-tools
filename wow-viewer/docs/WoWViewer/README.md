@@ -18,7 +18,7 @@ This folder is the viewer-facing guide layer for the current `wow-viewer` app.
 - Start with staged client roots only.
 - Legacy `MdxViewer` is a reference/compatibility lane, not the primary app.
 - Command-line tooling is documented from `tools/README.md`; this folder stays viewer-facing.
-- The viewer (`v0.7.2`) is one scene-first `ViewerUiManager` shell with left and right anchored action rails (`[`, `]`), resizable `LeftDock` and `RightDock` panels, three workbenches (`Viewer` via its 7 right-rail panels or `View > Workspaces > Viewer Workbench`, plus dedicated `Editor` and `Archaeology` buttons on the right rail and in `View > Workspaces`), a top-middle contextual selection header, and a non-scrolling bottom scene-toggle toolbar; the [user guide](USERGUIDE.md) describes the workflows and the [UI reference](UI-REFERENCE.md) lists all 206 controls.
+- The viewer (`v0.7.2`) is one scene-first `ViewerUiManager` shell with left and right anchored action rails (`[`, `]`), resizable `LeftDock` and `RightDock` panels, three workbenches (`Viewer` via its 7 right-rail panels or `View > Workspaces > Viewer Workbench`, plus dedicated `Editor` and `Archaeology` buttons on the right rail and in `View > Workspaces`), a top-middle contextual selection header, and a non-scrolling bottom scene-toggle toolbar; the [user guide](USERGUIDE.md) describes the workflows and the [UI reference](UI-REFERENCE.md) lists all 198 controls.
 
 ## What this folder should contain
 

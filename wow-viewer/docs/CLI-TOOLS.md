@@ -142,6 +142,33 @@ dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.T
 
 Additional `pm4` subcommands include `audit`, `audit-directory`, `linkage`, `mscn`, `mshd`, `msur-window`, `adjacency-components`, `cross-tile`, `bond-stats`, `unknowns`, `match`, `match-report`, `manifest`, `synthesize-placements`, and `build-wmo-fingerprint-db` / `match-fingerprints` / `match-surfaces`.
 
+#### PM4 stage-1 reconstruction and generator-stage probes (Spec 279, 2026-12-07)
+
+Read-only research probes for Titi's two-stage generation claim. Both write nothing to the client; `--wmo-dir` and `--mpq-dir` are read-only source roots.
+
+```powershell
+# Reconstruct stage-1 WMO model-space rings and compare them to PM4 rings
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  pm4 stage1-reconstruct `
+  --input "wow-viewer/test_data/development/World/Maps/development" `
+  --adt-dir "wow-viewer/test_data/development/World/Maps/development" `
+  --wmo-dir "<client-root>" `
+  --mpq-dir "<client-root>\Data" `
+  --single-placement --face-rule exact --shape-audit-many
+
+# Per-model shared-ring probe across placements of the same WMO
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  pm4 generator-stage `
+  --input "wow-viewer/test_data/development/World/Maps/development" `
+  --adt-dir "wow-viewer/test_data/development/World/Maps/development"
+```
+
+`stage1-reconstruct` flags: `--input`, `--adt-dir`, `--wmo-dir` (required), `--mpq-dir`, `--single-placement`, `--face-rule exact|collidable-only|current|authority`, `--no-cut` / `--cut none`, `--fit-transform`, `--shape-audit`, `--shape-audit-many`, `--max-triangles-per-group <n>` (0 = full geometry), `--output <json>`.
+
+`generator-stage` flags: `--input`, `--adt-dir`, `--transform generator|no-half-turn|translation-only`, `--output <json>`.
+
+Both are report/recommend-only and cannot prove runtime, visual or real-client behaviour. Receipts: [`phase-2p`](../specs/279-decode-pm4-format/evidence/phase-2p-stage1-face-rule-transform-2026-12-07.md), [`phase-2r`](../specs/279-decode-pm4-format/evidence/phase-2r-stage1-ring-set-alignment-2026-12-07.md), [`phase-2k`](../specs/279-decode-pm4-format/evidence/phase-2k-generator-stage-2026-12-07.md).
+
 ---
 
 ### Terrain, Map & ADT Inspection (`map`, `adt`, `restore-unauthored`)
