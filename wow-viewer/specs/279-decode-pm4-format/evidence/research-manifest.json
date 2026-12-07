@@ -480,7 +480,8 @@
       "probeCommand": "q14-mdos-mdsf-association-rules",
       "fixtures": [
         "corpus"
-      ]
+      ],
+      "probed": true
     },
     {
       "id": "Q15",
