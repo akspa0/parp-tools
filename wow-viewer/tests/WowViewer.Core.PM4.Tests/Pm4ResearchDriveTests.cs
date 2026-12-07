@@ -368,4 +368,24 @@ public sealed class Pm4ResearchDriveTests : IDisposable
         Assert.Throws<InvalidOperationException>(
             () => Pm4ResearchDriveSupport.Drive(manifest, _dir, options, Pass));
     }
+
+    [Fact]
+    public void RecommendNextUnregistered_SelectsResearchQuestionWhileSkippingTasks()
+    {
+        string manifestPath = WriteManifest("""
+            [
+              { "id": "T024", "kind": "task", "probed": false, "question": "bookkeeping", "status": "Open", "priority": "High", "rivals": [], "nextTest": "t", "operatorBlocked": false, "probeCommand": null, "fixtures": ["corpus"] },
+              { "id": "2D residuals", "kind": "research-question", "probed": false, "question": "steepness generality", "status": "Open", "priority": "Med", "rivals": [], "nextTest": "t", "operatorBlocked": false, "probeCommand": null, "fixtures": ["corpus", "companion-adt"] }
+            ]
+            """);
+        Pm4ResearchHarnessSupport.ResearchManifest manifest =
+            Pm4ResearchHarnessSupport.LoadManifest(manifestPath);
+
+        Pm4ResearchHarnessSupport.NextRecommendation? recommendation =
+            Pm4ResearchDriveSupport.RecommendNextUnregistered(manifest);
+
+        Assert.NotNull(recommendation);
+        Assert.Equal("2D residuals", recommendation.Id);
+        Assert.Equal("research-question", recommendation.Kind);
+    }
 }

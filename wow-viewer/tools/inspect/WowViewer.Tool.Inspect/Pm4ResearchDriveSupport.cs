@@ -9,15 +9,18 @@ namespace WowViewer.Tool.Inspect;
 
 /// <summary>
 /// Orchestration layer above the report-only PM4 research harness. Loops
-/// <c>next</c> -> run the registered probe -> write a §9.2 receipt stub -> set the manifest
-/// <c>probed</c> flag, or emits a structured probe spec when no probe exists.
+/// <c>next</c> -> run the registered probe -> write a §9.2 receipt stub -> regenerate the managed
+/// PM4 doc-facts section -> set the manifest <c>probed</c> flag, or emits a structured probe spec
+/// when no probe exists.
 /// </summary>
 /// <remarks>
 /// This layer never edits statuses, tasks or the coverage-gap register, and never promotes a
-/// disposition: the receipt's Disposition section is an explicit placeholder. It only writes
-/// repo-contained receipts, the probe spec and the manifest <c>probed</c> flag, and commits those
-/// two files only when not in <c>--dry-run</c> and not <c>--no-commit</c>. Probe measurement is
-/// unchanged: it calls the harness's own <c>RunSingleProbe</c> path.
+/// disposition: the receipt's Disposition section is an explicit placeholder. It writes
+/// repo-contained receipts, the marker-delimited compact "Measured facts" section in the managed PM4
+/// research reference, the probe spec and the manifest <c>probed</c> flag, and commits those files
+/// only when not in <c>--dry-run</c> and not <c>--no-commit</c>. Doc regeneration can be suppressed
+/// with <c>--no-docs</c>. Probe measurement is unchanged: it calls the harness's own
+/// <c>RunSingleProbe</c> path.
 /// </remarks>
 internal static class Pm4ResearchDriveSupport
 {
@@ -48,6 +51,7 @@ internal static class Pm4ResearchDriveSupport
         public bool StopOnFailure { get; set; }
         public bool DryRun { get; set; }
         public bool NoCommit { get; set; }
+        public bool NoDocs { get; set; }
         public string ModelPin { get; set; } = DefaultModelPin;
         public string? GeneratedAtUtc { get; set; }
         public string? DateStamp { get; set; }
@@ -65,6 +69,7 @@ internal static class Pm4ResearchDriveSupport
         public string SpecPath { get; set; } = "";
         public string SpecJson { get; set; } = "";
         public string ManifestUpdated { get; set; } = "";
+        public string Docs { get; set; } = "";
         public string Commit { get; set; } = "";
         public string Note { get; set; } = "";
     }
@@ -75,6 +80,7 @@ internal static class Pm4ResearchDriveSupport
         public int MaxIterations { get; set; }
         public List<DriveIteration> Iterations { get; set; } = [];
         public string StopReason { get; set; } = "";
+        public string DocsSummary { get; set; } = "";
         public int ExitCode { get; set; }
     }
 
@@ -217,7 +223,12 @@ internal static class Pm4ResearchDriveSupport
             executor ?? (probe => Pm4ResearchHarnessSupport.RunSingleProbe(
                 manifest, manifestDir, corpus, outputFull, probe.Command));
 
-        var report = new DriveReport { DryRun = options.DryRun, MaxIterations = options.MaxIterations };
+        var report = new DriveReport
+        {
+            DryRun = options.DryRun,
+            MaxIterations = options.MaxIterations,
+            DocsSummary = options.NoDocs ? "skipped (--no-docs)" : options.DryRun ? "skipped (--dry-run)" : "unchanged (no probe run)",
+        };
         int iterations = Math.Max(1, options.MaxIterations);
 
         for (int i = 1; i <= iterations; i++)
@@ -280,8 +291,9 @@ internal static class Pm4ResearchDriveSupport
                 runIteration.Outcome = "dry-run";
                 runIteration.ReceiptPath = NextReceiptPath(receiptFull, recommendation.Id, dateStamp);
                 runIteration.ManifestUpdated = "would set probed=true";
+                runIteration.Docs = options.NoDocs ? "skipped (--no-docs)" : "skipped (--dry-run)";
                 runIteration.Commit = options.NoCommit ? "would skip (--no-commit)" : "would git add/commit";
-                runIteration.Note = "dry-run: would run the probe, write a receipt stub and update the manifest";
+                runIteration.Note = "dry-run: would run the probe, write a receipt stub, regenerate docs and update the manifest";
                 report.Iterations.Add(runIteration);
                 if (row is not null)
                     row.Probed = true; // in-memory only; lets the next iteration advance
@@ -304,6 +316,24 @@ internal static class Pm4ResearchDriveSupport
             if (row is not null)
                 row.Probed = true;
 
+            var changedDocs = new List<string>();
+            if (options.NoDocs)
+            {
+                runIteration.Docs = "skipped (--no-docs)";
+            }
+            else
+            {
+                Pm4DocFactsUpdater.UpdateResult docResult = Pm4DocFactsUpdater.Update(
+                    new Pm4DocFactsUpdater.Options
+                    {
+                        RepoRoot = Pm4ResearchHarnessSupport.FindRepoRoot(manifestDir),
+                        ExtraReceipt = receiptPath,
+                    });
+                runIteration.Docs = docResult.Stale ? "updated" : "unchanged";
+                report.DocsSummary = runIteration.Docs;
+                changedDocs.AddRange(docResult.Docs.Where(d => d.Changed).Select(d => d.DocPath));
+            }
+
             if (options.NoCommit)
             {
                 runIteration.Commit = "skipped (--no-commit)";
@@ -311,7 +341,7 @@ internal static class Pm4ResearchDriveSupport
             else
             {
                 (bool ok, string message) = CommitArtifacts(
-                    manifestDir, options.ManifestPath, receiptPath, recommendation.Id, probe.Command);
+                    manifestDir, options.ManifestPath, receiptPath, recommendation.Id, probe.Command, changedDocs);
                 runIteration.Commit = ok ? "committed" : $"commit failed: {message}";
                 if (!ok)
                     report.ExitCode = 1;
@@ -355,7 +385,7 @@ internal static class Pm4ResearchDriveSupport
             .Where(r => !r.OperatorBlocked
                         && !Pm4ResearchHarnessSupport.IsClosed(r.Status)
                         && Pm4ResearchHarnessSupport.IsOpenOrPartial(r))
-            .Where(r => string.Equals(r.Kind, "format-question", StringComparison.OrdinalIgnoreCase))
+            .Where(r => Pm4ResearchHarnessSupport.IsAnalyzableKind(r.Kind))
             .Where(r => string.IsNullOrWhiteSpace(r.ProbeCommand) && !registeredRows.Contains(r.Id))
             .OrderByDescending(r => PriorityRank(r.Priority))
             .ThenBy(r => r.Probed)
@@ -545,13 +575,18 @@ internal static class Pm4ResearchDriveSupport
     // ---------- git ----------
 
     private static (bool Ok, string Message) CommitArtifacts(
-        string manifestDir, string manifestPath, string receiptPath, string rowId, string probe)
+        string manifestDir, string manifestPath, string receiptPath, string rowId, string probe,
+        IReadOnlyList<string> changedDocs)
     {
         string repoRoot = Pm4ResearchHarnessSupport.FindRepoRoot(manifestDir);
         string manifestRel = Relative(repoRoot, manifestPath);
         string receiptRel = Relative(repoRoot, receiptPath);
 
-        (int addExit, string addOut) = RunGit(repoRoot, "add", "--", manifestRel, receiptRel);
+        var paths = new List<string> { manifestRel, receiptRel };
+        paths.AddRange(changedDocs.Where(d => File.Exists(Path.Combine(repoRoot, d))));
+
+        string[] addArgs = new[] { "add", "--" }.Concat(paths).ToArray();
+        (int addExit, string addOut) = RunGit(repoRoot, addArgs);
         if (addExit != 0)
             return (false, $"git add exit {addExit}: {addOut}");
 
@@ -665,6 +700,7 @@ internal static class Pm4ResearchDriveSupport
             StopOnFailure = HasFlag(args, "--stop-on-failure"),
             DryRun = HasFlag(args, "--dry-run"),
             NoCommit = HasFlag(args, "--no-commit"),
+            NoDocs = HasFlag(args, "--no-docs"),
             ModelPin = Option(args, "--model-pin") ?? DefaultModelPin,
             GeneratedAtUtc = Option(args, "--generated-at"),
             DateStamp = Option(args, "--date-stamp"),
@@ -687,8 +723,8 @@ internal static class Pm4ResearchDriveSupport
     {
         Console.WriteLine("PM4 research drive — orchestration layer (harness stays report-only)");
         Console.WriteLine(report.DryRun
-            ? "mode: DRY RUN (no writes, no commits)"
-            : "mode: live (writes receipt + manifest probed flag; commits unless --no-commit)");
+            ? "mode: DRY RUN (no writes, no commits, no doc regeneration)"
+            : "mode: live (writes receipt + managed docs + manifest probed flag; commits unless --no-commit)");
         Console.WriteLine($"max iterations: {report.MaxIterations}");
         Console.WriteLine();
 
@@ -703,6 +739,8 @@ internal static class Pm4ResearchDriveSupport
                 Console.WriteLine($"      spec:     {iteration.SpecPath}");
             if (!string.IsNullOrEmpty(iteration.ManifestUpdated))
                 Console.WriteLine($"      manifest: {iteration.ManifestUpdated}");
+            if (!string.IsNullOrEmpty(iteration.Docs))
+                Console.WriteLine($"      docs:     {iteration.Docs}");
             if (!string.IsNullOrEmpty(iteration.Commit))
                 Console.WriteLine($"      commit:   {iteration.Commit}");
             if (!string.IsNullOrEmpty(iteration.Note))
@@ -717,5 +755,6 @@ internal static class Pm4ResearchDriveSupport
 
         Console.WriteLine();
         Console.WriteLine($"stop: {report.StopReason}");
+        Console.WriteLine($"docs: {report.DocsSummary}");
     }
 }

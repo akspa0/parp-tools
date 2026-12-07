@@ -1,4 +1,4 @@
-﻿{
+{
   "schemaVersion": 1,
   "seed": 20261206,
   "corpus": "wow-viewer/test_data/development/World/Maps/development",
@@ -119,6 +119,15 @@
         "companion-adt"
       ],
       "description": "Read-only probe for Q20: Whether MSUR floor surfaces are a further terrain-height source"
+    },
+    {
+      "command": "t021-point-reference",
+      "rowId": "T021",
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus"
+      ],
+      "description": "Read-only T021 MSCN/MPRL point-domain and subtype edge-ordinal probe (Pm4PointReferenceProbe)."
     },
     {
       "command": "generator-stage",
@@ -602,7 +611,7 @@
     },
     {
       "id": "T021",
-      "kind": "task",
+      "kind": "research-question",
       "question": "MSCN/MPRL point-domain and coordinate relationships vs addressed graph, with rival domains/axes",
       "status": "Partially answered",
       "priority": "Med",
@@ -614,10 +623,11 @@
       "nextTest": "Run the defined Pm4PointReferenceProbe point/segment and independent subtype-edge controls across the full map. Read-only probe.",
       "operatorBlocked": false,
       "receiptPath": "phase-2a-edge-ordinal-2026-10-20.md",
-      "probeCommand": null,
+      "probeCommand": "t021-point-reference",
       "fixtures": [
         "corpus"
-      ]
+      ],
+      "probed": true
     },
     {
       "id": "T023",
@@ -737,7 +747,7 @@
     },
     {
       "id": "2D residuals",
-      "kind": "task",
+      "kind": "research-question",
       "question": "Whole-map steepness generality, MCNR up-byte conflict, no companion ADT for 33_38/42_49",
       "status": "Open",
       "priority": "Med",
@@ -757,7 +767,7 @@
     },
     {
       "id": "P1-H2/H3",
-      "kind": "task",
+      "kind": "research-question",
       "question": "Raw MSLK._0x04 domain alternatives H2/H3",
       "status": "Open",
       "priority": "Low",
@@ -775,7 +785,7 @@
     },
     {
       "id": "2A roles",
-      "kind": "task",
+      "kind": "research-question",
       "question": "Raw-kind roles: drops/jumps/portals/traversability",
       "status": "Open",
       "priority": "Low",
@@ -795,7 +805,7 @@
     },
     {
       "id": "P3 nodes",
-      "kind": "task",
+      "kind": "research-question",
       "question": "Path-node sub-unknowns: cell width, row width, bit order, region layout, first two run records",
       "status": "Open",
       "priority": "Med",
@@ -882,7 +892,7 @@
     },
     {
       "id": "Absent targets",
-      "kind": "task",
+      "kind": "research-question",
       "question": "1,114/15,773 cross-tile links point to absent PM4 files",
       "status": "Partially answered",
       "priority": "Low",

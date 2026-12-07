@@ -169,6 +169,26 @@ dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.T
 
 Both are report/recommend-only and cannot prove runtime, visual or real-client behaviour. Receipts: [`phase-2p`](../specs/279-decode-pm4-format/evidence/phase-2p-stage1-face-rule-transform-2026-12-07.md), [`phase-2r`](../specs/279-decode-pm4-format/evidence/phase-2r-stage1-ring-set-alignment-2026-12-07.md), [`phase-2k`](../specs/279-decode-pm4-format/evidence/phase-2k-generator-stage-2026-12-07.md).
 
+#### PM4 research harness and automatic doc-facts regeneration (Spec 279)
+
+```powershell
+# Regenerate the compact per-chunk "Measured facts" table in the research reference from §9.2 receipts
+dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research docs
+
+# Preview the section without writing, or fail with exit 1 when the research reference is stale
+dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research docs --dry-run
+dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research docs --check
+
+# The driver regenerates the same section after every successful probe run
+dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research drive --dry-run --max-iterations 1
+```
+
+`pm4 research docs` flags: `--dry-run` (print the section, no write), `--check` (exit 1 if the research
+reference is stale), `--manifest <path>` (defaults to the Spec 279 research manifest). With no flag it
+writes the regenerated section to the research reference when it is stale. The wiki drafts are
+hand-curated and are never written. `pm4 research drive` accepts `--no-docs` to skip the automatic
+regeneration. See [`research-harness-README.md`](../specs/279-decode-pm4-format/evidence/research-harness-README.md) for the full command set and receipt schema.
+
 ---
 
 ### Terrain, Map & ADT Inspection (`map`, `adt`, `restore-unauthored`)

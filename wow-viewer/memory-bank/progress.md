@@ -4,6 +4,84 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — Harness `research-question` unlock + T021 live driver run (Spec 279)
+
+Extended `Pm4ResearchHarnessSupport` and `Pm4ResearchDriveSupport` (`IsAnalyzableKind`) so `next`/`spec`/`drive`
+accept both `format-question` and `research-question` rows while continuing to exclude bookkeeping/operator `task` and
+`residual` rows. Reclassified the 6 concrete read-only research rows (`T021`, `2D residuals`, `P3 nodes`, `2A roles`,
+`Absent targets`, `P1-H2/H3`) as `research-question`, wired existing `Pm4PointReferenceProbe` via
+`Pm4PointReferenceSupport` (`pm4 t021-point-reference`), and ran `pm4 research drive --max-iterations 5 --stop-on-failure --no-commit`
+live (`22s`, exit `0`). `[1] T021` ran across `502` files (`1,273,335` window links, `1,114` missing-target, `0` invalid):
+**`source-zero-based` subtype edge ordinal strongly confirmed** (`OtherBnd=674,013`, `AuxEdge=143,325`, `AuxPlane=536,142`
+vs `source-shift-1-control` `137` / `71` / `3,120` and `source-one-based` `96` / `9` / `641`), while all 12 `GroupObjectId`
+point-index candidates stay near zero or below `source-MSCN-hashed-control` (`source-MSCN` `Both=1` vs hashed `209`;
+`source-MPRL-raw` `0`; `source-MPRL-ZXY` `10`). Driver wrote stub `research-drive-T021-2026-12-07.md`, set `T021`
+`probed=true`, and `[2]` emitted `probe-spec.json` for **`2D residuals`** (`2d-residuals-whole-map-steepness-generality-mcnr`).
+Build `0` errors; `39/39` focused tests pass (`DocFactsUpdater|ResearchHarness|ResearchDrive|PointReference`);
+`pm4 research docs --check` `current`; `pm4 research status` `0` drift. No runtime/visual proof; uncommitted.
+
+## 2026-12-07 — PM4 research doc-facts automation (Spec 279)
+
+Uncommitted in working tree (`Pm4DocFactsUpdater.cs`, `Pm4DocFactsUpdaterTests.cs`, `Pm4ResearchDriveSupport.cs`,
+`Pm4ResearchHarnessSupport.cs`, `Program.cs`, `research-harness-README.md`, `CLI-TOOLS.md`, receipt
+`research-doc-facts-automation-2026-12-07.md`; managed section in `pm4-format-reference.md` committed in `f2da322a`).
+New `pm4 research docs [--dry-run|--check]` command regenerates the marker-delimited per-chunk "Measured facts" table
+in `wow-viewer/docs/research/pm4-format-reference.md` (16 chunks, 15 rows with findings, 0 missing receipts;
+hand-curated wiki drafts never written), and `pm4 research drive` calls the updater automatically unless `--no-docs`.
+**All analyzable Q-rows (`Q01`–`Q20`) are now probed:** `drive --dry-run --max-iterations 2` stops with
+`no unprobed question remains; next recommendation Q02 is already probed`, `docs --check` reports `current`,
+`status` reports `0` drift, and `28/28` `DocFactsUpdater|ResearchHarness|ResearchDrive` tests pass. No runtime/visual proof.
+
+## 2026-12-07 — Q14 MDOS/MDSF association probe + live driver run (Spec 279)
+
+Implemented `Pm4MdosMdsfAssociationProbe` (`pm4 q14-mdos-mdsf-association-rules`, `c14f048f`) and ran
+`pm4 research drive` live (`ad5bceec`). On tile `00_00` (`2,684` MDSF, `526` MDOS): `MDSF.word0` is in range and
+addresses a destructible `MSUR` class (`0x10..0x15`) in `2,684/2,684 = 1.0000` cases (`max/target 1`); `MDSF.word1`
+is in range and addresses an `MDOS.word0` placement uniqueId (`3x3` `MDBI` pool) in `2,684/2,684 = 1.0000` cases (`24/526`
+MDOS records absorb all references). Legacy `MDOS.word0 < MDBH.count` reading is refuted (`1/526 = 0.0019`), and
+wrong-target (`0/2,684`) + random-state (`676/2,684 = 0.2519`) controls separate; however, shuffled-label and
+random-index controls stay near `1.0000` due to homogeneous populations and placement-pool proxy, so Q14 stays
+`Partially answered`. Receipt `phase-3a-mdos-mdsf-association-2026-12-07.md`; driver stub `research-drive-Q14-2026-12-07.md`.
+Build 0 errors; 10/10 focused tests. No runtime/visual proof.
+
+## 2026-12-07 — Q13 MDBH/MDBI/MDBF payload probe + live driver run (Spec 279)
+
+Implemented `Pm4MdbhPayloadProbe` (`pm4 q13-mdbh-mdbi-mdbf-payloads`, `417c035d`) and ran `pm4 research drive`
+live (`33f3d349`). On the single populated tile (`00_00`, `MDBH=10`): `10/10 = 1.0000` `MDBI` records match a companion
+`_obj0.adt` `MODF` uniqueId (shuffled and wrong-tile controls `0/10 = 0.0000`), `24/24 = 1.0000` non-empty `MDOS.word0`
+match `MDBI`, and `16/16` non-empty `MDBF` payloads are valid WMO paths (`8/16` exact MODF paths, `8/16` destruction-state
+variants), refuting "other raw payload encoding". Single-tile denominator and inferred alternate-state role keep Q13
+`Partially answered`. Receipt `phase-2z-mdbh-payloads-2026-12-07.md`; driver stub `research-drive-Q13-2026-12-07.md`.
+No runtime/visual proof.
+
+## 2026-12-07 — Q08 MSLK._0x0c upper-half probe + live driver run (Spec 279)
+
+Implemented `Pm4MslkUpperHalfProbe` (`pm4 q08-mslk-0x0c-upper-half`, `2fc48ec5`) and ran `pm4 research drive`
+live (`b9c7b0be`). Across `1,273,335/1,273,335` records (`1,272,221/1,272,221` present-target, `1,114/1,114` absent-target,
+out-of-range empty), the upper half is constant `0xFFFF` with `0.0000` spread/chi-square and `0.0000` shuffled-address
+and wrong-target deltas, refuting a presence-varying bit field while leaving the `0xFFFF` marker's semantic role
+unestablished (Q08 stays `Partially answered`). Reconciled reference §4.2 and §4.13. Receipt
+`phase-2y-mslk-upper-half-2026-12-07.md`; driver stub `research-drive-Q08-2026-12-07.md`. No runtime/visual proof.
+
+## 2026-12-07 — Q03 MSUR._0x00 finer-class probe + live driver run (Spec 279)
+
+Implemented `Pm4MsurClassProbe` (`pm4 q03-msur-0x00-finer-classes-beyond-0x03-0x10-0x1`, `99fd0dac`) and ran
+`pm4 research drive` live (`e1032ccf`). Across `518,092` surfaces and `1,272,221` resolved links, addressed-topology
+same-class rate is `0.9902` vs `0.2717` shuffled-label and `0.5649` wrong-target across all 7 classes (`0x03`, `0x10`–`0x15`,
+including `0x14` at `0.8442` and `0x15` at `0.9060`). Placement MODF/MDDF linkage is sparse (`7,433/518,092 = 0.0143`) and
+mixed, so placement category is not supported as a fine partition; Q03 stays `Partially answered`. Receipt
+`phase-2x-msur-finer-classes-2026-12-07.md`; driver stub `research-drive-Q03-2026-12-07.md`. No runtime/visual proof.
+
+## 2026-12-07 — Q20 MSUR terrain-height-source probe + live driver run (Spec 279)
+
+Implemented `Pm4MsurTerrainHeightSourceProbe` (`pm4 q20-whether-msur-floor-surfaces-are-a-further-te`, `fdcce718`),
+ran `pm4 research drive` live (`9bb4ca0c`), and fixed `next` ranking (`9f9f3418`) so unprobed questions rank ahead of
+probed ones regardless of priority. On `123` companion ADT tiles (`184,356` class-`0x03` surfaces / `366,632` vertices;
+`178,588` MPRL contacts): MSUR floor median residual is `53.3060` yd (`129/108,785 = 0.0012` within 0.1 yd; shuffled `130.4717`),
+MPRL median is `24.7246` yd (`1,450/69,652 = 0.0208` within 0.1 yd; shuffled `57.7735`), and MPRR has no terrain Z. Neither
+is usable at 0.1 yd; Q20 stays `Partially answered`. Receipt `phase-2w-msur-terrain-height-source-2026-12-07.md`; driver stub
+`research-drive-Q20-2026-12-07.md`. Build 0 errors; 9/9 focused tests. No runtime/visual proof.
+
 ## 2026-12-07 — Q18 stretched-surface vertical-extent probe + third live driver run (Spec 279)
 
 Implemented the probe the driver emitted (`Pm4StretchedSurfaceVerticalExtentProbe` +

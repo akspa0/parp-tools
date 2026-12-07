@@ -299,4 +299,30 @@ public sealed class Pm4ResearchHarnessTests : IDisposable
         Assert.Contains(plan, e => e.RowId == "Q4" && e.Action == "skip"
             && e.Reason.Contains("operator-blocked", StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public void RecommendNext_SelectsUnprobedResearchQuestionAfterFormatQuestionsWhileExcludingTasks()
+    {
+        string manifestPath = Write("research-question-manifest.json", """
+            {
+              "schemaVersion": 1,
+              "seed": 20261206,
+              "rows": [
+                { "id": "Q1", "kind": "format-question", "probed": true, "question": "q1", "status": "Partially answered", "priority": "High", "rivals": [], "nextTest": "t", "operatorBlocked": false, "probeCommand": "p1", "fixtures": ["corpus"] },
+                { "id": "BOOK", "kind": "task", "probed": false, "question": "bookkeeping", "status": "Open", "priority": "High", "rivals": [], "nextTest": "t", "operatorBlocked": false, "probeCommand": null, "fixtures": ["corpus"] },
+                { "id": "T021", "kind": "research-question", "probed": false, "question": "point ref", "status": "Partially answered", "priority": "Med", "rivals": [], "nextTest": "t", "operatorBlocked": false, "probeCommand": "t021-point-reference", "fixtures": ["corpus"] }
+              ]
+            }
+            """);
+        Pm4ResearchHarnessSupport.ResearchManifest manifest =
+            Pm4ResearchHarnessSupport.LoadManifest(manifestPath);
+
+        Pm4ResearchHarnessSupport.NextRecommendation? next =
+            Pm4ResearchHarnessSupport.RecommendNext(manifest);
+
+        Assert.NotNull(next);
+        Assert.Equal("T021", next.Id);
+        Assert.Equal("research-question", next.Kind);
+        Assert.Equal("t021-point-reference", next.ProbeCommand);
+    }
 }

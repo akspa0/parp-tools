@@ -25,11 +25,14 @@ dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowView
 dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research next
 dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research drive --dry-run --max-iterations 2
 dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research spec
+dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research docs --dry-run
+dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research docs --check
+dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research docs
 ```
 
 Common options: `--manifest <path>` (defaults to the manifest above), `--output <json>` (optional
 machine-readable report). `run` also accepts `--corpus <dir>` and `--output-root <repo-relative-dir>`.
-`drive` and `spec` are a separate orchestration layer (see below); they do not change the
+`drive`, `spec` and `docs` are a separate orchestration layer (see below); they do not change the
 report/recommend-only contract of `status|validate|run|next`.
 
 ### `status`
@@ -73,9 +76,9 @@ skip reason for every row that is operator-blocked or has no implemented probe.
 
 ### `next`
 
-Recommends one analyzable **format question**: excludes Resolved, Refuted and operator-blocked rows,
-then excludes `kind: task` / `kind: residual` rows (§2 bookkeeping and audit items) so a High-priority
-bookkeeping task cannot outrank a concrete §7 discriminating test. Remaining rows rank by priority,
+Recommends one analyzable **format or research question** (`format-question` or `research-question`): excludes Resolved, Refuted and operator-blocked rows,
+then excludes `kind: task` / `kind: residual` rows (§2 bookkeeping, audit and operator-fixture items) so a High-priority
+bookkeeping task cannot outrank a concrete §7/§2 discriminating test. Remaining rows rank by priority,
 then `probed: false` before `probed: true` (so an already-investigated question cannot monopolise the
 ranking), then by whether a read-only probe is implemented. The result is advisory only.
 
@@ -88,8 +91,9 @@ report-only contract or any probe's measurement:
 2. If the question has a registered probe: run **only that probe** through the harness's own
    `RunSingleProbe` path, write a §9.2 receipt stub from the probe's JSON report (question, rivals,
    exact command + exit status, criterion->evidence table, controls, limitations, placeholder
-   disposition), set the manifest row's `probed` flag, and (unless `--no-commit`) `git add`/`git
-   commit` the receipt + manifest.
+   disposition), regenerate the compact per-chunk "Measured facts" table in the research reference
+   from the §9.2 receipts (unless `--no-docs`), set the manifest row's `probed` flag, and (unless
+   `--no-commit`) `git add`/`git commit` the receipt + changed docs + manifest.
 3. If the question has no probe: emit `probe-spec.json` (question, rivals, controls, expected output,
    suggested probe name and manifest registration entry) and stop.
 
@@ -100,7 +104,8 @@ Flags:
 | `--max-iterations N` | Maximum loop iterations (default `1`). |
 | `--stop-on-failure` | Stop the loop when a probe exits non-zero (default: record the failure and continue). |
 | `--dry-run` | Print what would run/write/commit; write nothing, commit nothing. Safe default for inspection. |
-| `--no-commit` | Write the receipt and manifest `probed` flag but do not `git add`/`git commit`. |
+| `--no-commit` | Write the receipt, managed docs and manifest `probed` flag but do not `git add`/`git commit`. |
+| `--no-docs` | Skip the automatic managed-doc regeneration. Drive output reports `docs: skipped (--no-docs)`. |
 | `--receipt-dir <dir>` | Receipt directory (default: the manifest directory). Must be repo-contained. |
 | `--spec <json>` | Probe-spec path (default: `<output-root>/probe-spec.json`). Must be repo-contained. |
 | `--corpus <dir>` / `--output-root <dir>` | Same meaning as `run`; both must be repo-contained. |
@@ -125,6 +130,35 @@ eligibility rules as `next`, restricted to unregistered rows) and prints a struc
 it in the manifest, then re-run `drive`. `--output <json>` writes the spec (repo-contained); without it
 the spec is printed to stdout only.
 
+### `docs` — regenerate the compact per-chunk facts table in the research reference
+
+`docs` rebuilds one marker-delimited section in the single managed research reference from the §9.2
+receipts under `specs/279-decode-pm4-format/evidence/`:
+
+- [`docs/research/pm4-format-reference.md`](../../../docs/research/pm4-format-reference.md)
+
+The wiki drafts ([`pm4-pd4-draft.md`](../../../docs/wowdev-wiki/pm4-pd4-draft.md) and
+[`pm4-data-relationships.md`](../../../docs/wowdev-wiki/pm4-data-relationships.md)) are hand-curated
+full specs and are **never** written by this automation.
+
+The section is bounded by `<!-- PM4-DOC-FACTS:BEGIN -->` / `<!-- PM4-DOC-FACTS:END -->` and is replaced
+wholesale on every run, so regeneration is idempotent. It is a compact per-chunk summary: one row per
+PM4 chunk carrying the single most important measured fact (the disposition, the key number and a
+relative link to the receipt). All 16 PM4 chunks appear; a chunk with no probed finding gets
+`no probe finding recorded`. No status, open question, next test or editorial is emitted.
+Driver-generated receipt stubs are excluded because their criterion cell is the register's next test,
+not a measurement.
+
+| Flag | Meaning |
+|---|---|
+| `--dry-run` | Print the generated section and per-doc stale/current state; write nothing. |
+| `--check` | Exit 1 if the research reference is stale; write nothing. Exit 0 when it is current. |
+| (none) | Write the regenerated section to the research reference when it is stale. |
+
+`drive` calls the same updater automatically after each successful probe run (unless `--no-docs`)
+and reports `docs: updated`, `docs: unchanged` or `docs: skipped (--no-docs)` per iteration. Changed
+docs are included in the driver's git commit when committing is enabled.
+
 ## Manifest schema
 
 Top level: `schemaVersion`, `seed`, `corpus`, `defaultOutputRoot`, `sourceRegister`, `notes`,
@@ -135,7 +169,7 @@ Each `rows[]` entry:
 | Field | Meaning |
 |---|---|
 | `id` | Register row id (`Q01`–`Q20`, `T021`, `U01-U17`, etc.). |
-| `kind` | `format-question` (default, §7 Q-row), `task` or `residual` (§2 bookkeeping/audit). Only format questions are eligible for `next`. |
+| `kind` | `format-question` (default, §7 Q-row), `research-question` (concrete §2/residual read-only research target), `task` or `residual` (§2 bookkeeping/audit/operator-fixture). Only `format-question` and `research-question` are eligible for `next`/`spec`/`drive`. |
 | `probed` | `true` once a discriminating probe has been run for the row. `next` prefers unprobed rows at equal priority. |
 | `question` | Question text from the register. |
 | `status` | Exact register status; do not invent new values. |
@@ -175,8 +209,11 @@ Re-running `run` against the same corpus should produce byte-identical probe rep
   fixtures, client roots and real-client proof remain operator-owned.
 - **Prove runtime, visual, FPS, audio or real-client behaviour.** Builds, unit tests and read-only
   probes are not such proof (SC-005).
-- **Auto-promote statuses, auto-check tasks, or edit the register, reference, spec, tasks or memory
-  bank.** It only writes JSON reports under the managed output root and optional `--output` files.
+- **Auto-promote statuses, auto-check tasks, or edit the register, spec, tasks or memory bank.** The
+  only documentation it writes is the marker-delimited compact per-chunk facts table in the managed
+  research reference; all other prose in that file is untouched, and the hand-curated wiki drafts are
+  never written. It also writes JSON reports under the managed output root and optional `--output`
+  files.
 - **Claim full PM4 comprehension.** Open and operator-blocked rows remain; the harness reports them.
 - **Decide a semantic question.** A passing probe is a measurement with controls, not a decoded field
   meaning; status changes require a human-authored §9.2 receipt and primary-agent integration.
@@ -187,7 +224,10 @@ Automated by `drive`/`spec`:
 
 - Selecting the next question (`next` ranking) and running only its registered probe.
 - Writing the §9.2 receipt **stub** from the probe's JSON report and setting the manifest `probed`
-  flag (and optionally committing those two files).
+  flag (and optionally committing the receipt, changed docs and manifest).
+- Regenerating the marker-delimited compact per-chunk facts table in the research reference after
+  every successful probe run, and on demand with `pm4 research docs`. The wiki drafts are hand-curated
+  and are never written.
 - Emitting a structured probe spec for the next unregistered question, including a ready-to-paste
   manifest registration entry.
 

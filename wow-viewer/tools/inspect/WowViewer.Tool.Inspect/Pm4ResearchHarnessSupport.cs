@@ -124,8 +124,27 @@ internal static class Pm4ResearchHarnessSupport
                 Pm4ResearchDriveSupport.RunSpec(args);
                 break;
             }
+            case "docs":
+            {
+                // Regenerates the marker-delimited compact "Measured facts" section in the managed
+                // PM4 research reference from the §9.2 receipts. No probe is run and no source data
+                // is read. The wiki drafts are hand-curated and are never written.
+                string docsManifest = Option(args, "--manifest") ?? DefaultManifestRelativePath;
+                string docsManifestDir = Path.GetDirectoryName(Path.GetFullPath(docsManifest))!;
+                var docOptions = new Pm4DocFactsUpdater.Options
+                {
+                    RepoRoot = FindRepoRoot(docsManifestDir),
+                    DryRun = args.Contains("--dry-run", StringComparer.OrdinalIgnoreCase),
+                    Check = args.Contains("--check", StringComparer.OrdinalIgnoreCase),
+                };
+                Pm4DocFactsUpdater.UpdateResult docResult = Pm4DocFactsUpdater.Update(docOptions);
+                Pm4DocFactsUpdater.PrintResult(docResult, docOptions);
+                if (docOptions.Check && docResult.Stale)
+                    Environment.ExitCode = 1;
+                break;
+            }
             default:
-                Console.Error.WriteLine($"Error: unknown research command '{command}'. Use status|validate|run|next|drive|spec.");
+                Console.Error.WriteLine($"Error: unknown research command '{command}'. Use status|validate|run|next|drive|spec|docs.");
                 Environment.ExitCode = 1;
                 break;
         }
@@ -179,9 +198,10 @@ internal static class Pm4ResearchHarnessSupport
         public string? ProbeCommand { get; set; }
         public List<string> Fixtures { get; set; } = [];
 
-        // "format-question" (default) is a §7 Q-row with a discriminating test; "task" and
-        // "residual" are §2 bookkeeping/audit rows. Only format questions are eligible for
-        // `next`, so a High-priority bookkeeping task cannot outrank a concrete format test.
+        // "format-question" (default) is a §7 Q-row with a discriminating test; "research-question"
+        // is a concrete §2/residual row with a read-only probe target; "task" and "residual" are §2
+        // bookkeeping/audit/operator rows. Only format-question and research-question rows are
+        // eligible for `next`, so bookkeeping tasks cannot outrank concrete tests.
         public string Kind { get; set; } = "format-question";
 
         // True once a discriminating probe has been run for this row. `next` prefers unprobed
@@ -495,7 +515,7 @@ internal static class Pm4ResearchHarnessSupport
         // always advances to a question that still needs a probe before re-running a probed one.
         ResearchRow? best = manifest.Rows
             .Where(r => !r.OperatorBlocked && !IsClosed(r.Status) && IsOpenOrPartial(r))
-            .Where(r => string.Equals(r.Kind, "format-question", StringComparison.OrdinalIgnoreCase))
+            .Where(r => IsAnalyzableKind(r.Kind))
             .OrderBy(r => r.Probed)
             .ThenByDescending(r => PriorityRank.TryGetValue(r.Priority, out int p) ? p : 0)
             .ThenByDescending(r => !string.IsNullOrWhiteSpace(r.ProbeCommand))
@@ -522,6 +542,10 @@ internal static class Pm4ResearchHarnessSupport
                 : $"highest priority ({best.Priority}) analyzable row; no implemented probe (fixture/operator work needed)",
         };
     }
+
+    internal static bool IsAnalyzableKind(string? kind)
+        => string.Equals(kind, "format-question", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(kind, "research-question", StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsClosed(string status)
         => status.Contains("Resolved", StringComparison.OrdinalIgnoreCase)
@@ -735,6 +759,9 @@ internal static class Pm4ResearchHarnessSupport
                 break;
             case "q20-whether-msur-floor-surfaces-are-a-further-te":
                 Pm4MsurTerrainHeightSourceSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
+                break;
+            case "t021-point-reference":
+                Pm4PointReferenceSupport.Run(["--input", corpus, "--output", reportPath]);
                 break;
             case "mprl-0x14":
                 // The probe's own JSON writer uses default options and throws on NaN rates produced
@@ -951,7 +978,7 @@ internal static class Pm4ResearchHarnessSupport
 
     private static void PrintUsage()
     {
-        Console.WriteLine("Usage: wowviewer-inspect pm4 research <status|validate|run|next|drive|spec> [--manifest <path>] [--output <json>]");
+        Console.WriteLine("Usage: wowviewer-inspect pm4 research <status|validate|run|next|drive|spec|docs> [--manifest <path>] [--output <json>]");
         Console.WriteLine("  status   -- aggregate counts, rank open/partial rows, flag receipt drift, list operator-blocked rows");
         Console.WriteLine("  validate -- check each receiptPath for required §9.2 sections (missing file = hard error only)");
         Console.WriteLine("  run      -- execute registered read-only probes with the manifest seed; outputs stay under --output-root");
@@ -960,7 +987,9 @@ internal static class Pm4ResearchHarnessSupport
         Console.WriteLine("  drive    -- orchestration loop: next -> run probe -> receipt stub -> manifest probed flag, or emit a probe spec");
         Console.WriteLine("             [--max-iterations N] [--stop-on-failure] [--dry-run] [--no-commit] [--receipt-dir <dir>] [--spec <json>]");
         Console.WriteLine("  spec     -- emit the structured probe spec for the next question with no registered probe");
+        Console.WriteLine("  docs     -- regenerate the managed measured-findings section in the three PM4 docs from §9.2 receipts");
+        Console.WriteLine("             [--dry-run] [--check] (no probe is run; source data is never read)");
         Console.WriteLine("  Report/recommend only: no statuses, tasks, register, reference or memory-bank files are edited.");
-        Console.WriteLine("  drive/spec are a separate orchestration layer; they never promote a status or edit the register.");
+        Console.WriteLine("  drive/spec/docs are a separate orchestration layer; they never promote a status or edit the register.");
     }
 }
