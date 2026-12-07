@@ -1,0 +1,604 @@
+{
+  "InputDirectory": "I:\\parp\\parp-tools\\wow-viewer/test_data/development/World/Maps/development",
+  "AdtDirectory": "I:\\parp\\parp-tools\\wow-viewer/test_data/development/World/Maps/development",
+  "Seed": 20261206,
+  "FilesTotal": 616,
+  "FilesZeroByte": 114,
+  "FilesWithMsur": 309,
+  "CompanionAdtFiles": 263,
+  "CompanionAdtZeroByte": 14,
+  "TilesWithCompanionAdt": 249,
+  "PlacementRows": 64388,
+  "ModfPlacements": 1127,
+  "MddfPlacements": 63261,
+  "TotalSurfaces": 518092,
+  "TotalLinks": 1273335,
+  "ResolvedLinks": 1272221,
+  "InvalidLinkWindows": 0,
+  "MinClassSurfaces": 30,
+  "MinLinkDenominator": 30,
+  "Classes": [
+    {
+      "ClassValue": 3,
+      "ClassHex": "0x03",
+      "Surfaces": 184356,
+      "SurfacesWithFootprint": 184356,
+      "ModfKeyed": 526,
+      "ModfKeyedRate": 0.002853175378072859,
+      "MddfKeyed": 45200,
+      "MddfKeyedRate": 0.2451778081537894,
+      "AnyKeyed": 45327,
+      "AnyKeyedRate": 0.24586669270324807,
+      "Links": 412244,
+      "ResolvedLinks": 411489,
+      "SameClassLinks": 408029,
+      "SameClassRate": 0.9915915127743391,
+      "TargetClasses": [
+        {
+          "ClassValue": 3,
+          "ClassHex": "0x03",
+          "Links": 408029,
+          "Rate": 0.9915915127743391
+        },
+        {
+          "ClassValue": 16,
+          "ClassHex": "0x10",
+          "Links": 319,
+          "Rate": 0.0007752333598224982
+        },
+        {
+          "ClassValue": 17,
+          "ClassHex": "0x11",
+          "Links": 4,
+          "Rate": 9.720794480532894E-06
+        },
+        {
+          "ClassValue": 18,
+          "ClassHex": "0x12",
+          "Links": 2252,
+          "Rate": 0.00547280729254002
+        },
+        {
+          "ClassValue": 19,
+          "ClassHex": "0x13",
+          "Links": 885,
+          "Rate": 0.002150725778817903
+        }
+      ],
+      "ModfFlaggedSurfaces": 526,
+      "ModfOpenFlagSurfaces": 0,
+      "ModfFlagBits": [],
+      "ShuffledPlacementModfRate": 0.00012475861919329992,
+      "DeltaModfRate": 0.002728416758879559,
+      "ShuffledClassSameClassRate": 0.27409238157034577,
+      "DeltaSameClassRate": 0.7174991312039933,
+      "WrongTargetSameClassRate": 0.7265812202602275,
+      "DeltaWrongTarget": 0.26501029251411157,
+      "Inconclusive": false,
+      "PlacementVerdict": "supports-mddf-placement",
+      "TopologyVerdict": "supports-topology",
+      "RivalHint": "both-support",
+      "Note": ""
+    },
+    {
+      "ClassValue": 16,
+      "ClassHex": "0x10",
+      "Surfaces": 87243,
+      "SurfacesWithFootprint": 87243,
+      "ModfKeyed": 1325,
+      "ModfKeyedRate": 0.015187464896897172,
+      "MddfKeyed": 1055,
+      "MddfKeyedRate": 0.01209266072922756,
+      "AnyKeyed": 2266,
+      "AnyKeyedRate": 0.025973430533108674,
+      "Links": 257140,
+      "ResolvedLinks": 257029,
+      "SameClassLinks": 254801,
+      "SameClassRate": 0.9913317174326632,
+      "TargetClasses": [
+        {
+          "ClassValue": 3,
+          "ClassHex": "0x03",
+          "Links": 319,
+          "Rate": 0.0012411050893089885
+        },
+        {
+          "ClassValue": 16,
+          "ClassHex": "0x10",
+          "Links": 254801,
+          "Rate": 0.9913317174326632
+        },
+        {
+          "ClassValue": 17,
+          "ClassHex": "0x11",
+          "Links": 76,
+          "Rate": 0.00029568647895762733
+        },
+        {
+          "ClassValue": 18,
+          "ClassHex": "0x12",
+          "Links": 1719,
+          "Rate": 0.006687961280633703
+        },
+        {
+          "ClassValue": 19,
+          "ClassHex": "0x13",
+          "Links": 66,
+          "Rate": 0.00025678036330530795
+        },
+        {
+          "ClassValue": 20,
+          "ClassHex": "0x14",
+          "Links": 48,
+          "Rate": 0.00018674935513113308
+        }
+      ],
+      "ModfFlaggedSurfaces": 1325,
+      "ModfOpenFlagSurfaces": 0,
+      "ModfFlagBits": [
+        {
+          "Bit": 1,
+          "BitHex": "0x0001",
+          "Surfaces": 8
+        }
+      ],
+      "ShuffledPlacementModfRate": 2.2924475316071204E-05,
+      "DeltaModfRate": 0.0151645404215811,
+      "ShuffledClassSameClassRate": 0.2687050877527439,
+      "DeltaSameClassRate": 0.7226266296799193,
+      "WrongTargetSameClassRate": 0.4940337471647168,
+      "DeltaWrongTarget": 0.4972979702679464,
+      "Inconclusive": false,
+      "PlacementVerdict": "supports-modf-placement",
+      "TopologyVerdict": "supports-topology",
+      "RivalHint": "both-support",
+      "Note": ""
+    },
+    {
+      "ClassValue": 17,
+      "ClassHex": "0x11",
+      "Surfaces": 13493,
+      "SurfacesWithFootprint": 13493,
+      "ModfKeyed": 23,
+      "ModfKeyedRate": 0.0017045875639220337,
+      "MddfKeyed": 4,
+      "MddfKeyedRate": 0.0002964500111168754,
+      "AnyKeyed": 26,
+      "AnyKeyedRate": 0.00192692507225969,
+      "Links": 39666,
+      "ResolvedLinks": 39666,
+      "SameClassLinks": 39481,
+      "SameClassRate": 0.9953360560681692,
+      "TargetClasses": [
+        {
+          "ClassValue": 3,
+          "ClassHex": "0x03",
+          "Links": 4,
+          "Rate": 0.00010084203095850351
+        },
+        {
+          "ClassValue": 16,
+          "ClassHex": "0x10",
+          "Links": 76,
+          "Rate": 0.0019159985882115666
+        },
+        {
+          "ClassValue": 17,
+          "ClassHex": "0x11",
+          "Links": 39481,
+          "Rate": 0.9953360560681692
+        },
+        {
+          "ClassValue": 18,
+          "ClassHex": "0x12",
+          "Links": 34,
+          "Rate": 0.0008571572631472798
+        },
+        {
+          "ClassValue": 19,
+          "ClassHex": "0x13",
+          "Links": 13,
+          "Rate": 0.00032773660061513637
+        },
+        {
+          "ClassValue": 21,
+          "ClassHex": "0x15",
+          "Links": 58,
+          "Rate": 0.0014622094488983008
+        }
+      ],
+      "ModfFlaggedSurfaces": 23,
+      "ModfOpenFlagSurfaces": 0,
+      "ModfFlagBits": [],
+      "ShuffledPlacementModfRate": 0,
+      "DeltaModfRate": 0.0017045875639220337,
+      "ShuffledClassSameClassRate": 0.2688952755508496,
+      "DeltaSameClassRate": 0.7264407805173196,
+      "WrongTargetSameClassRate": 0.35985478747541977,
+      "DeltaWrongTarget": 0.6354812685927494,
+      "Inconclusive": false,
+      "PlacementVerdict": "inconclusive (covered den 26)",
+      "TopologyVerdict": "supports-topology",
+      "RivalHint": "topology-leaning",
+      "Note": ""
+    },
+    {
+      "ClassValue": 18,
+      "ClassHex": "0x12",
+      "Surfaces": 161359,
+      "SurfacesWithFootprint": 161359,
+      "ModfKeyed": 4260,
+      "ModfKeyedRate": 0.026400758557006427,
+      "MddfKeyed": 5706,
+      "MddfKeyedRate": 0.03536214279959593,
+      "AnyKeyed": 9443,
+      "AnyKeyedRate": 0.05852168146803091,
+      "Links": 427788,
+      "ResolvedLinks": 427565,
+      "SameClassLinks": 422786,
+      "SameClassRate": 0.9888227520961725,
+      "TargetClasses": [
+        {
+          "ClassValue": 3,
+          "ClassHex": "0x03",
+          "Links": 2252,
+          "Rate": 0.0052670354215148575
+        },
+        {
+          "ClassValue": 16,
+          "ClassHex": "0x10",
+          "Links": 1718,
+          "Rate": 0.004018102510729362
+        },
+        {
+          "ClassValue": 17,
+          "ClassHex": "0x11",
+          "Links": 34,
+          "Rate": 7.952007297136107E-05
+        },
+        {
+          "ClassValue": 18,
+          "ClassHex": "0x12",
+          "Links": 422786,
+          "Rate": 0.9888227520961725
+        },
+        {
+          "ClassValue": 19,
+          "ClassHex": "0x13",
+          "Links": 775,
+          "Rate": 0.001812589898611907
+        }
+      ],
+      "ModfFlaggedSurfaces": 4260,
+      "ModfOpenFlagSurfaces": 0,
+      "ModfFlagBits": [
+        {
+          "Bit": 1,
+          "BitHex": "0x0001",
+          "Surfaces": 45
+        }
+      ],
+      "ShuffledPlacementModfRate": 1.2394722327233065E-05,
+      "DeltaModfRate": 0.026388363834679195,
+      "ShuffledClassSameClassRate": 0.27119151474044884,
+      "DeltaSameClassRate": 0.7176312373557237,
+      "WrongTargetSameClassRate": 0.5343187585513314,
+      "DeltaWrongTarget": 0.45450399354484117,
+      "Inconclusive": false,
+      "PlacementVerdict": "supports-mddf-placement",
+      "TopologyVerdict": "supports-topology",
+      "RivalHint": "both-support",
+      "Note": ""
+    },
+    {
+      "ClassValue": 19,
+      "ClassHex": "0x13",
+      "Surfaces": 71293,
+      "SurfacesWithFootprint": 71293,
+      "ModfKeyed": 1292,
+      "ModfKeyedRate": 0.01812239630819295,
+      "MddfKeyed": 1778,
+      "MddfKeyedRate": 0.02493933485755965,
+      "AnyKeyed": 2828,
+      "AnyKeyedRate": 0.03966728851359881,
+      "Links": 135572,
+      "ResolvedLinks": 135547,
+      "SameClassLinks": 133808,
+      "SameClassRate": 0.9871705017447823,
+      "TargetClasses": [
+        {
+          "ClassValue": 3,
+          "ClassHex": "0x03",
+          "Links": 885,
+          "Rate": 0.006529100607169469
+        },
+        {
+          "ClassValue": 16,
+          "ClassHex": "0x10",
+          "Links": 66,
+          "Rate": 0.0004869159774838248
+        },
+        {
+          "ClassValue": 17,
+          "ClassHex": "0x11",
+          "Links": 13,
+          "Rate": 9.590769253469276E-05
+        },
+        {
+          "ClassValue": 18,
+          "ClassHex": "0x12",
+          "Links": 775,
+          "Rate": 0.005717573978029761
+        },
+        {
+          "ClassValue": 19,
+          "ClassHex": "0x13",
+          "Links": 133808,
+          "Rate": 0.9871705017447823
+        }
+      ],
+      "ModfFlaggedSurfaces": 1292,
+      "ModfOpenFlagSurfaces": 0,
+      "ModfFlagBits": [
+        {
+          "Bit": 1,
+          "BitHex": "0x0001",
+          "Surfaces": 33
+        }
+      ],
+      "ShuffledPlacementModfRate": 0,
+      "DeltaModfRate": 0.01812239630819295,
+      "ShuffledClassSameClassRate": 0.27243686691701036,
+      "DeltaSameClassRate": 0.714733634827772,
+      "WrongTargetSameClassRate": 0.3681896316406855,
+      "DeltaWrongTarget": 0.6189808701040967,
+      "Inconclusive": false,
+      "PlacementVerdict": "supports-mddf-placement",
+      "TopologyVerdict": "supports-topology",
+      "RivalHint": "both-support",
+      "Note": ""
+    },
+    {
+      "ClassValue": 20,
+      "ClassHex": "0x14",
+      "Surfaces": 105,
+      "SurfacesWithFootprint": 105,
+      "ModfKeyed": 7,
+      "ModfKeyedRate": 0.06666666666666667,
+      "MddfKeyed": 0,
+      "MddfKeyedRate": 0,
+      "AnyKeyed": 7,
+      "AnyKeyedRate": 0.06666666666666667,
+      "Links": 308,
+      "ResolvedLinks": 308,
+      "SameClassLinks": 260,
+      "SameClassRate": 0.8441558441558441,
+      "TargetClasses": [
+        {
+          "ClassValue": 16,
+          "ClassHex": "0x10",
+          "Links": 48,
+          "Rate": 0.15584415584415584
+        },
+        {
+          "ClassValue": 20,
+          "ClassHex": "0x14",
+          "Links": 260,
+          "Rate": 0.8441558441558441
+        }
+      ],
+      "ModfFlaggedSurfaces": 7,
+      "ModfOpenFlagSurfaces": 0,
+      "ModfFlagBits": [],
+      "ShuffledPlacementModfRate": 0,
+      "DeltaModfRate": 0.06666666666666667,
+      "ShuffledClassSameClassRate": 0.3116883116883117,
+      "DeltaSameClassRate": 0.5324675324675324,
+      "WrongTargetSameClassRate": 0.025974025974025976,
+      "DeltaWrongTarget": 0.8181818181818181,
+      "Inconclusive": false,
+      "PlacementVerdict": "inconclusive (covered den 7)",
+      "TopologyVerdict": "supports-topology",
+      "RivalHint": "topology-leaning",
+      "Note": ""
+    },
+    {
+      "ClassValue": 21,
+      "ClassHex": "0x15",
+      "Surfaces": 243,
+      "SurfacesWithFootprint": 243,
+      "ModfKeyed": 0,
+      "ModfKeyedRate": 0,
+      "MddfKeyed": 0,
+      "MddfKeyedRate": 0,
+      "AnyKeyed": 0,
+      "AnyKeyedRate": 0,
+      "Links": 617,
+      "ResolvedLinks": 617,
+      "SameClassLinks": 559,
+      "SameClassRate": 0.9059967585089141,
+      "TargetClasses": [
+        {
+          "ClassValue": 17,
+          "ClassHex": "0x11",
+          "Links": 58,
+          "Rate": 0.0940032414910859
+        },
+        {
+          "ClassValue": 21,
+          "ClassHex": "0x15",
+          "Links": 559,
+          "Rate": 0.9059967585089141
+        }
+      ],
+      "ModfFlaggedSurfaces": 0,
+      "ModfOpenFlagSurfaces": 0,
+      "ModfFlagBits": [],
+      "ShuffledPlacementModfRate": 0,
+      "DeltaModfRate": 0,
+      "ShuffledClassSameClassRate": 0.2771474878444084,
+      "DeltaSameClassRate": 0.6288492706645057,
+      "WrongTargetSameClassRate": 0.01620745542949757,
+      "DeltaWrongTarget": 0.8897893030794166,
+      "Inconclusive": false,
+      "PlacementVerdict": "no-placement-coverage",
+      "TopologyVerdict": "supports-topology",
+      "RivalHint": "topology-leaning",
+      "Note": ""
+    }
+  ],
+  "LiquidFloorClasses": [
+    {
+      "ClassValue": 20,
+      "ClassHex": "0x14",
+      "Surfaces": 105,
+      "SurfacesWithFootprint": 105,
+      "ModfKeyed": 7,
+      "ModfKeyedRate": 0.06666666666666667,
+      "MddfKeyed": 0,
+      "MddfKeyedRate": 0,
+      "AnyKeyed": 7,
+      "AnyKeyedRate": 0.06666666666666667,
+      "Links": 308,
+      "ResolvedLinks": 308,
+      "SameClassLinks": 260,
+      "SameClassRate": 0.8441558441558441,
+      "TargetClasses": [
+        {
+          "ClassValue": 16,
+          "ClassHex": "0x10",
+          "Links": 48,
+          "Rate": 0.15584415584415584
+        },
+        {
+          "ClassValue": 20,
+          "ClassHex": "0x14",
+          "Links": 260,
+          "Rate": 0.8441558441558441
+        }
+      ],
+      "ModfFlaggedSurfaces": 7,
+      "ModfOpenFlagSurfaces": 0,
+      "ModfFlagBits": [],
+      "ShuffledPlacementModfRate": 0,
+      "DeltaModfRate": 0.06666666666666667,
+      "ShuffledClassSameClassRate": 0.3116883116883117,
+      "DeltaSameClassRate": 0.5324675324675324,
+      "WrongTargetSameClassRate": 0.025974025974025976,
+      "DeltaWrongTarget": 0.8181818181818181,
+      "Inconclusive": false,
+      "PlacementVerdict": "inconclusive (covered den 7)",
+      "TopologyVerdict": "supports-topology",
+      "RivalHint": "topology-leaning",
+      "Note": ""
+    },
+    {
+      "ClassValue": 21,
+      "ClassHex": "0x15",
+      "Surfaces": 243,
+      "SurfacesWithFootprint": 243,
+      "ModfKeyed": 0,
+      "ModfKeyedRate": 0,
+      "MddfKeyed": 0,
+      "MddfKeyedRate": 0,
+      "AnyKeyed": 0,
+      "AnyKeyedRate": 0,
+      "Links": 617,
+      "ResolvedLinks": 617,
+      "SameClassLinks": 559,
+      "SameClassRate": 0.9059967585089141,
+      "TargetClasses": [
+        {
+          "ClassValue": 17,
+          "ClassHex": "0x11",
+          "Links": 58,
+          "Rate": 0.0940032414910859
+        },
+        {
+          "ClassValue": 21,
+          "ClassHex": "0x15",
+          "Links": 559,
+          "Rate": 0.9059967585089141
+        }
+      ],
+      "ModfFlaggedSurfaces": 0,
+      "ModfOpenFlagSurfaces": 0,
+      "ModfFlagBits": [],
+      "ShuffledPlacementModfRate": 0,
+      "DeltaModfRate": 0,
+      "ShuffledClassSameClassRate": 0.2771474878444084,
+      "DeltaSameClassRate": 0.6288492706645057,
+      "WrongTargetSameClassRate": 0.01620745542949757,
+      "DeltaWrongTarget": 0.8897893030794166,
+      "Inconclusive": false,
+      "PlacementVerdict": "no-placement-coverage",
+      "TopologyVerdict": "supports-topology",
+      "RivalHint": "topology-leaning",
+      "Note": ""
+    }
+  ],
+  "Controls": [
+    {
+      "Name": "negative-shuffled-class-labels",
+      "Role": "negative-topology",
+      "Denominator": 1272221,
+      "Hits": 345664,
+      "Rate": 0.27170122172169775,
+      "Delta": 0.7184757994090649,
+      "Passed": true,
+      "Criterion": "same-class resolved-link rate collapses after fixed-seed class-label shuffle (true 0.9902 vs shuffled 0.2717; delta \u003E= 0.20)"
+    },
+    {
+      "Name": "negative-shuffled-placement-origins",
+      "Role": "negative-placement",
+      "Denominator": 518092,
+      "Hits": 27,
+      "Rate": 5.2114296302587185E-05,
+      "Delta": 0.014294758459887433,
+      "Passed": false,
+      "Criterion": "surface-level MODF-keyed rate after fixed-seed placement-origin shuffle (true 0.0143 vs shuffled 0.0001; delta \u003E= 0.20); this aggregate can be invariant when footprints partition the placement set, so the by-class arm is the discriminating one"
+    },
+    {
+      "Name": "negative-shuffled-placement-origins-by-class",
+      "Role": "negative-placement",
+      "Denominator": 7,
+      "Hits": 4,
+      "Rate": 0.5714285714285714,
+      "Delta": 4,
+      "Passed": true,
+      "Criterion": "classes with \u003E= 30 MODF-keyed surfaces and a MODF-keyed rate at least 10x the shuffled-origin rate (the by-class arm; at least one class must separate)"
+    },
+    {
+      "Name": "negative-wrong-target-links",
+      "Role": "negative-topology",
+      "Denominator": 1272218,
+      "Hits": 718614,
+      "Rate": 0.5648513069301015,
+      "Delta": 0.4253257142006611,
+      "Passed": true,
+      "Criterion": "same-class rate falls when each resolved link targets a deterministic random surface in the same tile excluding the true target (true 0.9902 vs wrong 0.5649; delta \u003E= 0.20)"
+    },
+    {
+      "Name": "fixture-companion-adt",
+      "Role": "fixture",
+      "Denominator": 263,
+      "Hits": 249,
+      "Rate": 0.9467680608365019,
+      "Delta": 0,
+      "Passed": true,
+      "Criterion": "probe completed with a missing or zero-byte companion-ADT directory (census only; no ADT bytes are required)"
+    }
+  ],
+  "RivalSummary": "topology-leaning: same-class 0.9902 vs shuffled labels 0.2717 (delta 0.7185); MODF-keyed 0.0143 vs shuffled origins 0.0001 (delta 0.0143); wrong-target same-class 0.5649",
+  "Notes": [
+    "Authority: Titi PM4.md L1057/L1084 (0x10..0x15 are flag bits: WMO, outdoor, not placed by the ADT) and L1147/L1150 (class-20/21 bit-0x04 floors under WMO liquid), fetched upstream and diffed in specs/279-decode-pm4-format/evidence/titi-upstream-delta-2026-12-06.md. External claims, not local receipts.",
+    "Rival (a) placement category: a surface is MODF-keyed when its footprint (union of its MSVI window vertices in ADT placement space, \u002B/-1 yd, tile plus 8 neighbours) contains a MODF origin; MDDF-keyed is the M2 analogue.",
+    "Rival (b) addressed-topology category: a link is same-class when the target MSUR resolved from MSLK.LinkId/RefIndex has the source surface\u0027s GroupKey. Target-class counts use the same resolved links.",
+    "The corpus contains no WMO files, so the MOGP group flag 0x8000 cannot be read read-only. The class\u003C-\u003Eflag contingency uses the MODF placement flags word (offset 0x38); the 0x01\u003C-\u003E0x8000 claim is not decided here.",
+    "Controls: fixed-seed shuffled class labels (topology), fixed-seed shuffled placement origins (placement), wrong-target links (deterministic random same-tile surface excluding the true target), and a missing/zero-byte companion-ADT fixture.",
+    "Denominators: a class with fewer than 30 footprint surfaces is inconclusive for rival (a); fewer than 30 resolved links is inconclusive for rival (b). Class 20/21 are always emitted explicitly, even when absent.",
+    "Verdict labels are reporting conventions: placement supports at MODF rate \u003E= 0.50 with \u003E= 0.20 separation from the shuffled-origin control; topology supports at \u003E= 0.20 separation from the shuffled-label control. They do not change any register status.",
+    "Shuffle seed = 20261206; ordering is stable; the JSON report has no timestamps. Read-only: no production reader, writer, viewer, client root, GPU or training path is touched.",
+    "Compilation and synthetic unit tests prove arithmetic and control wiring only; the real-file numbers come from the CLI run. No runtime, visual, FPS, audio or client behaviour is claimed."
+  ]
+}

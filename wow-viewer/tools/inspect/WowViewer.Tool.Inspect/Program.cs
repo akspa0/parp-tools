@@ -2475,6 +2475,9 @@ case "export-adt-terrain":
 		case "msur-placement-z":
 			WowViewer.Tool.Inspect.Pm4MsurPlacementZSupport.Run(tail);
 			break;
+		case "q03-msur-0x00-finer-classes-beyond-0x03-0x10-0x1":
+			WowViewer.Tool.Inspect.Pm4MsurClassSupport.Run(tail);
+			break;
 		case "mslk-adjacency":
 			WowViewer.Tool.Inspect.Pm4MslkAdjacencySupport.Run(tail);
 			break;
@@ -11042,6 +11045,7 @@ static void ShowPm4Usage()
 	Console.WriteLine("  pm4 mshd-rectangle --input <directory> [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 mshd-rectangle-origin --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 msur-placement-z --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
+	Console.WriteLine("  pm4 q03-msur-0x00-finer-classes-beyond-0x03-0x10-0x1 --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 mslk-adjacency --input <directory> [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 q07-remaining-mslk-0x00-bits --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 q09-mspv-mspi-path-kinds --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");

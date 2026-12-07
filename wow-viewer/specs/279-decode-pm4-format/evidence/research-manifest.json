@@ -36,6 +36,15 @@
       "description": "Read-only MSUR._0x1c placement-Z probe with 3x3-tile MODF/MDDF matching, equal-elevation/scaled counterexamples and bit-0x04 liquid floors."
     },
     {
+      "command": "q03-msur-0x00-finer-classes-beyond-0x03-0x10-0x1",
+      "rowId": "Q03",
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus"
+      ],
+      "description": "Read-only probe for Q03: MSUR._0x00 finer classes beyond 0x03/0x10-0x15"
+    },
+    {
       "command": "mslk-adjacency",
       "rowId": "Q19",
       "invocation": "support-class",
@@ -230,8 +239,8 @@
       ],
       "nextTest": "Join each class to addressed MSLK targets and WMO group flags with wrong-class controls; include the 348 class-20/21 surfaces. Read-only probe.",
       "operatorBlocked": false,
-      "receiptPath": "phase-5-open-questions-2026-10-20.md",
-      "probeCommand": null,
+      "receiptPath": "phase-2x-msur-finer-classes-2026-12-07.md",
+      "probeCommand": "q03-msur-0x00-finer-classes-beyond-0x03-0x10-0x1",
       "fixtures": [
         "corpus"
       ]

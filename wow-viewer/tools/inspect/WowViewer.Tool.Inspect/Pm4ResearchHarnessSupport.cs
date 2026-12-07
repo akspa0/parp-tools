@@ -709,6 +709,9 @@ internal static class Pm4ResearchHarnessSupport
             case "msur-placement-z":
                 Pm4MsurPlacementZSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
                 break;
+            case "q03-msur-0x00-finer-classes-beyond-0x03-0x10-0x1":
+                Pm4MsurClassSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
+                break;
             case "mslk-adjacency":
                 Pm4MslkAdjacencySupport.Run(["--input", corpus, "--output", reportPath]);
                 break;
