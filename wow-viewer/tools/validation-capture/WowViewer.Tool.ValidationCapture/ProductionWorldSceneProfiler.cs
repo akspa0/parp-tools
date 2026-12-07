@@ -29,7 +29,7 @@ internal static class ProductionWorldSceneProfiler
 
         string[] overlays = string.IsNullOrWhiteSpace(looseOverlayRoot) ? [] : [looseOverlayRoot];
         using var dataSource = new MpqDataSource(clientRoot, listfilePath, overlays);
-        ResolvedWdt resolved = ResolveWdt(wdtInput, dataSource);
+        ResolvedWdt resolved = ResolveWdt(wdtInput, dataSource, outputPath: null);
         ValidateTargetTile(resolved, dataSource, targetTileX, targetTileY);
         string target = targetTileX.HasValue ? $", tile {targetTileX}_{targetTileY}" : string.Empty;
         return $"{(resolved.IsLocalFile ? "local" : "client-archive")} WDT '{resolved.Source}' ({resolved.Bytes.Length:N0} bytes){target}";
@@ -68,7 +68,7 @@ internal static class ProductionWorldSceneProfiler
             PublishProgress(outputPath, progressState, "initializing-data-source", 0, warmupFrameCount, 0, measuredFrameCount, "starting data-source construction");
             Console.WriteLine("[Profile] Initializing MPQ data source...");
             using var dataSource = new MpqDataSource(clientRoot, listfilePath, overlays);
-            ResolvedWdt resolvedWdt = ResolveWdt(wdtInput, dataSource);
+            ResolvedWdt resolvedWdt = ResolveWdt(wdtInput, dataSource, outputPath);
             ValidateTargetTile(resolvedWdt, dataSource, targetTileX, targetTileY);
             PublishProgress(outputPath, progressState, "creating-hidden-gl-context", 0, warmupFrameCount, 0, measuredFrameCount, "starting hidden OpenGL context creation");
             Console.WriteLine("[Profile] Creating hidden OpenGL context...");
@@ -144,6 +144,11 @@ internal static class ProductionWorldSceneProfiler
             finally
             {
                 scene?.Dispose();
+                if (!string.IsNullOrWhiteSpace(resolvedWdt.MaterializedPath) && File.Exists(resolvedWdt.MaterializedPath))
+                {
+                    File.Delete(resolvedWdt.MaterializedPath);
+                    Console.WriteLine($"[Profile] Removed materialised Alpha WDT '{resolvedWdt.MaterializedPath}'.");
+                }
             }
         }
         catch (Exception ex)
@@ -168,7 +173,7 @@ internal static class ProductionWorldSceneProfiler
         context.RenderSingleFrame();
     }
 
-    private static ResolvedWdt ResolveWdt(string wdtInput, MpqDataSource dataSource)
+    private static ResolvedWdt ResolveWdt(string wdtInput, MpqDataSource dataSource, string? outputPath)
     {
         if (File.Exists(wdtInput))
             return new ResolvedWdt(wdtInput, File.ReadAllBytes(wdtInput), IsLocalFile: true);
@@ -185,10 +190,24 @@ internal static class ProductionWorldSceneProfiler
 
         if (IsAlphaWdt(bytes))
         {
-            throw new NotSupportedException(
-                "Alpha 0.5.3 WDT input was resolved from the client archive. AlphaTerrainAdapter requires " +
-                "a local WDT path. Pass the extracted WDT file directly, e.g. " +
-                "--map-input \"<client-root>\\World\\Maps\\Azeroth\\Azeroth.wdt\".");
+            if (string.IsNullOrWhiteSpace(outputPath))
+            {
+                // Dry-run validation: the WDT is valid Alpha; no file is materialised because no GL
+                // context or WorldScene will be constructed. Report the archive source as-is.
+                return new ResolvedWdt(virtualPath, bytes, IsLocalFile: false);
+            }
+
+            // Alpha 0.5.3 stores every tile in one monolithic WDT, usually inside an MPQ. The viewer's
+            // AlphaTerrainAdapter reads a file path, so materialise the archive bytes under the managed
+            // output directory. The caller deletes this file in its finally block.
+            string materializedDirectory = Path.Combine(
+                Path.GetDirectoryName(Path.GetFullPath(outputPath)) ?? ".",
+                "alpha-wdt-materialized");
+            Directory.CreateDirectory(materializedDirectory);
+            string materializedPath = Path.Combine(materializedDirectory, Path.GetFileName(virtualPath));
+            File.WriteAllBytes(materializedPath, bytes);
+            Console.WriteLine($"[Profile] Materialised archive Alpha WDT to '{materializedPath}'.");
+            return new ResolvedWdt(materializedPath, bytes, IsLocalFile: true, MaterializedPath: materializedPath);
         }
 
         return new ResolvedWdt(virtualPath, bytes, IsLocalFile: false);
@@ -432,5 +451,5 @@ internal static class ProductionWorldSceneProfiler
         public WorldRenderFrameStats LatestFrameStats { get; set; }
     }
 
-    private sealed record ResolvedWdt(string Source, byte[] Bytes, bool IsLocalFile);
+    private sealed record ResolvedWdt(string Source, byte[] Bytes, bool IsLocalFile, string? MaterializedPath = null);
 }
