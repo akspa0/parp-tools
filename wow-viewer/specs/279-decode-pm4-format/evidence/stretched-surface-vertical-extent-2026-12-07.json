@@ -1,0 +1,107 @@
+{
+  "InputDirectory": "i:\\parp\\parp-tools\\wow-viewer/test_data/development/World/Maps/development",
+  "AdtDirectory": "i:\\parp\\parp-tools\\wow-viewer/test_data/development/World/Maps/development",
+  "FilesTotal": 616,
+  "FilesZeroByte": 114,
+  "FilesWithMsur": 309,
+  "TilesWithCompanionAdt": 123,
+  "TilesWithWater": 62,
+  "ZeroSurfaces": 186060,
+  "StretchedSurfaces": 100920,
+  "StretchedVertices": 352219,
+  "ExtentThresholdYards": 1,
+  "ToleranceYards": 0.1,
+  "Rivals": [
+    {
+      "Name": "ground",
+      "Rival": "companion ADT ground height (MCVT)",
+      "Denominator": 111229,
+      "WithinTolerance": 105,
+      "Rate": 0.0009439984176788427,
+      "MedianAbsResidual": 42.09794235229492,
+      "MeanAbsResidual": 76.46958366127879,
+      "Detail": "bilinear from the 9x9 MCVT outer grid; within \u002B/-0.1 yd = 105/111229",
+      "Verdict": "does-not-support-ground"
+    },
+    {
+      "Name": "water",
+      "Rival": "water surface height (MH2O)",
+      "Denominator": 21684,
+      "WithinTolerance": 120,
+      "Rate": 0.005534034311012728,
+      "MedianAbsResidual": 18.82207489013672,
+      "MeanAbsResidual": 40.571845249440216,
+      "Detail": "nearest MH2O heightmap cell; within \u002B/-0.1 yd = 120/21684",
+      "Verdict": "does-not-support-water"
+    }
+  ],
+  "Controls": [
+    {
+      "Name": "control-shuffled-vertex-ground",
+      "Role": "shuffled vertex Z (seed 20261206)",
+      "Denominator": 111229,
+      "WithinTolerance": 101,
+      "Rate": 0.0009080365731958392,
+      "MedianAbsResidual": 107.27708435058594,
+      "Delta": 65.17914199829102,
+      "Passed": true,
+      "Criterion": "control median absolute residual must exceed the true pairing"
+    },
+    {
+      "Name": "control-shuffled-vertex-water",
+      "Role": "shuffled vertex Z (seed 20261206)",
+      "Denominator": 21684,
+      "WithinTolerance": 19,
+      "Rate": 0.000876222099243682,
+      "MedianAbsResidual": 101.24389266967773,
+      "Delta": 82.42181777954102,
+      "Passed": true,
+      "Criterion": "control median absolute residual must exceed the true pairing"
+    },
+    {
+      "Name": "control-wrong-tile-ground",
+      "Role": "wrong-tile companion ADT",
+      "Denominator": 111059,
+      "WithinTolerance": 159,
+      "Rate": 0.0014316714539118847,
+      "MedianAbsResidual": 47.81553649902344,
+      "Delta": 5.717594146728516,
+      "Passed": true,
+      "Criterion": "control median absolute residual must exceed the true pairing"
+    },
+    {
+      "Name": "control-wrong-tile-water",
+      "Role": "wrong-tile companion ADT",
+      "Denominator": 25762,
+      "WithinTolerance": 28,
+      "Rate": 0.0010868721372564241,
+      "MedianAbsResidual": 27.964454650878906,
+      "Delta": 9.142379760742188,
+      "Passed": true,
+      "Criterion": "control median absolute residual must exceed the true pairing"
+    },
+    {
+      "Name": "control-missing-companion",
+      "Role": "missing/zero-byte companion ADT",
+      "Denominator": 0,
+      "WithinTolerance": 0,
+      "Rate": null,
+      "MedianAbsResidual": null,
+      "Delta": 0,
+      "Passed": true,
+      "Criterion": "a missing or zero-byte companion file must not crash the probe; tiles without a companion contribute no samples"
+    }
+  ],
+  "BetterRival": "water surface height",
+  "BetterRivalDetail": "water median 18.8221 \u003C ground median 42.0979",
+  "Notes": [
+    "Authority: Titi PM4.md (https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md) and the phase-2j MSUR placement-Z receipt; external claims, not local receipts.",
+    "Stretched = MSUR._0x1C == 0 and vertex Z extent \u003E 1 yd; residual tolerance = \u002B/-0.1 yd; shuffle seed = 20261206.",
+    "Companion ADT ground is bilinear from the 9x9 MCVT outer grid; the development corpus\u0027s ADTs are an older reversed-fourCC format with absolute, non-interleaved MCVT heights.",
+    "Companion MH2O water is a nearest-cell sample of the heightmap vertex formats (LVF 0/1); the development corpus\u0027s MH2O is the reversed O2HM form and 62 of the 123 companion tiles carry it.",
+    "Coordinate mapping: rawX = MapOrigin - placement.X = second*TileSize \u002B chunkY*ChunkSize \u002B rowOuter*SubCell; rawY = MapOrigin - placement.Y = first*TileSize \u002B chunkX*ChunkSize \u002B col*SubCell; MCNK indexX is the column and indexY the row.",
+    "Wrong-tile control samples the same local position in a deterministically different tile; shuffled control permutes vertex Z values with the fixed seed while keeping XY fixed.",
+    "A rival with denominator 0 is reported as inconclusive, not as a result. No status is changed by this probe.",
+    "Read-only: no production reader, writer, viewer, client root, GPU or training path is touched. Compilation and synthetic unit tests never prove runtime, visual, FPS, audio or real-client behaviour."
+  ]
+}

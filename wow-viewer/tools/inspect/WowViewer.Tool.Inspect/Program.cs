@@ -2484,6 +2484,9 @@ case "export-adt-terrain":
 		case "q09-mspv-mspi-path-kinds":
 			WowViewer.Tool.Inspect.Pm4MspvMspiPathKindSupport.Run(tail);
 			break;
+		case "q18-what-sets-the-vertical-extent-of-stretched-0":
+			WowViewer.Tool.Inspect.Pm4StretchedSurfaceVerticalExtentSupport.Run(tail);
+			break;
 		case "generator-stage":
 			WowViewer.Tool.Inspect.Pm4GeneratorStageSupport.Run(tail);
 			break;
@@ -11039,6 +11042,7 @@ static void ShowPm4Usage()
 	Console.WriteLine("  pm4 mslk-adjacency --input <directory> [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 q07-remaining-mslk-0x00-bits --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 q09-mspv-mspi-path-kinds --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
+	Console.WriteLine("  pm4 q18-what-sets-the-vertical-extent-of-stretched-0 --input <directory> [--adt-dir <dir>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 generator-stage --input <directory> [--adt-dir <dir>] [--transform <generator|no-half-turn|translation-only>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 stage1-reconstruct --input <directory> --wmo-dir <directory> [--mpq-dir <directory>] [--adt-dir <dir>] [--max-triangles-per-group <n>] [--no-cut|--cut <on|none>] [--single-placement] [--face-rule <current|authority>] [--output <repo-relative.json>]");
 	Console.WriteLine("  pm4 research <status|validate|run|next> [--manifest <path>] [--output <json>] [--corpus <dir>] [--output-root <dir>]");

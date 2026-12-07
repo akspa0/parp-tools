@@ -64,6 +64,16 @@
       "description": "Read-only probe for Q09: MSPV/MSPI path kinds"
     },
     {
+      "command": "q18-what-sets-the-vertical-extent-of-stretched-0",
+      "rowId": "Q18",
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus",
+        "companion-adt"
+      ],
+      "description": "Read-only probe for Q18: What sets the vertical extent of stretched _0x1c == 0 surfaces"
+    },
+    {
       "command": "generator-stage",
       "rowId": null,
       "invocation": "support-class",
@@ -492,7 +502,7 @@
       "nextTest": "Per-vertex over-water test: for each _0x1c == 0 surface vertex, compare Z to companion MH2O surface and ADT ground, with a shuffled-vertex control. Read-only probe.",
       "operatorBlocked": false,
       "receiptPath": "phase-5-open-questions-2026-10-20.md",
-      "probeCommand": null,
+      "probeCommand": "q18-what-sets-the-vertical-extent-of-stretched-0",
       "fixtures": [
         "corpus",
         "companion-adt"
