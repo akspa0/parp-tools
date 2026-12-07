@@ -23,10 +23,14 @@ dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowView
 dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research validate
 dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research run
 dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research next
+dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research drive --dry-run --max-iterations 2
+dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 research spec
 ```
 
 Common options: `--manifest <path>` (defaults to the manifest above), `--output <json>` (optional
 machine-readable report). `run` also accepts `--corpus <dir>` and `--output-root <repo-relative-dir>`.
+`drive` and `spec` are a separate orchestration layer (see below); they do not change the
+report/recommend-only contract of `status|validate|run|next`.
 
 ### `status`
 
@@ -74,6 +78,52 @@ then excludes `kind: task` / `kind: residual` rows (§2 bookkeeping and audit it
 bookkeeping task cannot outrank a concrete §7 discriminating test. Remaining rows rank by priority,
 then `probed: false` before `probed: true` (so an already-investigated question cannot monopolise the
 ranking), then by whether a read-only probe is implemented. The result is advisory only.
+
+### `drive` — orchestration loop (separate layer)
+
+`drive` runs the loop the operator would otherwise run by hand, without changing the harness's
+report-only contract or any probe's measurement:
+
+1. `next` -> recommended question.
+2. If the question has a registered probe: run **only that probe** through the harness's own
+   `RunSingleProbe` path, write a §9.2 receipt stub from the probe's JSON report (question, rivals,
+   exact command + exit status, criterion->evidence table, controls, limitations, placeholder
+   disposition), set the manifest row's `probed` flag, and (unless `--no-commit`) `git add`/`git
+   commit` the receipt + manifest.
+3. If the question has no probe: emit `probe-spec.json` (question, rivals, controls, expected output,
+   suggested probe name and manifest registration entry) and stop.
+
+Flags:
+
+| Flag | Meaning |
+|---|---|
+| `--max-iterations N` | Maximum loop iterations (default `1`). |
+| `--stop-on-failure` | Stop the loop when a probe exits non-zero (default: record the failure and continue). |
+| `--dry-run` | Print what would run/write/commit; write nothing, commit nothing. Safe default for inspection. |
+| `--no-commit` | Write the receipt and manifest `probed` flag but do not `git add`/`git commit`. |
+| `--receipt-dir <dir>` | Receipt directory (default: the manifest directory). Must be repo-contained. |
+| `--spec <json>` | Probe-spec path (default: `<output-root>/probe-spec.json`). Must be repo-contained. |
+| `--corpus <dir>` / `--output-root <dir>` | Same meaning as `run`; both must be repo-contained. |
+| `--model-pin <text>` | Recorded in the receipt header (default: the fallback pin). |
+| `--generated-at <iso>` / `--date-stamp <yyyy-MM-dd>` | Pin the receipt timestamp/filename (tests and reproducible runs). |
+
+Stop conditions: `--max-iterations` reached, `--stop-on-failure` after a failed probe, no unprobed
+question remains, or a question with no implemented probe (spec emitted). Output-root, receipt-dir and
+spec-path containment is enforced before any write, including in `--dry-run`.
+
+The receipt's **Disposition** section is an explicit placeholder that repeats the current manifest
+status and says it is unchanged. The driver never promotes a status to Resolved/Refuted; the
+operator/agent fills the disposition after reading the numbers.
+
+### `spec` — probe spec for the next unregistered question
+
+`spec` ranks the next analyzable format question that has **no** registered read-only probe (same
+eligibility rules as `next`, restricted to unregistered rows) and prints a structured JSON spec:
+`id`, `question`, `status`, `priority`, `rivals`, `nextTest`, `fixtures`, suggested `controls`,
+`expectedOutput`, `suggestedProbeName`, `suggestedCommand`, `suggestedReceiptPath`, and a ready-to-paste
+`registration.registeredProbesEntry`. An agent or human can implement the probe mechanically, register
+it in the manifest, then re-run `drive`. `--output <json>` writes the spec (repo-contained); without it
+the spec is printed to stdout only.
 
 ## Manifest schema
 
@@ -130,3 +180,25 @@ Re-running `run` against the same corpus should produce byte-identical probe rep
 - **Claim full PM4 comprehension.** Open and operator-blocked rows remain; the harness reports them.
 - **Decide a semantic question.** A passing probe is a measurement with controls, not a decoded field
   meaning; status changes require a human-authored §9.2 receipt and primary-agent integration.
+
+## What is now automated vs still hand-guided
+
+Automated by `drive`/`spec`:
+
+- Selecting the next question (`next` ranking) and running only its registered probe.
+- Writing the §9.2 receipt **stub** from the probe's JSON report and setting the manifest `probed`
+  flag (and optionally committing those two files).
+- Emitting a structured probe spec for the next unregistered question, including a ready-to-paste
+  manifest registration entry.
+
+Still hand-guided (deliberately):
+
+- **Implementing a probe** for a question that has none. `spec` describes the measurement; it does not
+  write the probe code.
+- **Reading the numbers and writing the disposition.** The driver's receipt disposition is a
+  placeholder; a human/agent must interpret the report and author the real §9.2 disposition.
+- **Promoting a status** in the register/manifest. The driver never changes a status.
+- **Operator-owned work:** client roots, Museum fixtures, screenshots, GPU/training jobs, long
+  captures, real-client proof and release pushes.
+- **Registering a new probe** in `research-manifest.json` (the spec provides the entry, but the edit is
+  a deliberate manifest change).

@@ -4,6 +4,19 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — Research driver + probe-spec emitter (Spec 279)
+
+New `pm4 research drive` and `pm4 research spec` orchestration layer (`Pm4ResearchDriveSupport.cs`).
+`drive` loops `next` -> run the registered probe -> write a §9.2 receipt stub -> set the manifest
+`probed` flag -> optional git commit, with `--max-iterations`, `--stop-on-failure`, `--dry-run`,
+`--no-commit`; if the next question has no probe it emits a structured `probe-spec.json` and stops.
+`spec` emits that JSON (question, rivals, controls, expected output, suggested probe name,
+ready-to-paste manifest registration). The harness stays report/recommend-only; the driver never
+promotes a status. Real dry-run: `[1] Q07 emit-spec` (Q07 has no registered probe). Build 0 errors;
+10/10 ResearchDrive tests + 10/10 ResearchHarness tests. Receipt `research-driver-receipt-2026-12-07.md`.
+**Still hand-guided:** implementing a probe for a question that has none, reading the numbers and
+authoring the real disposition, promoting a status, and all operator-owned proof.
+
 ## 2026-12-07 — Stage-1 cut-remainder refinement (Spec 279 phase-2s)
 
 Follow-up to phase-2r. Added two guards to the cut branch: two-way area ratio `min/max >= 0.1` and

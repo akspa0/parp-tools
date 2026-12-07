@@ -112,8 +112,20 @@ internal static class Pm4ResearchHarnessSupport
                 WriteOptionalJson(outputPath, recommendation);
                 break;
             }
+            case "drive":
+            {
+                // Orchestration layer above this report-only harness. It re-loads the manifest and
+                // owns its own options; the harness itself still never edits statuses or the register.
+                Pm4ResearchDriveSupport.RunDrive(args);
+                break;
+            }
+            case "spec":
+            {
+                Pm4ResearchDriveSupport.RunSpec(args);
+                break;
+            }
             default:
-                Console.Error.WriteLine($"Error: unknown research command '{command}'. Use status|validate|run|next.");
+                Console.Error.WriteLine($"Error: unknown research command '{command}'. Use status|validate|run|next|drive|spec.");
                 Environment.ExitCode = 1;
                 break;
         }
@@ -356,7 +368,7 @@ internal static class Pm4ResearchHarnessSupport
         return report;
     }
 
-    private static bool IsOpenOrPartial(ResearchRow row)
+    internal static bool IsOpenOrPartial(ResearchRow row)
     {
         if (row.OperatorBlocked)
             return false;
@@ -509,7 +521,7 @@ internal static class Pm4ResearchHarnessSupport
         };
     }
 
-    private static bool IsClosed(string status)
+    internal static bool IsClosed(string status)
         => status.Contains("Resolved", StringComparison.OrdinalIgnoreCase)
            || status.Contains("Refuted", StringComparison.OrdinalIgnoreCase);
 
@@ -566,14 +578,7 @@ internal static class Pm4ResearchHarnessSupport
     internal static RunReport RunProbes(
         ResearchManifest manifest, string manifestDir, string corpus, string outputRoot)
     {
-        string rootFull = Path.GetFullPath(outputRoot);
-        string repoRoot = FindRepoRoot(manifestDir);
-        string prefix = repoRoot.EndsWith(Path.DirectorySeparatorChar)
-            ? repoRoot
-            : repoRoot + Path.DirectorySeparatorChar;
-        if (!rootFull.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(
-                $"output root '{rootFull}' is outside the repository '{repoRoot}'");
+        string rootFull = EnsureRepoContained(outputRoot, manifestDir);
 
         Directory.CreateDirectory(rootFull);
         if (!Directory.Exists(corpus))
@@ -606,6 +611,28 @@ internal static class Pm4ResearchHarnessSupport
         }
 
         return report;
+    }
+
+    /// <summary>
+    /// Executes exactly one registered probe through the same in-process path as
+    /// <see cref="RunProbes"/>. Used by the research drive orchestration layer; measurement is
+    /// unchanged (same <see cref="ExecuteProbe"/> call, same report naming).
+    /// </summary>
+    internal static ProbeRunResult RunSingleProbe(
+        ResearchManifest manifest, string manifestDir, string corpus, string outputRoot, string probeCommand)
+    {
+        string rootFull = EnsureRepoContained(outputRoot, manifestDir);
+        Directory.CreateDirectory(rootFull);
+        if (!Directory.Exists(corpus))
+            throw new IOException($"corpus directory not found: {corpus}");
+
+        RegisteredProbe probe = manifest.RegisteredProbes
+            .FirstOrDefault(p => string.Equals(p.Command, probeCommand, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException($"probe '{probeCommand}' is not registered");
+
+        string reportPath = Path.Combine(rootFull,
+            $"{Sanitize(probe.RowId ?? "none")}-{Sanitize(probe.Command)}.json");
+        return ExecuteProbe(probe, corpus, reportPath, manifest.Seed);
     }
 
     private static ProbeRunResult ExecuteProbe(RegisteredProbe probe, string corpus, string reportPath, int seed)
@@ -749,7 +776,24 @@ internal static class Pm4ResearchHarnessSupport
         return new string(chars);
     }
 
-    private static string FindRepoRoot(string manifestDir)
+    /// <summary>
+    /// Rejects any path outside the repository that contains the manifest. Called before every
+    /// write by the harness and by the research drive orchestration layer.
+    /// </summary>
+    internal static string EnsureRepoContained(string path, string manifestDir)
+    {
+        string full = Path.GetFullPath(path);
+        string repoRoot = FindRepoRoot(manifestDir);
+        string prefix = repoRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? repoRoot
+            : repoRoot + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                $"path '{full}' is outside the repository '{repoRoot}'");
+        return full;
+    }
+
+    internal static string FindRepoRoot(string manifestDir)
     {
         var dir = new DirectoryInfo(manifestDir);
         while (dir is not null)
@@ -881,12 +925,16 @@ internal static class Pm4ResearchHarnessSupport
 
     private static void PrintUsage()
     {
-        Console.WriteLine("Usage: wowviewer-inspect pm4 research <status|validate|run|next> [--manifest <path>] [--output <json>]");
+        Console.WriteLine("Usage: wowviewer-inspect pm4 research <status|validate|run|next|drive|spec> [--manifest <path>] [--output <json>]");
         Console.WriteLine("  status   -- aggregate counts, rank open/partial rows, flag receipt drift, list operator-blocked rows");
         Console.WriteLine("  validate -- check each receiptPath for required §9.2 sections (missing file = hard error only)");
         Console.WriteLine("  run      -- execute registered read-only probes with the manifest seed; outputs stay under --output-root");
         Console.WriteLine("             [--corpus <dir>] [--output-root <repo-relative-dir>]");
         Console.WriteLine("  next     -- recommend one analyzable question by priority, then probe availability");
+        Console.WriteLine("  drive    -- orchestration loop: next -> run probe -> receipt stub -> manifest probed flag, or emit a probe spec");
+        Console.WriteLine("             [--max-iterations N] [--stop-on-failure] [--dry-run] [--no-commit] [--receipt-dir <dir>] [--spec <json>]");
+        Console.WriteLine("  spec     -- emit the structured probe spec for the next question with no registered probe");
         Console.WriteLine("  Report/recommend only: no statuses, tasks, register, reference or memory-bank files are edited.");
+        Console.WriteLine("  drive/spec are a separate orchestration layer; they never promote a status or edit the register.");
     }
 }
