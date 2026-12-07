@@ -55,6 +55,15 @@
       "description": "Read-only probe for Q07: Remaining MSLK._0x00 bits"
     },
     {
+      "command": "q09-mspv-mspi-path-kinds",
+      "rowId": "Q09",
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus"
+      ],
+      "description": "Read-only probe for Q09: MSPV/MSPI path kinds"
+    },
+    {
       "command": "generator-stage",
       "rowId": null,
       "invocation": "support-class",
@@ -313,7 +322,7 @@
       "nextTest": "Per-kind addressed-target contact and plane tests with wrong-target controls; include the 54.32% portal-centre population and its 45.68% complement. Read-only probe.",
       "operatorBlocked": false,
       "receiptPath": "phase-5-open-questions-2026-10-20.md",
-      "probeCommand": null,
+      "probeCommand": "q09-mspv-mspi-path-kinds",
       "fixtures": [
         "corpus"
       ]
