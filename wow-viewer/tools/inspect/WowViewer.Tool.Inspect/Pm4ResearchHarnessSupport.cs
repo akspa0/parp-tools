@@ -724,6 +724,9 @@ internal static class Pm4ResearchHarnessSupport
             case "q09-mspv-mspi-path-kinds":
                 Pm4MspvMspiPathKindSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
                 break;
+            case "q13-mdbh-mdbi-mdbf-payloads":
+                Pm4MdbhPayloadSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
+                break;
             case "q18-what-sets-the-vertical-extent-of-stretched-0":
                 Pm4StretchedSurfaceVerticalExtentSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
                 break;

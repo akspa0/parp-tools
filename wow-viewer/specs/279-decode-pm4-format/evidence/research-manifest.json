@@ -82,6 +82,16 @@
       "description": "Read-only probe for Q09: MSPV/MSPI path kinds"
     },
     {
+      "command": "q13-mdbh-mdbi-mdbf-payloads",
+      "rowId": "Q13",
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus",
+        "companion-adt"
+      ],
+      "description": "Read-only probe for Q13: MDBH/MDBI/MDBF payloads"
+    },
+    {
       "command": "q18-what-sets-the-vertical-extent-of-stretched-0",
       "rowId": "Q18",
       "invocation": "support-class",
@@ -438,7 +448,7 @@
       "nextTest": "Decode the full raw payloads of the 10 MDBI and 30 MDBF records on tile 00_00 and cross-check against _obj0.adt MODF uniqueIds with a wrong-tile control. Read-only probe.",
       "operatorBlocked": false,
       "receiptPath": "phase-5-open-questions-2026-10-20.md",
-      "probeCommand": null,
+      "probeCommand": "q13-mdbh-mdbi-mdbf-payloads",
       "fixtures": [
         "corpus",
         "companion-adt"

@@ -1,0 +1,541 @@
+{
+  "InputDirectory": "i:\\parp\\parp-tools\\wow-viewer/test_data/development/World/Maps/development",
+  "AdtDirectory": "i:\\parp\\parp-tools\\wow-viewer/test_data/development/World/Maps/development",
+  "FilesTotal": 616,
+  "FilesZeroByte": 114,
+  "TilesWithMdbh": 1,
+  "MdbhCountTotal": 10,
+  "MdbiRecords": 10,
+  "MdbfRecords": 30,
+  "MdbfNonEmpty": 16,
+  "Tiles": [
+    {
+      "FileId": "development_00_00.pm4",
+      "TileX": 0,
+      "TileY": 0,
+      "MdbhCount": 10,
+      "MdbiWords": [
+        {
+          "Index": 0,
+          "Hex": "5FE72000",
+          "Word": 2156383
+        },
+        {
+          "Index": 1,
+          "Hex": "24C52600",
+          "Word": 2540836
+        },
+        {
+          "Index": 2,
+          "Hex": "25C52600",
+          "Word": 2540837
+        },
+        {
+          "Index": 3,
+          "Hex": "26C52600",
+          "Word": 2540838
+        },
+        {
+          "Index": 4,
+          "Hex": "2AC52600",
+          "Word": 2540842
+        },
+        {
+          "Index": 5,
+          "Hex": "9BC72600",
+          "Word": 2541467
+        },
+        {
+          "Index": 6,
+          "Hex": "9CC72600",
+          "Word": 2541468
+        },
+        {
+          "Index": 7,
+          "Hex": "7DC92600",
+          "Word": 2541949
+        },
+        {
+          "Index": 8,
+          "Hex": "888D2E00",
+          "Word": 3050888
+        },
+        {
+          "Index": 9,
+          "Hex": "2A463D00",
+          "Word": 4015658
+        }
+      ],
+      "MdbfRecords": [
+        {
+          "Index": 0,
+          "RawLength": 62,
+          "Hex": "576F726C645C776D6F5C417A65726F74685C4275696C64696E67735C4775617264546F7765725C4775617264546F7765725F64616D616765642E776D6F00",
+          "Path": "World\\wmo\\Azeroth\\Buildings\\GuardTower\\GuardTower_damaged.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 1,
+          "RawLength": 64,
+          "Hex": "576F726C645C776D6F5C417A65726F74685C4275696C64696E67735C4775617264546F7765725C4775617264546F7765725F64657374726F7965642E776D6F00",
+          "Path": "World\\wmo\\Azeroth\\Buildings\\GuardTower\\GuardTower_destroyed.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 2,
+          "RawLength": 77,
+          "Hex": "576F726C645C776D6F5C417A65726F74685C4275696C64696E67735C4775617264546F7765725C4775617264546F7765725F64657374726F7965645F636F6E737472756374696F6E2E776D6F00",
+          "Path": "World\\wmo\\Azeroth\\Buildings\\GuardTower\\GuardTower_destroyed_construction.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 3,
+          "RawLength": 47,
+          "Hex": "576F726C645C776D6F5C4E6F72746872656E645C57696E74657267726173705C57475F57616C6C3031432E776D6F00",
+          "Path": "World\\wmo\\Northrend\\Wintergrasp\\WG_Wall01C.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 4,
+          "RawLength": 47,
+          "Hex": "576F726C645C776D6F5C4E6F72746872656E645C57696E74657267726173705C57475F57616C6C3031442E776D6F00",
+          "Path": "World\\wmo\\Northrend\\Wintergrasp\\WG_Wall01D.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 5,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 6,
+          "RawLength": 47,
+          "Hex": "576F726C645C776D6F5C4E6F72746872656E645C57696E74657267726173705C57475F57616C6C3031432E776D6F00",
+          "Path": "World\\wmo\\Northrend\\Wintergrasp\\WG_Wall01C.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 7,
+          "RawLength": 47,
+          "Hex": "576F726C645C776D6F5C4E6F72746872656E645C57696E74657267726173705C57475F57616C6C3031442E776D6F00",
+          "Path": "World\\wmo\\Northrend\\Wintergrasp\\WG_Wall01D.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 8,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 9,
+          "RawLength": 47,
+          "Hex": "576F726C645C776D6F5C4E6F72746872656E645C57696E74657267726173705C57475F57616C6C3032442E776D6F00",
+          "Path": "World\\wmo\\Northrend\\Wintergrasp\\WG_Wall02D.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 10,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 11,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 12,
+          "RawLength": 47,
+          "Hex": "576F726C645C776D6F5C4E6F72746872656E645C57696E74657267726173705C57475F57616C6C3032442E776D6F00",
+          "Path": "World\\wmo\\Northrend\\Wintergrasp\\WG_Wall02D.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 13,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 14,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 15,
+          "RawLength": 76,
+          "Hex": "576F726C645C776D6F5C4E6F72746872656E645C4275696C64696E67735C48756D616E5C4E445F48756D616E5F57616C6C5C4E445F48756D616E5F57616C6C5F64616D616765642E776D6F00",
+          "Path": "World\\wmo\\Northrend\\Buildings\\Human\\ND_Human_Wall\\ND_Human_Wall_damaged.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 16,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 17,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 18,
+          "RawLength": 80,
+          "Hex": "576F726C645C776D6F5C4E6F72746872656E645C4275696C64696E67735C48756D616E5C4E445F48756D616E5F57616C6C5C4E445F48756D616E5F57616C6C5F456E645F64616D616765642E776D6F00",
+          "Path": "World\\wmo\\Northrend\\Buildings\\Human\\ND_Human_Wall\\ND_Human_Wall_End_damaged.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 19,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 20,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 21,
+          "RawLength": 80,
+          "Hex": "576F726C645C776D6F5C4E6F72746872656E645C4275696C64696E67735C48756D616E5C4E445F48756D616E5F57616C6C5C4E445F48756D616E5F57616C6C5F456E645F64616D616765642E776D6F00",
+          "Path": "World\\wmo\\Northrend\\Buildings\\Human\\ND_Human_Wall\\ND_Human_Wall_End_damaged.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 22,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 23,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 24,
+          "RawLength": 47,
+          "Hex": "576F726C645C776D6F5C4E6F72746872656E645C57696E74657267726173705C57475F476174653031432E776D6F00",
+          "Path": "World\\wmo\\Northrend\\Wintergrasp\\WG_Gate01C.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 25,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 26,
+          "RawLength": 0,
+          "Hex": "",
+          "Path": "",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 27,
+          "RawLength": 62,
+          "Hex": "576F726C645C776D6F5C417A65726F74685C4275696C64696E67735C4775617264546F7765725C4775617264546F7765725F64616D616765642E776D6F00",
+          "Path": "World\\wmo\\Azeroth\\Buildings\\GuardTower\\GuardTower_damaged.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 28,
+          "RawLength": 64,
+          "Hex": "576F726C645C776D6F5C417A65726F74685C4275696C64696E67735C4775617264546F7765725C4775617264546F7765725F64657374726F7965642E776D6F00",
+          "Path": "World\\wmo\\Azeroth\\Buildings\\GuardTower\\GuardTower_destroyed.wmo",
+          "TrailingHex": ""
+        },
+        {
+          "Index": 29,
+          "RawLength": 77,
+          "Hex": "576F726C645C776D6F5C417A65726F74685C4275696C64696E67735C4775617264546F7765725C4775617264546F7765725F64657374726F7965645F636F6E737472756374696F6E2E776D6F00",
+          "Path": "World\\wmo\\Azeroth\\Buildings\\GuardTower\\GuardTower_destroyed_construction.wmo",
+          "TrailingHex": ""
+        }
+      ],
+      "MdosWords": [
+        0,
+        4015658,
+        4015658,
+        4015658,
+        2156383,
+        2156383,
+        2156383,
+        2156383,
+        2540836,
+        2540836,
+        2540836,
+        2540837,
+        2540837,
+        2540837,
+        2540838,
+        2540838,
+        2540842,
+        2541467,
+        2541467,
+        2541468,
+        2541468,
+        2541949,
+        2541949,
+        3050888,
+        4015658
+      ]
+    }
+  ],
+  "CompanionTiles": [
+    {
+      "TileId": "-1_-1",
+      "TileX": -1,
+      "TileY": -1,
+      "Present": false,
+      "ZeroByte": false,
+      "ModfUniqueIds": [],
+      "ModfWmoPaths": []
+    },
+    {
+      "TileId": "-1_0",
+      "TileX": -1,
+      "TileY": 0,
+      "Present": false,
+      "ZeroByte": false,
+      "ModfUniqueIds": [],
+      "ModfWmoPaths": []
+    },
+    {
+      "TileId": "-1_1",
+      "TileX": -1,
+      "TileY": 1,
+      "Present": false,
+      "ZeroByte": false,
+      "ModfUniqueIds": [],
+      "ModfWmoPaths": []
+    },
+    {
+      "TileId": "0_-1",
+      "TileX": 0,
+      "TileY": -1,
+      "Present": false,
+      "ZeroByte": false,
+      "ModfUniqueIds": [],
+      "ModfWmoPaths": []
+    },
+    {
+      "TileId": "0_0",
+      "TileX": 0,
+      "TileY": 0,
+      "Present": true,
+      "ZeroByte": false,
+      "ModfUniqueIds": [
+        1990312,
+        2249580,
+        2540839,
+        2540840,
+        2540841,
+        2156383,
+        2540836,
+        2540837,
+        2540838,
+        2540842,
+        2541467,
+        2541468,
+        2541949,
+        3050888,
+        4015658
+      ],
+      "ModfWmoPaths": [
+        "WORLD\\WMO\\AZEROTH\\BUILDINGS\\GUARDTOWER\\GUARDTOWER_DESTROYED_CONSTRUCTION.WMO",
+        "WORLD\\WMO\\NORTHREND\\BUILDINGS\\IRONDWARF\\ND_IRONDWARF_LARGEBUILDING\\ND_IRONDWARF_LARGEBUILDING.WMO",
+        "WORLD\\WMO\\NORTHREND\\WINTERGRASP\\WG_WALL01C.WMO",
+        "WORLD\\WMO\\NORTHREND\\WINTERGRASP\\WG_WALL01D.WMO",
+        "WORLD\\WMO\\NORTHREND\\WINTERGRASP\\WG_WALL02D.WMO",
+        "World\\wmo\\Azeroth\\Buildings\\GuardTower\\GuardTower_intact.wmo",
+        "World\\wmo\\Northrend\\Wintergrasp\\WG_Wall01.wmo",
+        "World\\wmo\\Northrend\\Wintergrasp\\WG_Wall02.wmo",
+        "WORLD\\WMO\\NORTHREND\\WINTERGRASP\\WG_WALL03.WMO",
+        "WORLD\\WMO\\NORTHREND\\BUILDINGS\\HUMAN\\ND_HUMAN_WALL\\ND_HUMAN_WALL.WMO",
+        "WORLD\\WMO\\NORTHREND\\BUILDINGS\\HUMAN\\ND_HUMAN_WALL\\ND_HUMAN_WALL_END.WMO",
+        "WORLD\\WMO\\NORTHREND\\WINTERGRASP\\WG_GATE01.WMO"
+      ]
+    },
+    {
+      "TileId": "0_1",
+      "TileX": 0,
+      "TileY": 1,
+      "Present": false,
+      "ZeroByte": false,
+      "ModfUniqueIds": [],
+      "ModfWmoPaths": []
+    },
+    {
+      "TileId": "1_-1",
+      "TileX": 1,
+      "TileY": -1,
+      "Present": false,
+      "ZeroByte": false,
+      "ModfUniqueIds": [],
+      "ModfWmoPaths": []
+    },
+    {
+      "TileId": "1_0",
+      "TileX": 1,
+      "TileY": 0,
+      "Present": true,
+      "ZeroByte": false,
+      "ModfUniqueIds": [],
+      "ModfWmoPaths": []
+    },
+    {
+      "TileId": "1_1",
+      "TileX": 1,
+      "TileY": 1,
+      "Present": true,
+      "ZeroByte": false,
+      "ModfUniqueIds": [
+        483096,
+        694653
+      ],
+      "ModfWmoPaths": [
+        "WORLD\\WMO\\KALIMDOR\\BUILDINGS\\NIGHTELFMOONWELL\\DSNIGHTELFMOONWELL.WMO",
+        "WORLD\\WMO\\OUTLAND\\DARKPORTAL\\DARKPORTAL.WMO"
+      ]
+    }
+  ],
+  "Companion": {
+    "FilesTotal": 3,
+    "FilesZeroByte": 0,
+    "FilesMissing": 6,
+    "TilesWithModf": 2
+  },
+  "MdbiSameTile": {
+    "Label": "MDBI word in same-tile MODF uniqueIds",
+    "Denominator": 10,
+    "Hits": 10,
+    "Rate": 1,
+    "Note": ""
+  },
+  "MdbiNineTile": {
+    "Label": "MDBI word in 3x3-tile MODF uniqueIds",
+    "Denominator": 10,
+    "Hits": 10,
+    "Rate": 1,
+    "Note": ""
+  },
+  "MdbfSameTile": {
+    "Label": "MDBF path in same-tile MODF WMO paths",
+    "Denominator": 16,
+    "Hits": 8,
+    "Rate": 0.5,
+    "Note": ""
+  },
+  "MdbfNineTile": {
+    "Label": "MDBF path in 3x3-tile MODF WMO paths",
+    "Denominator": 16,
+    "Hits": 8,
+    "Rate": 0.5,
+    "Note": ""
+  },
+  "MdosCrossCheck": {
+    "MdosWords": 25,
+    "MdosNonEmpty": 24,
+    "MatchedMdbi": 24,
+    "Rate": 1,
+    "Note": "MDOS.word0 membership in the same tile\u0027s MDBI word set; 25 raw records, 1 zero-word record(s) excluded to match the prior receipt\u0027s non-empty denominator (Spec 304 anomaly sweep section 3.4: 24/24)"
+  },
+  "Controls": [
+    {
+      "Name": "positive_mdbiNineTile",
+      "Role": "positive",
+      "Denominator": 10,
+      "Hits": 10,
+      "Rate": 1,
+      "Delta": 0,
+      "Passed": true,
+      "Criterion": "MDBI words match a MODF uniqueId in the tile\u0027s 3x3 companion-ADT neighbourhood at rate \u003E= 0.9 (the discriminating population in the register next test)"
+    },
+    {
+      "Name": "negative_shuffledUniqueIds",
+      "Role": "negative",
+      "Denominator": 10,
+      "Hits": 0,
+      "Rate": 0,
+      "Delta": 1,
+      "Passed": true,
+      "Criterion": "fixed-seed (20261206) permutation of the corpus MODF uniqueId pool, truncated to the true set size; positive minus shuffled rate \u003E= 0.5"
+    },
+    {
+      "Name": "wrongTarget_wrongTileMdbi",
+      "Role": "wrong-target",
+      "Denominator": 10,
+      "Hits": 0,
+      "Rate": 0,
+      "Delta": 1,
+      "Passed": true,
+      "Criterion": "same MDBI measurement against a deterministically different companion tile; positive minus wrong-tile rate \u003E= 0.5"
+    },
+    {
+      "Name": "positive_mdbfNineTile",
+      "Role": "positive",
+      "Denominator": 16,
+      "Hits": 8,
+      "Rate": 0.5,
+      "Delta": 0,
+      "Passed": true,
+      "Criterion": "at least one non-empty MDBF path resolves to a MODF-referenced WMO path in the 3x3 neighbourhood"
+    },
+    {
+      "Name": "wrongTarget_wrongTileMdbf",
+      "Role": "wrong-target",
+      "Denominator": 16,
+      "Hits": 0,
+      "Rate": 0,
+      "Delta": 0.5,
+      "Passed": true,
+      "Criterion": "MDBF path resolution against a deterministically different companion tile must not exceed the true rate"
+    },
+    {
+      "Name": "fixture_zeroByteMissingCompanion",
+      "Role": "fixture",
+      "Denominator": 1,
+      "Hits": 1,
+      "Rate": 1,
+      "Delta": 0,
+      "Passed": true,
+      "Criterion": "companion files=3, zero-byte=0, missing=6, with MODF=2; PM4 zero-byte skipped=114; probe completed without crash"
+    }
+  ],
+  "Notes": [
+    "Layout verified against Pm4ResearchReader: MDBH is one u32 count; MDBI payloads are 4-byte little-endian words (stride 4); each MDBF payload is one NUL-terminated ASCII path. This probe re-reads raw chunk payloads so zero-length MDBF records and bytes after the first NUL are visible.",
+    "Companion ADTs use reversed fourCC tags (FDOM/OMWM/DIWM) and no MHDR. MODF entries are 64 bytes: \u002B0x00 selects a WMO path (MWID index in this corpus, byte offset into MWMO as fallback), \u002B0x04 is the MODF uniqueId.",
+    "MDBI/MDBF truth is the union of the measured tile and its eight neighbours; each companion ADT is read once. Same-tile groups are reported separately so a 3x3-only match cannot hide a same-tile miss.",
+    "MDBF paths are compared case-insensitively with \u0027/\u0027 and \u0027\\\u0027 treated alike; only non-empty decoded paths enter the denominator. Zero-length MDBF payloads are reported in the raw record list but excluded from path-resolution rates.",
+    "The shuffled control draws a same-size subset from the global MODF uniqueId pool with the fixed manifest seed; a plain permutation of a set would leave set membership unchanged and prove nothing.",
+    "Wrong-target control uses the first companion tile outside the correct 3x3 neighbourhood ordered by tile id; separation threshold 0.5, positive threshold 0.9.",
+    "The companion fixture is census-only: a missing or zero-byte companion ADT contributes empty truth sets and must not crash the probe. No companion bytes are exported.",
+    "Read-only: no production reader, writer, viewer, client root, GPU or training path is touched. Compilation and synthetic unit tests never prove runtime, visual, FPS, audio or real-client behaviour."
+  ]
+}
