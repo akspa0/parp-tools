@@ -35,6 +35,13 @@
       "description": "Read-only MSLK adjacency-component metrics and one-way link classification."
     },
     {
+      "command": "q07-remaining-mslk-0x00-bits",
+      "rowId": "Q07",
+      "invocation": "support-class",
+      "fixtures": ["corpus", "companion-adt"],
+      "description": "Read-only probe for Q07: Remaining MSLK._0x00 bits"
+    },
+    {
       "command": "generator-stage",
       "rowId": null,
       "invocation": "support-class",
@@ -189,7 +196,7 @@
       "nextTest": "Re-derive flag semantics from geometry: for each flag value, measure endpoint-on-target rate, collinearity within 0.1 yd, edge separation and target height delta. Positive control: flag-1 full-share set (672,246/672,246); negative: shuffled flag labels and wrong-target links. Fixtures: existing PM4 plus companion ADTs on the 29 tiles listed in external research. Read-only probe.",
       "operatorBlocked": false,
       "receiptPath": "phase-5-open-questions-2026-10-20.md",
-      "probeCommand": null,
+      "probeCommand": "q07-remaining-mslk-0x00-bits",
       "fixtures": ["corpus", "companion-adt"]
     },
     {

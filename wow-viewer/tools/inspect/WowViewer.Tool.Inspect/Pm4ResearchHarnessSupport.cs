@@ -710,6 +710,9 @@ internal static class Pm4ResearchHarnessSupport
             case "mslk-adjacency":
                 Pm4MslkAdjacencySupport.Run(["--input", corpus, "--output", reportPath]);
                 break;
+            case "q07-remaining-mslk-0x00-bits":
+                Pm4MslkFlagBitSupport.Run(["--input", corpus, "--adt-dir", corpus, "--output", reportPath]);
+                break;
             case "mprl-0x14":
                 // The probe's own JSON writer uses default options and throws on NaN rates produced
                 // by zero-denominator files. Capture its deterministic console report instead.
