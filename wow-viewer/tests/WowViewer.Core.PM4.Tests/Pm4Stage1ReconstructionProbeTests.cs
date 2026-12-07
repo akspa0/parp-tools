@@ -1,0 +1,585 @@
+using System.Numerics;
+using System.Text.Json;
+using WowViewer.Core.IO.Files;
+using WowViewer.Core.PM4.Research;
+using Xunit;
+
+namespace WowViewer.Core.PM4.Tests;
+
+/// <summary>
+/// Synthetic coverage for the Spec 279 stage-1 reconstruction probe. These tests exercise merge
+/// tolerance, convexity, cut, step-group removal and controls only; they are not evidence of
+/// real-file semantics (see the phase receipt).
+/// </summary>
+public sealed class Pm4Stage1ReconstructionProbeTests
+{
+    [Fact]
+    public void FaceFlagRuleFollowsTitiSourceFaceDefinition()
+    {
+        Assert.True(Pm4Stage1ReconstructionProbe.IsWalkableFace(0x08)); // F_COLLISION
+        Assert.True(Pm4Stage1ReconstructionProbe.IsWalkableFace(0x20)); // F_RENDER
+        Assert.True(Pm4Stage1ReconstructionProbe.IsWalkableFace(0x28)); // both
+        Assert.False(Pm4Stage1ReconstructionProbe.IsWalkableFace(0x24)); // render + no-collide
+        Assert.True(Pm4Stage1ReconstructionProbe.IsWalkableFace(0x0C)); // collision bit wins, as in Pm4Generator.IsWmoCollidableFace
+        Assert.False(Pm4Stage1ReconstructionProbe.IsWalkableFace(0x00));
+    }
+
+    [Fact]
+    public void CoplanarAdjacentTrianglesMergeIntoQuad()
+    {
+        IReadOnlyList<Vector3> a = Tri((0, 0, 0), (2, 0, 0), (0, 2, 0));
+        IReadOnlyList<Vector3> b = Tri((2, 0, 0), (2, 2, 0), (0, 2, 0));
+
+        IReadOnlyList<IReadOnlyList<Vector3>> merged = Pm4Stage1ReconstructionProbe.Merge([a, b]);
+
+        Assert.Single(merged);
+        Assert.Equal(4, merged[0].Count);
+        Assert.Equal(4.0, Math.Abs(Pm4GeneratorStageProbe.SignedArea(merged[0])), 6);
+    }
+
+    [Fact]
+    public void MergeRejectsFarCornerBeyondPlaneTolerance()
+    {
+        IReadOnlyList<Vector3> a = Tri((0, 0, 0), (2, 0, 0), (0, 2, 0));
+        IReadOnlyList<Vector3> b = Tri((2, 0, 0), (2, 2, 0.5), (0, 2, 0)); // 0.5 yd > 1/6 yd
+
+        IReadOnlyList<IReadOnlyList<Vector3>> merged = Pm4Stage1ReconstructionProbe.Merge([a, b]);
+
+        Assert.Equal(2, merged.Count);
+        Assert.All(merged, static ring => Assert.Equal(3, ring.Count));
+    }
+
+    [Fact]
+    public void MergeAcceptsFarCornerWithinPlaneTolerance()
+    {
+        IReadOnlyList<Vector3> a = Tri((0, 0, 0), (2, 0, 0), (0, 2, 0));
+        IReadOnlyList<Vector3> b = Tri((2, 0, 0), (2, 2, 0.1), (0, 2, 0)); // 0.1 yd < 1/6 yd
+
+        IReadOnlyList<IReadOnlyList<Vector3>> merged = Pm4Stage1ReconstructionProbe.Merge([a, b]);
+
+        Assert.Single(merged);
+        Assert.Equal(4, merged[0].Count);
+    }
+
+    [Fact]
+    public void ConvexityRefusesCornerBentInwardBeyondTolerance()
+    {
+        IReadOnlyList<Vector3> receiver = Tri((0, 0, 0), (4, 0, 0), (0, 4, 0));
+        IReadOnlyList<Vector3> donor = Tri((4, 0, 0), (1, 1, 0), (0, 4, 0)); // (1,1) lies inside receiver
+
+        Assert.False(Pm4Stage1ReconstructionProbe.IsConvexTopView(
+            new[] { new Vector3(0, 0, 0), new Vector3(4, 0, 0), new Vector3(1, 1, 0), new Vector3(0, 4, 0) },
+            Pm4Stage1ReconstructionProbe.InwardBendYards, out double worst));
+        Assert.True(worst > Pm4Stage1ReconstructionProbe.InwardBendYards);
+
+        IReadOnlyList<IReadOnlyList<Vector3>> merged = Pm4Stage1ReconstructionProbe.Merge([receiver, donor]);
+        Assert.Equal(2, merged.Count);
+    }
+
+    [Fact]
+    public void StraightCornersAreDroppedFromMergedRing()
+    {
+        IReadOnlyList<Vector3> a = Tri((0, 0, 0), (2, 0, 0), (0, 2, 0));
+        IReadOnlyList<Vector3> b = Tri((2, 0, 0), (1, 1, 0), (0, 2, 0)); // far corner on shared-edge line
+
+        IReadOnlyList<IReadOnlyList<Vector3>> merged = Pm4Stage1ReconstructionProbe.Merge([a, b]);
+
+        Assert.Single(merged);
+        Assert.Equal(3, merged[0].Count);
+    }
+
+    [Fact]
+    public void CutRemovesOverlapWithinDepthWindow()
+    {
+        IReadOnlyList<Vector3> floor = Quad(0, 0, 4, 0);
+        IReadOnlyList<Vector3> cutter = Quad(1, 1, 2, 0.5f);
+
+        IReadOnlyList<IReadOnlyList<Vector3>> cut = Pm4Stage1ReconstructionProbe.Cut([floor], [cutter]);
+
+        Assert.Single(cut);
+        Assert.True(Math.Abs(Pm4GeneratorStageProbe.SignedArea(cut[0]))
+                    < Math.Abs(Pm4GeneratorStageProbe.SignedArea(floor)) - 1.0);
+        Assert.True(cut[0].Count >= 3);
+    }
+
+    [Fact]
+    public void CutSkipsCutterOutsideDepthWindowAndTinyOverlap()
+    {
+        IReadOnlyList<Vector3> floor = Quad(0, 0, 4, 0);
+        IReadOnlyList<Vector3> tooHigh = Quad(1, 1, 2, 3.0f); // > 2 yd
+        IReadOnlyList<Vector3> tooLow = Quad(1, 1, 2, 0.05f); // < 0.1 yd
+        IReadOnlyList<Vector3> tiny = Quad(1, 1, 0.05f, 0.5f); // 0.0025 yd^2 < 0.005
+
+        Assert.Equal(16.0, Math.Abs(Pm4GeneratorStageProbe.SignedArea(
+            Assert.Single(Pm4Stage1ReconstructionProbe.Cut([floor], [tooHigh])))), 6);
+        Assert.Equal(16.0, Math.Abs(Pm4GeneratorStageProbe.SignedArea(
+            Assert.Single(Pm4Stage1ReconstructionProbe.Cut([floor], [tooLow])))), 6);
+        Assert.Equal(16.0, Math.Abs(Pm4GeneratorStageProbe.SignedArea(
+            Assert.Single(Pm4Stage1ReconstructionProbe.Cut([floor], [tiny])))), 6);
+    }
+
+    [Fact]
+    public void StepGroupRemovalDropsGroupsThatMergeToSinglePolygon()
+    {
+        var groups = new[]
+        {
+            new Pm4Stage1GroupTriangles(0, [TriRecord(0, 0)]),                   // one polygon -> removed
+            new Pm4Stage1GroupTriangles(1, [TriRecord(20, 0), TriRecord(40, 0)]), // two polygons -> kept
+        };
+
+        Pm4Stage1ReconstructionResult result = Pm4Stage1ReconstructionProbe.Reconstruct(groups);
+
+        Assert.Equal(3, result.TrianglesIn);
+        Assert.Equal(2, result.GroupsIn);
+        Assert.Equal(1, result.GroupsRemoved);
+        Assert.Equal(2, result.PolygonsAfterMerge);
+        Assert.Equal(2, result.Rings.Count);
+    }
+
+    [Fact]
+    public void ControlsSeparateTrueCorrespondenceFromShuffleAndUnmergedBaseline()
+    {
+        IReadOnlyList<Vector3> squareA = Quad(0, 0, 4, 0);
+        IReadOnlyList<Vector3> squareB = Quad(40, 40, 4, 0);
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [squareA],
+            ["b"] = [squareB],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(squareA)],
+            ["b"] = [Ring(squareB)],
+        };
+
+        Pm4Stage1Report report = Pm4Stage1ReconstructionProbe.Analyze(reconstructed, pm4);
+
+        Pm4Stage1Criterion primary = Assert.Single(report.Criteria, c => c.Name == "reconstructed-near-0.05");
+        Assert.Equal(2, primary.Denominator);
+        Assert.Equal(2, primary.Matches);
+        Assert.Equal(1.0, primary.Rate!.Value, 6);
+        Assert.Equal("supports-shared-stage1", primary.Verdict);
+
+        Pm4Stage1Criterion shuffled = Assert.Single(report.Criteria, c => c.Name == "control-shuffled-model");
+        Assert.Equal(2, shuffled.Denominator);
+        Assert.Equal(0, shuffled.Matches);
+        Assert.Equal("control-separates", shuffled.Verdict);
+
+        Pm4Stage1Criterion baseline = Assert.Single(report.Criteria, c => c.Name == "control-unmerged-triangle-baseline");
+        Assert.Equal(0, baseline.Matches); // reconstructed rings are quads, not triangles
+
+        Pm4Stage1Criterion self = Assert.Single(report.Criteria, c => c.Name == "control-positive-self");
+        Assert.Equal(2, self.Matches);
+        Assert.Equal("control-separates", self.Verdict);
+    }
+
+    [Fact]
+    public void UnmergedTriangleBaselineCountsThreeCornerRings()
+    {
+        IReadOnlyList<Vector3> triangle = Tri((0, 0, 0), (4, 0, 0), (0, 4, 0));
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [triangle],
+            ["b"] = [Quad(40, 40, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(triangle)],
+            ["b"] = [Ring(Quad(40, 40, 4, 0))],
+        };
+
+        Pm4Stage1Report report = Pm4Stage1ReconstructionProbe.Analyze(reconstructed, pm4);
+
+        Pm4Stage1Criterion baseline = Assert.Single(report.Criteria, c => c.Name == "control-unmerged-triangle-baseline");
+        Assert.Equal(1, baseline.Matches);
+    }
+
+    [Fact]
+    public void EmptyAndMissingCasesRetainDenominatorsWithoutCrashing()
+    {
+        Pm4Stage1Report empty = Pm4Stage1ReconstructionProbe.Analyze(
+            new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>(),
+            new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>());
+        Assert.Equal(0, empty.ReconstructedRings);
+        Assert.Null(Assert.Single(empty.Criteria, c => c.Name == "reconstructed-near-0.05").Rate);
+        Assert.Equal("inconclusive", Assert.Single(empty.Criteria, c => c.Name == "reconstructed-near-0.05").Verdict);
+
+        Pm4Stage1ReconstructionResult noGroups = Pm4Stage1ReconstructionProbe.Reconstruct([]);
+        Assert.Equal(0, noGroups.TrianglesIn);
+        Assert.Empty(noGroups.Rings);
+    }
+
+    [Fact]
+    public void ReportIsDeterministicAndCarriesNoTimestamp()
+    {
+        IReadOnlyList<Vector3> square = Quad(0, 0, 4, 0);
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [square],
+            ["b"] = [Quad(40, 40, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(square)],
+            ["b"] = [Ring(Quad(40, 40, 4, 0))],
+        };
+
+        Pm4Stage1Report first = Pm4Stage1ReconstructionProbe.Analyze(reconstructed, pm4);
+        Pm4Stage1Report second = Pm4Stage1ReconstructionProbe.Analyze(reconstructed, pm4);
+
+        Assert.Equal(JsonSerializer.Serialize(first), JsonSerializer.Serialize(second));
+        Assert.DoesNotContain("generatedAt", first.Notes, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void MpqVirtualPathResolutionTriesExactThenVersionThenBasename()
+    {
+        string[] known =
+        [
+            "World/wmo/Azeroth/Buildings/GuardTower/GuardTower_intact.wmo",
+            "World/wmo/Other/SomeTower/SomeTower.v14.wmo",
+            "World/wmo/Third/Unique/UniqueName.wmo",
+        ];
+
+        Assert.Equal(known[0], Pm4Stage1ReconstructionProbe.ResolveMpqVirtualPath(
+            @"World\wmo\Azeroth\Buildings\GuardTower\GuardTower_intact.wmo", known));
+        Assert.Equal(known[1], Pm4Stage1ReconstructionProbe.ResolveMpqVirtualPath(
+            "world/wmo/other/sometower/sometower.wmo", known));
+        Assert.Equal(known[2], Pm4Stage1ReconstructionProbe.ResolveMpqVirtualPath(
+            "world/wmo/completely/different/path/uniquename.wmo", known));
+        Assert.Null(Pm4Stage1ReconstructionProbe.ResolveMpqVirtualPath(
+            "world/wmo/nope/missing.wmo", known));
+    }
+
+    [Fact]
+    public void StripVersionFromPathOnlyRemovesVersionBeforeWmoExtension()
+    {
+        Assert.Equal("world/wmo/a/b.wmo",
+            Pm4Stage1ReconstructionProbe.StripVersionFromPath("world/wmo/a/b.v17.wmo"));
+        Assert.Equal("world/wmo/a/b.wmo",
+            Pm4Stage1ReconstructionProbe.StripVersionFromPath("world/wmo/a/b.wmo"));
+        Assert.Equal("world/v1/a/b.wmo",
+            Pm4Stage1ReconstructionProbe.StripVersionFromPath("world/v1/a/b.v14.wmo"));
+    }
+
+    [Fact]
+    public void ResolverUsesMpqVirtualPathAndReadsGroupTrianglesFromFakeCatalog()
+    {
+        byte[] groupBytes = BuildGroupBytes();
+        var fake = new FakeArchiveCatalog(
+            ("World\\wmo\\Test\\Model\\Model.wmo", Array.Empty<byte>()),
+            ("World\\wmo\\Test\\Model\\Model_001.wmo", groupBytes));
+        var source = new Pm4WmoArchiveSource(fake.FileExists, fake.ReadFile, fake.GetAllKnownFiles);
+        var resolver = new Pm4Stage1ReconstructionProbe.WmoSourceResolver(string.Empty, source);
+
+        Pm4Stage1SourceResolution resolution = resolver.Resolve(@"World\wmo\Test\Model\Model.wmo");
+
+        Assert.Equal(Pm4Stage1SourceMethod.Mpq, resolution.Method);
+        Assert.Equal("world/wmo/test/model/model.wmo", resolution.SourcePath);
+        Assert.True(resolver.TryReadGroups(resolution, out List<Pm4Stage1GroupTriangles>? groups));
+        Assert.NotNull(groups);
+        Pm4Stage1GroupTriangles group = Assert.Single(groups!);
+        Assert.Equal(2, group.Triangles.Count);
+        Assert.All(group.Triangles, static t => Assert.Equal((byte)0x08, t.Flags));
+    }
+
+    [Fact]
+    public void ResolverReadsGroupTrianglesWithReversedChunkTags()
+    {
+        byte[] groupBytes = BuildGroupBytes(reversed: true);
+        var fake = new FakeArchiveCatalog(
+            ("World\\wmo\\Test\\Model\\Model.wmo", Array.Empty<byte>()),
+            ("World\\wmo\\Test\\Model\\Model_001.wmo", groupBytes));
+        var source = new Pm4WmoArchiveSource(fake.FileExists, fake.ReadFile, fake.GetAllKnownFiles);
+        var resolver = new Pm4Stage1ReconstructionProbe.WmoSourceResolver(string.Empty, source);
+
+        Pm4Stage1SourceResolution resolution = resolver.Resolve("world/wmo/test/model/model.wmo");
+
+        Assert.True(resolver.TryReadGroups(resolution, out List<Pm4Stage1GroupTriangles>? groups));
+        Assert.Equal(2, Assert.Single(groups!).Triangles.Count);
+    }
+
+    [Fact]
+    public void ResolverReportsMissingWhenNeitherLooseNorMpqResolves()
+    {
+        var fake = new FakeArchiveCatalog(("World\\wmo\\Other\\Other.wmo", Array.Empty<byte>()));
+        var source = new Pm4WmoArchiveSource(fake.FileExists, fake.ReadFile, fake.GetAllKnownFiles);
+        var resolver = new Pm4Stage1ReconstructionProbe.WmoSourceResolver(string.Empty, source);
+
+        Pm4Stage1SourceResolution resolution = resolver.Resolve("world/wmo/test/model/model.wmo");
+
+        Assert.Equal(Pm4Stage1SourceMethod.Missing, resolution.Method);
+        Assert.Equal(string.Empty, resolution.SourcePath);
+        Assert.False(resolver.TryReadGroups(resolution, out _));
+    }
+
+    [Fact]
+    public void ResolverPrefersLooseFileOverMatchingMpqVirtualPath()
+    {
+        string looseRoot = Path.Combine(AppContext.BaseDirectory, "pm4-stage1-loose-test");
+        Directory.CreateDirectory(looseRoot);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(looseRoot, "Model.wmo"), Array.Empty<byte>());
+            var fake = new FakeArchiveCatalog(("World\\wmo\\Test\\Model\\Model.wmo", Array.Empty<byte>()));
+            var source = new Pm4WmoArchiveSource(fake.FileExists, fake.ReadFile, fake.GetAllKnownFiles);
+            var resolver = new Pm4Stage1ReconstructionProbe.WmoSourceResolver(looseRoot, source);
+
+            Pm4Stage1SourceResolution resolution = resolver.Resolve("world/wmo/test/model/model.wmo");
+
+            Assert.Equal(Pm4Stage1SourceMethod.Loose, resolution.Method);
+            Assert.EndsWith("Model.wmo", resolution.SourcePath, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(looseRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AnalyzeReportsSourceMethodCountsAndPerModelMethod()
+    {
+        IReadOnlyList<Vector3> square = Quad(0, 0, 4, 0);
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [square],
+            ["b"] = [Quad(40, 40, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(square)],
+            ["b"] = [Ring(Quad(40, 40, 4, 0))],
+        };
+        var resolutions = new Dictionary<string, Pm4Stage1SourceResolution>
+        {
+            ["a"] = new(Pm4Stage1SourceMethod.Mpq, "world/wmo/a/a.wmo"),
+            ["b"] = new(Pm4Stage1SourceMethod.Loose, "wmo/b/b.wmo"),
+            ["c"] = new(Pm4Stage1SourceMethod.Missing, ""),
+        };
+
+        Pm4Stage1Report report = Pm4Stage1ReconstructionProbe.Analyze(
+            reconstructed, pm4, sourceResolutionByModel: resolutions);
+
+        Assert.Equal(1, report.SourcesLoose);
+        Assert.Equal(1, report.SourcesMpq);
+        Assert.Equal(1, report.SourcesMissing);
+        Assert.Equal("Mpq", Assert.Single(report.Models, m => m.ModelPath == "a").SourceMethod);
+        Assert.Equal("Loose", Assert.Single(report.Models, m => m.ModelPath == "b").SourceMethod);
+    }
+
+    [Fact]
+    public void AdjacencyMergeMatchesLegacyMergeOnFixture()
+    {
+        // 2x2 grid of quads, each split into two triangles, with shared vertices.
+        var triangles = new List<IReadOnlyList<Vector3>>();
+        for (int x = 0; x < 2; x++)
+        {
+            for (int y = 0; y < 2; y++)
+            {
+                double x0 = x * 2.0, y0 = y * 2.0;
+                triangles.Add(Tri((x0, y0, 0), (x0 + 2, y0, 0), (x0, y0 + 2, 0)));
+                triangles.Add(Tri((x0 + 2, y0, 0), (x0 + 2, y0 + 2, 0), (x0, y0 + 2, 0)));
+            }
+        }
+
+        IReadOnlyList<IReadOnlyList<Vector3>> fast = Pm4Stage1ReconstructionProbe.Merge(triangles);
+        IReadOnlyList<IReadOnlyList<Vector3>> legacy = Pm4Stage1ReconstructionProbe.MergeLegacy(triangles);
+
+        Assert.Equal(legacy.Count, fast.Count);
+        for (int i = 0; i < legacy.Count; i++)
+        {
+            Assert.Equal(
+                Pm4Stage1ReconstructionProbe.CanonicalRingKey(legacy[i], 1e-4),
+                Pm4Stage1ReconstructionProbe.CanonicalRingKey(fast[i], 1e-4));
+        }
+    }
+
+    [Fact]
+    public void CanonicalRingKeyIsShiftInvariant()
+    {
+        IReadOnlyList<Vector3> quad = Quad(0, 0, 4, 0);
+        var shifted = new[] { quad[2], quad[3], quad[0], quad[1] };
+        var reversed = new[] { quad[3], quad[2], quad[1], quad[0] };
+
+        string key = Pm4Stage1ReconstructionProbe.CanonicalRingKey(quad, 0.05);
+        Assert.Equal(key, Pm4Stage1ReconstructionProbe.CanonicalRingKey(shifted, 0.05));
+        Assert.NotEqual(key, Pm4Stage1ReconstructionProbe.CanonicalRingKey(reversed, 0.05));
+        Assert.NotEqual(key, Pm4Stage1ReconstructionProbe.CanonicalRingKey(Quad(10, 0, 4, 0), 0.05));
+    }
+
+    [Fact]
+    public void CanonicalMatcherAcceptsCyclicShiftAndRejectsDifferentRing()
+    {
+        IReadOnlyList<Vector3> quad = Quad(0, 0, 4, 0);
+        var shifted = new[] { quad[1], quad[2], quad[3], quad[0] };
+
+        Assert.True(Pm4Stage1ReconstructionProbe.RingsMatchCanonical(quad, shifted, 0.05, out _));
+        Assert.False(Pm4Stage1ReconstructionProbe.RingsMatchCanonical(
+            quad, Quad(10, 0, 4, 0), 0.05, out _));
+    }
+
+    [Fact]
+    public void SelfMatchIsAlwaysTrue()
+    {
+        IReadOnlyList<Vector3> quad = Quad(0, 0, 4, 0);
+        IReadOnlyList<Vector3> degenerate = [new(0, 0, 0), new(1, 0, 0), new(2, 0, 0)];
+
+        Assert.True(Pm4Stage1ReconstructionProbe.RingsMatch(quad, quad, 0.0, out double quadDelta));
+        Assert.Equal(0.0, quadDelta);
+        Assert.True(Pm4Stage1ReconstructionProbe.RingsMatch(degenerate, degenerate, 0.0, out _));
+        Assert.True(Pm4Stage1ReconstructionProbe.RingsMatchCanonical(degenerate, degenerate, 0.0, out _));
+        Assert.True(Pm4Stage1ReconstructionProbe.IsDegenerateRing(degenerate));
+        Assert.False(Pm4Stage1ReconstructionProbe.IsDegenerateRing(quad));
+    }
+
+    [Fact]
+    public void DegenerateRingsAreExcludedAndCounted()
+    {
+        IReadOnlyList<Vector3> square = Quad(0, 0, 4, 0);
+        IReadOnlyList<Vector3> degenerate = [new(0, 0, 0), new(1, 0, 0), new(2, 0, 0)];
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [square, degenerate],
+            ["b"] = [Quad(40, 40, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(square)],
+            ["b"] = [Ring(Quad(40, 40, 4, 0))],
+        };
+
+        Pm4Stage1Report report = Pm4Stage1ReconstructionProbe.Analyze(reconstructed, pm4);
+
+        Assert.Equal(1, report.DegenerateRings);
+        Pm4Stage1Criterion primary = Assert.Single(report.Criteria, c => c.Name == "reconstructed-near-0.05");
+        Assert.Equal(2, primary.Denominator); // square + b quad; the degenerate ring is excluded
+        Assert.Equal(2, primary.Matches);
+        Pm4Stage1Criterion self = Assert.Single(report.Criteria, c => c.Name == "control-positive-self");
+        Assert.Equal(2, self.Denominator);
+        Assert.Equal(2, self.Matches);
+        Assert.Equal("control-separates", self.Verdict);
+    }
+
+    [Fact]
+    public void SpatialCutMatchesLegacyCutOnFixture()
+    {
+        IReadOnlyList<Vector3> floor = Quad(0, 0, 8, 0);
+        IReadOnlyList<Vector3> near = Quad(2, 2, 2, 0.5f);
+        IReadOnlyList<Vector3> far = Quad(100, 100, 2, 0.5f);
+        IReadOnlyList<Vector3> tooHigh = Quad(4, 4, 2, 3.0f);
+        IReadOnlyList<IReadOnlyList<Vector3>> cutters = [floor, near, far, tooHigh];
+
+        IReadOnlyList<IReadOnlyList<Vector3>> fast =
+            Pm4Stage1ReconstructionProbe.Cut([floor], cutters, out int tests);
+        IReadOnlyList<IReadOnlyList<Vector3>> legacy =
+            Pm4Stage1ReconstructionProbe.CutLegacy([floor], cutters);
+
+        Assert.Equal(legacy.Count, fast.Count);
+        for (int i = 0; i < legacy.Count; i++)
+        {
+            Assert.Equal(legacy[i].Count, fast[i].Count);
+            for (int k = 0; k < legacy[i].Count; k++)
+            {
+                Assert.Equal(legacy[i][k].X, fast[i][k].X, 5);
+                Assert.Equal(legacy[i][k].Y, fast[i][k].Y, 5);
+                Assert.Equal(legacy[i][k].Z, fast[i][k].Z, 5);
+            }
+        }
+        Assert.True(tests < cutters.Count); // the far cutter was excluded by the index
+    }
+
+    private sealed class FakeArchiveCatalog : IArchiveCatalog
+    {
+        private readonly Dictionary<string, byte[]> _files = new(StringComparer.OrdinalIgnoreCase);
+
+        public FakeArchiveCatalog(params (string Path, byte[] Bytes)[] files)
+        {
+            foreach ((string path, byte[] bytes) in files)
+                _files[Normalize(path)] = bytes;
+        }
+
+        public bool FileExists(string virtualPath) => _files.ContainsKey(Normalize(virtualPath));
+
+        public byte[]? ReadFile(string virtualPath)
+            => _files.TryGetValue(Normalize(virtualPath), out byte[]? bytes) ? bytes : null;
+
+        public void LoadArchives(IEnumerable<string> searchPaths) { }
+
+        public void LoadListfile(string path) { }
+
+        public void LoadListfileEntries(IEnumerable<string> entries) { }
+
+        public IReadOnlyList<string> ExtractInternalListfiles() => _files.Keys.ToArray();
+
+        public IReadOnlyList<string> GetAllKnownFiles() => _files.Keys.ToArray();
+
+        public void Dispose() { }
+
+        private static string Normalize(string path) => path.Replace('\\', '/').ToLowerInvariant();
+    }
+
+    private static byte[] BuildGroupBytes(bool reversed = false)
+    {
+        var mopy = new byte[8];
+        mopy[0] = 0x08;
+        mopy[4] = 0x08;
+        var movi = new byte[12];
+        WriteUInt16(movi, 0, 0); WriteUInt16(movi, 2, 1); WriteUInt16(movi, 4, 2);
+        WriteUInt16(movi, 6, 0); WriteUInt16(movi, 8, 2); WriteUInt16(movi, 10, 3);
+        var movt = new byte[48];
+        WriteSingle(movt, 0, 0); WriteSingle(movt, 4, 0); WriteSingle(movt, 8, 0);
+        WriteSingle(movt, 12, 2); WriteSingle(movt, 16, 0); WriteSingle(movt, 20, 0);
+        WriteSingle(movt, 24, 2); WriteSingle(movt, 28, 2); WriteSingle(movt, 32, 0);
+        WriteSingle(movt, 36, 0); WriteSingle(movt, 40, 2); WriteSingle(movt, 44, 0);
+
+        using var mogpStream = new MemoryStream();
+        using var mogpWriter = new BinaryWriter(mogpStream);
+        mogpWriter.Write(new byte[0x38]); // group header pad; subchunks start at 0x38
+        WriteChunk(mogpWriter, "MOPY", mopy, reversed);
+        WriteChunk(mogpWriter, "MOVI", movi, reversed);
+        WriteChunk(mogpWriter, "MOVT", movt, reversed);
+        mogpWriter.Flush();
+        byte[] mogp = mogpStream.ToArray();
+
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        WriteChunk(writer, "MVER", BitConverter.GetBytes(14), reversed);
+        WriteChunk(writer, "MOGP", mogp, reversed);
+        writer.Flush();
+        return stream.ToArray();
+    }
+
+    private static void WriteChunk(BinaryWriter writer, string tag, byte[] data, bool reversed)
+    {
+        string actual = reversed ? new string(tag.Reverse().ToArray()) : tag;
+        writer.Write(System.Text.Encoding.ASCII.GetBytes(actual));
+        writer.Write(data.Length);
+        writer.Write(data);
+    }
+
+    private static void WriteUInt16(byte[] target, int offset, ushort value)
+        => System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(target.AsSpan(offset, 2), value);
+
+    private static void WriteSingle(byte[] target, int offset, float value)
+        => System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(
+            target.AsSpan(offset, 4), BitConverter.SingleToInt32Bits(value));
+
+    private static Pm4GeneratorStageRing Ring(IReadOnlyList<Vector3> corners)
+        => new("a.pm4", 0, 0, 0, 0, 0, "world/a.wmo", 0, Vector3.Zero, corners,
+            Pm4GeneratorStageProbe.SignedArea(corners), false);
+
+    private static IReadOnlyList<Vector3> Tri((double X, double Y, double Z) a,
+        (double X, double Y, double Z) b, (double X, double Y, double Z) c)
+        => [new((float)a.X, (float)a.Y, (float)a.Z), new((float)b.X, (float)b.Y, (float)b.Z),
+            new((float)c.X, (float)c.Y, (float)c.Z)];
+
+    private static Pm4Stage1Triangle TriRecord(float x, float y)
+        => new(0, new Vector3(x, y, 0), new Vector3(x + 2, y, 0), new Vector3(x, y + 2, 0), 0x08);
+
+    private static IReadOnlyList<Vector3> Quad(float x, float y, float size, float z)
+        =>
+        [
+            new(x, y, z), new(x + size, y, z),
+            new(x + size, y + size, z), new(x, y + size, z),
+        ];
+}

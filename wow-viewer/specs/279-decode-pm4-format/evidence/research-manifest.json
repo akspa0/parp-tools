@@ -42,6 +42,13 @@
       "description": "Read-only Titi L313-355 stage-1 per-model ring probe: MSUR rings mapped to WMO model coordinates via inverse MODF transform, with self/different-model/shuffled controls (no register row; new upstream claim)."
     },
     {
+      "command": "stage1-reconstruct",
+      "rowId": null,
+      "invocation": "support-class",
+      "fixtures": ["corpus", "companion-adt", "wmo-source"],
+      "description": "Read-only direct stage-1 reconstruction: walkable WMO triangles in model coordinates through directed merge, own-floor cut and step-group removal, compared to PM4 model-space rings with shuffled-model and unmerged-triangle controls (no register row; new upstream claim)."
+    },
+    {
       "command": "mprl-0x14",
       "rowId": "Q11",
       "invocation": "support-class",

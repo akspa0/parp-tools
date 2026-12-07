@@ -4,6 +4,39 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — Stage-1 performance + ring-identity fix (Spec 279 phase-2n)
+
+Follow-up to phase-2m. `Pm4Stage1ReconstructionProbe` now uses an adjacency-indexed merge
+(edge→polygon map keyed by welded directed endpoints; `MergeLegacy` retained as the equivalence
+oracle), a spatially indexed cut (cutter data computed once, uniform XY grid, scratch buffers;
+`CutLegacy` retained), a canonical ring key + canonical matcher, and a centroid-cell ring index.
+Self-match short-circuits true; degenerate/duplicate-corner rings are excluded from the primary
+denominator and reported as `degenerate-rings`. New `Pm4Stage1ReconstructionIndexes.cs` holds
+`VertexWelder`/`CutterGrid`/`RingMatchIndex` so the probe stays at 1,817 lines. **Uncapped run now
+completes in 266.8 s** (phase 2M: >26 min, did not finish): 1,059,943 triangles in, 505,990 rings
+out, 70,184 degenerate excluded, denominator 435,806; near `4,288/435,806 = 0.0098`, exact
+`2,908/435,806 = 0.0067`, baseline `1,862/435,806 = 0.0043`, shuffled `0`, **positive-self
+`435,806/435,806 = 1.0000` (fixed)**. Diagnostics: `merge-pair-checks=2,096,536`,
+`cutter-tests=60,677,688`, `match-comparisons=9,058`. Claim still `partially-answered` (0.98% is
+~2.3× baseline, far below 0.5). Receipt `phase-2n-stage1-performance-2026-12-07.md`. Build 0 errors;
+26/26 focused tests. No runtime/visual proof.
+
+## 2026-12-07 — Direct stage-1 reconstruction probe (Spec 279 phase-2l/2m)
+
+Built `inspect pm4 stage1-reconstruct`: reads WMO MOPY/MOVI/MOVT source triangles, applies Titi's
+directed merge + own-floor cut + step-group removal in model coordinates, compares reconstructed
+rings to PM4 model-space rings. Phase 2L hit a coverage blocker (0/251 models had loose WMO source;
+the client stores WMOs inside MPQs). Phase 2M added an MPQ-backed source resolver via the existing
+`MpqArchiveCatalog` (delegate adapter so PM4 does not reference IO) and fixed two probe-local reader
+bugs (chunk data offset off-by-8; byte-reversed chunk tags `REVM`/`PGOM`/...). **Coverage resolved:
+251/251 models via MPQ; claim not established.** Bounded-sample run (`--max-triangles-per-group 150`,
+848 groups truncated): 142,010 triangles in, 78,139 rings out; near-match `737/78,139 = 0.0094` vs
+unmerged baseline `379/78,139 = 0.0049` and shuffled `0`; **positive-self control failed**
+(`69,726/78,139 = 0.8923`), so the ring metric is not clean. Receipts
+`phase-2l-stage1-reconstruction-2026-12-07.md` (blocker) and
+`phase-2m-stage1-mpq-coverage-2026-12-07.md` (coverage + result). Build 0 errors; 20/20 focused
+tests. No runtime/visual proof.
+
 ## 2026-12-07 — Titi upstream delta + stage-1 generator probe (Spec 279)
 
 Operator-relayed Titi quotes reframed the research toward pre-M2/WMO mesh export optimization.
