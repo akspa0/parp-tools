@@ -325,7 +325,8 @@
       "probeCommand": "q09-mspv-mspi-path-kinds",
       "fixtures": [
         "corpus"
-      ]
+      ],
+      "probed": true
     },
     {
       "id": "Q10",
