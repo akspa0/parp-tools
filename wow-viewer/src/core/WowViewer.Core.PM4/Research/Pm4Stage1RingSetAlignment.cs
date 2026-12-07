@@ -23,6 +23,42 @@ public sealed record Pm4Stage1RingSetAlignment(
     string Detail);
 
 /// <summary>
+/// Counts per refined shape class. Adds <see cref="ContainmentArtifact"/> to the phase-2R buckets so
+/// the cut-remainder number is not inflated by one-way containment in very large PM4 rings.
+/// </summary>
+public sealed record Pm4Stage1RefinedClassCounts(
+    int OverMerge, int UnderMerge, int CutRemainder, int ContainmentArtifact,
+    int Stage2Alteration, int Unclassified)
+{
+    /// <summary>Sum of the six non-match buckets (excludes <see cref="Pm4Stage1ShapeClass.Match"/>).</summary>
+    public int Total => OverMerge + UnderMerge + CutRemainder + ContainmentArtifact
+        + Stage2Alteration + Unclassified;
+}
+
+/// <summary>
+/// Phase-2S refined many-to-many alignment. Same shape as <see cref="Pm4Stage1RingSetAlignment"/>
+/// plus the <see cref="ContainmentArtifact"/> bucket and the per-guard pass/fail counters for the
+/// rings that the phase-2R one-way cut rule would have labelled cut remainder.
+/// </summary>
+public sealed record Pm4Stage1RingSetRefinement(
+    int ModelsAudited,
+    int NonMatchingRings,
+    int MatchingRings,
+    Pm4Stage1RefinedClassCounts NonMatching,
+    Pm4Stage1RefinedClassCounts MatchingControl,
+    int MatchingControlMatches,
+    int ShuffledRings,
+    int ShuffledMatches,
+    Pm4Stage1RefinedClassCounts ShuffledControl,
+    int CutCandidates,
+    int TwoWayOverlapPass,
+    int TwoWayOverlapFail,
+    int BoundaryContactPass,
+    int BoundaryContactFail,
+    IReadOnlyList<Pm4Stage1ShapeExample> Examples,
+    string Detail);
+
+/// <summary>
 /// Many-to-many XY-overlap classifier and audit builder for the Spec 279 stage-1 probe. Kept in a
 /// separate file so the main probe and the phase-2Q shape audit stay under the ~2,000-line cap; the
 /// members are part of the same partial class.
@@ -37,15 +73,70 @@ public static partial class Pm4Stage1ReconstructionProbe
     public const double RingSetCoverageThreshold = 0.8;
 
     /// <summary>
-    /// Builds the many-to-many ring-set alignment. Non-degenerate reconstructed rings are compared
-    /// with every PM4 ring whose XY bounding box overlaps them; matching rings are excluded from
-    /// the main counts and used as the guard control. A seeded cyclic model relabel supplies the
-    /// shuffled negative control.
+    /// Phase-2S two-way overlap guard: the smaller ring must be at least this fraction of the larger
+    /// ring's area for a one-way containment relation to count as a genuine cut remainder. A 1.59 yd²
+    /// ring inside a 2,308.97 yd² ring has a ratio of 0.0007 and is a containment artifact, not a cut.
+    /// 0.1 is a documented choice, not a fitted constant.
+    /// </summary>
+    public const double RingSetContainmentAreaRatioThreshold = 0.1;
+
+    /// <summary>
+    /// Builds the phase-2R many-to-many ring-set alignment (one-way cut rule, no containment guard).
+    /// Non-degenerate reconstructed rings are compared with every PM4 ring whose XY bounding box
+    /// overlaps them; matching rings are excluded from the main counts and used as the guard control.
+    /// A seeded cyclic model relabel supplies the shuffled negative control.
     /// </summary>
     public static Pm4Stage1RingSetAlignment BuildRingSetAlignment(
         IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>> reconstructedByModel,
         IReadOnlyDictionary<string, IReadOnlyList<Pm4GeneratorStageRing>> pm4ByModel,
         int maxExamplesPerClass = ShapeExamplesPerClass)
+    {
+        RingSetCoreResult core = BuildRingSetCore(
+            reconstructedByModel, pm4ByModel, refined: false, maxExamplesPerClass);
+
+        return new Pm4Stage1RingSetAlignment(
+            core.AuditedModels, core.NonMatching, core.Matching,
+            ToCounts(core.MainCounts),
+            ToCounts(core.ControlCounts),
+            core.ControlMatches,
+            core.ShuffledRings, core.ShuffledMatches,
+            ToCounts(core.ShuffledCounts),
+            core.Examples, BuildRingSetDetail(refined: false));
+    }
+
+    /// <summary>
+    /// Builds the phase-2S refined many-to-many alignment. The cut-remainder rule is guarded by a
+    /// two-way overlap ratio and a boundary-contact test; one-way relations that fail either guard
+    /// are reported as <see cref="Pm4Stage1ShapeClass.ContainmentArtifact"/> instead of cut remainder.
+    /// Over-merge, under-merge, stage-2 and unclassified rules are unchanged.
+    /// </summary>
+    public static Pm4Stage1RingSetRefinement BuildRingSetRefinedAlignment(
+        IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>> reconstructedByModel,
+        IReadOnlyDictionary<string, IReadOnlyList<Pm4GeneratorStageRing>> pm4ByModel,
+        int maxExamplesPerClass = ShapeExamplesPerClass)
+    {
+        RingSetCoreResult core = BuildRingSetCore(
+            reconstructedByModel, pm4ByModel, refined: true, maxExamplesPerClass);
+
+        return new Pm4Stage1RingSetRefinement(
+            core.AuditedModels, core.NonMatching, core.Matching,
+            ToRefinedCounts(core.MainCounts),
+            ToRefinedCounts(core.ControlCounts),
+            core.ControlMatches,
+            core.ShuffledRings, core.ShuffledMatches,
+            ToRefinedCounts(core.ShuffledCounts),
+            core.CutCandidates,
+            core.TwoWayOverlapPass, core.TwoWayOverlapFail,
+            core.BoundaryContactPass, core.BoundaryContactFail,
+            core.Examples, BuildRingSetDetail(refined: true));
+    }
+
+    /// <summary>Shared model loop for the phase-2R and phase-2S alignments.</summary>
+    private static RingSetCoreResult BuildRingSetCore(
+        IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>> reconstructedByModel,
+        IReadOnlyDictionary<string, IReadOnlyList<Pm4GeneratorStageRing>> pm4ByModel,
+        bool refined,
+        int maxExamplesPerClass)
     {
         ArgumentNullException.ThrowIfNull(reconstructedByModel);
         ArgumentNullException.ThrowIfNull(pm4ByModel);
@@ -56,11 +147,12 @@ public static partial class Pm4Stage1ReconstructionProbe
             .ToArray();
 
         int auditedModels = 0, nonMatching = 0, matching = 0;
-        var mainCounts = new int[6];
-        var controlCounts = new int[6];
+        var mainCounts = new int[7];
+        var controlCounts = new int[7];
         int controlMatches = 0;
         var examples = new List<Pm4Stage1ShapeExample>();
-        var exampleCounts = new int[6];
+        var exampleCounts = new int[7];
+        int cutCandidates = 0, twoWayPass = 0, twoWayFail = 0, boundaryPass = 0, boundaryFail = 0;
 
         foreach (string model in models)
         {
@@ -83,7 +175,7 @@ public static partial class Pm4Stage1ReconstructionProbe
                 rings.Add(ring);
 
             bool[] isMatch = FindNearMatches(rings, pm4ByModel[model]);
-            RingSetClassification[] classes = ClassifyRingSet(rings, pm4, isMatch);
+            RingSetClassification[] classes = ClassifyRingSet(rings, pm4, isMatch, refined);
             for (int i = 0; i < rings.Count; i++)
             {
                 if (isMatch[i])
@@ -95,6 +187,18 @@ public static partial class Pm4Stage1ReconstructionProbe
                 nonMatching++;
                 Pm4Stage1ShapeClass shape = classes[i].Class;
                 mainCounts[(int)shape]++;
+                if (refined && classes[i].HadCutCandidate)
+                {
+                    cutCandidates++;
+                    if (classes[i].TwoWayOverlapPass)
+                        twoWayPass++;
+                    else
+                        twoWayFail++;
+                    if (classes[i].BoundaryContactPass)
+                        boundaryPass++;
+                    else
+                        boundaryFail++;
+                }
                 if (exampleCounts[(int)shape] < maxExamplesPerClass)
                 {
                     exampleCounts[(int)shape]++;
@@ -106,7 +210,7 @@ public static partial class Pm4Stage1ReconstructionProbe
 
         // Shuffled-label negative control: pair each model with another model's PM4 rings.
         int shuffledRings = 0, shuffledMatches = 0;
-        var shuffledCounts = new int[6];
+        var shuffledCounts = new int[7];
         if (models.Length >= 2)
         {
             var rng = new Random(ShuffleSeed);
@@ -129,7 +233,7 @@ public static partial class Pm4Stage1ReconstructionProbe
                     continue;
 
                 bool[] isMatch = FindNearMatches(rings, pm4ByModel[other]);
-                RingSetClassification[] classes = ClassifyRingSet(rings, pm4, isMatch);
+                RingSetClassification[] classes = ClassifyRingSet(rings, pm4, isMatch, refined);
                 for (int j = 0; j < rings.Count; j++)
                 {
                     shuffledRings++;
@@ -143,7 +247,17 @@ public static partial class Pm4Stage1ReconstructionProbe
             }
         }
 
-        string detail =
+        return new RingSetCoreResult(
+            auditedModels, nonMatching, matching,
+            mainCounts, controlCounts, controlMatches,
+            shuffledRings, shuffledMatches, shuffledCounts,
+            cutCandidates, twoWayPass, twoWayFail, boundaryPass, boundaryFail,
+            examples);
+    }
+
+    private static string BuildRingSetDetail(bool refined)
+    {
+        string baseDetail =
             "many-to-many XY area-overlap alignment in model coordinates; a uniform grid indexes the PM4 rings by "
             + "bounding box; for each non-matching reconstructed ring R every PM4 ring P whose XY bounding box overlaps R "
             + "is clipped (Sutherland-Hodgman, convex) and the two-way coverage is measured: coverage(R)=area(R n P)/area(R) "
@@ -155,16 +269,25 @@ public static partial class Pm4Stage1ReconstructionProbe
             + "union coverage is approximated by the capped sum of pairwise intersections (PM4 rings are near-disjoint); "
             + "matching control classifies rings that already match at the near tolerance; shuffled control pairs each model "
             + $"with another model's PM4 rings (seed {ShuffleSeed}); unclassified is reported, not forced.";
+        if (!refined)
+            return baseDetail;
 
-        return new Pm4Stage1RingSetAlignment(
-            auditedModels, nonMatching, matching,
-            ToCounts(mainCounts),
-            ToCounts(controlCounts),
-            controlMatches,
-            shuffledRings, shuffledMatches,
-            ToCounts(shuffledCounts),
-            examples, detail);
+        return baseDetail
+            + $" phase-2S refinement: a one-way cut candidate is a genuine cut remainder only when min(area(R),area(P))/"
+            + $"max(area(R),area(P)) >= {RingSetContainmentAreaRatioThreshold} AND at least one reconstructed corner lies within "
+            + $"{NearToleranceYards} yd of the PM4 ring boundary (a shared edge implies corner contact); a one-way relation that "
+            + "fails either guard is reported as containment-artifact, not cut remainder; over-merge, under-merge, stage-2 and "
+            + "unclassified rules are unchanged.";
     }
+
+    private static Pm4Stage1RefinedClassCounts ToRefinedCounts(int[] counts)
+        => new(
+            counts[(int)Pm4Stage1ShapeClass.OverMerge],
+            counts[(int)Pm4Stage1ShapeClass.UnderMerge],
+            counts[(int)Pm4Stage1ShapeClass.CutRemainder],
+            counts[(int)Pm4Stage1ShapeClass.ContainmentArtifact],
+            counts[(int)Pm4Stage1ShapeClass.Stage2Alteration],
+            counts[(int)Pm4Stage1ShapeClass.Unclassified]);
 
     private static bool[] FindNearMatches(
         IReadOnlyList<IReadOnlyList<Vector3>> rings,
@@ -192,12 +315,16 @@ public static partial class Pm4Stage1ReconstructionProbe
         int Pm4Index,
         double CoverageReconstructed,
         double CoveragePm4,
-        int Candidates);
+        int Candidates,
+        bool HadCutCandidate = false,
+        bool TwoWayOverlapPass = false,
+        bool BoundaryContactPass = false);
 
     private static RingSetClassification[] ClassifyRingSet(
         IReadOnlyList<IReadOnlyList<Vector3>> reconstructed,
         IReadOnlyList<IReadOnlyList<Vector3>> pm4,
-        IReadOnlyList<bool> isMatch)
+        IReadOnlyList<bool> isMatch,
+        bool refined)
     {
         int count = reconstructed.Count;
         var result = new RingSetClassification[count];
@@ -294,6 +421,7 @@ public static partial class Pm4Stage1ReconstructionProbe
                 if (cp[k] >= RingSetCoverageThreshold)
                     pm4Covered++;
 
+            bool hadCut = false, twoWayPass = false, boundaryPass = false;
             Pm4Stage1ShapeClass shape;
             if (pm4Covered >= 2 && coveredReconstructed >= RingSetCoverageThreshold)
             {
@@ -315,10 +443,19 @@ public static partial class Pm4Stage1ReconstructionProbe
                 int cut = FindCutCandidate(cr, cp);
                 if (cut >= 0)
                 {
-                    shape = Pm4Stage1ShapeClass.CutRemainder;
-                    representative = cand[cut];
-                    bestCoverageReconstructed = cr[cut];
-                    bestCoveragePm4 = cp[cut];
+                    if (!refined)
+                    {
+                        shape = Pm4Stage1ShapeClass.CutRemainder;
+                        representative = cand[cut];
+                        bestCoverageReconstructed = cr[cut];
+                        bestCoveragePm4 = cp[cut];
+                    }
+                    else
+                    {
+                        (shape, representative, bestCoverageReconstructed, bestCoveragePm4,
+                            hadCut, twoWayPass, boundaryPass) = ClassifyRefinedCut(
+                                reconstructed[i], pm4, cand, cr, cp, cut);
+                    }
                 }
                 else
                 {
@@ -338,10 +475,88 @@ public static partial class Pm4Stage1ReconstructionProbe
             }
 
             result[i] = new RingSetClassification(
-                shape, representative, bestCoverageReconstructed, bestCoveragePm4, cand.Count);
+                shape, representative, bestCoverageReconstructed, bestCoveragePm4, cand.Count,
+                hadCut, twoWayPass, boundaryPass);
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Phase-2S refined cut decision. Every one-way candidate is tested against the two-way overlap
+    /// guard and the boundary-contact guard. A ring is a genuine cut remainder when at least one
+    /// one-way candidate passes both guards; otherwise the one-way relation is a containment artifact.
+    /// </summary>
+    private static (Pm4Stage1ShapeClass Shape, int Representative,
+        double CoverageReconstructed, double CoveragePm4,
+        bool HadCut, bool TwoWayPass, bool BoundaryPass) ClassifyRefinedCut(
+        IReadOnlyList<Vector3> reconstructed,
+        IReadOnlyList<IReadOnlyList<Vector3>> pm4,
+        List<int> candidates,
+        List<double> coverageReconstructed,
+        List<double> coveragePm4,
+        int firstCut)
+    {
+        double areaReconstructed = Math.Abs(Pm4GeneratorStageProbe.SignedArea(reconstructed));
+        bool anyTwoWay = false, anyBoundary = false, anyBoth = false;
+        int best = -1;
+        double bestScore = -1.0;
+
+        for (int k = 0; k < candidates.Count; k++)
+        {
+            bool oneWay =
+                (coverageReconstructed[k] >= RingSetCoverageThreshold
+                    && coveragePm4[k] < RingSetCoverageThreshold)
+                || (coveragePm4[k] >= RingSetCoverageThreshold
+                    && coverageReconstructed[k] < RingSetCoverageThreshold);
+            if (!oneWay)
+                continue;
+
+            double areaPm4 = Math.Abs(Pm4GeneratorStageProbe.SignedArea(pm4[candidates[k]]));
+            double larger = Math.Max(areaReconstructed, areaPm4);
+            double ratio = larger < 1e-12 ? 0.0 : Math.Min(areaReconstructed, areaPm4) / larger;
+            bool twoWay = ratio >= RingSetContainmentAreaRatioThreshold;
+            bool boundary = HasBoundaryContact(reconstructed, pm4[candidates[k]]);
+            if (twoWay)
+                anyTwoWay = true;
+            if (boundary)
+                anyBoundary = true;
+            if (twoWay && boundary)
+            {
+                anyBoth = true;
+                double score = Math.Min(coverageReconstructed[k], coveragePm4[k]);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = k;
+                }
+            }
+        }
+
+        if (anyBoth)
+        {
+            return (Pm4Stage1ShapeClass.CutRemainder, candidates[best],
+                coverageReconstructed[best], coveragePm4[best],
+                true, anyTwoWay, anyBoundary);
+        }
+
+        return (Pm4Stage1ShapeClass.ContainmentArtifact, candidates[firstCut],
+            coverageReconstructed[firstCut], coveragePm4[firstCut],
+            true, anyTwoWay, anyBoundary);
+    }
+
+    /// <summary>
+    /// Boundary-contact guard: at least one reconstructed corner lies within the near tolerance of
+    /// the PM4 ring's boundary. A shared edge implies its endpoints are on the boundary, so this
+    /// also covers the shared-edge case.
+    /// </summary>
+    private static bool HasBoundaryContact(
+        IReadOnlyList<Vector3> reconstructed, IReadOnlyList<Vector3> pm4)
+    {
+        foreach (Vector3 corner in reconstructed)
+            if (DistanceToRingBoundaryXY(corner, pm4) <= NearToleranceYards)
+                return true;
+        return false;
     }
 
     private static int FindCutCandidate(
@@ -478,6 +693,24 @@ public static partial class Pm4Stage1ReconstructionProbe
             sum += ring[j].X * ring[i].Y - ring[i].X * ring[j].Y;
         return sum * 0.5;
     }
+
+    /// <summary>Shared result of the phase-2R/2S model loop.</summary>
+    private sealed record RingSetCoreResult(
+        int AuditedModels,
+        int NonMatching,
+        int Matching,
+        int[] MainCounts,
+        int[] ControlCounts,
+        int ControlMatches,
+        int ShuffledRings,
+        int ShuffledMatches,
+        int[] ShuffledCounts,
+        int CutCandidates,
+        int TwoWayOverlapPass,
+        int TwoWayOverlapFail,
+        int BoundaryContactPass,
+        int BoundaryContactFail,
+        List<Pm4Stage1ShapeExample> Examples);
 
     /// <summary>
     /// Uniform XY grid over the PM4 rings. Cell size is the mean ring bounding-box extent (floored

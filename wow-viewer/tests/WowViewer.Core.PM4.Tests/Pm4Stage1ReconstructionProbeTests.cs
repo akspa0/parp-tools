@@ -1037,6 +1037,183 @@ public sealed class Pm4Stage1ReconstructionProbeTests
         Assert.Equal(0, audit.ShuffledMatches);
     }
 
+    [Fact]
+    public void RingSetRefinedClassifiesTinyRingInHugeRingAsContainmentArtifact()
+    {
+        // 0.16 yd^2 ring wholly inside a 2,304 yd^2 PM4 ring: ratio 0.00007, no boundary contact.
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Quad(20, 20, 0.4f, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Quad(0, 0, 48, 0))],
+        };
+
+        Pm4Stage1RingSetRefinement audit =
+            Pm4Stage1ReconstructionProbe.BuildRingSetRefinedAlignment(reconstructed, pm4);
+
+        Assert.Equal(1, audit.NonMatchingRings);
+        Assert.Equal(1, audit.NonMatching.ContainmentArtifact);
+        Assert.Equal(0, audit.NonMatching.CutRemainder);
+        Assert.Equal(0, audit.NonMatching.OverMerge);
+        Assert.Equal(0, audit.NonMatching.UnderMerge);
+        Assert.Equal(0, audit.NonMatching.Stage2Alteration);
+        Assert.Equal(0, audit.NonMatching.Unclassified);
+        Assert.Equal(1, audit.CutCandidates);
+        Assert.Equal(0, audit.TwoWayOverlapPass);
+        Assert.Equal(1, audit.TwoWayOverlapFail);
+        Assert.Equal(0, audit.BoundaryContactPass);
+        Assert.Equal(1, audit.BoundaryContactFail);
+    }
+
+    [Fact]
+    public void RingSetRefinedClassifiesGenuineBoundaryCutAsCutRemainder()
+    {
+        // Half-area fragment sharing three PM4 boundary corners: a genuine cut remainder.
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Rect(0, 0, 4, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Rect(0, 0, 8, 4, 0))],
+        };
+
+        Pm4Stage1RingSetRefinement audit =
+            Pm4Stage1ReconstructionProbe.BuildRingSetRefinedAlignment(reconstructed, pm4);
+
+        Assert.Equal(1, audit.NonMatchingRings);
+        Assert.Equal(1, audit.NonMatching.CutRemainder);
+        Assert.Equal(0, audit.NonMatching.ContainmentArtifact);
+        Assert.Equal(1, audit.CutCandidates);
+        Assert.Equal(1, audit.TwoWayOverlapPass);
+        Assert.Equal(0, audit.TwoWayOverlapFail);
+        Assert.Equal(1, audit.BoundaryContactPass);
+        Assert.Equal(0, audit.BoundaryContactFail);
+    }
+
+    [Fact]
+    public void RingSetRefinedTwoWayOverlapGuardPassesForHalfAreaFragment()
+    {
+        // min/max area ratio = 0.5, well above the 0.1 containment threshold.
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Rect(0, 0, 4, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Rect(0, 0, 8, 4, 0))],
+        };
+
+        Pm4Stage1RingSetRefinement audit =
+            Pm4Stage1ReconstructionProbe.BuildRingSetRefinedAlignment(reconstructed, pm4);
+
+        Assert.Equal(1, audit.TwoWayOverlapPass);
+        Assert.Equal(0, audit.TwoWayOverlapFail);
+    }
+
+    [Fact]
+    public void RingSetRefinedBoundaryContactGuardFailsForInteriorRing()
+    {
+        // Area ratio 16/64 = 0.25 passes the two-way guard, but the ring is interior to the PM4
+        // ring: no corner is on the boundary, so it is a containment artifact, not a cut.
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Rect(2, 2, 4, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Rect(0, 0, 8, 8, 0))],
+        };
+
+        Pm4Stage1RingSetRefinement audit =
+            Pm4Stage1ReconstructionProbe.BuildRingSetRefinedAlignment(reconstructed, pm4);
+
+        Assert.Equal(1, audit.NonMatchingRings);
+        Assert.Equal(1, audit.NonMatching.ContainmentArtifact);
+        Assert.Equal(0, audit.NonMatching.CutRemainder);
+        Assert.Equal(1, audit.TwoWayOverlapPass);
+        Assert.Equal(0, audit.TwoWayOverlapFail);
+        Assert.Equal(0, audit.BoundaryContactPass);
+        Assert.Equal(1, audit.BoundaryContactFail);
+    }
+
+    [Fact]
+    public void RingSetRefinedKeepsOverMergeAndUnderMergeUnchanged()
+    {
+        var overMergeReconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Rect(0, 0, 8, 4, 0)],
+        };
+        var overMergePm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Rect(0, 0, 4, 4, 0)), Ring(Rect(4, 0, 4, 4, 0))],
+        };
+        Pm4Stage1RingSetRefinement overMerge =
+            Pm4Stage1ReconstructionProbe.BuildRingSetRefinedAlignment(overMergeReconstructed, overMergePm4);
+        Assert.Equal(1, overMerge.NonMatching.OverMerge);
+        Assert.Equal(0, overMerge.NonMatching.ContainmentArtifact);
+
+        var underMergeReconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Rect(0, 0, 4, 4, 0), Rect(4, 0, 4, 4, 0)],
+        };
+        var underMergePm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Rect(0, 0, 8, 4, 0))],
+        };
+        Pm4Stage1RingSetRefinement underMerge =
+            Pm4Stage1ReconstructionProbe.BuildRingSetRefinedAlignment(underMergeReconstructed, underMergePm4);
+        Assert.Equal(2, underMerge.NonMatching.UnderMerge);
+        Assert.Equal(0, underMerge.NonMatching.ContainmentArtifact);
+    }
+
+    [Fact]
+    public void RingSetRefinedMatchingControlIsNotBucketed()
+    {
+        IReadOnlyList<Vector3> square = Quad(0, 0, 4, 0);
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [square],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(square)],
+        };
+
+        Pm4Stage1RingSetRefinement audit =
+            Pm4Stage1ReconstructionProbe.BuildRingSetRefinedAlignment(reconstructed, pm4);
+
+        Assert.Equal(1, audit.ModelsAudited);
+        Assert.Equal(0, audit.NonMatchingRings);
+        Assert.Equal(1, audit.MatchingRings);
+        Assert.Equal(1, audit.MatchingControlMatches);
+        Assert.Equal(0, audit.NonMatching.Total);
+        Assert.Equal(0, audit.MatchingControl.Total);
+    }
+
+    [Fact]
+    public void RingSetRefinedShuffledControlDoesNotMatch()
+    {
+        var reconstructed = new Dictionary<string, IReadOnlyList<IReadOnlyList<Vector3>>>
+        {
+            ["a"] = [Quad(0, 0, 4, 0)],
+            ["b"] = [Quad(100, 0, 4, 0)],
+        };
+        var pm4 = new Dictionary<string, IReadOnlyList<Pm4GeneratorStageRing>>
+        {
+            ["a"] = [Ring(Quad(0, 0, 4, 0))],
+            ["b"] = [Ring(Quad(100, 0, 4, 0))],
+        };
+
+        Pm4Stage1RingSetRefinement audit =
+            Pm4Stage1ReconstructionProbe.BuildRingSetRefinedAlignment(reconstructed, pm4);
+
+        Assert.Equal(2, audit.ShuffledRings);
+        Assert.Equal(0, audit.ShuffledMatches);
+    }
+
     private static Pm4GeneratorStagePlacement Placement(string model, int index)
         => new(index, "0_0", 0, 0, index, model, index,
             Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero);

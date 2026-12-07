@@ -30,7 +30,8 @@ public sealed record Pm4Stage1FixtureDiagnostics(
     int ExactRuleFaces = 0,
     Pm4Stage1TransformFitSummary? TransformFit = null,
     Pm4Stage1ShapeAudit? ShapeAudit = null,
-    Pm4Stage1RingSetAlignment? RingSetAlignment = null);
+    Pm4Stage1RingSetAlignment? RingSetAlignment = null,
+    Pm4Stage1RingSetRefinement? RingSetRefinement = null);
 
 /// <summary>Per-model translation/yaw fit between reconstructed and PM4 ring sets in model space.</summary>
 public sealed record Pm4Stage1ModelTransformFit(
@@ -364,7 +365,8 @@ public static partial class Pm4Stage1ReconstructionProbe
         int exactRuleFaces = 0,
         Pm4Stage1TransformFitSummary? transformFit = null,
         Pm4Stage1ShapeAudit? shapeAudit = null,
-        Pm4Stage1RingSetAlignment? ringSetAlignment = null)
+        Pm4Stage1RingSetAlignment? ringSetAlignment = null,
+        Pm4Stage1RingSetRefinement? ringSetRefinement = null)
     {
         ArgumentNullException.ThrowIfNull(reconstructedByModel);
         ArgumentNullException.ThrowIfNull(pm4ByModel);
@@ -411,7 +413,7 @@ public static partial class Pm4Stage1ReconstructionProbe
             maxTransformResidual, transformResidualSamples,
             currentRuleFaces, authorityRuleFaces,
             maxTransformConventionDelta, transformConventionSamples, detail,
-            exactRuleFaces, transformFit, shapeAudit, ringSetAlignment);
+            exactRuleFaces, transformFit, shapeAudit, ringSetAlignment, ringSetRefinement);
     }
 
     private static int[] CornerHistogram(IReadOnlyList<IReadOnlyList<Vector3>> rings)

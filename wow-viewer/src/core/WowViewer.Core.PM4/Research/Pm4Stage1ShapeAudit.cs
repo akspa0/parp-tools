@@ -39,6 +39,14 @@ public enum Pm4Stage1ShapeClass
 
     /// <summary>Anything else. Reported with its count; never forced into another bucket.</summary>
     Unclassified,
+
+    /// <summary>
+    /// A one-way containment relation that fails the phase-2S guards: the smaller ring is less than
+    /// <see cref="Pm4Stage1ReconstructionProbe.RingSetContainmentAreaRatioThreshold"/> of the larger,
+    /// or no reconstructed corner lies on the PM4 ring's boundary. This is a selection/shape
+    /// mismatch, not a stage-1 cut. Appended last so the existing enum indices stay stable.
+    /// </summary>
+    ContainmentArtifact,
 }
 
 /// <summary>Counts per shape class. <see cref="Total"/> is the sum of the five non-match buckets.</summary>

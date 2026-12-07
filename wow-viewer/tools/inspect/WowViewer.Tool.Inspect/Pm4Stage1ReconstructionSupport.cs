@@ -89,6 +89,7 @@ internal static class Pm4Stage1ReconstructionSupport
         bool fitTransform = args.Contains("--fit-transform", StringComparer.OrdinalIgnoreCase);
         bool shapeAudit = args.Contains("--shape-audit", StringComparer.OrdinalIgnoreCase);
         bool shapeAuditMany = args.Contains("--shape-audit-many", StringComparer.OrdinalIgnoreCase);
+        bool shapeAuditManyRefined = args.Contains("--shape-audit-many-refined", StringComparer.OrdinalIgnoreCase);
         string? output = Option(args, "--output", "-o");
 
         // Method-scoped using keeps the catalog alive for the whole analysis and disposes on every
@@ -116,7 +117,8 @@ internal static class Pm4Stage1ReconstructionSupport
 
         Pm4Stage1Report report = Pm4Stage1ReconstructionProbe.AnalyzeDirectory(
             input, adtDir, wmoDir!, archive, maxTrianglesPerGroup,
-            applyCut, singlePlacementOnly, faceRule, fitTransform, shapeAudit, shapeAuditMany);
+            applyCut, singlePlacementOnly, faceRule, fitTransform, shapeAudit, shapeAuditMany,
+            shapeAuditManyRefined);
 
         Console.WriteLine("Stage-1 direct reconstruction probe (read-only; Spec 279, Titi L313-355)");
         Console.WriteLine($"input:   {report.InputDirectory}");
@@ -160,6 +162,16 @@ internal static class Pm4Stage1ReconstructionSupport
                 Console.WriteLine(Invariant($"diagnostics: shape-audit-many control-shuffled rings={many.ShuffledRings} match={many.ShuffledMatches} over-merge={many.ShuffledControl.OverMerge} under-merge={many.ShuffledControl.UnderMerge} cut-remainder={many.ShuffledControl.CutRemainder} stage2={many.ShuffledControl.Stage2Alteration} unclassified={many.ShuffledControl.Unclassified}"));
                 foreach (Pm4Stage1ShapeExample example in many.Examples)
                     Console.WriteLine(Invariant($"diagnostics: shape-audit-many example class={example.Class} model={example.ModelPath} ring={example.RingIndex} corners={example.ReconstructedCorners}/{example.Pm4Corners} area={example.ReconstructedArea:F4}/{example.Pm4Area:F4} ratio={example.AreaRatio:F4} centroid-distance={example.CentroidDistance:F4} detail={example.Detail}"));
+            }
+            if (d.RingSetRefinement is { } refined)
+            {
+                Console.WriteLine(Invariant($"diagnostics: shape-audit-many-refined models={refined.ModelsAudited} non-matching={refined.NonMatchingRings} matching={refined.MatchingRings} over-merge={refined.NonMatching.OverMerge} under-merge={refined.NonMatching.UnderMerge} cut-remainder={refined.NonMatching.CutRemainder} containment-artifact={refined.NonMatching.ContainmentArtifact} stage2={refined.NonMatching.Stage2Alteration} unclassified={refined.NonMatching.Unclassified}"));
+                Console.WriteLine(Invariant($"diagnostics: shape-audit-many-refined shares over-merge={Share(refined.NonMatching.OverMerge, refined.NonMatchingRings)} under-merge={Share(refined.NonMatching.UnderMerge, refined.NonMatchingRings)} cut-remainder={Share(refined.NonMatching.CutRemainder, refined.NonMatchingRings)} containment-artifact={Share(refined.NonMatching.ContainmentArtifact, refined.NonMatchingRings)} stage2={Share(refined.NonMatching.Stage2Alteration, refined.NonMatchingRings)} unclassified={Share(refined.NonMatching.Unclassified, refined.NonMatchingRings)}"));
+                Console.WriteLine(Invariant($"diagnostics: shape-audit-many-refined guards cut-candidates={refined.CutCandidates} two-way-pass={refined.TwoWayOverlapPass} two-way-fail={refined.TwoWayOverlapFail} boundary-pass={refined.BoundaryContactPass} boundary-fail={refined.BoundaryContactFail}"));
+                Console.WriteLine(Invariant($"diagnostics: shape-audit-many-refined control-matching match={refined.MatchingControlMatches} over-merge={refined.MatchingControl.OverMerge} under-merge={refined.MatchingControl.UnderMerge} cut-remainder={refined.MatchingControl.CutRemainder} containment-artifact={refined.MatchingControl.ContainmentArtifact} stage2={refined.MatchingControl.Stage2Alteration} unclassified={refined.MatchingControl.Unclassified}"));
+                Console.WriteLine(Invariant($"diagnostics: shape-audit-many-refined control-shuffled rings={refined.ShuffledRings} match={refined.ShuffledMatches} over-merge={refined.ShuffledControl.OverMerge} under-merge={refined.ShuffledControl.UnderMerge} cut-remainder={refined.ShuffledControl.CutRemainder} containment-artifact={refined.ShuffledControl.ContainmentArtifact} stage2={refined.ShuffledControl.Stage2Alteration} unclassified={refined.ShuffledControl.Unclassified}"));
+                foreach (Pm4Stage1ShapeExample example in refined.Examples)
+                    Console.WriteLine(Invariant($"diagnostics: shape-audit-many-refined example class={example.Class} model={example.ModelPath} ring={example.RingIndex} corners={example.ReconstructedCorners}/{example.Pm4Corners} area={example.ReconstructedArea:F4}/{example.Pm4Area:F4} ratio={example.AreaRatio:F4} centroid-distance={example.CentroidDistance:F4} detail={example.Detail}"));
             }
         }
         Console.WriteLine(Invariant($"controls: shuffle seed={Pm4Stage1ReconstructionProbe.ShuffleSeed}; near tolerance=+/-{Pm4Stage1ReconstructionProbe.NearToleranceYards} yd; exact tolerance=+/-{Pm4Stage1ReconstructionProbe.ExactToleranceYards} yd"));
@@ -216,7 +228,7 @@ internal static class Pm4Stage1ReconstructionSupport
 
     private static void PrintUsage()
     {
-        Console.WriteLine("Usage: wowviewer-inspect pm4 stage1-reconstruct --input <directory> --wmo-dir <directory> [--mpq-dir <directory>] [--adt-dir <dir>] [--max-triangles-per-group <n>] [--no-cut|--cut <on|none>] [--single-placement] [--face-rule <exact|collidable-only|current|authority>] [--fit-transform] [--shape-audit] [--shape-audit-many] [--output <repo-relative.json>]");
+        Console.WriteLine("Usage: wowviewer-inspect pm4 stage1-reconstruct --input <directory> --wmo-dir <directory> [--mpq-dir <directory>] [--adt-dir <dir>] [--max-triangles-per-group <n>] [--no-cut|--cut <on|none>] [--single-placement] [--face-rule <exact|collidable-only|current|authority>] [--fit-transform] [--shape-audit] [--shape-audit-many] [--shape-audit-many-refined] [--output <repo-relative.json>]");
         Console.WriteLine("  Read-only Spec 279: do stage-1 reconstructed WMO model-space rings match PM4 rings mapped back to model coordinates?");
         Console.WriteLine("  --wmo-dir is a read-only loose WMO source root; --mpq-dir is an optional read-only MPQ archive root (Data dir or client root).");
         Console.WriteLine("  Loose files are tried first; MPQ virtual paths are used only for unresolved models. No client path is baked into source.");

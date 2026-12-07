@@ -4,6 +4,17 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — Stage-1 cut-remainder refinement (Spec 279 phase-2s)
+
+Follow-up to phase-2r. Added two guards to the cut branch: two-way area ratio `min/max >= 0.1` and
+boundary contact (a reconstructed corner within 0.05 yd of the PM4 ring boundary). **The cut bucket
+was inflated:** 6,917 (24.61%) splits into **718 genuine cut remainders (2.55%)** and **6,199
+containment artifacts (22.06%)**. Two-way guard fails 4,577/6,917 (66.2%), boundary guard fails 5,496
+(79.5%); only 718 (10.4%) pass both. Over-merge, under-merge, stage-2 and unclassified are unchanged,
+so the attributed total stays 12,043 (42.85%). Cut separation improves 2.13× → 5.30×; containment
+artifact is only 1.99× (weak residual). Receipt `phase-2s-stage1-cut-refinement-2026-12-07.md`. Build
+0 errors; 61/61 focused tests. No runtime/visual proof.
+
 ## 2026-12-07 — Stage-1 matched-pair shape audit (Spec 279 phase-2q)
 
 Follow-up to phase-2p. New `Pm4Stage1ShapeAudit.cs` classifies the 28,105 non-matching exact-rule
