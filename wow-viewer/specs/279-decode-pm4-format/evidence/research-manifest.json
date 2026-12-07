@@ -556,7 +556,8 @@
       "fixtures": [
         "corpus",
         "companion-adt"
-      ]
+      ],
+      "probed": true
     },
     {
       "id": "T021",
