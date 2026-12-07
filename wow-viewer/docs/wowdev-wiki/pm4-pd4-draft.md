@@ -1,6 +1,6 @@
 # PM4 / PD4 — Format Reference
 
-## What our probes established (2026-12-05/06)
+## What our probes established (2026-12-05/06/07)
 
 Read this first. Every item below has a local §9.2 receipt; no item rests on build output or on an external article alone.
 
@@ -10,6 +10,14 @@ Read this first. Every item below has a local §9.2 receipt; no item rests on bu
 - **Coverage is not complete.** The 2026-12-06 register scores 37 questions: 3 Resolved, 2 Refuted, 17 Partial, 12 Open, 3 operator-blocked. Full PM4 comprehension (SC-005) is withheld. [Receipt](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md)
 - **The 2026-12-07 upstream adds a two-stage generation reconstruction.** Titi's new `How the generator was built` section states stage 1 merges/cuts walkable WMO triangles **once per model in model coordinates** (shared by every placement), then stage 2 fans from vertex 0, places in float32, cuts under other objects, clips to tile and merges. A local read-only probe reconstructed stage-1 rings from real WMO source (251/251 corpus models resolved through MPQ archives) and compared them to PM4 model-space rings: near-match `4,288/435,806 = 0.0098` vs unmerged baseline `1,862/435,806 = 0.0043` and shuffled `0`; positive-self `1.0000` after excluding 70,184 degenerate rings. The claim is **not established** — the rate is ~2.3× baseline but far below 0.5. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2n-stage1-performance-2026-12-07.md)
 - **This client stores WMO chunk tags byte-reversed.** The 3.3.5 WMOs in `H:\CLIENTS\WoW335` carry `REVM`/`PGOM`/`YPOM`/`IVOM`/`TVOM` (reversed `MVER`/`MOGP`/`MOPY`/`MOVI`/`MOVT`) in both loose and MPQ-packed files; a reader that only accepts the forward tags sees zero groups. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2m-stage1-mpq-coverage-2026-12-07.md)
+- **`MSLK` connection flags are geometry bits.** Flag `0x01` links are fully shared edges — `669,956/669,956 = 1.0000` on-target and collinear, zero separation; flag `0x04` is non-collinear (`145/54,696 = 0.0027` collinear); bit `0x08` marks a higher target (`84,860/88,465 = 0.9592` higher, mean `+1.08` yd); flag `0x02` is partly shared collinear (`244,470/450,670 = 0.5425` collinear vs `0.0027` for `0x04`). Positive control `673,910/673,910 = 1.0000`; shuffled-label separation `0.3445`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2t-mslk-flag-bits-2026-12-07.md)
+- **`MSLK._0x0c` upper half is a constant `0xFFFF` marker.** `1,273,335/1,273,335 = 1.0000` across present-target (`1,272,221`) and absent-target (`1,114`) groups; contingency spread `0.0000`, Cramér's V `0.0000`; a bit field varying by target presence is refuted. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2y-mslk-upper-half-2026-12-07.md)
+- **`MSPV`/`MSPI` portal quads are vertical wall quads.** 4/5/6-index quads are `99.98–100%` vertical and planar; portal-centre reconstruction is `447,759/824,318 = 0.5432` (complement `0.4568`); strict bottom-on-source/top-on-target contact is `0.0001` for 4-index, with shuffled `0.0000` and wrong-target `0.0000`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2u-mspv-mspi-path-kinds-2026-12-07.md)
+- **`MSUR._0x00` class is an addressed-topology category.** Same-class link rates are `0.8442–0.9953` against shuffled `0.2687–0.3117` (Δ `0.5325–0.7264`); global `1,259,724/1,272,221 = 0.9902` vs `0.2717` shuffled. The placement rival is not supported (MODF-keyed `7,433/518,092 = 0.0143`). Class 20/21 are topology-associated (`0.8442`/`0.9060`). [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2x-msur-finer-classes-2026-12-07.md)
+- **Neither ground nor water sets the vertical extent of stretched `_0x1c == 0` surfaces.** On 100,920 stretched surfaces (352,219 vertices), companion-ADT ground (MCVT) has median residual `42.10` yd (`105/111,229` within 0.1 yd) and MH2O water has median `18.82` yd (`120/21,684` within 0.1 yd); neither rival explains the vertex Z. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2v-stretched-surface-vertical-extent-2026-12-07.md)
+- **`MSUR` floor vertices are a worse terrain-height source than `MPRL`.** MSUR floor vertices vs MCVT: coverage `108,785/366,632 = 0.2967`, `129` within 0.1 yd (`0.0012`), median `53.31` yd; MPRL vs MCVT: coverage `69,652/178,588 = 0.3900`, `1,450` within 0.1 yd (`0.0208`), median `24.72` yd. MPRR carries no terrain Z. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2w-msur-terrain-height-source-2026-12-07.md)
+- **`MDBI` = MODF uniqueIds; `MDBF` = alternate WMO paths.** MDBI matches MODF uniqueIds `10/10 = 1.0000` (same-tile and 3×3); all 16 non-empty MDBF payloads are WMO path strings (8 exact MODF paths + 8 destruction-state variants); `MDOS.word0 → MDBI` is `24/24 = 1.0000`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2z-mdbh-payloads-2026-12-07.md)
+- **`MDSF.word0` → `MSUR` index and `MDSF.word1` → `MDOS` index both hold `2,684/2,684 = 1.0000`.** All addressed surfaces are destructible class `0x10–0x15`; `MDSF.word1` addresses a placement uniqueId `2,684/2,684 = 1.0000`. Three of four wrong-domain controls do not separate (homogeneous populations). [Receipt](../../specs/279-decode-pm4-format/evidence/phase-3a-mdos-mdsf-association-2026-12-07.md)
 
 ## M2 placement reconstruction from PM4 terrain
 
@@ -21,7 +29,7 @@ A read-only probe on 10 tiles with companion `_obj0` placements measured the con
 
 ---
 
-**Status:** current reference, rewritten 2026-12-06 against the current upstream [Titi PM4 reference](https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md) (fetched and diffed this session; [check record](../../specs/279-decode-pm4-format/evidence/titi-upstream-check-2026-12-06.md)). Baseline articles: [PM4](https://wowdev.wiki/PM4) · [PD4](https://wowdev.wiki/PD4). For Mermaid diagrams of chunk relationships, build-out, cross-tile topology, and query flow — plus consolidated flag tables — see [`pm4-data-relationships.md`](pm4-data-relationships.md).
+**Status:** current reference, rewritten 2026-12-07 against the current upstream [Titi PM4 reference](https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md) (fetched and diffed this session; [check record](../../specs/279-decode-pm4-format/evidence/titi-upstream-check-2026-12-06.md)). Baseline articles: [PM4](https://wowdev.wiki/PM4) · [PD4](https://wowdev.wiki/PD4). For Mermaid diagrams of chunk relationships, build-out, cross-tile topology, and query flow — plus consolidated flag tables — see [`pm4-data-relationships.md`](pm4-data-relationships.md).
 
 **Sources and citation convention:** `[Titi Verified]` means a claim carrying the Verified label in the current upstream Titi PM4 reference. `[Receipt: …]` means a local §9.2 receipt under `wow-viewer/specs/`. Corpus measurements (`616` PM4 files, `502` structured, `309` with geometry; `2` PD4 v48 files) are cited to [Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) and the [anomaly sweep](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md). Claims without either citation are labelled Working or moved to Open questions.
 
@@ -106,9 +114,15 @@ Titi's renderer shows these floors with its `Unplaced WMOs` toggle and marks cla
 | `0x04` | Floor under WMO liquid (bottom of a WMO's water/slime where an agent swims) | See the triangle rule below. `_0x1C` is the liquid surface height, not the `MODF` height. |
 | `0x01` | Working; tracks WMO group flag `0x8000` | 96% (class `17`) and 83% (class `19`) with the bit, against 21% and 0% without it. Terrain cells and M2 surfaces always carry it. Meaning unknown. [Titi Working] |
 
-**`0x04` floor rule (Working; exact depth limit open).** An up-facing triangle of a WMO group, under that group's own liquid, can become a `0x04` floor when its deepest vertex is roughly 1.5 yd or more under the surface; it is then kept even when steep. Otherwise it stays an ordinary floor and the walkable bit applies. Only the liquid's own group qualifies. Stormwind (moonwell and canals): 705 `0x04` triangles at 1.61–9.72 yd; ziggurat steep triangles at 1.87–3.59 yd. WMOs whose liquid is nowhere deeper than about 1 yd get no such floors (`ND_WinterLauren_BigWall` 1.03 yd, `ND_NerubianEntrance01` 1.00 and 0.59, `NightElfSmallHouse` 0.44). Links into water are ordinary (`0x01`, `0x02`, `0x0A` climbing out, target 2.9 yd higher on average). Stormwind has no `MODF` row in this corpus; `Stormwind.wmo`'s placement puts its vertices exactly on the floors (13,118 of 15,295 polygons on `15_37`). [Titi Working; next test in §8]
+**`0x04` floor rule (Working; exact depth limit open).** An up-facing triangle of a WMO group, under that group's own liquid, can become a `0x04` floor when its deepest vertex is roughly 1.5 yd or more under the surface; it is then kept even when steep. Otherwise it stays an ordinary floor and the walkable bit applies. Only the liquid's own group qualifies. Stormwind (moonwell and canals): 705 `0x04` triangles at 1.61–9.72 yd; ziggurat steep triangles at 1.87–3.59 yd. WMOs whose liquid is nowhere deeper than about 1 yd get no such floors (`ND_WinterLauren_BigWall` 1.03 yd, `ND_NerubianEntrance01` 1.00 and 0.59, `NightElfSmallHouse` 0.44). Links into water are ordinary (`0x01`, `0x02`, `0x0A` climbing out, target 2.9 yd higher on average). Stormwind has no `MODF` row in this corpus; `Stormwind.wmo`'s placement puts its vertices exactly on the floors (13,118 of 15,295 polygons on `15_37`). [Titi Working]
 
 `_0x1C` is an IEEE-754 float. It matches `MODF`/`MDDF` `Position.Z` bit-exactly (93.58% on the paired corpus, 2.10% rotated control; 84.8% across the tile + 8 neighbours in the anomaly sweep). [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) Equal-Z objects collide on this field, so viewer object identity uses composite `(TileX, TileY, ComponentId)`.
+
+**Measured — class is an addressed-topology category (Q03).** The finer `MSUR._0x00` classes (beyond `0x03` and `0x10`–`0x15`) predict the class of the surfaces their `MSLK` window addresses, not a placement category. Same-class link rates are `0.8442–0.9953` per class against shuffled-label `0.2687–0.3117` (Δ `0.5325–0.7264`); the global same-class rate is `1,259,724/1,272,221 = 0.9902` against `0.2717` shuffled (Δ `0.7185`) and `0.5649` wrong-target (Δ `0.4253`). The placement rival is not supported as a fine partition: the one-point MODF-keyed rate is `7,433/518,092 = 0.0143` (per class `0.0017–0.0667`), and the placement-kind share is mixed (`0x10` MODF-majority; `0x12`/`0x13` MDDF-majority). Class 20/21 are topology-associated (`0x14`: same-class `260/308 = 0.8442` vs shuffled `0.3117`; `0x15`: `559/617 = 0.9060` vs `0.2771`) with almost no MODF coverage (`7/105` and `0/243`). The corpus has no `.wmo` files, so the `0x01`↔`MOGP 0x8000` group-flag join is undecided. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2x-msur-finer-classes-2026-12-07.md)
+
+**Measured — stretched `_0x1c == 0` vertical extent (Q18).** On `100,920` stretched `_0x1C == 0` surfaces (`352,219` vertices), neither the companion-ADT ground height nor the MH2O water surface explains the vertex Z. Ground (MCVT, bilinear 9×9 outer grid): median absolute residual `42.10` yd, `105/111,229` within 0.1 yd (`0.0009`). Water (MH2O, nearest-cell): median `18.82` yd, `120/21,684` within 0.1 yd (`0.0055`). The water surface is marginally better (`18.82 < 42.10`) but both are far above the 0.1-yd tolerance; the vertical extent comes from another source. Shuffled-vertex controls separate (ground `42.10 → 107.28`, water `18.82 → 101.24`). [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2v-stretched-surface-vertical-extent-2026-12-07.md)
+
+**Measured — `MSUR` floor vertices as a terrain-height source (Q20).** Class-`0x03` floor vertices are a **worse** terrain-height source than `MPRL`. MSUR floor vertices vs MCVT: coverage `108,785/366,632 = 0.2967`, `129` within 0.1 yd (`0.0012`), median `53.31` yd. MPRL contacts vs MCVT: coverage `69,652/178,588 = 0.3900`, `1,450` within 0.1 yd (`0.0208`), median `24.72` yd. `MPRR` is structurally not applicable (no terrain Z). Neither source is usable at the 0.1-yd tolerance. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2w-msur-terrain-height-source-2026-12-07.md)
 
 ### 3.2 `MSLK` — surface adjacency (20 bytes PM4 / 24 bytes PD4)
 
@@ -134,9 +148,23 @@ Connection flags: bit `0` = fully shared edge, no portal; bit `1` = partly share
 
 `47.03%` of links carry an `MSPI`/`MSPV` portal window — vertical quads (0% Z-dominant). The rest are open passages.
 
+**Measured — flag-bit geometry (Q07).** The four-way geometry probe over `1,273,335` `MSLK` records (only the 10 documented flag values occur: `0x01, 0x02, 0x04, 0x0A, 0x0C, 0x11, 0x12, 0x14, 0x1A, 0x1C`) resolves the geometry rivals:
+
+| Flag | Measured | Disposition |
+|---|---|---|
+| `0x01` fully shared edge | `669,956/669,956 = 1.0000` on-target and collinear, mean separation `0.0000`, mean dZ `0.0000`; bit `0x01` set `673,910/673,910 = 1.0000` | supported |
+| `0x02` partly shared collinear | `244,470/450,670 = 0.5425` collinear, mean separation `1.5038`, mean dZ `−0.1595` | directionally supported (54.25% vs `0.0027` for `0x04` and `0.4111` for the non-flag-1 base; not uniform) |
+| `0x04` non-collinear | `145/54,696 = 0.0027` collinear, mean separation `1.5974`, mean dZ `−0.4242`; bit `0x04` set `145/78,672 = 0.0018` collinear | supported |
+| bit `0x08` higher target | `84,860/88,465 = 0.9592` target higher, mean dZ `+1.0808`; exact `0x0A` `97.57%` higher (`+1.0992`), `0x0C` `91.33%` (`+1.0270`), `0x1A` `97.85%` (`+1.1852`), `0x1C` `97.87%` (`+1.0064`) | supported |
+| bit `0x10` | `4,681/9,458 = 0.4949` on-target, `5,280/9,458 = 0.5583` collinear; clear `0.6568`/`0.7243`; population is a mix of `0x11`/`0x12`/`0x14`/`0x1A`/`0x1C` | mixed; locality not tested |
+
+Positive control `673,910/673,910 = 1.0000`; shuffled-label separation `0.3445` (the corpus base rate of "both endpoints on target" is `834,034/1,272,221 = 0.6556`); wrong-target `523/1,272,219 = 0.0004`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2t-mslk-flag-bits-2026-12-07.md)
+
 ### 3.3 `MSPI` / `MSPV` — portal geometry
 
 `MSPI` is a u32 index list into `MSPV` (2,418,205 fits, 0 misses). Portal quads are vertical, 98.05% four-index, 99.6% coplanar.
+
+**Measured — path kinds (Q09).** Portal quads are **vertical wall quads**: 4-index `587,134/587,229 = 0.9998`, 5-index `629/629 = 1.0000`, 6-index `11,024/11,024 = 1.0000` have a horizontal dominant normal (mean `|normal.Z|` `0.0001/0.0002/0.0002`); planarity within 0.1 yd is `0.9998/1.0000/1.0000`. Portal-centre reconstruction reproduces the phase-0 rate exactly: `447,759/824,318 = 0.5432` (complement `0.4568`; per-link view `524,599/598,882 = 0.8760`). Strict bottom-on-source/top-on-target contact is `0.0001` for 4-index (`31/586,696`), `0.0000` for 5-index, `0.0006` for 6-index; shuffled `1/598,882 = 0.0000` and wrong-target `0/598,311 = 0.0000`. The secondary any-edge context shows the quads do touch both boundaries in about half the cases (4-index `srcAny 0.7184`, `tgtAny 0.6925`, `bridged 0.4961`). The drops/jumps/portals/traversability roles remain unlabeled. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2u-mspv-mspi-path-kinds-2026-12-07.md)
 
 ### 3.4 `MSCN` — path-graph points
 
@@ -147,25 +175,7 @@ Connection flags: bit `0` = fully shared edge, no portal; bit `1` = partly share
 - Points are in the `MSVT` frame and are not normals. [Titi Verified]
 - Consecutive entries are spatially ordered (median step 4.417 vs 161.247 random), reflecting polygon + connection-id emission order. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)
 
-### 3.5 `MPRL` — terrain contacts (24 bytes)
-
-| offset | type | meaning |
-|---|---|---|
-| `0x00` | u16 | tile id `(fileY << 8) | fileX` (265/265 verified) |
-| `0x02` | i16 | `-1` |
-| `0x04` | u16 | index of the touched `MSUR` polygon |
-| `0x06` | u16 | `0x8000` |
-| `0x08` | f32[3] | position in placement frame |
-| `0x14` | i16 | edge ordinal of the touched polygon; `-1` = interior point |
-| `0x16` | u16 | `0x3FFF` exactly when `0x14 == -1`, else `0` |
-
-`PolygonEdgeIndex` is the ordinal of the polygon edge the point lies on; `−1` marks an interior point and `InteriorMarker == 0x3FFF` is its companion sentinel. The controlled local test gives **88.10%** nearest-edge agreement against **26.16%** shuffled on one 7,120-record denominator, with **2,406 / 2,406** interior markers. Polygons have up to 24 vertices. [Receipt: Spec 279 Phase 2E](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md)
-
-Interior points sit on the ADT surface inside the polygon (60–75% within `0.01` yd). Edge points lie on the polygon edge with a step-on margin of `−0.09..+1.33` yd above ground. [Titi Verified] Their sampling rule is open (§8).
-
-`MPRL` height is a local terrain sample: median error `0.202` yd, 80.8% within 1 yd, but only 9.51% cell coverage. [Receipt: Spec 304 Phase 4D](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md)
-
-### 3.6 `MPRR` — terrain quadtree (16-byte nodes)
+### 3.5 `MPRR` — terrain quadtree (16-byte nodes)
 
 | offset | type | inner node | leaf |
 |---|---|---|---|
@@ -184,27 +194,144 @@ Measured: **4,287,660 nodes** across 502 files — **3,247,873 leaves**, **1,039
 
 **Leaf shape (Spec 279 T022, 2026-12-05).** A read-only probe over four development fixtures measured leaves as **variable-size power-of-two squares in `{1,2,4,8,16,32}`**. The 256 roots are the tile's 16×16 array of 32×32 MCNK-sized chunks; subdivision depth `d` maps to leaf side `32/2^d` for `d=0..5`. In all four tiles the leaf rectangles partition the 512×512 grid exactly once (area sum 262,144, zero gaps, zero overlaps, max coverage 1). On `development_14_50`, small leaves (1×1+2×2) have steep-normal fraction 0.1325 vs 0.0023 for large leaves (16×16+32×32), ratio 57.98; a shuffled-label control gives −0.0001. No companion ADT exists for `33_38`/`42_49`, so the steepness correlation is untested there. [Receipt: Spec 279 T022](../../specs/279-decode-pm4-format/evidence/phase-2d-mprr-adaptive-quadtree-2026-12-05.md)
 
-Leaf type flags: `0x03` walkable, `0x05` too steep, `0x09` liquid [Titi Verified]; bit `0x10` covered by object, bit `0x20` object-in-liquid, and the combined types `0x11`, `0x19` (liquid under an object floor) and `0x29` (liquid with an object in it) [Titi Working]. Their generation rules are open (§8).
+Leaf type flags: `0x03` walkable, `0x05` too steep, `0x09` liquid [Titi Verified]; bit `0x10` covered by object, bit `0x20` object-in-liquid, and the combined types `0x11`, `0x19` (liquid under an object floor) and `0x29` (liquid with an object in it) [Titi Working]. Their generation rules are open (§7).
 
 **Per-square (2×2-cell) steepness rule.** Steepness is set per `2×2`-cell square (a quarter of an ADT cell), and a square is too steep when *either* of its two ADT triangles has normal Z `< cos 53° = 0.6018`; otherwise it is walkable. Verified on 14 tiles: `2,795,386 / 2,795,927` of the walkable/too-steep cells. Liquid height equals `4 × MH2O` height for `534,752 / 534,786` cells on 14 tiles. [Titi Verified]
 
-### 3.7 `MSHD` (32 bytes)
+### 3.6 `MPRL` — terrain contacts (24 bytes)
+
+| offset | type | meaning |
+|---|---|---|
+| `0x00` | u16 | tile id `(fileY << 8) | fileX` (265/265 verified) |
+| `0x02` | i16 | `-1` |
+| `0x04` | u16 | index of the touched `MSUR` polygon |
+| `0x06` | u16 | `0x8000` |
+| `0x08` | f32[3] | position in placement frame |
+| `0x14` | i16 | edge ordinal of the touched polygon; `-1` = interior point |
+| `0x16` | u16 | `0x3FFF` exactly when `0x14 == -1`, else `0` |
+
+`PolygonEdgeIndex` is the ordinal of the polygon edge the point lies on; `−1` marks an interior point and `InteriorMarker == 0x3FFF` is its companion sentinel. The controlled local test gives **88.10%** nearest-edge agreement against **26.16%** shuffled on one 7,120-record denominator, with **2,406 / 2,406** interior markers. Polygons have up to 24 vertices. [Receipt: Spec 279 Phase 2E](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md)
+
+Interior points sit on the ADT surface inside the polygon (60–75% within `0.01` yd). Edge points lie on the polygon edge with a step-on margin of `−0.09..+1.33` yd above ground. [Titi Verified] Their sampling rule is open (§7).
+
+`MPRL` height is a local terrain sample: median error `0.202` yd, 80.8% within 1 yd, but only 9.51% cell coverage. [Receipt: Spec 304 Phase 4D](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md)
+
+### 3.7 `MDBH` / `MDBI` / `MDBF` — destructible building payloads
+
+Present essentially on tile `00_00`. `MDBH` holds a building count (10); each `MDBI` holds a building's `MODF` **uniqueId**; `MDBF` holds alternate WMO paths.
+
+**Measured — raw payloads (Q13).** `MDBI` words are `MODF` uniqueIds: `10/10 = 1.0000` on both same-tile and 3×3 groups, with shuffled-uniqueId and wrong-tile controls both `0/10 = 0.0000` (delta `1.0000`). `MDBF` payloads are WMO path strings: all 16 non-empty payloads are valid WMO path strings, 8 resolve exactly to MODF-referenced paths and 8 are destruction-state variants (`*_damaged`, `*_destroyed`, `WG_Gate01C`); 14 of 30 MDBF payloads are zero-length. `MDOS.word0 → MDBI` is `24/24 = 1.0000` on the non-empty denominator (25 raw records, 1 zero-word excluded). [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2z-mdbh-payloads-2026-12-07.md)
+
+### 3.8 `MSHD` (32 bytes)
 
 - `0x00`, `0x08`: clamped at `534` (`ceil(533.333)`) in 502/502 files. Values are shared by neighbouring tile groups (e.g. `b=974` across 13 tiles). [Receipt: Spec 304 Phase 3](../../specs/279-decode-pm4-format/evidence/phase-3-mshd-2026-10-20.md)
 - `0x04`: `1` marks a tile with no surfaces (140 of 193 empty tiles, 0 of 309 with geometry). [Receipt: Spec 304 anomaly sweep](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md)
 - `0x0C..0x1C`: zero in 502/502 files. [Receipt: Spec 304 Phase 3](../../specs/279-decode-pm4-format/evidence/phase-3-mshd-2026-10-20.md)
 
-The meaning of `0x00`, `0x04` and `0x08` is open; see §8 for the next test.
+The meaning of `0x00`, `0x04` and `0x08` is open; see §7.
 
-### 3.8 Destructible buildings — `MDBH`, `MDBI`, `MDBF`, `MDOS`, `MDSF`
+### 3.9 `MDOS` / `MDSF` — destructible state association
 
-Present essentially on tile `00_00`. `MDBH` holds a building count (10); each `MDBI` holds a building's `MODF` **uniqueId**; `MDBF` holds alternate WMO paths; `MDOS` is `(u32 MODF uniqueId, u32 state)`; `MDSF` maps `MSUR` index → `MDOS` index (2,684 fits, 0 misses).
+`MDOS` is `(u32 MODF uniqueId, u32 state)`; `MDSF` maps `MSUR` index → `MDOS` index (2,684 fits, 0 misses).
 
 `MDOS.word0` is a `MODF` **uniqueId**: all 24 non-empty entries match an `MDBI` value, 0 are `< MDBH.count`. [Receipt: Spec 304 anomaly sweep](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md)
 
+**Measured — association rules (Q14).** `MDSF.word0` is in range and addresses a destructible `MSUR` (class `0x10..0x15`) in `2,684/2,684 = 1.0000` cases; `MDSF.word1` is in range and addresses an `MDOS` record whose word0 is a placement uniqueId in `2,684/2,684 = 1.0000` cases. The wrong-target control (`0/2,684 = 0.0000`, delta `1.0000`) and the random-state control (`676/2,684 = 0.2519`, delta `0.7481`) separate; the legacy invalid-index reading is `1/526 = 0.0019`. Three of four wrong-domain controls do not separate: shuffled-label controls stay at `1.0000` (delta `0.0000`), random MSUR index `2,678/2,684 = 0.9978` (delta `0.0022`), random MDOS index `2,575/2,684 = 0.9594` (delta `0.0406`), because the populated tile's MSUR population is overwhelmingly destructible and nearly every `MDOS.word0` is a valid placement uniqueId. The positive rates are necessary but not sufficient to prove word1 is specifically an MDOS index. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-3a-mdos-mdsf-association-2026-12-07.md)
+
 ---
 
-## 4. Corpus anomalies (2026-12-05 sweep)
+## 4. Generation
+
+The 2026-12-07 upstream adds a **two-stage generation reconstruction** (`How the generator was built`, L313–355). This is a generation-pipeline hypothesis, not a PM4 field decode; it does not change any Q-row status. [Receipt](../../specs/279-decode-pm4-format/evidence/titi-upstream-delta-2026-12-07.md)
+
+**Two-stage recipe (Titi, external claim).** One directed merge (convex, ≤10 corners, receivers in list order, straight corners dropped, refuse a corner bending inward >0.2 mm, plane tolerance 1/6 yd) and one cut (subtract what lies 0.1–2 yd under a cutter polygon's least-squares plane; other objects' cutters lowest first; cuts under 0.005 yd² skipped).
+
+- **Stage 1 — per model, in model coordinates, WMOs only.** Merge kept walkable triangles per group, cut under the WMO's own merged floors, merge the pieces. Shared by every placement.
+- **Stage 2 — per placement, in float32 world coordinates, every object.** Cut the triangle list under its own merged floors (M2s) and other objects' merged floors, clip to tile, merge. M2 list = walkable triangles ≥1 yd²; WMO list = stage-1 polygons fanned from vertex 0.
+
+**Measured — stage-1 reconstruction (Q: shared stage-1 geometry).** A local read-only probe reconstructed stage-1 rings from real WMO source and compared them to PM4 model-space rings. The uncapped census processes `1,059,943` triangles into `505,990` reconstructed rings (`435,806` non-degenerate after excluding `70,184` degenerate rings). Near-match (±0.05 yd) is `4,288/435,806 = 0.0098` vs unmerged-triangle baseline `1,862/435,806 = 0.0043` and shuffled `0`; exact (±0.001 yd) `2,908/435,806 = 0.0067`; positive-self `435,806/435,806 = 1.0000`. The rate is ~2.3× baseline but far below 0.5, so shared stage-1 geometry is **not established**. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2n-stage1-performance-2026-12-07.md)
+
+**Measured — cut-remainder refinement (92 single-placement models).** On the exact-rule fixture, the phase-2R cut-remainder bucket of `6,917 (24.61%)` splits into `718` genuine cut remainders (`2.55%`) and `6,199` containment artifacts (`22.06%`). The two-way overlap guard fails `4,577` of the 6,917 old cut candidates (`66.2%`) and the boundary-contact guard fails `5,496` (`79.5%`); only `718` (`10.4%`) pass both. Over-merge `2,076 (7.39%)`, under-merge `2,943 (10.47%)`, stage-2 `107 (0.38%)` and unclassified `16,062 (57.15%)` are unchanged; the attributed total stays `12,043 (42.85%)`. The cut-remainder real/shuffled ratio rises from `2.13×` to `5.30×`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2s-stage1-cut-refinement-2026-12-07.md)
+
+**Measured — WMO source coverage.** All `251/251` ring-level models resolve to a WMO source through MPQ virtual paths (`0` loose, `0` missing); the MPQ catalog read `179,318` internal listfile entries, `177,796` known files, `11,340` `.wmo` virtual paths. This client stores WMO chunk tags byte-reversed (`REVM`/`PGOM`/`YPOM`/`IVOM`/`TVOM`) in both loose and MPQ-packed files. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2m-stage1-mpq-coverage-2026-12-07.md)
+
+---
+
+## 5. Flag tables
+
+Consolidated flag tables with the measured values from §3.1, §3.2, §3.5 and §3.9.
+
+### `MSUR._0x00` class bits (same bit set as MPRR leaf types)
+
+| Bit | Meaning | Evidence |
+|---|---|---|
+| `0x10` | WMO surface | Every class `16..21` key matches a `MODF` row. Class `3` is key `0` (M2 doodads). |
+| `0x02` | Outdoor | Class `18`/`19` in exterior groups (`MOGP` flag `0x8`); class `16`/`17` in interior groups (`0x2000`) 90–100%. |
+| `0x04` | Floor under WMO liquid | `_0x1C` is the liquid surface height, not the `MODF` height. |
+| `0x01` | Working; tracks WMO group flag `0x8000` | 96% (class `17`) and 83% (class `19`) with the bit, against 21% and 0% without it. Meaning unknown. [Titi Working] |
+
+**Measured (Q03):** the class is an addressed-topology category. Same-class link rates `0.8442–0.9953` vs shuffled `0.2687–0.3117` (Δ `0.5325–0.7264`); global `1,259,724/1,272,221 = 0.9902` vs `0.2717` shuffled. Placement not supported (MODF-keyed `7,433/518,092 = 0.0143`). Class 20/21 topology-associated (`0.8442`/`0.9060`). [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2x-msur-finer-classes-2026-12-07.md)
+
+### `MSLK._0x00` connection flags
+
+| Bit | Meaning | Measured (Q07) |
+|---|---|---|
+| `0x01` | fully shared edge | `669,956/669,956 = 1.0000` on-target and collinear, zero separation |
+| `0x02` | partly shared collinear edge | `244,470/450,670 = 0.5425` collinear (vs `0.0027` for `0x04`); not uniform |
+| `0x04` | non-collinear target edge | `145/54,696 = 0.0027` collinear |
+| `0x08` | higher target | `84,860/88,465 = 0.9592` higher, mean `+1.08` yd |
+| `0x10` | local WMO-only (meaning open) | mixed geometry; locality not tested |
+
+Positive control `673,910/673,910 = 1.0000`; shuffled-label separation `0.3445`; wrong-target `523/1,272,219 = 0.0004`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2t-mslk-flag-bits-2026-12-07.md)
+
+### `MSLK._0x0c` upper half
+
+| Value | Present-target | Absent-target | Out-of-range |
+|---|---|---|---|
+| `0xFFFF` | `1,272,221/1,272,221 = 1.0000` | `1,114/1,114 = 1.0000` | empty on this corpus |
+
+Contingency spread `0.0000`, chi-square `0.0000`, Cramér's V `0.0000`; shuffled-address and wrong-target controls both delta `0.0000`. A bit field varying by target presence is refuted. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2y-mslk-upper-half-2026-12-07.md)
+
+### `MPRR` leaf type flags
+
+| Value | Meaning |
+|---|---|
+| `0x03` | walkable |
+| `0x05` | too steep |
+| `0x09` | liquid |
+| `0x10` | covered by object |
+| `0x20` | object-in-liquid |
+| `0x11`, `0x19`, `0x29` | combined types (liquid under an object floor; liquid with an object in it) |
+
+`0x03`/`0x05`/`0x09` [Titi Verified]; `0x10`/`0x20` and the combined types [Titi Working]. Generation rules open (§7).
+
+### `MDOS` state word
+
+`MDOS.word1` is the state (0 intact, 1 damaged, 2 destroyed, 3 rebuilding) per reference §5.6. Measured (Q14): `MDSF.word1` is in range and addresses an `MDOS` record whose word0 is a placement uniqueId in `2,684/2,684 = 1.0000` cases; `681/2,684 = 0.2537` of `MDSF.word1` values are `<= 3`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-3a-mdos-mdsf-association-2026-12-07.md)
+
+---
+
+## 6. Corpus scale
+
+### Corpus census
+
+| Measure | Count |
+|---|---|
+| PM4 files enumerated | `616` |
+| structured (non-zero-byte) | `502` |
+| with geometry (`MSUR`) | `309` |
+| zero-byte | `114` |
+| `MSHD.b=1` stubs | `140` |
+| PD4 v48 files | `2` |
+| `MSUR` surfaces | `518,092` |
+| `MSLK` records | `1,273,335` |
+| resolved `MSLK` targets | `1,272,221` |
+| unresolved (absent target) | `1,114` |
+| `MPRR` nodes | `4,287,660` (3,247,873 leaves, 1,039,787 inner) |
+| `MPRL` contacts | `178,588` |
+| distinct stage-1 models (MPQ-resolved) | `251/251` |
+
+### Corpus anomalies (2026-12-05 sweep)
 
 - **No skipped data.** All 502 structured files contain exactly the 16 known chunks; 0 unknown signatures, 0 parse diagnostics. 114 files are zero-byte; 140 are `MSHD.b=1` stubs.
 - **Cross-tile links.** 15,773 links target another tile; 1,114 (7.1%) target a tile with no PM4 on disk (top: `29_47` 158, `35_40` 115, `55_23` 82). 0 out-of-range target indices; 91.0% reciprocal.
@@ -213,9 +340,7 @@ Present essentially on tile `00_00`. `MDBH` holds a building count (10); each `M
 
 All four rows: [Receipt: Spec 304 anomaly sweep](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md)
 
----
-
-## 5. WL\* weld graph cross-reference
+### WL\* weld graph cross-reference
 
 `WLW`/`WLM`/`WLL` are a separate liquid format (see [`wl-draft.md`](wl-draft.md)), but their weld table matters for PM4 terrain/liquid reconstruction:
 
@@ -225,7 +350,36 @@ All four rows: [Receipt: Spec 304 anomaly sweep](../../specs/304-pm4-wl-lit-fore
 
 ---
 
-## 6. Rendering guide
+## 7. Open questions
+
+Each row states the measured status and the receipt that covers it. Rows with no probe finding are marked "no probe finding recorded".
+
+| Item | Measured status | Receipt |
+|---|---|---|
+| `MSHD` `a/b/c` exact meaning | no probe finding recorded | — |
+| `MPRR` object-cover bits `0x10`/`0x20` and types `0x11`/`0x19`/`0x29` generation rules | no probe finding recorded | — |
+| `MSUR._0x10` exact plane-distance convention | no probe finding recorded | — |
+| `MSCN` centroid shifts (~32% of polygon points) and portal-centre reconstruction | portal-centre reconstruction `447,759/824,318 = 0.5432` (complement `0.4568`); centroid-shift cause open | [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2u-mspv-mspi-path-kinds-2026-12-07.md) |
+| What sets the vertical extent of stretched `_0x1C == 0` surfaces | neither ground (median `42.10` yd) nor water (median `18.82` yd) explains the vertex Z; source unidentified | [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2v-stretched-surface-vertical-extent-2026-12-07.md) |
+| `MVER` high byte `0x30` on PM4 | no probe finding recorded | — |
+| `MSLK` flag `0x04` and bit `0x10` mechanisms | flag `0x04` non-collinear (`0.0027` collinear); bit `0x10` mixed geometry, locality untested | [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2t-mslk-flag-bits-2026-12-07.md) |
+| `MSLK._0x0c` upper half | constant `0xFFFF` marker supported (`1,273,335/1,273,335 = 1.0000`); semantic role of the marker open | [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2y-mslk-upper-half-2026-12-07.md) |
+| Rotation for placement reconstruction | no probe finding recorded | — |
+| Whether ground-level `MSUR` surfaces are a further terrain-height source | MSUR floor vertices worse than MPRL (median `53.31` yd vs `24.72` yd); neither usable at 0.1 yd | [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2w-msur-terrain-height-source-2026-12-07.md) |
+| M2 placement/scale from PM4 walkable corridors | covered-in-footprint recall `0.6191` vs `0.1035` shuffled-placement and `0.2956` shuffled-label; per-object identity (Q16) unchanged | [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md) |
+| Overlay `WL*` from donor maps to regenerate missing development-map water | no probe finding recorded | — |
+
+---
+
+## 8. History
+
+Provenance notes for readers of older artifacts; none is used in the body above.
+
+- **4-byte `MPRR` run framing.** Older artifacts split the payload on `0xFFFF` at offset `+4` into 4-byte records and report `4k+3` run lengths and a `(0, 768)` terminator. The current model is the 16-byte node layout in §3.5. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)
+
+---
+
+## Appendix A. Rendering guide
 
 ### Coordinate transforms
 
@@ -269,7 +423,7 @@ Core algorithms live in `WowViewer.Core.PM4`; overlay rendering in `wow-viewer/s
 
 ---
 
-## 7. Reproducing measurements
+## Appendix B. Reproducing measurements
 
 ```powershell
 # Core inspection
@@ -290,32 +444,3 @@ dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug --
 ```
 
 `--adt-dir` wants the directory holding the tiles' ADTs. Two traps produce clean-looking nulls: split tiles may have a zero-byte root with content in `_obj0`/`_tex0`, and `MCNK` terrain lives only in a monolithic or non-empty root ADT, never in `_obj0`.
-
----
-
-## 8. Open questions
-
-Each row is unverified by a local receipt or a Titi Verified label. The next test is stated so the row can be closed.
-
-| Question | Status | Next test |
-|---|---|---|
-| `MSHD` `a/b/c` exact meaning | Open | Regress `a`/`c` on the overlap of a shared multi-tile rectangle and check `b` is constant within a tile group; positive control: documented neighbouring groups, negative: shuffled tile-group labels. [Register](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md) |
-| `MPRR` object-cover bits `0x10`/`0x20` and types `0x11`/`0x19`/`0x29` generation rules | Working | Score the band + inside collision rule on tiles with companion ADTs and authored placements, with wrong-object and shuffled-label controls. [Register](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md) |
-| `MSUR._0x10` exact plane-distance convention | Open | Compare rival plane formulas against raw polygon geometry with a wrong-formula control. |
-| `MSCN` centroid shifts (~32% of polygon points) and portal-centre reconstruction | Partial | Area-centroid arm plus addressed-target contact test with shuffled-point control. [Register](../../specs/279-decode-pm4-format/evidence/coverage-gap-register-2026-12-06.md) |
-| What sets the vertical extent of stretched `_0x1C == 0` surfaces | Partial | Per-vertex over-water test against `MH2O` and ADT ground with a shuffled-vertex control. |
-| `MVER` high byte `0x30` on PM4 | Partial | Fingerprint a second independently identified build and compare version words. |
-| `MSLK` flag `0x04` and bit `0x10` mechanisms | Partial | Re-derive flag semantics from endpoint-on-target rate, collinearity and height delta with shuffled-flag controls. |
-| `MSLK._0x0c` upper half | Constant `0xFFFF` marker supported; semantic role open | Group comparison and contingency complete (zero spread, zero chi-square, zero control deltas); what the marker denotes remains unestablished. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2y-mslk-upper-half-2026-12-07.md) |
-| Rotation for placement reconstruction | Open | One instance with a known `MODF` row; operator-owned if a client root is needed. |
-| Whether ground-level `MSUR` surfaces are a further terrain-height source | Partial | Compare floor vertices to companion `MCVT` and `MPRL` samples on the same tiles with a shuffled-vertex control. |
-| M2 placement/scale from PM4 walkable corridors | Supported as a placement/scale constraint signal | Covered-in-footprint recall `0.6191` vs `0.1035` shuffled-placement and `0.2956` shuffled-label; per-object identity (Q16) unchanged. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2f-m2-terrain-footprint-2026-12-06.md) |
-| Overlay `WL*` from donor maps to regenerate missing development-map water | Operator idea | Operator-supplied donor set; no local receipt. |
-
----
-
-## History
-
-Provenance notes for readers of older artifacts; none is used in the body above.
-
-- **4-byte `MPRR` run framing.** Older artifacts split the payload on `0xFFFF` at offset `+4` into 4-byte records and report `4k+3` run lengths and a `(0, 768)` terminator. The current model is the 16-byte node layout in §3.6. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)
