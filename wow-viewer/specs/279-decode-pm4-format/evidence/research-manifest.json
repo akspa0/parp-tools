@@ -773,7 +773,8 @@
       "fixtures": [
         "corpus",
         "companion-adt"
-      ]
+      ],
+      "probed": true
     },
     {
       "id": "P1-H2/H3",
