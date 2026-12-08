@@ -31,6 +31,18 @@ public static class Pm4InvestigationCommandSupport
             return;
         }
 
+        if (args[0] == "merge-museum-pm4")
+        {
+            RunMergeMuseumPm4(args);
+            return;
+        }
+
+        if (args[0] == "rosetta-calibrate")
+        {
+            RunRosettaCalibrate(args);
+            return;
+        }
+
         if (args[0] != "source-topology")
         {
             ShowUsage();
@@ -214,12 +226,110 @@ public static class Pm4InvestigationCommandSupport
         Console.WriteLine($"Manifest: {result.ManifestPath}");
     }
 
+    private static void RunMergeMuseumPm4(string[] args)
+    {
+        string? museum = null, pm4Src = null, wdl = null, output = null, map = "development";
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--museum": museum = Next(args, ref i); break;
+                case "--pm4-src": pm4Src = Next(args, ref i); break;
+                case "--wdl": wdl = Next(args, ref i); break;
+                case "--out": output = Next(args, ref i); break;
+                case "--map": map = Next(args, ref i) ?? map; break;
+                default:
+                    Console.Error.WriteLine($"Unknown option: {args[i]}");
+                    Environment.ExitCode = 1;
+                    return;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(museum) || string.IsNullOrWhiteSpace(pm4Src) || string.IsNullOrWhiteSpace(output))
+        {
+            Console.Error.WriteLine("--museum, --pm4-src and --out are required for merge-museum-pm4.");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        var merger = new WowViewer.Core.IO.PM4Terrain.MuseumPm4MapMerger();
+        var result = merger.Merge(museum, pm4Src, wdl, output, map ?? "development");
+        Console.WriteLine($"output: {result.OutputDirectory}");
+        Console.WriteLine($"  museum tiles: {result.MuseumTiles}");
+        Console.WriteLine($"  PM4 tiles: {result.Pm4Tiles}");
+        Console.WriteLine($"  museum-only tiles copied verbatim: {result.TilesMuseumOnly}");
+        Console.WriteLine($"  PM4-only tiles added: {result.TilesPm4Only}");
+        Console.WriteLine($"  tiles with PM4 MPRR-refined terrain: {result.TilesTerrainRefined}");
+        Console.WriteLine($"  chunks terrain replaced: {result.ChunksTerrainReplaced}");
+        Console.WriteLine($"  chunks kept from Museum: {result.ChunksKeptFromMuseum}");
+        Console.WriteLine($"  PM4 files copied: {result.Pm4FilesCopied}");
+        Console.WriteLine($"  WDT union tiles: {result.WdtUnionTiles}");
+        foreach (string warning in result.Warnings)
+            Console.WriteLine($"  warning: {warning}");
+    }
+
+    private static void RunRosettaCalibrate(string[] args)
+    {
+        string? adt = null, pm4 = null, wdl = null, tile = null;
+        bool scanWdl = false;
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--adt": adt = Next(args, ref i); break;
+                case "--pm4": pm4 = Next(args, ref i); break;
+                case "--wdl": wdl = Next(args, ref i); break;
+                case "--tile": tile = Next(args, ref i); break;
+                case "--scan-wdl": scanWdl = true; break;
+                default:
+                    Console.Error.WriteLine($"Unknown option: {args[i]}");
+                    Environment.ExitCode = 1;
+                    return;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(adt) || string.IsNullOrWhiteSpace(pm4) || string.IsNullOrWhiteSpace(tile))
+        {
+            Console.Error.WriteLine("--adt, --pm4 and --tile are required for rosetta-calibrate.");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        string[] parts = tile.Split('_');
+        if (parts.Length != 2 || !int.TryParse(parts[0], out int tx) || !int.TryParse(parts[1], out int ty))
+        {
+            Console.Error.WriteLine("--tile must be <x>_<y>, e.g. 0_0.");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        var r = WowViewer.Core.IO.PM4Terrain.RosettaTileCalibration.Run(adt, pm4, wdl, tx, ty);
+        Console.WriteLine($"tile {r.Tile}: samples={r.Samples} mprl={r.MprlCount} mprrBlocks={r.MprrBlocks} steepLeaves={r.SteepLeaves}");
+        Console.WriteLine($"  WDL tile present={r.WdlTilePresent} min={r.WdlMinZ:F1} max={r.WdlMaxZ:F1}");
+        Console.WriteLine($"  ground Z: mean={r.GroundMeanZ:F3} min={r.GroundMinZ:F3} max={r.GroundMaxZ:F3}");
+        Console.WriteLine($"  fallback Z: min={r.FallbackMinZ:F3} max={r.FallbackMaxZ:F3}");
+        Console.WriteLine($"  fallback vs ground: meanAbs={r.FallbackMeanAbsDelta:F3} maxAbs={r.FallbackMaxAbsDelta:F3} r={r.FallbackCorrelation:F4} bestOffset={r.FallbackBestOffset:F3}");
+        Console.WriteLine($"  refined  vs ground: meanAbs={r.RefinedMeanAbsDelta:F3} maxAbs={r.RefinedMaxAbsDelta:F3} r={r.RefinedCorrelation:F4} bestOffset={r.RefinedBestOffset:F3}");
+        Console.WriteLine($"  fallback axis tests (meanAbs): flipY={r.FlipYMeanAbsDelta:F3} flipX={r.FlipXMeanAbsDelta:F3} transpose={r.TransposeMeanAbsDelta:F3}");
+        Console.WriteLine($"  fallback axis tests (r):       flipY={r.FlipYCorrelation:F4} flipX={r.FlipXCorrelation:F4} transpose={r.TransposeCorrelation:F4}");
+        Console.WriteLine($"  MPRL Z: min={r.MprlMinZ:F3} max={r.MprlMaxZ:F3} vs ground r={r.MprlGroundCorrelation:F4} meanAbs={r.MprlGroundMeanAbsDelta:F3}");
+
+        if (scanWdl && !string.IsNullOrWhiteSpace(wdl))
+        {
+            Console.WriteLine("  WDL tile scan (best |r| against this ADT):");
+            foreach (var m in WowViewer.Core.IO.PM4Terrain.RosettaTileCalibration.ScanWdl(adt, wdl, tx, ty))
+                Console.WriteLine($"    wdl {m.TileX}_{m.TileY}: r={m.Correlation:F4} meanAbs={m.MeanAbsDelta:F3}");
+        }
+    }
+
     private static void ShowUsage()
     {
         Console.Error.WriteLine("Usage: inspect pm4-investigation source-topology --root <dir> [--map development] --tile <y_x> [--out <dir>] [--camera <state>] [--layers <state>]");
         Console.Error.WriteLine("       inspect pm4-investigation field-trace --pm4 <file> --tile <y_x> [--digest <sha>] [--out <dir>]");
+        Console.Error.WriteLine("       inspect pm4-investigation rosetta-calibrate --adt <real.adt> --pm4 <file.pm4> --tile <x_y> [--wdl <file>]");
         Console.Error.WriteLine("       inspect pm4-investigation steep-shadow --root <dir> [--map development] --tile <y_x> [--out <dir>]");
         Console.Error.WriteLine("       inspect pm4-investigation export-folder --pm4-dir <dir> --out <dir> [--map development] [--donor-dir <dir>] [--wdl <file>]");
+        Console.Error.WriteLine("       inspect pm4-investigation merge-museum-pm4 --museum <dir> --pm4-src <dir> --out <dir> [--wdl <file>] [--map development]");
         Environment.ExitCode = 1;
     }
 

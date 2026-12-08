@@ -44,6 +44,30 @@ FPS, audio or client behaviour. All tasks are read-only unless marked operator-o
       where the ADT is absent, using the existing real-data probes as baseline.
 - [ ] T012 Update `specs/STATUS.md` and the Spec 279 coverage-gap register with dispositions.
 
+## Phase 4 — Steep↔shadow and merge against the Museum (2026-12-08)
+
+- [x] T013 Measure MPRR steep vs minimap terrain shadow on the harvested corpus. 207 joined tiles:
+      `corr(steep, luminance) = -0.1104` vs shuffled `+0.0001` / wrong-tile `-0.0125`; steep cells
+      19% darker; `143/207` tiles darker; `corr(steep, gradient) = +0.2056`. Receipt
+      `evidence/mprr-steep-shadow-correlation-2026-12-08.md`.
+- [x] T014 Inventory the Museum corpus. 2,364 ADTs, 605,184/605,184 chunks carry MCVT, 0 holes,
+      4,075 MDDF + 3,405 MODF on 1,700 tiles; the 616 PM4 tiles carry zero objects; all 59 ghost
+      tiles are present in the Museum.
+- [x] T015 Rosetta calibration on tile `0_0`. Real ADT `0..15.2` yd vs WDL `-12..106` yd,
+      `r = 0.0000` under every flip/transpose, no WDL tile above `|r| = 0.0003`, MPRL points outside
+      the dense grid. The WDL+MPRL fallback frame is misaligned.
+- [x] T016 Rebuild the merge as "against the Museum": `MuseumPm4MapMerger` + `inspect
+      pm4-investigation merge-museum-pm4`. Museum base, per chunk only MCVT replaced with
+      `Museum coarse + clamp(MPRR relief, ±1.5 yd)`. Output
+      `output/exports/merged_development_pm4terrain`: 2,364 ADTs, 616 PM4 files, WDT 2,364;
+      MTEX/MDDF/MODF/MCLY preserved 616/616, 1,748 Museum-only tiles byte-identical, `|dZ|` mean
+      0.61 / max 1.50 yd, `inspect adt validate` passes. Receipt
+      `evidence/museum-pm4-terrain-merge-2026-12-08.md`.
+- [ ] T017 Fix the `HybridTerrainHeightResolver.FromFallback` frame mismatch (`worldX` raw band vs
+      `worldY` `MapOrigin - rawX` band) so the fallback can be used as a terrain base.
+- [ ] T018 Regenerate the 59 ghost tiles as ADTs from PM4 link geometry (currently Museum terrain).
+- [ ] T019 Recompute MCNR normals from the refined heights (currently flat-up).
+
 ## Operator-owned (not agent tasks)
 
 - [ ] O001 Any training, GPU, harvest, long capture or real-client proof.

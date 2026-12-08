@@ -4,6 +4,35 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-08 — Steep↔shadow measured; Museum+PM4 merge rebuilt as "against the Museum"
+
+Operator corrections: (a) the steep↔minimap-shadow correlation was never actually measured;
+(b) the merge replaced Museum tiles instead of merging; (c) the Museum terrain is WDL-regenerated,
+so the merge must be **against** it, not a union; (d) tile `0_0` is a Rosetta stone.
+
+- **Steep↔shadow measured** (`mprr_steep_shadow_probe.py`, 207 joined tiles): `corr(steep, luminance)
+  = -0.1104` vs shuffled `+0.0001` / wrong-tile `-0.0125`; steep cells `0.3997` luminance vs
+  `0.4924` non-steep (19% darker); `143/207` tiles darker; `corr(steep, luminance gradient) =
+  +0.2056`. Real but weak. Receipt `evidence/mprr-steep-shadow-correlation-2026-12-08.md`.
+- **Museum completeness** (`museum_tile_completeness_probe.py`): 2,364 ADTs, all 605,184 chunks
+  carry MCVT, 0 holes; 4,075 MDDF + 3,405 MODF across 1,700 tiles; the 616 PM4 tiles carry **zero**
+  objects. All 59 ghost tiles are present in the Museum; the development corpus (466 ADTs) is the
+  one missing tiles.
+- **Rosetta calibration** (`inspect pm4-investigation rosetta-calibrate`, tile `0_0`): real ADT
+  `0..15.2` yd vs WDL tile `-12..106` yd, `r = 0.0000` under every flip/transpose, no WDL tile above
+  `|r| = 0.0003`, MPRL points land outside the dense grid. **The WDL+MPRL fallback frame is
+  misaligned** (`FromFallback` mixes `worldX` in the raw band with `worldY` in the `MapOrigin - rawX`
+  band). Fallback cannot be a terrain base.
+- **Merge rebuilt** (`MuseumPm4MapMerger` + `inspect pm4-investigation merge-museum-pm4`): Museum is
+  the base; per chunk only MCVT is replaced with `Museum coarse + clamp(MPRR relief, ±1.5 yd)`.
+  Output `output/exports/merged_development_pm4terrain`: 2,364 ADTs, 616 PM4 files, WDT 2,364.
+  Verified: MTEX/MDDF/MODF/MCLY preserved 616/616, 1,748 Museum-only tiles byte-identical, `|dZ|`
+  mean 0.61 yd / max 1.50 yd, 264 tiles changed (114 empty MPRR + 76 no-steep + 162 flat-gradient
+  unchanged). `inspect adt validate` passes. Receipt
+  `evidence/museum-pm4-terrain-merge-2026-12-08.md`.
+- **Open:** ghost tiles are still Museum terrain (not regenerated as ADTs); fallback frame bug
+  documented but not fixed; refined-chunk normals are flat-up.
+
 ## 2026-12-08 — Spec 306 Phase 1/2: full-corpus MPRR completeness + hidden-byte probe
 
 Operator asked to run `mprr-leaf-shape` on **all** PM4 tiles, not a sample ("weird tiles"). Ran all
