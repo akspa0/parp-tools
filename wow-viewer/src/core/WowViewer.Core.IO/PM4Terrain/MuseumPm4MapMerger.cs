@@ -76,13 +76,19 @@ public sealed class MuseumPm4MapMerger
         var museumTiles = IndexByTile(museumDirectory, "*.adt", warnings);
         var pm4Tiles = IndexByTile(pm4SourceDirectory, "*.pm4", warnings);
 
-        // 1. Copy every Museum file except the WDT (merged below).
+        // 1. Copy every Museum file except the WDT (merged below). ADTs are copied with any
+        //    trailing zero padding after the last real chunk stripped, because 22 Museum files
+        //    carry 16..~400 zero bytes there and a strict chunk walk reads them as bogus chunks.
         foreach (string src in Directory.EnumerateFiles(museumDirectory))
         {
             string name = Path.GetFileName(src);
             if (string.Equals(name, $"{mapName}.wdt", StringComparison.OrdinalIgnoreCase))
                 continue;
-            File.Copy(src, Path.Combine(outputDirectory, name), overwrite: true);
+            if (name.EndsWith(".adt", StringComparison.OrdinalIgnoreCase))
+                File.WriteAllBytes(Path.Combine(outputDirectory, name),
+                    TrimTrailingZeros(File.ReadAllBytes(src)));
+            else
+                File.Copy(src, Path.Combine(outputDirectory, name), overwrite: true);
         }
 
         int museumOnly = 0, pm4Only = 0, refined = 0, replacedChunks = 0, keptChunks = 0;
@@ -175,12 +181,13 @@ public sealed class MuseumPm4MapMerger
     private static (int Replaced, int Kept) RefineTileTerrain(
         string museumPath, string pm4Path, string outPath, List<string> warnings)
     {
-        byte[] adt = File.ReadAllBytes(museumPath);
+        // Trim first: any trailing zero padding must be gone before MH2O is appended after it.
+        byte[] adt = TrimTrailingZeros(File.ReadAllBytes(museumPath));
         int mcin = FindChunkData(adt, "MCIN");
         if (mcin < 0)
         {
             warnings.Add($"{Path.GetFileName(museumPath)}: no MCIN, copied verbatim");
-            File.WriteAllBytes(outPath, adt);
+            File.WriteAllBytes(outPath, TrimTrailingZeros(adt));
             return (0, 0);
         }
 
@@ -231,8 +238,85 @@ public sealed class MuseumPm4MapMerger
             }
         }
 
-        File.WriteAllBytes(outPath, adt);
+        // Fill missing MH2O from the MPRR liquid leaves. The MPRR liquid height is grounded
+        // (98.7% within 0.25 yd of MH2O), so a tile with liquid leaves and no MH2O can get one.
+        if (FindChunkData(adt, "MH2O") < 0)
+        {
+            byte[]? mh2o = BuildMh2oFromMprr(pm4Path);
+            if (mh2o is not null)
+                adt = AppendMh2o(adt, mh2o);
+        }
+
+        File.WriteAllBytes(outPath, TrimTrailingZeros(adt));
         return (replaced, kept);
+    }
+
+    /// <summary>
+    /// Builds an MH2O payload from the MPRR liquid leaves: one flat full-chunk layer per chunk that
+    /// carries liquid, at the mean leaf height. Returns null when the tile has no liquid leaves.
+    /// </summary>
+    private static byte[]? BuildMh2oFromMprr(string pm4Path)
+    {
+        IReadOnlyList<MprrBlock16> blocks = Pm4MprrAnalyzer.ParseFile(pm4Path);
+        var chunkHeights = new Dictionary<(int X, int Y), List<float>>();
+        foreach (MprrBlock16 block in blocks)
+        {
+            if (!block.IsLeaf || (block.HighFlags & 0x08) == 0) continue;
+            short raw = block.LiquidHeightQuarterYards;
+            if (raw == -1) continue;
+            int cx = block.MinX / 32, cy = block.MinY / 32;
+            if ((uint)cx >= 16u || (uint)cy >= 16u) continue;
+            if (!chunkHeights.TryGetValue((cx, cy), out List<float>? list))
+                chunkHeights[(cx, cy)] = list = [];
+            list.Add(raw / 4f);
+        }
+        if (chunkHeights.Count == 0) return null;
+
+        var headers = new byte[TileCount * 12];
+        using var ms = new MemoryStream();
+        ms.Write(headers);
+        foreach (var ((cx, cy), heights) in chunkHeights)
+        {
+            float z = heights.Average();
+            int index = (cy * 16) + cx;
+            int ofsData = (int)ms.Position;
+            var info = new byte[24];
+            BinaryPrimitives.WriteUInt16LittleEndian(info.AsSpan(0), 14); // HeightDepth
+            BinaryPrimitives.WriteUInt16LittleEndian(info.AsSpan(2), 0);  // flat heightLevel
+            BinaryPrimitives.WriteSingleLittleEndian(info.AsSpan(4), z);
+            BinaryPrimitives.WriteSingleLittleEndian(info.AsSpan(8), z);
+            BinaryPrimitives.WriteSingleLittleEndian(info.AsSpan(12), z);
+            info[16] = 0; info[17] = 0; info[18] = 8; info[19] = 8;
+            BinaryPrimitives.WriteUInt32LittleEndian(info.AsSpan(20), 0);
+            ms.Write(info);
+
+            BinaryPrimitives.WriteUInt32LittleEndian(headers.AsSpan(index * 12), (uint)ofsData);
+            BinaryPrimitives.WriteUInt32LittleEndian(headers.AsSpan((index * 12) + 4), 1);
+            BinaryPrimitives.WriteUInt32LittleEndian(headers.AsSpan((index * 12) + 8), 0);
+        }
+
+        byte[] payload = ms.ToArray();
+        Array.Copy(headers, 0, payload, 0, headers.Length);
+        return payload;
+    }
+
+    /// <summary>Appends an MH2O chunk and points MHDR.ofsMH2O at it.</summary>
+    private static byte[] AppendMh2o(byte[] adt, byte[] payload)
+    {
+        int mhdr = FindChunkData(adt, "MHDR");
+        if (mhdr < 0) return adt;
+
+        byte[] tag = FourCC.FromString("MH2O").ToFileBytes();
+        var result = new byte[adt.Length + 8 + payload.Length];
+        Array.Copy(adt, result, adt.Length);
+        int start = adt.Length;
+        Array.Copy(tag, 0, result, start, 4);
+        BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(start + 4), payload.Length);
+        Array.Copy(payload, 0, result, start + 8, payload.Length);
+
+        // MHDR.ofsMH2O is at dataStart + 40, relative to the MHDR data start.
+        BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(mhdr + 40), start - mhdr);
+        return result;
     }
 
     private static bool WriteGhostTile(
@@ -240,7 +324,7 @@ public sealed class MuseumPm4MapMerger
         List<(float X, float Y, float Z)> samples, float wlLiquidZ,
         float[,] neighbourField, List<string> warnings)
     {
-        byte[] adt = File.ReadAllBytes(museumPath);
+        byte[] adt = TrimTrailingZeros(File.ReadAllBytes(museumPath));
         int mcin = FindChunkData(adt, "MCIN");
         if (mcin < 0)
         {
@@ -292,7 +376,7 @@ public sealed class MuseumPm4MapMerger
         }
 
         if (replaced == 0) return false;
-        File.WriteAllBytes(outPath, adt);
+        File.WriteAllBytes(outPath, TrimTrailingZeros(adt));
         return true;
     }
 
@@ -620,6 +704,28 @@ public sealed class MuseumPm4MapMerger
         int v = data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16);
         if ((v & 0x800000) != 0) v -= 0x1000000;
         return v;
+    }
+
+    /// <summary>
+    /// Truncates trailing zero bytes after the last real chunk. 22 Museum ADTs carry 16..~400 zero
+    /// bytes there; the data itself is complete, only the padding makes a strict walk desync.
+    /// </summary>
+    private static byte[] TrimTrailingZeros(byte[] adt)
+    {
+        int pos = 0, lastEnd = 0;
+        while (pos + 8 <= adt.Length)
+        {
+            if (adt[pos] == 0 && adt[pos + 1] == 0 && adt[pos + 2] == 0 && adt[pos + 3] == 0)
+                break;
+            int size = ReadI32(adt, pos + 4);
+            if (size < 0 || pos + 8 + size > adt.Length) break;
+            lastEnd = pos + 8 + size;
+            pos = lastEnd;
+        }
+        if (lastEnd == 0 || lastEnd >= adt.Length) return adt;
+        var trimmed = new byte[lastEnd];
+        Array.Copy(adt, trimmed, lastEnd);
+        return trimmed;
     }
 
     private static int FindChunkData(byte[] data, string tag)
