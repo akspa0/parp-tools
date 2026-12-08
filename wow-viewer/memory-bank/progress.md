@@ -4,6 +4,40 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-08 — Spec 306 Phase 1/2: full-corpus MPRR completeness + hidden-byte probe
+
+Operator asked to run `mprr-leaf-shape` on **all** PM4 tiles, not a sample ("weird tiles"). Ran all
+616 files:
+- **114 are empty stubs** (`blocks=0`, `maxDepth=-1`), not parser gaps.
+- **All 502 tiles with data partition exactly** (0 gaps, 0 overlaps, all square power-of-two leaves).
+- **Depth varies by tile:** 288 reach 1×1 (depth 5), 127 depth 4 (2×2 min), 11 depth 3 (4×4 min),
+  76 flat depth 0 (all 32×32). The format supports 1×1; not every tile uses it. This corrects the
+  earlier 5-tile sample, which happened to pick only depth-5 tiles.
+- Receipt: `specs/306-pm4-mprr-signal-completeness/evidence/mprr-subdivision-depth-full-corpus-2026-12-08.md`.
+
+Hidden-byte probe on all 616 files (`mprr_hidden_byte_probe.py`): **+0x06/+0x07 are constant zero
+across 4,287,660 blocks**; every other byte maps to a known field (MPRL index/count, type, liquid
+height, bounds). Receipt: `specs/306-pm4-mprr-signal-completeness/evidence/mprr-hidden-byte-probe-2026-12-08.md`.
+
+Operator correction: PM4 "non-values" are often indexes/sentinels/windows, not padding. Added
+`mprr_index_sentinel_probe.py` (all 616 files): the MPRR leaf's `+0x00`/`+0x02` is a **validated
+in-bounds window into MPRL** — 133,482 non-empty windows, **0 out-of-bounds**, lengths 1–22; the
+3,114,391 count-0 leaves are valid empty windows. MPRL sentinels confirmed: 48,887/178,588 records
+carry the `+0x16 == 0x3FFF` interior marker. `+0x06` is constant 0 across 3,247,873 leaves — never a
+non-zero sentinel; either padding or an always-"none" sentinel this corpus cannot distinguish.
+Receipt: `specs/306-pm4-mprr-signal-completeness/evidence/mprr-index-sentinel-probe-2026-12-08.md`.
+
+Operator follow-ups: (a) hidden low-signal bands, (b) dead data / absent tiles. Two more probes:
+- **Absent-tile reconstruction** (`pm4_absent_tile_reconstruction_probe.py`, all 616): 1,114
+  cross-tile links point to **59 absent tiles**; each absent tile's existence, adjacency and a
+  surface-count lower bound are recoverable from the links (e.g. `29_47` ≥2,799 surfaces from 158
+  links; `47_16` ≥3,621). Receipt `evidence/pm4-absent-tile-reconstruction-2026-12-08.md`.
+- **Rare-bit probe** (`pm4_rare_bit_probe.py`, all 616): every rare-but-non-zero bit in MPRR/MPRL/
+  MSLK maps to a known field's value range (large child indices, float mantissa, known flags) — **no
+  unexplained hidden bit band**. Receipt `evidence/pm4-rare-bit-probe-2026-12-08.md`.
+
+No production code, training, GPU or status promotion.
+
 ## 2026-12-08 — Spec 306 authored: PM4/MPRR signal completeness + missing-ADT input
 
 Operator asked to add PM4 as an input signal for tiles lacking ADTs in the original development
