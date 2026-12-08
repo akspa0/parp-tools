@@ -4,6 +4,16 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-08 — Spec 309 map lineage forensics (water-band probe)
+
+Operator: ADTs carry a perimeter water band (Designer Island, DeadminesInstance) that fingerprints
+lineage and may hold stuffed erased terrain; build a lineage tool from chunk flags + MPRR leaf
+types. `adt_water_band_probe.py` Phase 0: development corpus 352 tiles, **no perimeter-only band**
+(49 perimeter-water tiles are fully-water ocean), development MCNK flag reads `0x8000` so the
+split-format flag layout is unpinned, and the dungeon maps are still in client MPQs. Spec/plan/tasks
+at `specs/309-map-lineage-forensics/`; receipt `evidence/water-band-probe-2026-12-08.md`.
+**Next:** pin the flag layout, extract DeadminesInstance/Designer Island, re-run.
+
 ## 2026-12-08 — Spec 308 weak-signal atlas + Spec 307 fast whole-field matcher
 
 Operator asked to farm erased/flattened tiles, mark them on the atlas, and derive a rehydration
