@@ -39,6 +39,13 @@ Operator follow-ups: (a) hidden low-signal bands, (b) dead data / absent tiles. 
   Real tile `14_50` → 3,166 collision triangles across 3 classes, valid 153,972-byte GLB; ghost mode
   → 59 absent tiles as diagnostic quads, valid 13,544-byte GLB. Viewer already has `Pm4GlbExporter`
   (live-world path); this is the headless proof path. Receipt `evidence/pm4-glb-export-2026-12-08.md`.
+- **Ghost-tile reconstruction from PM4 links (2026-12-08).** Operator rejected using the WoWMuseum
+  335-dev ADTs (untrusted). Reconstructed the absent tiles' **portal boundaries** from the PM4
+  cross-tile links: each link's `MspiFirstIndex`/`MspiIndexCount` window selects MSPI→MSPV portal
+  quads in the source tile; transformed to world space they are the absent tile's boundary. Result:
+  **44 of 59 absent tiles** have recoverable portal geometry (571 polygons), exported as a valid
+  93,952-byte GLB with 44 per-tile primitives. 15 tiles are anchor-only links (no portal quad).
+  This is real PM4-link data, not a third-party ADT. Receipt `evidence/ghost-portal-reconstruction-2026-12-08.md`.
 
 No production code, training, GPU or status promotion.
 
