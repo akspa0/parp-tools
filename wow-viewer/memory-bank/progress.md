@@ -4,6 +4,31 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-08 — Minimap/PM4 terrain-correlation discovery (read-only)
+
+Operator asked how to use PM4 + minimap data for deterministic full-res terrain reconstruction, and
+whether PM4↔WMO matching can omit WMOs from minimaps. Three premise corrections before probing:
+MPRR is a 512² classification quadtree (not a WDL-like heightmap); minimap-alone→height is already
+refuted (V24 L1 190.31 vs 1.31 baseline; Spec 264 land-only r=0.3345/MAE 31.74 yd); PM4↔WMO
+matching is partly built. Mandatory Titi upstream re-check: byte-identical to the 03:40 fetch.
+
+Delegated two disjoint read-only surveys (verified against source/receipts by the lead):
+`output/tmp/handoffs/2026-12-08-survey-A-minimap-height.md` and `...survey-B-pm4-wmo-masks.md`.
+Ran two existing zero-code CLI probes:
+- **steep↔shadow (MPRR↔minimap shading): BLOCKED** — both WDTs (source and Spec 305 A2 regenerated)
+  are stubs with no embedded tile data, so `AlphaWdtReader.TryReadTile` skips `14_50`/`13_28`. No
+  correlation claim; survey A's "14_50 has a WDT entry" assumption corrected.
+- **m2-terrain-footprint: REPRODUCED** — micro recall 0.6191 vs 0.1035 shuffled-placement /
+  0.2956 shuffled-label on 10 real tiles, bit-for-bit matching Spec 279 phase 2f. Union-level
+  placement/scale signal, not per-object identity (Q16 unchanged).
+
+Receipt: `specs/279-decode-pm4-format/evidence/minimap-pm4-terrain-correlation-discovery-2026-12-08.md`.
+Next bounded phases (operator chooses, no code written): P1 obtain a WDT with embedded Alpha tile
+data then re-run steep↔shadow; P2 MPRR-conditioned refinement vs bilinear against `height_257` with
+shuffled/flipped/wrong-tile controls; P3 split footprint probe into M2-only vs WMO-only overlap
+against `ObjectRoofMask256`/`ObjectContaminationMask256` with measured 512²→256² alignment.
+No training/GPU/harvest/capture; no runtime/visual proof; no local status promoted.
+
 ## 2026-12-08 — Sidebar wrapping, in-app Manual, Titi credit, PM4 upstream delta
 
 - **Horizontal scroll fixed in both docks.** `ViewerUiManager.DrawLeftDock`/`DrawRightDock` now wrap

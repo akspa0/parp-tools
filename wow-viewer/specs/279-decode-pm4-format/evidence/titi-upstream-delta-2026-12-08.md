@@ -72,6 +72,13 @@
   under-merge, cut remainder, unclassified ring gap).
 - No local probe was run this pass; no status promoted.
 
+## Re-check 2026-12-08 03:52 UTC
+
+Re-fetched upstream at the start of the terrain-correlation research task:
+`wow-viewer/output/tmp/titi-pm4-upstream-2026-12-08b.md`, 72,665 bytes, byte-identical to the
+03:40 fetch above (`git diff --no-index --stat` produced no changed-lines line). No new delta;
+the section-level and semantic deltas above remain current.
+
 ## Residual gaps
 
 - No local test of the new scores or the ruled-out alternatives was run; all numbers above are
