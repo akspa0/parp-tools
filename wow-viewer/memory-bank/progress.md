@@ -4,6 +4,24 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-08 — Spec 306 authored: PM4/MPRR signal completeness + missing-ADT input
+
+Operator asked to add PM4 as an input signal for tiles lacking ADTs in the original development
+corpus (2021 WoWMuseum restoration context), and to determine whether MPRR is fully decoded, whether
+hidden signals remain, and whether the 512×512 grid is subdivided as deeply as intended. Used Spec
+Kit: authored `specs/306-pm4-mprr-signal-completeness/{spec,plan,tasks}.md` and registered it in
+`specs/STATUS.md`. Four read-only phases: join manifest, MPRR completeness, hidden-signal probes,
+PM4 input contract.
+
+Ran the automated probe harness (`pm4 research status|next`) and the existing `mprr-leaf-shape` probe
+on 5 real tiles. **Subdivision-depth question answered:** maxDepth=5 (32→16→8→4→2→1) reaching 1×1
+leaves on every non-flat tile, exact partition (area 262,144, 0 gaps, 0 overlaps). The 512×512 grid
+is subdivided to the finest possible 1×1 cell; no hidden deeper leaves exist. `13_28` is a flat stub
+(maxDepth 0). Receipt: `specs/306-pm4-mprr-signal-completeness/evidence/mprr-subdivision-depth-2026-12-08.md`.
+Harness `next` recommends `P3 nodes` (path-node sub-unknowns) as the next ranked question. Full
+616-file corpus run (T005) and hidden-byte probes (Phase 2) remain queued. No production code,
+training, GPU or status promotion.
+
 ## 2026-12-08 — PM4↔minimap↔terrain correlation on real harvested data
 
 Corrected the prior discovery pass: the real data is the harvested corpora, not the stub

@@ -50,6 +50,7 @@ need operator visual proof.
 | [293 Layer-Driven ADT Restoration Workbench](293-layer-driven-adt-restoration/tasks.md) | Donor tile picker, per-tile Z settings, placed-tile labels | Draft; bounded Phase 1 slice landed; visual/save-load proof owed |
 | [304 PM4, WL*, LIT Forensics & Rendering](304-pm4-wl-lit-forensic-decode-and-rendering/spec.md) | PM4/WL*/LIT decode fixes, weld editor, weak-signal terrain | Phases 0–3, 4D, 4E source landed; T073 visual, Phase 4 LIT, 4C UI open; REA deferred |
 | [305 PM4 Field Investigation & Terrain Regeneration](305-pm4-investigation-regeneration/spec.md) | Source/topology receipt, field hypotheses, M2 footprints, regeneration | US1–US3 + Amendments A1–A3 complete; US4–US5 and trained refiner pending selection |
+| [306 PM4/MPRR Signal Completeness & Missing-ADT Input](306-pm4-mprr-signal-completeness/spec.md) | PM4 as input where no ADT; MPRR completeness, hidden signals, subdivision depth | Spec/plan/tasks authored; Phase 0–3 queued; no implementation |
 
 ## Operator verification owed on shipped code
 
