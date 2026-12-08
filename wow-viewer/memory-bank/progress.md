@@ -4,6 +4,21 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-07 — `wl-draft.md` liquid renderer rules + all-3-doc PM4 auto-sync
+
+- **Liquid renderer alignment (`wl-draft.md` §5.4):** added `WlDisplayProcessor.ComputeVertexNormals` (area-weighted
+  upward `+Z`) and `WlDisplayProcessor.ShouldSkipWlFragmentForBakedCoverage` (`MH2O`/`MCLQ > WL*` per-tile XY overlap)
+  in `WowViewer.Core.IO`; updated `LiquidRenderer.cs` (no `WorldScene`/`ViewerApp` members) to upload per-vertex normals,
+  suppress wave/caustic animation on `Magma`, enforce baked-over-`WL*` overlap arbitration (`ArbitrateWlAgainstBakedLiquids = true`),
+  and sort transparent liquid meshes back-to-front per frame. Updated `wl-draft.md` §7. `WoWViewer.csproj` + `Core.Tests`
+  build `0` errors (`VerifyUiReference` pass); `14/14` `WlDisplayProcessor|LiquidConvergence` tests pass. **Live visual
+  confirmation remains operator-owned.**
+- **Auto-sync all 3 PM4 docs:** extended `Pm4DocFactsUpdater.ManagedDocs` to `pm4-format-reference.md`,
+  `pm4-pd4-draft.md`, and `pm4-data-relationships.md` (marker-delimited section only; prose outside markers preserved),
+  added `T021` and `2D residuals` findings to both wiki drafts, and updated `research-harness-README.md` +
+  `Pm4DocFactsUpdaterTests.cs`. `31/31` `DocFactsUpdater|ResearchHarness|ResearchDrive` tests pass; `pm4 research docs --check`
+  reports all 3 docs `current`.
+
 ## 2026-12-07 — `2D residuals` probe + live driver run (Spec 279)
 
 Implemented `Pm4SteepnessGeneralityProbe` (`pm4 2d-residuals-whole-map-steepness-generality-mcnr`, `0ffd8186`) and

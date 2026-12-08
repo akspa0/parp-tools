@@ -2,6 +2,7 @@ using System.Numerics;
 using WoWViewer.Logging;
 using WoWViewer.Rendering;
 using Silk.NET.OpenGL;
+using WowViewer.Core.IO.Maps;
 
 namespace WoWViewer.Terrain;
 
@@ -21,16 +22,19 @@ public class LiquidRenderer : IDisposable
 
     // Per-chunk liquid meshes (from MCLQ/MH2O)
     private readonly List<LiquidMesh> _meshes = new();
+    private readonly Dictionary<(int tileX, int tileY), List<(Vector3 Min, Vector3 Max)>> _bakedBoundsByTile = new();
 
     // WL liquid body meshes (from loose WLW/WLQ/WLM files)
     private readonly List<LiquidMesh> _wlMeshes = new();
     private readonly Dictionary<(int tileX, int tileY), List<LiquidMesh>> _wlMeshesByTile = new();
     private readonly List<LiquidMesh> _wlExternalMeshes = new();
     private readonly HashSet<string> _hiddenWlBodies = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<(LiquidMesh Mesh, float DistSq)> _drawQueue = new();
 
     // Global toggles
     public bool ShowLiquid { get; set; } = true;
     public bool ShowWlLiquids { get; set; } = true;
+    public bool ArbitrateWlAgainstBakedLiquids { get; set; } = true;
     public bool ShowSelectedWlWireframeOverlay { get; set; } = true;
     public string? SelectedWlBodyKey { get; set; }
 
@@ -109,6 +113,13 @@ public class LiquidRenderer : IDisposable
             if (mesh != null)
             {
                 _meshes.Add(mesh);
+                var tileKey = (mesh.TileX, mesh.TileY);
+                if (!_bakedBoundsByTile.TryGetValue(tileKey, out var bakedList))
+                {
+                    bakedList = new List<(Vector3 Min, Vector3 Max)>();
+                    _bakedBoundsByTile.Add(tileKey, bakedList);
+                }
+                bakedList.Add((mesh.RawBoundsMin, mesh.RawBoundsMax));
                 added++;
             }
         }
@@ -121,6 +132,7 @@ public class LiquidRenderer : IDisposable
     /// </summary>
     public void RemoveChunksForTile(int tileX, int tileY)
     {
+        _bakedBoundsByTile.Remove((tileX, tileY));
         for (int i = _meshes.Count - 1; i >= 0; i--)
         {
             var mesh = _meshes[i];
@@ -178,6 +190,7 @@ public class LiquidRenderer : IDisposable
 
         int visibleTerrainMeshCount = 0;
         int visibleWlMeshCount = 0;
+        _drawQueue.Clear();
 
         if (renderTerrainLiquids)
         {
@@ -192,16 +205,13 @@ public class LiquidRenderer : IDisposable
                 if (!ShouldRenderMesh(mesh, cameraPos, maxRenderDistanceSq))
                     continue;
 
-                var (r, g, b, a) = GetLiquidColor(mesh.Type);
-                _shader.SetVec4("uLiquidColor", new Vector4(r, g, b, a));
-
-                _gl.BindVertexArray(mesh.Vao);
-                _gl.DrawElements(PrimitiveType.Triangles, mesh.IndexCount, DrawElementsType.UnsignedShort, null);
+                Vector3 center = 0.5f * (mesh.BoundsMin + mesh.BoundsMax);
+                _drawQueue.Add((mesh, Vector3.DistanceSquared(cameraPos, center)));
                 visibleTerrainMeshCount++;
             }
         }
 
-        // Render WL liquid bodies (loose project files)
+        // Render WL liquid bodies (loose project files) with strict MH2O/MCLQ > WL* overlap arbitration
         if (renderWlLiquids)
         {
             foreach (var mesh in EnumerateWlMeshesInRange(cameraPos, maxRenderDistance))
@@ -210,21 +220,39 @@ public class LiquidRenderer : IDisposable
                     continue;
                 if (!IsLiquidTypeVisible(mesh.Type))
                     continue;
+                if (renderTerrainLiquids && ArbitrateWlAgainstBakedLiquids && mesh.TileX >= 0 && mesh.TileY >= 0
+                    && _bakedBoundsByTile.TryGetValue((mesh.TileX, mesh.TileY), out var bakedBounds)
+                    && WlDisplayProcessor.ShouldSkipWlFragmentForBakedCoverage(mesh.RawBoundsMin, mesh.RawBoundsMax, bakedBounds))
+                    continue;
                 if (!ShouldRenderMesh(mesh, cameraPos, maxRenderDistanceSq))
                     continue;
 
-                var (r, g, b, a) = GetLiquidColor(mesh.Type);
-                _shader.SetVec4("uLiquidColor", new Vector4(r, g, b, a));
-
-                _gl.BindVertexArray(mesh.Vao);
-                _gl.DrawElements(PrimitiveType.Triangles, mesh.IndexCount,
-                    mesh.UseUint32Indices ? DrawElementsType.UnsignedInt : DrawElementsType.UnsignedShort, null);
+                Vector3 center = 0.5f * (mesh.BoundsMin + mesh.BoundsMax);
+                _drawQueue.Add((mesh, Vector3.DistanceSquared(cameraPos, center)));
                 visibleWlMeshCount++;
             }
-
-            if (ShowSelectedWlWireframeOverlay && !string.IsNullOrWhiteSpace(SelectedWlBodyKey))
-                RenderSelectedWlWireframe(view, proj, cameraPos, maxRenderDistance, maxRenderDistanceSq);
         }
+
+        // Sort overlapping transparent liquid meshes back-to-front (wl-draft.md §5.4 rule 6)
+        _drawQueue.Sort(static (a, b) => b.DistSq.CompareTo(a.DistSq));
+
+        for (int i = 0; i < _drawQueue.Count; i++)
+        {
+            LiquidMesh mesh = _drawQueue[i].Mesh;
+            var (r, g, b, a) = GetLiquidColor(mesh.Type);
+            _shader.SetVec4("uLiquidColor", new Vector4(r, g, b, a));
+            _shader.SetFloat("uWaveScale", mesh.Type == LiquidType.Magma ? 0.0f : 1.0f);
+
+            _gl.BindVertexArray(mesh.Vao);
+            _gl.DrawElements(
+                PrimitiveType.Triangles,
+                mesh.IndexCount,
+                mesh.UseUint32Indices ? DrawElementsType.UnsignedInt : DrawElementsType.UnsignedShort,
+                null);
+        }
+
+        if (renderWlLiquids && ShowSelectedWlWireframeOverlay && !string.IsNullOrWhiteSpace(SelectedWlBodyKey))
+            RenderSelectedWlWireframe(view, proj, cameraPos, maxRenderDistance, maxRenderDistanceSq);
 
         LastVisibleTerrainMeshCount = visibleTerrainMeshCount;
         LastVisibleWlMeshCount = visibleWlMeshCount;
@@ -326,8 +354,8 @@ public class LiquidRenderer : IDisposable
                 $"h[0]={liquid.Heights[0]:F2} h[40]={liquid.Heights[40]:F2} h[80]={liquid.Heights[80]:F2} " +
                 $"minH={liquid.MinHeight:F2} maxH={liquid.MaxHeight:F2} worldPos=({liquid.WorldPosition.X:F0},{liquid.WorldPosition.Y:F0},{liquid.WorldPosition.Z:F0})");
 
-        // Build vertex data: position(3) = 3 floats per vertex, 81 vertices
-        var vertices = new float[81 * 3];
+        // Build vertex positions: 81 vertices
+        var positions = new Vector3[81];
         for (int vy = 0; vy < 9; vy++)
         {
             for (int vx = 0; vx < 9; vx++)
@@ -341,10 +369,7 @@ public class LiquidRenderer : IDisposable
                 float worldY = liquid.WorldPosition.Y - vx * cellSize;
 
                 // MCLQ heights are absolute world Z values — same convention as terrain MCVT.
-                // No negation needed; terrain uses heights directly (TerrainMeshBuilder line 65).
-                vertices[idx * 3 + 0] = worldX;
-                vertices[idx * 3 + 1] = worldY;
-                vertices[idx * 3 + 2] = height;
+                positions[idx] = new Vector3(worldX, worldY, height);
             }
         }
 
@@ -352,6 +377,7 @@ public class LiquidRenderer : IDisposable
         // Per 0.8.0 Ghidra spec: (tileFlag & 0x0F) == 0x0F means no liquid at that tile.
         // If TileFlags is null (Alpha 0.5.3), render all 64 quads.
         var indices = new List<ushort>(64 * 6);
+        var intIndices = new List<int>(64 * 6);
         for (int ty = 0; ty < 8; ty++)
         {
             for (int tx = 0; tx < 8; tx++)
@@ -374,10 +400,24 @@ public class LiquidRenderer : IDisposable
                 // Two triangles per quad
                 indices.Add(tl); indices.Add(bl); indices.Add(tr);
                 indices.Add(tr); indices.Add(bl); indices.Add(br);
+                intIndices.Add(tl); intIndices.Add(bl); intIndices.Add(tr);
+                intIndices.Add(tr); intIndices.Add(bl); intIndices.Add(br);
             }
         }
 
         if (indices.Count == 0) return null;
+
+        Vector3[] normals = WlDisplayProcessor.ComputeVertexNormals(positions, intIndices.ToArray());
+        var vertices = new float[81 * 6];
+        for (int i = 0; i < 81; i++)
+        {
+            vertices[i * 6 + 0] = positions[i].X;
+            vertices[i * 6 + 1] = positions[i].Y;
+            vertices[i * 6 + 2] = positions[i].Z;
+            vertices[i * 6 + 3] = normals[i].X;
+            vertices[i * 6 + 4] = normals[i].Y;
+            vertices[i * 6 + 5] = normals[i].Z;
+        }
 
         // Upload to GPU
         uint vao = _gl.GenVertexArray();
@@ -395,9 +435,11 @@ public class LiquidRenderer : IDisposable
         fixed (ushort* ptr = indexArray)
             _gl.BufferData(BufferTargetARB.ElementArrayBuffer, (nuint)(indexArray.Length * sizeof(ushort)), ptr, BufferUsageARB.StaticDraw);
 
-        // Position attribute: location 0, 3 floats, stride = 12
-        _gl.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, 3 * sizeof(float), (void*)0);
+        // Position (location 0) + Normal (location 1), stride = 24 bytes
+        _gl.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, 6 * sizeof(float), (void*)0);
         _gl.EnableVertexAttribArray(0);
+        _gl.VertexAttribPointer(1, 3, VertexAttribPointerType.Float, false, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+        _gl.EnableVertexAttribArray(1);
 
         _gl.BindVertexArray(0);
 
@@ -417,6 +459,8 @@ public class LiquidRenderer : IDisposable
             Type = liquid.Type,
             TileX = liquid.TileX,
             TileY = liquid.TileY,
+            RawBoundsMin = new Vector3(minX, minY, liquid.MinHeight),
+            RawBoundsMax = new Vector3(maxX, maxY, liquid.MaxHeight),
             BoundsMin = new Vector3(minX, minY, minZ),
             BoundsMax = new Vector3(maxX, maxY, maxZ)
         };
@@ -427,23 +471,27 @@ public class LiquidRenderer : IDisposable
         string vertSrc = @"
 #version 330 core
 layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
 
 uniform mat4 uModel;
 uniform mat4 uView;
 uniform mat4 uProj;
 uniform float uTime;
+uniform float uWaveScale;
 
 out vec3 vWorldPos;
+out vec3 vNormal;
 
 void main() {
     vec3 pos = aPos;
-    // Gentle wave animation
-    float wave = sin(pos.x * 0.3 + uTime * 1.5) * 0.15
-               + cos(pos.y * 0.25 + uTime * 1.2) * 0.10;
+    // Gentle wave animation (suppressed for magma crusts per wl-draft.md §5.4)
+    float wave = (sin(pos.x * 0.3 + uTime * 1.5) * 0.15
+                + cos(pos.y * 0.25 + uTime * 1.2) * 0.10) * uWaveScale;
     pos.z += wave;
 
     vec4 worldPos = uModel * vec4(pos, 1.0);
     vWorldPos = worldPos.xyz;
+    vNormal = normalize(aNormal);
     gl_Position = uProj * uView * worldPos;
 }
 ";
@@ -451,6 +499,7 @@ void main() {
         string fragSrc = @"
 #version 330 core
 in vec3 vWorldPos;
+in vec3 vNormal;
 
 uniform vec4 uLiquidColor;
 uniform vec3 uCameraPos;
@@ -461,6 +510,7 @@ uniform vec3 uFogColor;
 uniform float uFogStart;
 uniform float uFogEnd;
 uniform float uTime;
+uniform float uWaveScale;
 
 out vec4 FragColor;
 
@@ -469,9 +519,9 @@ void main() {
     vec3 baseColor = uLiquidColor.rgb;
     float baseAlpha = uLiquidColor.a;
 
-    // Simple specular highlight on water surface
+    // Specular highlight from per-vertex patch normal (wl-draft.md §5.4)
     vec3 viewDir = normalize(uCameraPos - vWorldPos);
-    vec3 normal = vec3(0.0, 0.0, 1.0); // Flat water surface normal
+    vec3 normal = normalize(vNormal);
     vec3 lightDir = normalize(uLightDir);
     vec3 halfDir = normalize(viewDir + lightDir);
     float spec = pow(max(dot(normal, halfDir), 0.0), 32.0);
@@ -481,10 +531,10 @@ void main() {
     vec3 lighting = uAmbientColor + uLightColor * diff;
     vec3 litColor = baseColor * lighting + uLightColor * spec * 0.3;
 
-    // Animated caustic pattern (subtle)
+    // Animated caustic pattern (suppressed on magma crusts)
     float caustic = sin(vWorldPos.x * 1.2 + uTime * 2.0)
                   * cos(vWorldPos.y * 1.1 + uTime * 1.8) * 0.5 + 0.5;
-    litColor += vec3(caustic * 0.05);
+    litColor += vec3(caustic * 0.05 * uWaveScale);
 
     // Fog
     float dist = length(vWorldPos - uCameraPos);
@@ -594,13 +644,18 @@ void main() {
 
     private unsafe LiquidMesh? UploadWlFragment(WlLiquidBody body, WlLiquidTileFragment fragment)
     {
-        var verts = new float[fragment.Vertices.Length * 3];
+        Vector3[] normals = WlDisplayProcessor.ComputeVertexNormals(fragment.Vertices, fragment.Indices);
+        var verts = new float[fragment.Vertices.Length * 6];
         for (int i = 0; i < fragment.Vertices.Length; i++)
         {
             Vector3 vertex = fragment.Vertices[i];
-            verts[i * 3 + 0] = vertex.X;
-            verts[i * 3 + 1] = vertex.Y;
-            verts[i * 3 + 2] = vertex.Z;
+            Vector3 normal = normals[i];
+            verts[i * 6 + 0] = vertex.X;
+            verts[i * 6 + 1] = vertex.Y;
+            verts[i * 6 + 2] = vertex.Z;
+            verts[i * 6 + 3] = normal.X;
+            verts[i * 6 + 4] = normal.Y;
+            verts[i * 6 + 5] = normal.Z;
         }
 
         uint vao = _gl.GenVertexArray();
@@ -616,8 +671,10 @@ void main() {
         fixed (int* ptr = fragment.Indices)
             _gl.BufferData(BufferTargetARB.ElementArrayBuffer, (nuint)(fragment.Indices.Length * sizeof(int)), ptr, BufferUsageARB.StaticDraw);
 
-        _gl.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, 3 * sizeof(float), (void*)0);
+        _gl.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, 6 * sizeof(float), (void*)0);
         _gl.EnableVertexAttribArray(0);
+        _gl.VertexAttribPointer(1, 3, VertexAttribPointerType.Float, false, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+        _gl.EnableVertexAttribArray(1);
         _gl.BindVertexArray(0);
 
         return new LiquidMesh
@@ -633,6 +690,8 @@ void main() {
             WlBodyKey = body.BodyKey,
             WlBodyName = body.Name,
             WlSourcePath = body.SourcePath,
+            RawBoundsMin = fragment.BoundsMin,
+            RawBoundsMax = fragment.BoundsMax,
             BoundsMin = fragment.BoundsMin - new Vector3(LiquidVisibilityPadding),
             BoundsMax = fragment.BoundsMax + new Vector3(LiquidVisibilityPadding)
         };
@@ -679,6 +738,8 @@ void main() {
         foreach (var mesh in _meshes)
             mesh.Dispose(_gl);
         _meshes.Clear();
+        _bakedBoundsByTile.Clear();
+        _drawQueue.Clear();
         foreach (var mesh in _wlMeshes)
             mesh.Dispose(_gl);
         _wlMeshes.Clear();
@@ -721,6 +782,8 @@ internal class LiquidMesh
     public string? WlBodyKey { get; init; }
     public string? WlBodyName { get; init; }
     public string? WlSourcePath { get; init; }
+    public Vector3 RawBoundsMin { get; init; }
+    public Vector3 RawBoundsMax { get; init; }
     public Vector3 BoundsMin { get; init; }
     public Vector3 BoundsMax { get; init; }
 

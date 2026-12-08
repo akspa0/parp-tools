@@ -113,6 +113,74 @@ public static class WlDisplayProcessor
         return changed;
     }
 
+    /// <summary>
+    /// Computes area-weighted upward-facing (+Z) per-vertex normals for a liquid mesh.
+    /// Triangles whose face normal points downward (-Z) are flipped before accumulation so
+    /// mixed or downward-wound quads still shade upward, matching <c>wl-draft.md</c> §5.1/§5.4.
+    /// Degenerate or unreferenced vertices fall back to <see cref="Vector3.UnitZ"/>.
+    /// </summary>
+    public static Vector3[] ComputeVertexNormals(ReadOnlySpan<Vector3> vertices, ReadOnlySpan<int> indices)
+    {
+        var normals = new Vector3[vertices.Length];
+        if (vertices.Length == 0)
+            return normals;
+
+        for (int i = 0; i + 2 < indices.Length; i += 3)
+        {
+            int ia = indices[i];
+            int ib = indices[i + 1];
+            int ic = indices[i + 2];
+            if ((uint)ia >= (uint)vertices.Length
+                || (uint)ib >= (uint)vertices.Length
+                || (uint)ic >= (uint)vertices.Length)
+            {
+                continue;
+            }
+
+            Vector3 a = vertices[ia];
+            Vector3 b = vertices[ib];
+            Vector3 c = vertices[ic];
+            Vector3 face = Vector3.Cross(b - a, c - a);
+            if (face.Z < 0f)
+                face = -face;
+
+            normals[ia] += face;
+            normals[ib] += face;
+            normals[ic] += face;
+        }
+
+        for (int i = 0; i < normals.Length; i++)
+        {
+            Vector3 n = normals[i];
+            float lenSq = n.LengthSquared();
+            normals[i] = lenSq > 1e-12f ? n / MathF.Sqrt(lenSq) : Vector3.UnitZ;
+        }
+
+        return normals;
+    }
+
+    /// <summary>
+    /// Returns true when a WL* fragment's unpadded XY bounds overlap any baked (<c>MH2O</c>/<c>MCLQ</c>)
+    /// liquid chunk bounds on the same tile, enforcing strict <c>MH2O &gt; MCLQ &gt; WL*</c> priority.
+    /// </summary>
+    public static bool ShouldSkipWlFragmentForBakedCoverage(
+        Vector3 wlMin,
+        Vector3 wlMax,
+        IReadOnlyList<(Vector3 Min, Vector3 Max)>? bakedBounds)
+    {
+        if (bakedBounds is null || bakedBounds.Count == 0)
+            return false;
+
+        for (int i = 0; i < bakedBounds.Count; i++)
+        {
+            (Vector3 min, Vector3 max) = bakedBounds[i];
+            if (wlMin.X <= max.X && wlMax.X >= min.X && wlMin.Y <= max.Y && wlMax.Y >= min.Y)
+                return true;
+        }
+
+        return false;
+    }
+
     private static bool IsBelowOriginal(Vector3 vertex, Func<float, float, float> terrainHeight)
     {
         float ground = terrainHeight(vertex.X, vertex.Y);

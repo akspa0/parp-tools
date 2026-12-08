@@ -192,7 +192,7 @@ Reverse `vertices[15-i]` to get `heights4x4`, bilinearly upsample to 9×9 (`u = 
 - Core models: canonical `WowViewer.Core/Maps/WlFile.cs` (`WlFileDocument` / `WlBlockRecord` / `WlWeldLink`), `WowViewer.Core.IO/Maps/WlFileReader.cs` and byte-exact `Maps/WlFileWriter.cs`. Spec 304 Phase 1 (2026-12-05) deleted the duplicate `WowViewer.Core.IO/Liquids/WlFile.cs` and migrated `Liquids/WlToLiquidConverter.cs`; the writer round-trips all 70/70 real WL* files byte-exactly.
 - Rasterizer: `WowViewer.Core.IO/Maps/WlLiquidRasterizer.cs`, `AdtTensorPackBuilder.cs`, `LiquidBasicTypePackBuilder.cs`.
 - Loader: `wow-viewer/src/viewer/WoWViewer/Terrain/WlLiquidLoader.cs` — default transform must be WoW-aligned; the legacy `SwapXYBeforeRotation = false` path is retained only as a diagnostic toggle.
-- Renderer: `LiquidRenderer.cs` currently uses flat normals `(0,0,1)`, applies wave animation uniformly to all types, and draws `_meshes` and `_wlMeshes` in one pass without sorting or deduplication.
+- Renderer: `LiquidRenderer.cs` computes area-weighted upward (`+Z`) per-vertex normals via `WlDisplayProcessor.ComputeVertexNormals`, suppresses wave/caustic animation for `Magma`, arbitrates `MH2O`/`MCLQ > WL*` overlaps per tile via `WlDisplayProcessor.ShouldSkipWlFragmentForBakedCoverage` (`ArbitrateWlAgainstBakedLiquids = true` by default), and sorts transparent liquid meshes back-to-front per frame (live visual confirmation remains operator-owned).
 - Weld/Unweld editing (`WlEditService` + `WlOverlayWorkbench`) shipped in Spec 304 Phase 3 (2026-12-05) after Phase 1 core consolidation; live visual confirmation remains operator-owned.
 
 ---

@@ -130,16 +130,16 @@ eligibility rules as `next`, restricted to unregistered rows) and prints a struc
 it in the manifest, then re-run `drive`. `--output <json>` writes the spec (repo-contained); without it
 the spec is printed to stdout only.
 
-### `docs` — regenerate the compact per-chunk facts table in the research reference
+### `docs` — regenerate the compact per-chunk facts table in the managed PM4 docs
 
-`docs` rebuilds one marker-delimited section in the single managed research reference from the §9.2
+`docs` rebuilds one marker-delimited section in the three managed PM4 documents from the §9.2
 receipts under `specs/279-decode-pm4-format/evidence/`:
 
 - [`docs/research/pm4-format-reference.md`](../../../docs/research/pm4-format-reference.md)
+- [`docs/wowdev-wiki/pm4-pd4-draft.md`](../../../docs/wowdev-wiki/pm4-pd4-draft.md)
+- [`docs/wowdev-wiki/pm4-data-relationships.md`](../../../docs/wowdev-wiki/pm4-data-relationships.md)
 
-The wiki drafts ([`pm4-pd4-draft.md`](../../../docs/wowdev-wiki/pm4-pd4-draft.md) and
-[`pm4-data-relationships.md`](../../../docs/wowdev-wiki/pm4-data-relationships.md)) are hand-curated
-full specs and are **never** written by this automation.
+All hand-curated prose outside the markers in those documents is preserved untouched.
 
 The section is bounded by `<!-- PM4-DOC-FACTS:BEGIN -->` / `<!-- PM4-DOC-FACTS:END -->` and is replaced
 wholesale on every run, so regeneration is idempotent. It is a compact per-chunk summary: one row per
@@ -210,10 +210,9 @@ Re-running `run` against the same corpus should produce byte-identical probe rep
 - **Prove runtime, visual, FPS, audio or real-client behaviour.** Builds, unit tests and read-only
   probes are not such proof (SC-005).
 - **Auto-promote statuses, auto-check tasks, or edit the register, spec, tasks or memory bank.** The
-  only documentation it writes is the marker-delimited compact per-chunk facts table in the managed
-  research reference; all other prose in that file is untouched, and the hand-curated wiki drafts are
-  never written. It also writes JSON reports under the managed output root and optional `--output`
-  files.
+  only documentation it writes is the marker-delimited compact per-chunk facts table in the three
+  managed PM4 documents; all hand-curated prose outside the markers is untouched. It also writes
+  JSON reports under the managed output root and optional `--output` files.
 - **Claim full PM4 comprehension.** Open and operator-blocked rows remain; the harness reports them.
 - **Decide a semantic question.** A passing probe is a measurement with controls, not a decoded field
   meaning; status changes require a human-authored §9.2 receipt and primary-agent integration.
@@ -225,9 +224,9 @@ Automated by `drive`/`spec`:
 - Selecting the next question (`next` ranking) and running only its registered probe.
 - Writing the §9.2 receipt **stub** from the probe's JSON report and setting the manifest `probed`
   flag (and optionally committing the receipt, changed docs and manifest).
-- Regenerating the marker-delimited compact per-chunk facts table in the research reference after
-  every successful probe run, and on demand with `pm4 research docs`. The wiki drafts are hand-curated
-  and are never written.
+- Regenerating the marker-delimited compact per-chunk facts table in the three managed PM4 documents
+  after every successful probe run, and on demand with `pm4 research docs`. Hand-curated prose
+  outside the markers is preserved untouched.
 - Emitting a structured probe spec for the next unregistered question, including a ready-to-paste
   manifest registration entry.
 

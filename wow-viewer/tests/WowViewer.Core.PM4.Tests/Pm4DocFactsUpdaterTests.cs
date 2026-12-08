@@ -127,11 +127,51 @@ public sealed class Pm4DocFactsUpdaterTests : IDisposable
     }
 
     [Fact]
-    public void ManagedDocs_OnlyResearchReference()
+    public void ManagedDocs_CoversReferenceAndWikiDrafts()
     {
-        Assert.Single(Pm4DocFactsUpdater.ManagedDocs);
+        Assert.Equal(3, Pm4DocFactsUpdater.ManagedDocs.Length);
         Assert.Contains("wow-viewer/docs/research/pm4-format-reference.md", Pm4DocFactsUpdater.ManagedDocs);
-        Assert.DoesNotContain(Pm4DocFactsUpdater.ManagedDocs, d => d.Contains("wowdev-wiki", StringComparison.Ordinal));
+        Assert.Contains("wow-viewer/docs/wowdev-wiki/pm4-pd4-draft.md", Pm4DocFactsUpdater.ManagedDocs);
+        Assert.Contains("wow-viewer/docs/wowdev-wiki/pm4-data-relationships.md", Pm4DocFactsUpdater.ManagedDocs);
+    }
+
+    [Fact]
+    public void MultiDocUpdate_WritesIdempotentSectionsWithPerDocRelativeLinks()
+    {
+        string[] docs =
+        [
+            DocRel,
+            "wow-viewer/docs/wowdev-wiki/pm4-pd4-draft.md",
+            "wow-viewer/docs/wowdev-wiki/pm4-data-relationships.md",
+        ];
+        foreach (string rel in docs)
+        {
+            string full = Path.Combine(_dir, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, "# Curated heading\n\nExisting prose.\n");
+        }
+
+        var opts = new Pm4DocFactsUpdater.Options
+        {
+            RepoRoot = _dir,
+            EvidenceRelativePath = EvidenceRel,
+            DocPaths = docs,
+        };
+
+        Pm4DocFactsUpdater.UpdateResult first = Pm4DocFactsUpdater.Update(opts);
+        Assert.All(first.Docs, d => Assert.True(d.Changed));
+        foreach (string rel in docs)
+        {
+            string text = File.ReadAllText(Path.Combine(_dir, rel));
+            Assert.Contains("Existing prose.", text, StringComparison.Ordinal);
+            Assert.Equal(1, Count(text, Pm4DocFactsUpdater.BeginMarker));
+            Assert.Equal(1, Count(text, Pm4DocFactsUpdater.EndMarker));
+            Assert.Contains("phase-test-mslk-2026-12-07.md", text, StringComparison.Ordinal);
+        }
+
+        Pm4DocFactsUpdater.UpdateResult second = Pm4DocFactsUpdater.Update(opts);
+        Assert.False(second.Stale);
+        Assert.All(second.Docs, d => Assert.False(d.Changed));
     }
 
     [Fact]

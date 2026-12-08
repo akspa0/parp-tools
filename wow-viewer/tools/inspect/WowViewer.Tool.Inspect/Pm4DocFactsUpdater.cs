@@ -3,17 +3,19 @@ using System.Text;
 namespace WowViewer.Tool.Inspect;
 
 /// <summary>
-/// Regenerates one marker-delimited "Measured facts" section in the PM4 research reference from the
-/// §9.2 receipts under the Spec 279 evidence directory. Read-only on all PM4/ADT/WMO/M2 source data
-/// and client roots: the only inputs are markdown receipts and the only output is the single managed
-/// markdown document.
+/// Regenerates one marker-delimited "Measured facts" section in the three managed PM4 documents from
+/// the §9.2 receipts under the Spec 279 evidence directory. Read-only on all PM4/ADT/WMO/M2 source
+/// data and client roots: the only inputs are markdown receipts and the only outputs are the three
+/// managed markdown documents (marker-bounded section only; hand-curated prose outside the markers
+/// is preserved untouched).
 /// </summary>
 /// <remarks>
 /// The section is a compact per-chunk summary: one row per PM4 chunk carrying the single most
 /// important measured fact (the disposition, the key number and a relative link to the receipt). A
 /// chunk with no probe finding gets "no probe finding recorded". No status, open question, next test
-/// or editorial is emitted. The wiki drafts are hand-curated and are never written. Replacement is
-/// idempotent because the section is bounded by explicit HTML markers.
+/// or editorial is emitted. Replacement is idempotent because the section is bounded by explicit
+/// HTML markers in <c>pm4-format-reference.md</c>, <c>pm4-pd4-draft.md</c>, and
+/// <c>pm4-data-relationships.md</c>.
 /// </remarks>
 internal static class Pm4DocFactsUpdater
 {
@@ -24,6 +26,8 @@ internal static class Pm4DocFactsUpdater
     internal static readonly string[] ManagedDocs =
     [
         "wow-viewer/docs/research/pm4-format-reference.md",
+        "wow-viewer/docs/wowdev-wiki/pm4-pd4-draft.md",
+        "wow-viewer/docs/wowdev-wiki/pm4-data-relationships.md",
     ];
 
     /// <summary>Fixed chunk order; every chunk gets exactly one row group in the generated section.</summary>
