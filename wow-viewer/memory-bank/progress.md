@@ -35,6 +35,10 @@ Operator follow-ups: (a) hidden low-signal bands, (b) dead data / absent tiles. 
 - **Rare-bit probe** (`pm4_rare_bit_probe.py`, all 616): every rare-but-non-zero bit in MPRR/MPRL/
   MSLK maps to a known field's value range (large child indices, float mantissa, known flags) — **no
   unexplained hidden bit band**. Receipt `evidence/pm4-rare-bit-probe-2026-12-08.md`.
+- **Headless PM4→GLB export** (`pm4_glb_export.py`): pure-Python glTF 2.0 writer (no external lib).
+  Real tile `14_50` → 3,166 collision triangles across 3 classes, valid 153,972-byte GLB; ghost mode
+  → 59 absent tiles as diagnostic quads, valid 13,544-byte GLB. Viewer already has `Pm4GlbExporter`
+  (live-world path); this is the headless proof path. Receipt `evidence/pm4-glb-export-2026-12-08.md`.
 
 No production code, training, GPU or status promotion.
 
