@@ -49,6 +49,12 @@ public static class Pm4InvestigationCommandSupport
             return;
         }
 
+        if (args[0] == "wdl-search")
+        {
+            RunWdlSearch(args);
+            return;
+        }
+
         if (args[0] != "source-topology")
         {
             ShowUsage();
@@ -368,6 +374,77 @@ public static class Pm4InvestigationCommandSupport
                 $"{t.PortalMinZ,7:F1}..{t.PortalMaxZ,7:F1},{t.PortalMeanZ,7:F1}  " +
                 $"{t.WdlMinZ,7:F1}..{t.WdlMaxZ,7:F1},{t.WdlMeanZ,7:F1}  " +
                 $"{t.MeanAbsDelta,8:F2} {t.Correlation,6:F3} {t.MinDelta,8:F2}");
+        }
+    }
+
+    private static void RunWdlSearch(string[] args)
+    {
+        string? devPath = null, donorPath = null;
+        int tolerance = 0;
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--dev-wdl": devPath = Next(args, ref i); break;
+                case "--donor-wdl": donorPath = Next(args, ref i); break;
+                case "--tolerance":
+                    if (int.TryParse(Next(args, ref i), out int t)) tolerance = t;
+                    break;
+                default:
+                    Console.Error.WriteLine($"Unknown option: {args[i]}");
+                    Environment.ExitCode = 1;
+                    return;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(devPath) || string.IsNullOrWhiteSpace(donorPath))
+        {
+            Console.Error.WriteLine("--dev-wdl and --donor-wdl are required for wdl-search.");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        var dev = WowViewer.Core.IO.Maps.WdlSummaryReader.Read(devPath);
+        var donor = WowViewer.Core.IO.Maps.WdlSummaryReader.Read(donorPath);
+        Console.WriteLine($"development tiles: {dev.TileCount}");
+        Console.WriteLine($"donor tiles: {donor.TileCount}");
+
+        int exact = 0, near = 0;
+        var pairs = new List<(int Dx, int Dy, int Nx, int Ny, int Delta)>();
+        foreach (var d in dev.Tiles)
+        {
+            int best = int.MaxValue;
+            WowViewer.Core.Maps.WdlTileSummary? bestTile = null;
+            foreach (var n in donor.Tiles)
+            {
+                int maxDelta = 0;
+                for (int k = 0; k < WowViewer.Core.Maps.WdlTileSummary.OuterHeightCount; k++)
+                {
+                    int delta = Math.Abs(d.OuterHeights[k] - n.OuterHeights[k]);
+                    if (delta > maxDelta) maxDelta = delta;
+                    if (maxDelta >= best) break;
+                }
+                if (maxDelta < best)
+                {
+                    best = maxDelta;
+                    bestTile = n;
+                    if (best == 0) break;
+                }
+            }
+            if (bestTile is null) continue;
+            pairs.Add((d.TileX, d.TileY, bestTile.TileX, bestTile.TileY, best));
+            if (best == 0) exact++;
+            else if (best <= tolerance) near++;
+        }
+
+        Console.WriteLine($"exact WDL matches (max|dZ| = 0): {exact}");
+        Console.WriteLine($"near WDL matches (0 < max|dZ| <= {tolerance} shorts): {near}");
+        if (pairs.Count > 0)
+        {
+            double median = pairs.Select(p => p.Delta).OrderBy(v => v).ElementAt(pairs.Count / 2);
+            Console.WriteLine($"median best max|dZ|: {median:F0} shorts ({median / 8.0:F2} yd)");
+            foreach (var p in pairs.Where(p => p.Delta == 0).Take(20))
+                Console.WriteLine($"  exact: {p.Dx}_{p.Dy} -> {p.Nx}_{p.Ny}");
         }
     }
 
