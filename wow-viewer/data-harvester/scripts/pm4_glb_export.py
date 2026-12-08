@@ -225,7 +225,9 @@ def export_tile(pm4_path: Path, output_path: Path) -> None:
         if fan.max() >= len(verts):
             continue
         def to_world(v):
-            return np.array([MAP_ORIGIN - v[0], v[2], MAP_ORIGIN - v[1]], dtype=np.float32)
+            # Raw MSVT is already world-space in 0..34133 with raw Y = world X (tile X axis)
+            # and raw X = world Y (tile Y axis). glTF is Y-up: (worldX, height, worldY).
+            return np.array([v[1], v[2], v[0]], dtype=np.float32)
         v0 = to_world(verts[fan[0]])
         for k in range(1, index_count - 1):
             by_class[group_key].append((v0, to_world(verts[fan[k]]), to_world(verts[fan[k + 1]])))
@@ -301,8 +303,9 @@ def export_ghost(output_path: Path, resolution: int = 64) -> None:
                     ok = False
                     break
                 v = mspv[vi]
-                # world = (MapOrigin - x, MapOrigin - y, z)
-                poly.append(np.array([MAP_ORIGIN - v[0], MAP_ORIGIN - v[1], v[2]], dtype=np.float32))
+                # Raw MSPV is world-space in 0..34133: raw Y = world X, raw X = world Y.
+                # glTF Y-up: (worldX, height, worldY) = (raw Y, raw Z, raw X).
+                poly.append(np.array([v[1], v[2], v[0]], dtype=np.float32))
             if ok and len(poly) >= 2:
                 portals[(tx, ty)].append(poly)
 

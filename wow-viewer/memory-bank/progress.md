@@ -48,6 +48,14 @@ Operator follow-ups: (a) hidden low-signal bands, (b) dead data / absent tiles. 
   `wow-viewer/output/exports/pm4_glb/ghost_portals.glb` (viewer export convention, not temp). 15
   tiles are anchor-only links (no portal quad). Real PM4-link data, not a third-party ADT. Receipt
   `evidence/ghost-portal-reconstruction-2026-12-08.md`.
+- **Merged Museum + PM4-restored development map (2026-12-08).** `inspect pm4-investigation
+  export-folder` generated 616 PM4-derived LK ADTs (all inferred, no donor). `merge_museum_pm4_map.py`
+  copied the Museum map folder (2,303 ADTs), overlaid the 616 PM4 ADTs, copied the 616 PM4 files
+  (SHA-256 intact), and merged the WDTs (union 2,361 tiles). Output
+  `wow-viewer/output/exports/merged_development/`: 2,364 ADTs, 616 PM4 files, valid LK WDT
+  (MVER/MPHD/MAIN/MWMO/MODF). Sample PM4 ADT passes `inspect adt validate` (267 chunks, 256 MCNKs).
+  **Tradeoff:** PM4 ADTs are terrain-only, so the 552 overlapping Museum ADTs lose their MDDF/MODF
+  objects; 1,751 Museum-only tiles keep theirs. Receipt `evidence/merged-museum-pm4-map-2026-12-08.md`.
 
 No production code, training, GPU or status promotion.
 
