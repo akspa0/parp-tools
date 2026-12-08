@@ -20,6 +20,7 @@ Read this first. Every item below has a local §9.2 receipt; no item rests on bu
 - **`MDSF.word0` → `MSUR` index and `MDSF.word1` → `MDOS` index both hold `2,684/2,684 = 1.0000`.** All addressed surfaces are destructible class `0x10–0x15`; `MDSF.word1` addresses a placement uniqueId `2,684/2,684 = 1.0000`. Three of four wrong-domain controls do not separate (homogeneous populations). [Receipt](../../specs/279-decode-pm4-format/evidence/phase-3a-mdos-mdsf-association-2026-12-07.md)
 - **`MSLK.Subtype` is a zero-based source polygon edge ordinal; `GroupObjectId` is not a direct point index (`T021`).** Across `502` files (`1,273,335` window links), `source-zero-based` separates strongly (`OtherBnd = 674,013`, `AuxEdge = 143,325`, `AuxPlane = 536,142` vs `source-shift-1-control` `137`/`71`/`3,120`), while all 12 `GroupObjectId` point-index candidates stay ≤ `0.2%` or lose to `source-MSCN-hashed-control` (`source-MSCN` `Both = 1` vs `209`; `source-MPRL-raw` `0`). [Drive report](../../specs/279-decode-pm4-format/evidence/research-drive-T021-2026-12-07.md)
 - **MPRR small-leaf steepness correlation generalizes whole-map (`280` companion ADTs), and the `MVER`/`MCNR` conflict is resolved (`2D residuals`).** Across `502` MPRR tiles (`280` with companion root ADTs; `33_38`/`42_49` absent), `201/207` subdivided steep tiles have `small > large` (`187` at `≥ 2×`), corpus small-leaf steep rate `0.2571` vs large-leaf `0.0251` (`10.24×` enrichment; `14_50` reproduces `57.98×`; all 6 controls pass). Across all `280/280` ADTs (`3,512,320` samples), `MVER` chunk size at `+4` is `4` while `MVER` version payload at `+8` is `18`, and `MCVT` normal Z matches `MCNR` byte `+2` (`MAE = 0.0152` vs `0.8663`/`0.8660`). [Drive report](../../specs/279-decode-pm4-format/evidence/research-drive-2D_residuals-2026-12-07.md)
+- **MPRR is complete, and the terrain signals are now measured.** All 616 files: 114 empty stubs, 502 exact 512×512 partitions, depth 0–5; leaf `+0x00`/`+0x02` is a validated in-bounds MPRL window; no unexplained hidden bit band. MPRR steep correlates with the minimap's baked shadow (`r = -0.1104` vs controls ~0; steep 19% darker). Cross-tile links recover 59 absent tiles, 44 with portal geometry; the portal minimum Z matches the WDL minimum within 5 yd on 13/44. The WDL+MPRL fallback does not reproduce a real ADT (`r ≈ 0` on the `0_0` Rosetta tile), so a merge must be per chunk against the base. See §6. [Receipts](../../specs/306-pm4-mprr-signal-completeness/evidence/museum-pm4-terrain-merge-2026-12-08.md)
 
 ## M2 placement reconstruction from PM4 terrain
 
@@ -350,6 +351,53 @@ All four rows: [Receipt: Spec 304 anomaly sweep](../../specs/304-pm4-wl-lit-fore
 - **100%** of links connect blocks sharing a boundary vertex (shuffled control 5.77%). Slots `12..15` are axial `S/E/N/W` edge links (99.89–100%); slots `0..11` are corner links including diagonal neighbours.
 - Raw `WL*` vertex Z matches companion `MH2O` Z (`< 0.01` yd). [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)
 
+### Terrain recovery and the minimap shadow (2026-12-08)
+
+**MPRR is complete on the whole corpus.** All 616 files: 114 empty stubs (`blocks = 0`); all 502
+with data partition the 512×512 grid exactly (0 gaps, 0 overlaps, square power-of-two leaves). Depth
+varies: 288 reach 1×1 (depth 5), 127 depth 4, 11 depth 3, 76 flat depth 0. The leaf's `+0x06`/`+0x07`
+word is constant zero across 4,287,660 blocks. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/mprr-subdivision-depth-full-corpus-2026-12-08.md)
+
+**MPRR leaf `+0x00`/`+0x02` is a validated in-bounds MPRL window.** 133,482 non-empty windows, 0
+out-of-bounds, lengths 1–22; 3,114,391 count-0 windows are valid empty windows. `MPRL +0x16 ==
+0x3FFF` is the interior sentinel on 48,887/178,588 records. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/mprr-index-sentinel-probe-2026-12-08.md)
+
+**No unexplained hidden bit band.** Every rare-but-non-zero bit in MPRR/MPRL/MSLK maps to a known
+field's value range. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/pm4-rare-bit-probe-2026-12-08.md)
+
+**Cross-tile links recover absent tiles.** 1,114 of 15,773 cross-tile `MSLK` links point to 59 tiles
+with no PM4 file. Each link's `MspiFirstIndex`/`MspiIndexCount` window selects `MSPI` indices into
+`MSPV`; those vertices are the portal wall in the source tile. 44 of the 59 absent tiles have
+recoverable portal geometry (571 polygons); 15 are anchor-only links. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/ghost-portal-reconstruction-2026-12-08.md)
+
+**The portal polygons are vertical walls, so their minimum Z is the ground contact.** Against the
+WDL for the same tile: per-sample mean within 5 yd on 7/44, `r >= 0.5` on 11/44, but the tile-level
+`|portalMin - wdlMin| <= 5 yd` on **13/44 (30%)**. On `35_40` the portal Z runs `34..423` while the
+WDL runs `34..51` — the wall bottom is the ground, the top is the wall. On the other 31 tiles the
+portal minimum is far from the WDL (up to 258 yd), so the portal points alone cannot decide the tile
+Z. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/ghost-portal-wdl-2026-12-08.md)
+
+**MPRR steep correlates with the minimap's baked terrain shadow.** On 207 tiles,
+`corr(steep, luminance) = -0.1104` mean against `+0.0001` shuffled and `-0.0125` wrong-tile; mean
+luminance on steep cells `0.3997` vs `0.4924` non-steep (19% darker); `143/207` tiles darker;
+`corr(steep, luminance gradient) = +0.2056`. Real but weak: a prior, not a reconstruction.
+[Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/mprr-steep-shadow-correlation-2026-12-08.md)
+
+**The WDL+MPRL fallback does not reproduce a real ADT.** Tile `0_0` is a Rosetta stone (its ADT
+shipped in every client through ~2011). The real tile is `0..15.2` yd; the WDL tile is `-12..106`
+yd; correlation is `0.0000` under every axis flip and transpose, and no WDL tile in the file
+correlates above `|r| = 0.0003`. The MPRL points land in-bounds after the frame fix but still do not
+correlate (`r = -0.0054`, `meanAbs = 12.975`). The fallback is not a usable terrain base.
+[Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/museum-pm4-terrain-merge-2026-12-08.md)
+
+**Merging PM4 terrain into a map must be per chunk and against the base.** The Museum's 2,364 ADTs
+all carry complete terrain (605,184/605,184 chunks) and 4,075 MDDF + 3,405 MODF on 1,700 tiles; the
+616 PM4 tiles carry zero objects. A whole-ADT overlay replaces real terrain for no gain. The correct
+merge keeps every base-owned field (MTEX, MMDX/MMID, MWMO/MWID, MDDF/MODF, MCLY/MCAL, MCSH, MH2O,
+holes, area ids) and replaces only MCVT/MCNR, with the MPRR relief bounded to ±1.5 yd. Result:
+MTEX/MDDF/MODF/MCLY preserved 616/616, `|dZ|` mean 0.61 / max 1.50 yd, 1,704/1,748 Museum-only tiles
+byte-identical. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/museum-pm4-terrain-merge-2026-12-08.md)
+
 ---
 
 ## 7. Open questions
@@ -443,6 +491,19 @@ dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug --
 dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- phase0-forensic --pm4-dir <dir> --wl-dir <dir> --output <receipt.json>
 dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- phase0-forensic --pm4-dir <dir> --anomaly-sweep --output <sweep.json>
 dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- phase0-forensic --diagnose-file <file.pm4>
+
+# Spec 306 terrain probes (2026-12-08)
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4-investigation rosetta-calibrate --adt <real.adt> --pm4 <file.pm4> --tile <x_y> [--wdl <file>] [--scan-wdl]
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4-investigation ghost-portal-wdl --pm4-src <dir> --wdl <file>
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4-investigation merge-museum-pm4 --museum <dir> --pm4-src <dir> --out <dir> [--wdl <file>] [--map development]
+
+# Spec 306 Python probes (data-harvester)
+uv run python scripts/mprr_steep_shadow_probe.py --limit 400
+uv run python scripts/museum_tile_completeness_probe.py
+uv run python scripts/ghost_tile_presence_probe.py
+uv run python scripts/verify_pm4terrain_merge.py
+uv run python scripts/verify_ghost_tiles.py
+uv run python scripts/make_patched_adt_set.py
 ```
 
 `--adt-dir` wants the directory holding the tiles' ADTs. Two traps produce clean-looking nulls: split tiles may have a zero-byte root with content in `_obj0`/`_tex0`, and `MCNK` terrain lives only in a monolithic or non-empty root ADT, never in `_obj0`.

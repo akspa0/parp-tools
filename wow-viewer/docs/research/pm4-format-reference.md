@@ -12,6 +12,7 @@ Read this first. Every item below has a local §9.2 receipt.
 - **The exact collidable face rule is `0x08 OR (0x20 AND NOT 0x04)`, then walkable unit normal z ≥ 0.6.** Implementing it selects `60,904` faces (current rule `290,331`; phase-2O authority arm `12,314`) and produces `30,934` non-degenerate rings against `34,453` PM4 rings (`0.90×`); the near-match rate rises `0.0173 → 0.0915` (`5.3×`). A per-model rigid transform is ruled out: the offset spread is `37.96` yd and applying the fitted translation drops matches `2,829 → 0`. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2p-stage1-face-rule-transform-2026-12-07.md)
 - **Stage-1 reconstruction is `partially-answered`, not established.** Reading real WMO source from MPQ archives (`251/251` models), the uncapped run reconstructs `505,990` rings; near-match `4,288/435,806 = 0.0098` vs unmerged baseline `0.0043` and shuffled `0`, positive-self `1.0000`. On the 92-model single-placement fixture with the exact rule, near-match is `2,829/30,934 = 0.0915`. The many-to-many shape audit leaves `16,062/28,105 = 57.15%` of non-matching rings unclassified (over-merge `7.39%`, under-merge `10.47%`, cut remainder `24.61%`, stage-2 `0.38%`). [Receipts](../../specs/279-decode-pm4-format/evidence/phase-2n-stage1-performance-2026-12-07.md), [2R](../../specs/279-decode-pm4-format/evidence/phase-2r-stage1-ring-set-alignment-2026-12-07.md)
 - **This client stores WMO chunk tags byte-reversed.** The 3.3.5 WMOs in `H:\CLIENTS\WoW335` carry `REVM`/`PGOM`/`YPOM`/`IVOM`/`TVOM` (reversed `MVER`/`MOGP`/`MOPY`/`MOVI`/`MOVT`) in both loose and MPQ-packed files; a reader that only accepts the forward tags sees zero groups. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2m-stage1-mpq-coverage-2026-12-07.md)
+- **MPRR is complete, and the terrain signals are now measured.** All 616 files: 114 empty stubs, 502 exact 512×512 partitions, depth 0–5; leaf `+0x00`/`+0x02` is a validated in-bounds MPRL window; no unexplained hidden bit band. MPRR steep correlates with the minimap's baked shadow (`r = -0.1104` vs controls ~0; steep 19% darker). Cross-tile links recover 59 absent tiles, 44 with portal geometry; the portal minimum Z matches the WDL minimum within 5 yd on 13/44. The WDL+MPRL fallback does not reproduce a real ADT (`r ≈ 0` on the `0_0` Rosetta tile), so a merge must be per chunk against the base. See §4.14. [Receipts](../../specs/306-pm4-mprr-signal-completeness/evidence/museum-pm4-terrain-merge-2026-12-08.md)
 
 ---
 
@@ -560,6 +561,54 @@ Corpus-wide tests for the questions in §7. Counts are over 616 files (502 struc
 | Q19 no-geometry `MSLK` | 674,453 records; 673,910 (99.9%) resolve to a present target surface; 543 absent | answered |
 | Q20 `MSUR` as terrain source | 1,930,146 vertices; 180,588 (9.4%) within 1.0 of an `MPRL` sample; median height error 1.08 | partial: sparse |
 
+### 4.14 Terrain reconstruction, cross-tile recovery and the minimap shadow (2026-12-08)
+
+**MPRR is complete on the whole corpus.** All 616 files: 114 are empty stubs (`blocks = 0`); all 502
+with data partition the 512×512 grid exactly (0 gaps, 0 overlaps, square power-of-two leaves). Depth
+varies: 288 reach 1×1 (depth 5), 127 depth 4, 11 depth 3, 76 flat depth 0. The format supports 1×1
+but not every tile uses it. The leaf's `+0x06`/`+0x07` word is constant zero across 4,287,660 blocks
+(padding or an always-"none" sentinel; no non-zero value observed). [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/mprr-subdivision-depth-full-corpus-2026-12-08.md), [hidden-byte](../../specs/306-pm4-mprr-signal-completeness/evidence/mprr-hidden-byte-probe-2026-12-08.md)
+
+**MPRR leaf `+0x00`/`+0x02` is a validated in-bounds MPRL window.** 133,482 non-empty windows, 0
+out-of-bounds, lengths 1–22; 3,114,391 count-0 windows are valid empty windows. `MPRL +0x16 ==
+0x3FFF` is the interior sentinel on 48,887/178,588 records. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/mprr-index-sentinel-probe-2026-12-08.md)
+
+**No unexplained hidden bit band.** Every rare-but-non-zero bit in MPRR/MPRL/MSLK maps to a known
+field's value range (large child indices, float mantissa, known flags). [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/pm4-rare-bit-probe-2026-12-08.md)
+
+**Cross-tile links recover absent tiles.** 1,114 of 15,773 cross-tile `MSLK` links point to 59 tiles
+with no PM4 file. Each link's `MspiFirstIndex`/`MspiIndexCount` window selects `MSPI` indices into
+`MSPV`; those vertices are the portal wall in the source tile. 44 of the 59 absent tiles have
+recoverable portal geometry (571 polygons); 15 are anchor-only links. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/ghost-portal-reconstruction-2026-12-08.md)
+
+**The portal polygons are vertical walls, so their minimum Z is the ground contact.** Comparing the
+portal Z against the WDL for the same tile: per-sample mean within 5 yd on 7/44 tiles, `r >= 0.5` on
+11/44, but the tile-level `|portalMin - wdlMin| <= 5 yd` on **13/44 (30%)**. On `35_40` the portal Z
+runs `34..423` while the WDL runs `34..51` — the wall bottom is the ground, the top is the wall. On
+the other 31 tiles the portal minimum is far from the WDL (up to 258 yd), so the portal points alone
+cannot decide the tile Z. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/ghost-portal-wdl-2026-12-08.md)
+
+**MPRR steep correlates with the minimap's baked terrain shadow.** On 207 tiles that join the
+harvested corpus to real PM4 files, `corr(steep, luminance) = -0.1104` mean against `+0.0001`
+shuffled and `-0.0125` wrong-tile; mean luminance on steep cells `0.3997` vs `0.4924` non-steep
+(19% darker); `143/207` tiles darker; `corr(steep, luminance gradient) = +0.2056`. Real but weak: a
+prior, not a reconstruction. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/mprr-steep-shadow-correlation-2026-12-08.md)
+
+**The WDL+MPRL fallback does not reproduce a real ADT.** Tile `0_0` is a Rosetta stone (its ADT
+shipped in every client through ~2011). The real tile is `0..15.2` yd; the WDL tile is `-12..106`
+yd; correlation is `0.0000` under every axis flip and transpose, and no WDL tile in the file
+correlates above `|r| = 0.0003`. The MPRL points land in-bounds after the frame fix but still do not
+correlate (`r = -0.0054`, `meanAbs = 12.975`). The fallback is not a usable terrain base; the WDL is
+a different build. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/museum-pm4-terrain-merge-2026-12-08.md)
+
+**Merging PM4 terrain into a map must be per chunk and against the base.** The Museum's 2,364 ADTs
+all carry complete terrain (605,184/605,184 chunks) and 4,075 MDDF + 3,405 MODF on 1,700 tiles; the
+616 PM4 tiles carry zero objects. A whole-ADT overlay therefore replaces real terrain for no gain.
+The correct merge keeps every base-owned field (MTEX, MMDX/MMID, MWMO/MWID, MDDF/MODF, MCLY/MCAL,
+MCSH, MH2O, holes, area ids) and replaces only MCVT/MCNR, with the MPRR relief bounded to ±1.5 yd.
+Result: MTEX/MDDF/MODF/MCLY preserved 616/616, `|dZ|` mean 0.61 / max 1.50 yd, 1,704/1,748
+Museum-only tiles byte-identical. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/museum-pm4-terrain-merge-2026-12-08.md)
+
 ---
 
 ## 5. Coordinates
@@ -573,6 +622,24 @@ MPRL           -> placement: (17066.666 - z, 17066.666 - x, y)
 
 The origin constant is `17066.666`. The `/36` height factor from §3.8 applies when the source data
 is in internal inches.
+
+**Raw values are world-space, not tile-local.** `MSVT`/`MSPV`/`MSCN` carry `0..34133` (the whole
+map), with raw `Y` running along the tile-X axis and raw `X` along the tile-Y axis. A glTF Y-up
+export is `(raw Y, raw Z, raw X)`.
+
+**Placement → tile.** A tile's ADT placement band is
+`MapOrigin - (index + 1) * 533.33333 .. MapOrigin - index * 533.33333`. The tile's **second**
+filename number bounds placement X and its **first** bounds placement Y. The dense 257×257 lattice
+used for terrain work maps as:
+
+```text
+placementX = (MapOrigin - tileY * 533.33333) - y * 533.33333 / 256
+placementY = (MapOrigin - tileX * 533.33333) - x * 533.33333 / 256
+```
+
+Inverting that is how an `MPRL` point or a portal vertex is sampled against a WDL or ADT field. A
+frame that mixes a raw `0..34133` axis with a `MapOrigin - raw` axis produces a field that is
+uncorrelated with the real terrain — that was a real bug in the fallback resolver, fixed 2026-12-08.
 
 ---
 
