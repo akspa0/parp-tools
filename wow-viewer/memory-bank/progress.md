@@ -43,6 +43,11 @@ so the merge must be **against** it, not a union; (d) tile `0_0` is a Rosetta st
   13 tiles (e.g. `35_40` minDelta 0.05, `50_28` 0.11, `31_20` 0.41). On the other 31 the portal
   minimum is far from the WDL (up to 258 yd on `34_42`), so the portal points alone cannot decide
   the tile Z. Receipt `evidence/ghost-portal-wdl-2026-12-08.md`.
+- **Docs + patch set:** all three managed PM4 docs (`pm4-format-reference` §4.14, `pm4-pd4-draft` §6,
+  `pm4-data-relationships` §7.1) now carry the 2026-12-08 findings, the ADT placement band and the
+  Spec 306 reproduction commands; `pm4 research docs --check` reports all three `current`.
+  `make_patched_adt_set.py` emits `output/exports/patched_development` with only the **308** ADTs
+  that differ from the Museum (264 refined + 44 ghost), plus WDT and 616 PM4 files.
 - **Open:** the 15 geometry-less ghost tiles stay Museum terrain; WDL/MPRL still do not reproduce the
   real `0_0` ADT (`r ~ 0`), so the fallback is not a usable terrain base.
 
