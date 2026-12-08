@@ -189,9 +189,54 @@ Re-verified after all three: MTEX/MDDF/MODF/MCLY preserved 616/616, `|dZ|` mean 
 Full solution builds 0 errors; 70/70 PM4/MPRR/HybridTerrain tests pass. The 11 failing tests in the
 wider filter are pre-existing client-data tests (`wow_classic_beta` not in `I:\wow12\...\.build.info`).
 
+## Correction — byte-level patch (2026-12-08, supersedes the numbers above)
+
+The first per-chunk merge re-serialised the ADT through `LkAdtReader`/`LkAdtWriter`. That round-trip
+**drops MH2O and MFBO** and can reorder chunks, so the merged tiles lost liquid and flight bounds.
+The merger now patches bytes in place: the Museum ADT is copied verbatim and only the 145 MCVT
+floats and 448 MCNR bytes inside each MCNK are overwritten. Every other byte — MH2O, MFBO, MCCV,
+MCLV, MCSE, MCLQ, MCLY/MCAL, MCSH, MCRF, MTEX, MMDX/MMID, MWMO/MWID, MDDF/MODF, MCIN and MHDR
+offsets — is preserved exactly.
+
+The refined height is also based on the Museum's own MCVT, not the coarse field, so the output is
+provably the Museum terrain plus at most ±1.5 yd even if the coarse field has holes.
+
+Current run:
+
+```
+museum tiles: 2303
+PM4 tiles: 616
+museum-only tiles copied verbatim: 1748
+PM4-only tiles added: 61
+tiles with PM4 MPRR-refined terrain: 555
+chunks terrain replaced: 142080
+ghost tiles rebuilt from PM4 links: 44
+ghost tiles without link geometry: 15
+```
+
+`verify_pm4terrain_merge.py`:
+
+```
+merged tiles checked: 555
+  top-level chunk set preserved: 555/555
+  MTEX preserved: 555/555
+  MDDF preserved: 555/555
+  MODF preserved: 555/555
+  MCLY texture ids preserved: 555/555
+  MCVT terrain changed: 430/555
+  |dZ| max: mean=1.1565 max=1.5000 yd
+  |dZ| per-vertex mean: mean=0.9999 yd
+museum-only tiles byte-identical: 1704/1748
+```
+
+`inspect adt validate` on `development_14_50.adt`: `passed=1 FAILED=0`, 268 chunks, 256 MCNK,
+3 world-model placements, MH2O and MFBO present.
+
 ## Residual gaps
 
 - The 15 ghost tiles with no link geometry stay Museum terrain.
 - The WDL and MPRL do not reproduce the real `0_0` ADT (`r ~ 0`), so the fallback is still not a
   usable terrain base; the merge uses the Museum terrain as the coarse field.
+- The Museum directory currently holds 2,303 ADTs; the 61 PM4-only tiles are added from PM4 terrain
+  and therefore carry no objects.
 - No runtime, visual, FPS or client proof is claimed.

@@ -2,8 +2,6 @@ using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
 using WowViewer.Core.Chunks;
-using WowViewer.Core.IO.Maps;
-using WowViewer.Core.Maps;
 using WowViewer.Core.PM4.Models;
 using WowViewer.Core.PM4.Research;
 using WowViewer.Core.PM4.Services;
@@ -29,16 +27,15 @@ public sealed record MuseumPm4MergeResult(
 /// Merges a Museum map folder with PM4 terrain, using the Museum as the BASE and the PM4 data as
 /// the terrain authority.
 ///
-/// The Museum's terrain was regenerated from the low-resolution WDL macro lattice, not from the
-/// PM4 MPRR classification. So this merger keeps every Museum-owned field (textures, MMDX/MMID,
-/// MWMO/MWID, MDDF/MODF objects, MCLY/MCAL layers, MCSH shadow, MH2O liquid, holes, area ids) and
-/// replaces only the terrain geometry (MCVT heights + MCNR normals):
+/// The merge is a BYTE-LEVEL patch, not a re-serialisation. The Museum ADT is copied verbatim and
+/// only the 145 MCVT floats and 448 MCNR bytes inside each MCNK are overwritten in place. Every
+/// other byte — MH2O, MFBO, MCCV, MCLV, MCSE, MCLQ, MCLY/MCAL, MCSH, MCRF, MTEX, MMDX/MMID,
+/// MWMO/MWID, MDDF/MODF, MCIN and MHDR offsets — is preserved exactly. A full read/write round-trip
+/// through the ADT model drops MH2O/MFBO and can reorder chunks, which is why this does not use it.
 ///
-///   * tiles with a PM4 file  -> Museum coarse field refined by the MPRR quadtree, bounded to
-///                               +/-1.5 yd so it stays a refinement, not a rewrite;
+///   * tiles with a PM4 file  -> Museum terrain refined by the MPRR quadtree, bounded to +/-1.5 yd;
 ///   * absent ("ghost") tiles -> a boundary-constrained surface built from the portal quads that
-///                               neighbouring PM4 files link to them (MSPI/MSPV), with the Museum's
-///                               textures and layers kept;
+///                               neighbouring PM4 files link to them (MSPI/MSPV);
 ///   * Museum-only tiles      -> copied verbatim.
 /// </summary>
 public sealed class MuseumPm4MapMerger
@@ -53,7 +50,6 @@ public sealed class MuseumPm4MapMerger
     private const float MaxMprrRelief = 1.5f;
     private const float TileSize = 533.33333f;
     private const float MapOrigin = 17066.666f;
-    private const float ChunkSize = TileSize / 16f;
     private const float MaxIdwDistance = 2f * TileSize;
 
     public MuseumPm4MergeResult Merge(
@@ -87,7 +83,7 @@ public sealed class MuseumPm4MapMerger
 
         int museumOnly = 0, pm4Only = 0, refined = 0, replacedChunks = 0, keptChunks = 0;
 
-        // 2. Museum tiles: copy verbatim, or replace terrain with the PM4 MPRR-refined field.
+        // 2. Museum tiles: copy verbatim, or patch MCVT/MCNR with the MPRR-refined field.
         foreach (var ((tileX, tileY), museumPath) in museumTiles)
         {
             string outPath = Path.Combine(outputDirectory, Path.GetFileName(museumPath));
@@ -98,8 +94,7 @@ public sealed class MuseumPm4MapMerger
                 continue;
             }
 
-            (int replaced, int kept) = RefineTileTerrain(
-                museumPath, pm4Path, outPath, tileX, tileY, warnings);
+            (int replaced, int kept) = RefineTileTerrain(museumPath, pm4Path, outPath, warnings);
             replacedChunks += replaced;
             keptChunks += kept;
             refined++;
@@ -115,7 +110,7 @@ public sealed class MuseumPm4MapMerger
             pm4Only++;
         }
 
-        // 4. Ghost tiles: rebuild terrain from the portal quads that neighbouring PM4 files link to.
+        // 4. Ghost tiles: patch terrain from the portal quads that neighbouring PM4 files link to.
         var present = pm4Tiles.Keys.ToHashSet();
         (Dictionary<(int X, int Y), List<(float X, float Y, float Z)>> ghostSamples,
          HashSet<(int X, int Y)> referencedAbsent) =
@@ -171,158 +166,144 @@ public sealed class MuseumPm4MapMerger
     }
 
     private static (int Replaced, int Kept) RefineTileTerrain(
-        string museumPath,
-        string pm4Path,
-        string outPath,
-        int tileX,
-        int tileY,
-        List<string> warnings)
+        string museumPath, string pm4Path, string outPath, List<string> warnings)
     {
-        byte[] museumBytes = File.ReadAllBytes(museumPath);
-        LkAdtData museum = LkAdtReader.Read(museumBytes, null, null, tileX, tileY);
+        byte[] adt = File.ReadAllBytes(museumPath);
+        int mcin = FindChunkData(adt, "MCIN");
+        if (mcin < 0)
+        {
+            warnings.Add($"{Path.GetFileName(museumPath)}: no MCIN, copied verbatim");
+            File.WriteAllBytes(outPath, adt);
+            return (0, 0);
+        }
 
-        // Coarse base: the Museum's own WDL-regenerated terrain. MPRR then refines it, so the
-        // result stays aligned with the Museum and only gains relief where MPRR classifies steep.
-        HybridTerrainHeightResolver baseResolver =
-            HybridTerrainHeightResolver.FromDonorBytes(museumBytes, tileX, tileY);
-
-        var coarse = new float[DenseSize, DenseSize];
-        for (int y = 0; y < DenseSize; y++)
-            for (int x = 0; x < DenseSize; x++)
-                coarse[y, x] = baseResolver.SampleDense(x, y);
-
+        float[,] coarse = BuildCoarseField(adt, mcin);
         IReadOnlyList<MprrBlock16> blocks = Pm4MprrAnalyzer.ParseFile(pm4Path);
         MprrTerrainGrid grid = MprrTerrainGrid.Build(blocks);
         float[,] refinedField = new MprrHeightRefiner(coarse, grid).Refine();
 
-        var chunks = new List<LkMcnkData>(TileCount);
         int replaced = 0, kept = 0;
         for (int i = 0; i < TileCount; i++)
         {
-            LkMcnkData? m = i < museum.Chunks.Count ? museum.Chunks[i] : null;
-            if (m is null)
-            {
-                kept++;
-                continue;
-            }
+            int mcnk = ReadI32(adt, mcin + (i * 16));
+            if (mcnk <= 0) { kept++; continue; }
+            int cx = ReadI32(adt, mcnk + 8 + 0x04);
+            int cy = ReadI32(adt, mcnk + 8 + 0x08);
+            int ofsHeight = ReadI32(adt, mcnk + 8 + 0x14);
+            int ofsNormal = ReadI32(adt, mcnk + 8 + 0x18);
+            float baseHeight = ReadF32(adt, mcnk + 8 + 0x70);
+            if (ofsHeight <= 0 || (uint)cx >= 16u || (uint)cy >= 16u) { kept++; continue; }
 
+            // Base on the Museum's own MCVT, not the coarse field: the output is then provably the
+            // Museum terrain plus at most +/-1.5 yd, even if the coarse field has holes.
+            int mcvt = mcnk + ofsHeight;
             var heights = new float[McvtFloatCount];
             for (int v = 0; v < McvtFloatCount; v++)
             {
+                float museumRelative = ReadF32(adt, mcvt + 8 + (v * 4));
+                float absolute = baseHeight + museumRelative;
                 (int dx, int dy) = McvtToDense(v);
-                // Average the 2x2 MPRR block under this MCVT vertex so a 1x1 steep leaf at an
-                // odd coordinate is not skipped by the 257->512 upsampling.
                 int rx = Math.Min(MprrSize - 2, dx * 2);
                 int ry = Math.Min(MprrSize - 2, dy * 2);
-                float sum = refinedField[ry, rx] + refinedField[ry, rx + 1]
-                    + refinedField[ry + 1, rx] + refinedField[ry + 1, rx + 1];
-                float refinedZ = sum * 0.25f;
-                // The baseline refiner's relief gain amplifies chunk seams (up to ~245 yd on the
-                // corpus). Bound the MPRR contribution to the same step-height band the MPRL
-                // contacts use, so this stays a refinement of the Museum terrain, not a rewrite.
-                float delta = Math.Clamp(refinedZ - coarse[dy, dx], -MaxMprrRelief, MaxMprrRelief);
-                heights[v] = (coarse[dy, dx] + delta) - m.BaseHeight;
+                float refinedZ = (refinedField[ry, rx] + refinedField[ry, rx + 1]
+                    + refinedField[ry + 1, rx] + refinedField[ry + 1, rx + 1]) * 0.25f;
+                float delta = Math.Clamp(refinedZ - absolute, -MaxMprrRelief, MaxMprrRelief);
+                heights[v] = museumRelative + delta;
             }
 
-            chunks.Add(SubstituteTerrain(m, heights));
+            WriteTerrain(adt, mcnk, ofsHeight, ofsNormal, heights);
             replaced++;
         }
 
-        if (replaced == 0)
-        {
-            File.Copy(museumPath, outPath, overwrite: true);
-            return (0, kept);
-        }
-
-        WriteMerged(museum, chunks, outPath);
+        File.WriteAllBytes(outPath, adt);
         return (replaced, kept);
     }
 
     private static bool WriteGhostTile(
-        string museumPath,
-        string outPath,
-        int tileX,
-        int tileY,
-        List<(float X, float Y, float Z)> samples,
-        List<string> warnings)
+        string museumPath, string outPath, int tileX, int tileY,
+        List<(float X, float Y, float Z)> samples, List<string> warnings)
     {
-        byte[] museumBytes = File.ReadAllBytes(museumPath);
-        LkAdtData museum = LkAdtReader.Read(museumBytes, null, null, tileX, tileY);
-        if (museum.Chunks.Count == 0)
+        byte[] adt = File.ReadAllBytes(museumPath);
+        int mcin = FindChunkData(adt, "MCIN");
+        if (mcin < 0)
         {
-            warnings.Add($"ghost {tileX}_{tileY}: Museum ADT has no chunks");
+            warnings.Add($"ghost {tileX}_{tileY}: no MCIN");
             return false;
         }
 
         float[,] field = BuildIdwField(samples, tileX, tileY);
-
-        var chunks = new List<LkMcnkData>(TileCount);
+        int replaced = 0;
         for (int i = 0; i < TileCount; i++)
         {
-            LkMcnkData? m = i < museum.Chunks.Count ? museum.Chunks[i] : null;
-            if (m is null) continue;
+            int mcnk = ReadI32(adt, mcin + (i * 16));
+            if (mcnk <= 0) continue;
+            int cx = ReadI32(adt, mcnk + 8 + 0x04);
+            int cy = ReadI32(adt, mcnk + 8 + 0x08);
+            int ofsHeight = ReadI32(adt, mcnk + 8 + 0x14);
+            int ofsNormal = ReadI32(adt, mcnk + 8 + 0x18);
+            float baseHeight = ReadF32(adt, mcnk + 8 + 0x70);
+            if (ofsHeight <= 0 || (uint)cx >= 16u || (uint)cy >= 16u) continue;
 
             var heights = new float[McvtFloatCount];
             for (int v = 0; v < McvtFloatCount; v++)
             {
                 (int dx, int dy) = McvtToDense(v);
-                heights[v] = field[dy, dx] - m.BaseHeight;
+                heights[v] = field[(cy * 16) + dy, (cx * 16) + dx] - baseHeight;
             }
-            chunks.Add(SubstituteTerrain(m, heights));
+            WriteTerrain(adt, mcnk, ofsHeight, ofsNormal, heights);
+            replaced++;
         }
 
-        if (chunks.Count == 0) return false;
-        WriteMerged(museum, chunks, outPath);
+        if (replaced == 0) return false;
+        File.WriteAllBytes(outPath, adt);
         return true;
     }
 
-    private static void WriteMerged(LkAdtData museum, List<LkMcnkData> chunks, string outPath)
+    /// <summary>Overwrites the MCVT floats and MCNR bytes in place; nothing else changes.</summary>
+    private static void WriteTerrain(byte[] adt, int mcnk, int ofsHeight, int ofsNormal, float[] heights)
     {
-        var merged = new LkAdtData
+        int mcvt = mcnk + ofsHeight;
+        if (mcvt + 8 + (McvtFloatCount * 4) <= adt.Length)
         {
-            MapName = museum.MapName,
-            TileX = museum.TileX,
-            TileY = museum.TileY,
-            TextureNames = museum.TextureNames,
-            ModelNames = museum.ModelNames,
-            WorldModelNames = museum.WorldModelNames,
-            ModelPlacements = museum.ModelPlacements,
-            WorldModelPlacements = museum.WorldModelPlacements,
-            Chunks = chunks,
-            MhdrFlags = museum.MhdrFlags,
-            MfboFlightBounds = museum.MfboFlightBounds,
-        };
-        LkAdtWriter.Write(outPath, merged);
+            for (int v = 0; v < McvtFloatCount; v++)
+                BinaryPrimitives.WriteSingleLittleEndian(adt.AsSpan(mcvt + 8 + (v * 4)), heights[v]);
+        }
+
+        if (ofsNormal > 0)
+        {
+            int mcnr = mcnk + ofsNormal;
+            if (mcnr + 8 + McnrByteCount <= adt.Length)
+            {
+                byte[] normals = EncodeNormals(heights);
+                Array.Copy(normals, 0, adt, mcnr + 8, McnrByteCount);
+            }
+        }
     }
 
-    /// <summary>
-    /// Keeps every Museum-owned field (textures, layers, alpha, shadow, liquid, refs, flags,
-    /// area, holes, base height) and takes only the terrain geometry from the caller.
-    /// </summary>
-    private static LkMcnkData SubstituteTerrain(LkMcnkData museum, float[] heights) => new()
+    /// <summary>Builds the 257x257 absolute-Z field from the ADT's own MCVT + base heights.</summary>
+    private static float[,] BuildCoarseField(byte[] adt, int mcin)
     {
-        IndexX = museum.IndexX,
-        IndexY = museum.IndexY,
-        Flags = museum.Flags,
-        AreaId = museum.AreaId,
-        NLayers = museum.NLayers,
-        HoleMask = museum.HoleMask,
-        BaseHeight = museum.BaseHeight,
-        Heights = heights,
-        Normals = EncodeNormals(heights),
-        ShadowMap = museum.ShadowMap,
-        AlphaMapData = museum.AlphaMapData,
-        AlphaMapSize = museum.AlphaMapSize,
-        Layers = museum.Layers,
-        DoodadRefs = museum.DoodadRefs,
-        WorldModelRefs = museum.WorldModelRefs,
-        LiquidData = museum.LiquidData,
-        MccvColors = museum.MccvColors,
-        MclvLighting = museum.MclvLighting,
-        PosX = museum.PosX,
-        PosY = museum.PosY,
-        PosZ = museum.BaseHeight,
-    };
+        var coarse = new float[DenseSize, DenseSize];
+        for (int i = 0; i < TileCount; i++)
+        {
+            int mcnk = ReadI32(adt, mcin + (i * 16));
+            if (mcnk <= 0) continue;
+            int cx = ReadI32(adt, mcnk + 8 + 0x04);
+            int cy = ReadI32(adt, mcnk + 8 + 0x08);
+            int ofsHeight = ReadI32(adt, mcnk + 8 + 0x14);
+            float baseHeight = ReadF32(adt, mcnk + 8 + 0x70);
+            if (ofsHeight <= 0 || (uint)cx >= 16u || (uint)cy >= 16u) continue;
+            int mcvt = mcnk + ofsHeight;
+            if (mcvt + 8 + (McvtFloatCount * 4) > adt.Length) continue;
+            for (int v = 0; v < McvtFloatCount; v++)
+            {
+                (int dx, int dy) = McvtToDense(v);
+                coarse[(cy * 16) + dy, (cx * 16) + dx] =
+                    baseHeight + ReadF32(adt, mcvt + 8 + (v * 4));
+            }
+        }
+        return coarse;
+    }
 
     /// <summary>
     /// Encodes MCNR normals from the 145 MCVT heights. The lattice is 17x17 with the outer 9x9 at
@@ -334,7 +315,7 @@ public sealed class MuseumPm4MapMerger
         var g = new float[17, 17];
         for (int r = 0; r < 9; r++)
             for (int c = 0; c < 9; c++)
-                g[r * 2, c * 2] = heights[r * 9 + c];
+                g[r * 2, c * 2] = heights[(r * 9) + c];
         for (int r = 0; r < 8; r++)
             for (int c = 0; c < 8; c++)
                 g[(r * 2) + 1, (c * 2) + 1] = heights[81 + (r * 8) + c];
@@ -479,6 +460,30 @@ public sealed class MuseumPm4MapMerger
         if ((v & 0x800000) != 0) v -= 0x1000000;
         return v;
     }
+
+    private static int FindChunkData(byte[] data, string tag)
+    {
+        int pos = 0;
+        while (pos + 8 <= data.Length)
+        {
+            string magic = Encoding.ASCII.GetString(data, pos, 4).Reverse().Aggregate("", (s, c) => s + c);
+            int size = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(pos + 4));
+            if (size < 0 || pos + 8 + size > data.Length) return -1;
+            if (magic == tag) return pos + 8;
+            pos += 8 + size;
+        }
+        return -1;
+    }
+
+    private static int ReadI32(byte[] data, int offset)
+        => offset >= 0 && offset + 4 <= data.Length
+            ? BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset))
+            : 0;
+
+    private static float ReadF32(byte[] data, int offset)
+        => offset >= 0 && offset + 4 <= data.Length
+            ? BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(offset))
+            : 0f;
 
     private static Dictionary<(int X, int Y), string> IndexByTile(
         string directory, string pattern, List<string> warnings)

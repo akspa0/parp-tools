@@ -103,6 +103,7 @@ def main() -> None:
 
     merged_ok = 0
     mtex_ok = mddf_ok = modf_ok = mcly_ok = 0
+    chunks_ok = 0
     terrain_changed = 0
     delta_max: list[float] = []
     delta_mean: list[float] = []
@@ -112,6 +113,12 @@ def main() -> None:
         m = museum_by_tile[tile].read_bytes()
         g = merged_by_tile[tile].read_bytes()
         mc, gc = read_chunks(m), read_chunks(g)
+
+        # No top-level chunk may be lost: MH2O, MFBO, MCCV/MCLV carriers, etc. must survive.
+        if set(mc.keys()) == set(gc.keys()):
+            chunks_ok += 1
+        else:
+            problems.append(f"{tile}: chunk set changed {sorted(set(mc) - set(gc))} lost")
 
         if mtex_count(m, mc) == mtex_count(g, gc):
             mtex_ok += 1
@@ -161,6 +168,7 @@ def main() -> None:
     identical = sum(1 for t in museum_only if sha256(args.museum / museum_by_tile[t].name) == sha256(args.merged / museum_by_tile[t].name))
 
     print(f"merged tiles checked: {merged_ok}")
+    print(f"  top-level chunk set preserved: {chunks_ok}/{merged_ok}")
     print(f"  MTEX preserved: {mtex_ok}/{merged_ok}")
     print(f"  MDDF preserved: {mddf_ok}/{merged_ok}")
     print(f"  MODF preserved: {modf_ok}/{merged_ok}")
