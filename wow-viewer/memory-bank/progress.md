@@ -43,6 +43,15 @@ so the merge must be **against** it, not a union; (d) tile `0_0` is a Rosetta st
   13 tiles (e.g. `35_40` minDelta 0.05, `50_28` 0.11, `31_20` 0.41). On the other 31 the portal
   minimum is far from the WDL (up to 258 yd on `34_42`), so the portal points alone cannot decide
   the tile Z. Receipt `evidence/ghost-portal-wdl-2026-12-08.md`.
+- **Relief removed + liquid grounded (2026-12-08).** Operator saw a `\` artifact and wonky chunks on
+  every patched tile. Cause: the MPRR refiner's per-vertex relief is a step at every steep/non-steep
+  leaf boundary, and MPRR carries no ground Z, so it cannot be a real improvement. `MaxMprrRelief`
+  is now `0` and the merger skips the write when nothing changes, so the Museum terrain is preserved
+  exactly and only the 44 ghost tiles are rebuilt. Separately, `mprr_liquid_height_probe.py` shows
+  the MPRR liquid-leaf height at `+0x04` is **already grounded**: it matches the ADT's `MH2O` surface
+  within 0.25 yd on `53,359/54,065` comparisons (`98.7%`), median miss `0.049` yd. `WL*` is not
+  needed to ground it; the remaining use is the 26 tiles with liquid leaves and no `MH2O`. Receipt
+  `evidence/mprr-liquid-height-2026-12-08.md`.
 - **Byte-level patch fix (2026-12-08).** The first per-chunk merge re-serialised through
   `LkAdtReader`/`LkAdtWriter`, which **drops MH2O and MFBO** and can reorder chunks — the merged
   tiles lost liquid and flight bounds. The merger now copies the Museum ADT verbatim and overwrites

@@ -365,6 +365,11 @@ out-of-bounds, lengths 1–22; 3,114,391 count-0 windows are valid empty windows
 **No unexplained hidden bit band.** Every rare-but-non-zero bit in MPRR/MPRL/MSLK maps to a known
 field's value range. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/pm4-rare-bit-probe-2026-12-08.md)
 
+**The MPRR liquid-leaf height is already grounded in Z.** The quarter-yard value at `+0x04` matches
+the ADT's `MH2O` liquid surface within 0.25 yd on `53,359/54,065` comparisons (`98.7%`), median miss
+`0.049` yd. `WL*` is not needed to ground it; the remaining use is the 26 tiles that have MPRR liquid
+leaves but no `MH2O`. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/mprr-liquid-height-2026-12-08.md)
+
 **Cross-tile links recover absent tiles.** 1,114 of 15,773 cross-tile `MSLK` links point to 59 tiles
 with no PM4 file. Each link's `MspiFirstIndex`/`MspiIndexCount` window selects `MSPI` indices into
 `MSPV`; those vertices are the portal wall in the source tile. 44 of the 59 absent tiles have

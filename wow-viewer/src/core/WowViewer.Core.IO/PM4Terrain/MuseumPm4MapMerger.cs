@@ -47,7 +47,11 @@ public sealed class MuseumPm4MapMerger
     private const int McnrByteCount = 448;
     private const int DenseSize = 257;
     private const int MprrSize = 512;
-    private const float MaxMprrRelief = 1.5f;
+    // MPRR carries no ground Z. The baseline refiner's relief is a per-vertex step at every
+    // steep/non-steep leaf boundary, which shows up as a diagonal ridge across the tile. It is not
+    // a real improvement, so the terrain is left exactly as the Museum has it and MPRR is used only
+    // for classification and liquid, not for height.
+    private const float MaxMprrRelief = 0f;
     private const float TileSize = 533.33333f;
     private const float MapOrigin = 17066.666f;
     private const float MaxIdwDistance = 2f * TileSize;
@@ -195,9 +199,10 @@ public sealed class MuseumPm4MapMerger
             if (ofsHeight <= 0 || (uint)cx >= 16u || (uint)cy >= 16u) { kept++; continue; }
 
             // Base on the Museum's own MCVT, not the coarse field: the output is then provably the
-            // Museum terrain plus at most +/-1.5 yd, even if the coarse field has holes.
+            // Museum terrain plus at most MaxMprrRelief, even if the coarse field has holes.
             int mcvt = mcnk + ofsHeight;
             var heights = new float[McvtFloatCount];
+            bool changed = false;
             for (int v = 0; v < McvtFloatCount; v++)
             {
                 float museumRelative = ReadF32(adt, mcvt + 8 + (v * 4));
@@ -208,11 +213,19 @@ public sealed class MuseumPm4MapMerger
                 float refinedZ = (refinedField[ry, rx] + refinedField[ry, rx + 1]
                     + refinedField[ry + 1, rx] + refinedField[ry + 1, rx + 1]) * 0.25f;
                 float delta = Math.Clamp(refinedZ - absolute, -MaxMprrRelief, MaxMprrRelief);
+                if (delta != 0f) changed = true;
                 heights[v] = museumRelative + delta;
             }
 
-            WriteTerrain(adt, mcnk, ofsHeight, ofsNormal, heights);
-            replaced++;
+            if (changed)
+            {
+                WriteTerrain(adt, mcnk, ofsHeight, ofsNormal, heights);
+                replaced++;
+            }
+            else
+            {
+                kept++;
+            }
         }
 
         File.WriteAllBytes(outPath, adt);
@@ -244,14 +257,21 @@ public sealed class MuseumPm4MapMerger
             float baseHeight = ReadF32(adt, mcnk + 8 + 0x70);
             if (ofsHeight <= 0 || (uint)cx >= 16u || (uint)cy >= 16u) continue;
 
+            int mcvt = mcnk + ofsHeight;
             var heights = new float[McvtFloatCount];
+            bool changed = false;
             for (int v = 0; v < McvtFloatCount; v++)
             {
                 (int dx, int dy) = McvtToDense(v);
                 heights[v] = field[(cy * 16) + dy, (cx * 16) + dx] - baseHeight;
+                if (Math.Abs(heights[v] - ReadF32(adt, mcvt + 8 + (v * 4))) > 1e-4f)
+                    changed = true;
             }
-            WriteTerrain(adt, mcnk, ofsHeight, ofsNormal, heights);
-            replaced++;
+            if (changed)
+            {
+                WriteTerrain(adt, mcnk, ofsHeight, ofsNormal, heights);
+                replaced++;
+            }
         }
 
         if (replaced == 0) return false;
