@@ -54,6 +54,7 @@ need operator visual proof.
 | [307 Hybrid Donor-Map Restoration](307-hybrid-donor-map-restoration/spec.md) | Multi-era donor matching (3.0.1/3.3.5/4.0.1), WDL gate, PM4 object anchor, mesh-only transfer | Phase 0 + per-tile cell matching landed: 1,894 donors at 0.90; global WDL gate rejected all 1,184, but per-tile 8-transform cell search finds 612 exact 17×17 matches (ledger `output/wdl_cell_matches.json`); mesh transfer queued |
 | [308 Clean Development Map Rebuild](308-clean-development-map-rebuild/spec.md) | Museum base + real dev-ADT terrain on 352 tiles, ghost tiles, MH2O, trim, provenance atlas, Arathi object shift | Source/evidence complete: `clean_development` 2,303 tiles, 405 patched, 37 ghost, validate 2,303/2,303, terrain exact, reproducible; atlas + `clean_development_arathi` (3 tiles, 2,618 MDDF/15 MODF shifted); operator visual proof owed |
 | [309 Map Lineage & Editor-Construction Forensics](309-map-lineage-forensics/spec.md) | Water-band signature, chunk-flag/MPRR correlation, lineage graph | Spec/plan/tasks authored; Phase 0 probe landed (development corpus: no perimeter-only band; split-format flag layout open; dungeon maps still in MPQs); Phase 1 queued |
+| [310 Corpus-Wide Tile Regeneration](310-corpus-tile-regeneration/spec.md) | Index a client folder, match every tile visually across the corpus, selectively regenerate terrain/normals/textures/layers, viewer data-source switch | Spec/plan/tasks authored; Phase 0 corpus index queued |
 
 ## Operator verification owed on shipped code
 

@@ -4,6 +4,18 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-08 — Spec 310 corpus-wide tile regeneration authored
+
+Operator: index a folder of game clients better than the listfile, match every tile visually across
+the whole corpus, selectively regenerate terrain/normals/textures/layers-alpha/liquid from donors,
+and let the viewer switch data sources between clients. Spec/plan/tasks/checklist at
+`specs/310-corpus-tile-regeneration/`. Starting tooling: `multi_era_donor_matcher.py`,
+`wdl_cell_matcher_fast.py`, `donor_restoration_probe.py`. Supporting numbers: fast 3.0.1 cell
+matcher **861 exact** matches; `donor_restoration_probe.py` on that ledger gives **742 fill-missing**,
+122 skip-exists, 632 skip-poor-match; the 3.0.1 store carries `height_257`, `normal_xyz`,
+`mcly_texture_ids`, `mcly_layer_mask`, `alpha_256` for every matched tile. Phase 0 (corpus index)
+queued.
+
 ## 2026-12-08 — Spec 309 map lineage forensics (water-band probe)
 
 Operator: ADTs carry a perimeter water band (Designer Island, DeadminesInstance) that fingerprints
