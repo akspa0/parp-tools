@@ -151,9 +151,47 @@ top-level `MVER MHDR MCIN MTEX MMDX MMID MWMO MWID MDDF MODF MTXF`.
   corrected fallback frame (operator-owned).
 - **Does not settle:** runtime/visual behaviour. No viewer, GPU or client proof is claimed.
 
+## Follow-up: frame fix, ghost tiles, normals (same day)
+
+**T017 — fallback frame fixed.** `FromFallback` now computes both horizontal axes in ADT placement
+space (`MapOrigin - tile*TileSize - dense*TileSize/256`) and `SampleWdlAtWorld` inverts the same
+mapping. MPRL points now land in-bounds: tile `0_0` `meanAbs` went from `0.000` (zero in-bounds
+samples) to `12.975`, `r = -0.0054`. The remaining WDL/MPRL-vs-real-ADT mismatch is a data-source
+difference (the WDL is a different build), not a frame bug.
+
+**T018 — ghost tiles rebuilt from PM4 links.** The merger now collects one ground sample per portal
+polygon (MSLK cross-tile link -> `MspiFirstIndex`/`MspiIndexCount` window -> MSPI -> MSPV ->
+`Pm4LocalToAdtPlacement`), builds a 257x257 inverse-distance-weighted surface, and writes the tile
+with the Museum's textures, layers and objects kept.
+
+```
+ghost tiles rebuilt from PM4 links: 44
+ghost tiles without link geometry: 15
+```
+
+`verify_ghost_tiles.py` (exit 0):
+
+```
+ghost tiles: 59
+  rebuilt (bytes differ): 44
+  byte-identical to Museum: 15
+no problems
+```
+
+`inspect adt validate` on `development_29_47.adt` and `development_35_40.adt`: `passed=1 FAILED=0`,
+256 MCNK each, and `29_47` keeps its 2 world-model placements.
+
+**T019 — normals recomputed.** `EncodeNormals` builds the 17x17 MCVT lattice and writes
+`normalize(dZ/drow, dZ/dcol, 1)` as signed bytes, so no refined chunk is flat-up.
+
+Re-verified after all three: MTEX/MDDF/MODF/MCLY preserved 616/616, `|dZ|` mean 0.61 / max 1.50 yd,
+1,704/1,748 Museum-only tiles byte-identical (the 44 that differ are the rebuilt ghost tiles).
+Full solution builds 0 errors; 70/70 PM4/MPRR/HybridTerrain tests pass. The 11 failing tests in the
+wider filter are pre-existing client-data tests (`wow_classic_beta` not in `I:\wow12\...\.build.info`).
+
 ## Residual gaps
 
-- `HybridTerrainHeightResolver.FromFallback` frame mismatch is documented but not fixed.
-- The 59 ghost tiles are still Museum terrain in this output; regenerating them from PM4 link
-  geometry as ADTs is not implemented.
-- Normals on refined chunks are flat-up, not recomputed from the new heights.
+- The 15 ghost tiles with no link geometry stay Museum terrain.
+- The WDL and MPRL do not reproduce the real `0_0` ADT (`r ~ 0`), so the fallback is still not a
+  usable terrain base; the merge uses the Museum terrain as the coarse field.
+- No runtime, visual, FPS or client proof is claimed.

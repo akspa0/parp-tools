@@ -30,8 +30,14 @@ so the merge must be **against** it, not a union; (d) tile `0_0` is a Rosetta st
   mean 0.61 yd / max 1.50 yd, 264 tiles changed (114 empty MPRR + 76 no-steep + 162 flat-gradient
   unchanged). `inspect adt validate` passes. Receipt
   `evidence/museum-pm4-terrain-merge-2026-12-08.md`.
-- **Open:** ghost tiles are still Museum terrain (not regenerated as ADTs); fallback frame bug
-  documented but not fixed; refined-chunk normals are flat-up.
+- **Follow-up (same day):** T017 fixed the `FromFallback` frame (both axes now ADT placement space;
+  MPRL in-bounds `meanAbs` 0.000 -> 12.975). T018 rebuilt **44 of 59** ghost tiles as ADTs from the
+  MSLK->MSPI->MSPV portal quads (IDW surface, Museum textures/layers/objects kept); 15 have no link
+  geometry and stay byte-identical. T019 recomputes MCNR normals from the refined heights. Verified:
+  ghost 44 rebuilt / 15 identical / 0 problems, PM4 tiles MTEX/MDDF/MODF/MCLY 616/616, `|dZ|` mean
+  0.61 / max 1.50 yd, `adt validate` passes, 70/70 PM4/MPRR/HybridTerrain tests.
+- **Open:** the 15 geometry-less ghost tiles stay Museum terrain; WDL/MPRL still do not reproduce the
+  real `0_0` ADT (`r ~ 0`), so the fallback is not a usable terrain base.
 
 ## 2026-12-08 — Spec 306 Phase 1/2: full-corpus MPRR completeness + hidden-byte probe
 

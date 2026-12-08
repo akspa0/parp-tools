@@ -240,12 +240,10 @@ public static class RosettaTileCalibration
         var b = new List<double>();
         foreach (System.Numerics.Vector3 p in mprlWorld)
         {
-            // p is already ADT placement: X = MapOrigin - rawX, Y = MapOrigin - rawY, Z = rawZ.
-            // worldX = MapOrigin - ADT Y, worldY = MapOrigin - ADT X.
-            float worldX = 17066.666f - p.Y;
-            float worldY = 17066.666f - p.X;
-            float dx = (worldX - (tileX * 533.33333f)) * 256f / 533.33333f;
-            float dy = ((17066.666f - (tileY * 533.33333f)) - worldY) * 256f / 533.33333f;
+            // p is already ADT placement: X = MapOrigin - rawZ, Y = MapOrigin - rawX, Z = rawY.
+            // Inverse of the dense->placement mapping in FromFallback.
+            float dx = ((17066.666f - (tileX * 533.33333f)) - p.Y) * 256f / 533.33333f;
+            float dy = ((17066.666f - (tileY * 533.33333f)) - p.X) * 256f / 533.33333f;
             int ix = (int)MathF.Round(dx), iy = (int)MathF.Round(dy);
             if (ix < 0 || ix >= DenseSize || iy < 0 || iy >= DenseSize) continue;
             a.Add(p.Z);

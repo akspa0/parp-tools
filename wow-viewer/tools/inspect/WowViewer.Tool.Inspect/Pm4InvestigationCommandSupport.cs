@@ -262,6 +262,8 @@ public static class Pm4InvestigationCommandSupport
         Console.WriteLine($"  tiles with PM4 MPRR-refined terrain: {result.TilesTerrainRefined}");
         Console.WriteLine($"  chunks terrain replaced: {result.ChunksTerrainReplaced}");
         Console.WriteLine($"  chunks kept from Museum: {result.ChunksKeptFromMuseum}");
+        Console.WriteLine($"  ghost tiles rebuilt from PM4 links: {result.GhostTilesWritten}");
+        Console.WriteLine($"  ghost tiles without link geometry: {result.GhostTilesWithoutGeometry}");
         Console.WriteLine($"  PM4 files copied: {result.Pm4FilesCopied}");
         Console.WriteLine($"  WDT union tiles: {result.WdtUnionTiles}");
         foreach (string warning in result.Warnings)

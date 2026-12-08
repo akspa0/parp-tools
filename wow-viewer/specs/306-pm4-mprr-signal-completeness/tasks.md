@@ -63,10 +63,21 @@ FPS, audio or client behaviour. All tasks are read-only unless marked operator-o
       MTEX/MDDF/MODF/MCLY preserved 616/616, 1,748 Museum-only tiles byte-identical, `|dZ|` mean
       0.61 / max 1.50 yd, `inspect adt validate` passes. Receipt
       `evidence/museum-pm4-terrain-merge-2026-12-08.md`.
-- [ ] T017 Fix the `HybridTerrainHeightResolver.FromFallback` frame mismatch (`worldX` raw band vs
-      `worldY` `MapOrigin - rawX` band) so the fallback can be used as a terrain base.
-- [ ] T018 Regenerate the 59 ghost tiles as ADTs from PM4 link geometry (currently Museum terrain).
-- [ ] T019 Recompute MCNR normals from the refined heights (currently flat-up).
+- [x] T017 Fix the `HybridTerrainHeightResolver.FromFallback` frame mismatch. `worldX`/`worldY` are
+      now both ADT placement space (`MapOrigin - tile*TileSize - dense*TileSize/256`), and
+      `SampleWdlAtWorld` inverts the same mapping. MPRL points now land in-bounds: tile `0_0`
+      `meanAbs` went from `0.000` (zero in-bounds samples) to `12.975` with `r = -0.0054`. The
+      remaining WDL/MPRL-vs-real-ADT mismatch is a data-source difference, not a frame bug.
+- [x] T018 Regenerate the ghost tiles as ADTs from PM4 link geometry. `MuseumPm4MapMerger` now
+      collects one ground sample per portal polygon (MSLK cross-tile link -> MSPI window -> MSPV
+      vertices -> `Pm4LocalToAdtPlacement`), builds a 257x257 IDW surface, and writes the tile with
+      the Museum's textures/layers/objects kept. **44 of 59** ghost tiles rebuilt; **15** have no
+      link geometry and stay byte-identical to the Museum. `verify_ghost_tiles.py`: 44 rebuilt with
+      MCVT changed and MTEX/MDDF/MODF preserved, 15 byte-identical, 0 problems. `inspect adt
+      validate` passes on `29_47` and `35_40`.
+- [x] T019 Recompute MCNR normals from the refined heights. `EncodeNormals` builds the 17x17 MCVT
+      lattice and writes `normalize(dZ/drow, dZ/dcol, 1)` as signed bytes; no chunk is flat-up any
+      more.
 
 ## Operator-owned (not agent tasks)
 

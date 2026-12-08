@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Text;
 using WowViewer.Core.Chunks;
 using WowViewer.Core.IO.Maps;
@@ -18,21 +19,27 @@ public sealed record MuseumPm4MergeResult(
     int TilesTerrainRefined,
     int ChunksTerrainReplaced,
     int ChunksKeptFromMuseum,
+    int GhostTilesWritten,
+    int GhostTilesWithoutGeometry,
     int Pm4FilesCopied,
     int WdtUnionTiles,
     IReadOnlyList<string> Warnings);
 
 /// <summary>
-/// Merges a Museum map folder with PM4 terrain, using the Museum as the BASE and the PM4 MPRR
-/// data as the terrain authority.
+/// Merges a Museum map folder with PM4 terrain, using the Museum as the BASE and the PM4 data as
+/// the terrain authority.
 ///
 /// The Museum's terrain was regenerated from the low-resolution WDL macro lattice, not from the
 /// PM4 MPRR classification. So this merger keeps every Museum-owned field (textures, MMDX/MMID,
-/// MWMO/MWID, MDDF/MODF objects, MCLY/MCAL layers, MCSH shadow, MH2O liquid, holes, area ids)
-/// and replaces only the terrain geometry (MCVT heights) with a field built from
-/// WDL + MPRL ground contacts refined by the MPRR quadtree.
+/// MWMO/MWID, MDDF/MODF objects, MCLY/MCAL layers, MCSH shadow, MH2O liquid, holes, area ids) and
+/// replaces only the terrain geometry (MCVT heights + MCNR normals):
 ///
-/// Museum tiles with no PM4 counterpart are copied verbatim.
+///   * tiles with a PM4 file  -> Museum coarse field refined by the MPRR quadtree, bounded to
+///                               +/-1.5 yd so it stays a refinement, not a rewrite;
+///   * absent ("ghost") tiles -> a boundary-constrained surface built from the portal quads that
+///                               neighbouring PM4 files link to them (MSPI/MSPV), with the Museum's
+///                               textures and layers kept;
+///   * Museum-only tiles      -> copied verbatim.
 /// </summary>
 public sealed class MuseumPm4MapMerger
 {
@@ -44,6 +51,10 @@ public sealed class MuseumPm4MapMerger
     private const int DenseSize = 257;
     private const int MprrSize = 512;
     private const float MaxMprrRelief = 1.5f;
+    private const float TileSize = 533.33333f;
+    private const float MapOrigin = 17066.666f;
+    private const float ChunkSize = TileSize / 16f;
+    private const float MaxIdwDistance = 2f * TileSize;
 
     public MuseumPm4MergeResult Merge(
         string museumDirectory,
@@ -64,12 +75,6 @@ public sealed class MuseumPm4MapMerger
         var warnings = new List<string>();
         var museumTiles = IndexByTile(museumDirectory, "*.adt", warnings);
         var pm4Tiles = IndexByTile(pm4SourceDirectory, "*.pm4", warnings);
-
-        WdlSummary? wdl = null;
-        if (!string.IsNullOrWhiteSpace(wdlPath) && File.Exists(wdlPath))
-            wdl = WdlSummaryReader.Read(wdlPath);
-        else
-            warnings.Add("no WDL supplied; MPRL-only fallback base");
 
         // 1. Copy every Museum file except the WDT (merged below).
         foreach (string src in Directory.EnumerateFiles(museumDirectory))
@@ -94,7 +99,7 @@ public sealed class MuseumPm4MapMerger
             }
 
             (int replaced, int kept) = RefineTileTerrain(
-                museumPath, pm4Path, outPath, tileX, tileY, wdl, warnings);
+                museumPath, pm4Path, outPath, tileX, tileY, warnings);
             replacedChunks += replaced;
             keptChunks += kept;
             refined++;
@@ -110,7 +115,24 @@ public sealed class MuseumPm4MapMerger
             pm4Only++;
         }
 
-        // 4. Copy the PM4 files so the result is inspectable with PM4s intact.
+        // 4. Ghost tiles: rebuild terrain from the portal quads that neighbouring PM4 files link to.
+        var present = pm4Tiles.Keys.ToHashSet();
+        (Dictionary<(int X, int Y), List<(float X, float Y, float Z)>> ghostSamples,
+         HashSet<(int X, int Y)> referencedAbsent) =
+            CollectGhostSamples(pm4SourceDirectory, present, warnings);
+        int ghostWritten = 0;
+        foreach (var ((tileX, tileY), samples) in ghostSamples)
+        {
+            if (samples.Count == 0) continue;
+            if (!museumTiles.TryGetValue((tileX, tileY), out string? museumPath))
+                continue;
+            string outPath = Path.Combine(outputDirectory, Path.GetFileName(museumPath));
+            if (WriteGhostTile(museumPath, outPath, tileX, tileY, samples, warnings))
+                ghostWritten++;
+        }
+        int ghostWithoutGeometry = referencedAbsent.Count - ghostWritten;
+
+        // 5. Copy the PM4 files so the result is inspectable with PM4s intact.
         int pm4Files = 0;
         foreach (string src in Directory.EnumerateFiles(pm4SourceDirectory, "*.pm4"))
         {
@@ -118,7 +140,7 @@ public sealed class MuseumPm4MapMerger
             pm4Files++;
         }
 
-        // 5. Merge the WDTs (union of tiles, Museum MPHD/MWMO/MODF preserved).
+        // 6. Merge the WDTs (union of tiles, Museum MPHD/MWMO/MODF preserved).
         int unionTiles = 0;
         string museumWdt = Path.Combine(museumDirectory, $"{mapName}.wdt");
         string pm4Wdt = Path.Combine(pm4SourceDirectory, $"{mapName}.wdt");
@@ -127,7 +149,7 @@ public sealed class MuseumPm4MapMerger
         else if (File.Exists(museumWdt))
             File.Copy(museumWdt, Path.Combine(outputDirectory, $"{mapName}.wdt"), overwrite: true);
 
-        // 6. Copy the WDL when the Museum has none.
+        // 7. Copy the WDL when the Museum has none.
         string museumWdl = Path.Combine(museumDirectory, $"{mapName}.wdl");
         if (!File.Exists(museumWdl) && !string.IsNullOrWhiteSpace(wdlPath) && File.Exists(wdlPath))
             File.Copy(wdlPath, Path.Combine(outputDirectory, $"{mapName}.wdl"), overwrite: true);
@@ -141,6 +163,8 @@ public sealed class MuseumPm4MapMerger
             refined,
             replacedChunks,
             keptChunks,
+            ghostWritten,
+            ghostWithoutGeometry,
             pm4Files,
             unionTiles,
             warnings);
@@ -152,7 +176,6 @@ public sealed class MuseumPm4MapMerger
         string outPath,
         int tileX,
         int tileY,
-        WdlSummary? wdl,
         List<string> warnings)
     {
         byte[] museumBytes = File.ReadAllBytes(museumPath);
@@ -211,6 +234,50 @@ public sealed class MuseumPm4MapMerger
             return (0, kept);
         }
 
+        WriteMerged(museum, chunks, outPath);
+        return (replaced, kept);
+    }
+
+    private static bool WriteGhostTile(
+        string museumPath,
+        string outPath,
+        int tileX,
+        int tileY,
+        List<(float X, float Y, float Z)> samples,
+        List<string> warnings)
+    {
+        byte[] museumBytes = File.ReadAllBytes(museumPath);
+        LkAdtData museum = LkAdtReader.Read(museumBytes, null, null, tileX, tileY);
+        if (museum.Chunks.Count == 0)
+        {
+            warnings.Add($"ghost {tileX}_{tileY}: Museum ADT has no chunks");
+            return false;
+        }
+
+        float[,] field = BuildIdwField(samples, tileX, tileY);
+
+        var chunks = new List<LkMcnkData>(TileCount);
+        for (int i = 0; i < TileCount; i++)
+        {
+            LkMcnkData? m = i < museum.Chunks.Count ? museum.Chunks[i] : null;
+            if (m is null) continue;
+
+            var heights = new float[McvtFloatCount];
+            for (int v = 0; v < McvtFloatCount; v++)
+            {
+                (int dx, int dy) = McvtToDense(v);
+                heights[v] = field[dy, dx] - m.BaseHeight;
+            }
+            chunks.Add(SubstituteTerrain(m, heights));
+        }
+
+        if (chunks.Count == 0) return false;
+        WriteMerged(museum, chunks, outPath);
+        return true;
+    }
+
+    private static void WriteMerged(LkAdtData museum, List<LkMcnkData> chunks, string outPath)
+    {
         var merged = new LkAdtData
         {
             MapName = museum.MapName,
@@ -225,15 +292,12 @@ public sealed class MuseumPm4MapMerger
             MhdrFlags = museum.MhdrFlags,
             MfboFlightBounds = museum.MfboFlightBounds,
         };
-
         LkAdtWriter.Write(outPath, merged);
-        return (replaced, kept);
     }
 
     /// <summary>
     /// Keeps every Museum-owned field (textures, layers, alpha, shadow, liquid, refs, flags,
-    /// area, holes, base height) and takes only the refined MCVT heights from PM4.
-    /// Normals are written flat-up because the refined field has no authored normal data.
+    /// area, holes, base height) and takes only the terrain geometry from the caller.
     /// </summary>
     private static LkMcnkData SubstituteTerrain(LkMcnkData museum, float[] heights) => new()
     {
@@ -245,7 +309,7 @@ public sealed class MuseumPm4MapMerger
         HoleMask = museum.HoleMask,
         BaseHeight = museum.BaseHeight,
         Heights = heights,
-        Normals = EncodeUpNormals(),
+        Normals = EncodeNormals(heights),
         ShadowMap = museum.ShadowMap,
         AlphaMapData = museum.AlphaMapData,
         AlphaMapSize = museum.AlphaMapSize,
@@ -260,16 +324,48 @@ public sealed class MuseumPm4MapMerger
         PosZ = museum.BaseHeight,
     };
 
-    private static byte[] EncodeUpNormals()
+    /// <summary>
+    /// Encodes MCNR normals from the 145 MCVT heights. The lattice is 17x17 with the outer 9x9 at
+    /// even rows/cols and the inner 8x8 at odd rows/cols. ADT X decreases with row and Y with col,
+    /// so the surface normal is normalize(dZ/drow, dZ/dcol, 1).
+    /// </summary>
+    private static byte[] EncodeNormals(float[] heights)
     {
+        var g = new float[17, 17];
+        for (int r = 0; r < 9; r++)
+            for (int c = 0; c < 9; c++)
+                g[r * 2, c * 2] = heights[r * 9 + c];
+        for (int r = 0; r < 8; r++)
+            for (int c = 0; c < 8; c++)
+                g[(r * 2) + 1, (c * 2) + 1] = heights[81 + (r * 8) + c];
+
         var normals = new byte[McnrByteCount];
-        for (int i = 0; i < McvtFloatCount; i++)
+        for (int r = 0; r < 17; r++)
         {
-            normals[i * 3] = 0;
-            normals[(i * 3) + 1] = 0;
-            normals[(i * 3) + 2] = 127;
+            for (int c = 0; c < 17; c++)
+            {
+                int index = McvtIndex(r, c);
+                if (index < 0) continue;
+
+                int r0 = Math.Max(0, r - 1), r1 = Math.Min(16, r + 1);
+                int c0 = Math.Max(0, c - 1), c1 = Math.Min(16, c + 1);
+                float dzdr = (g[r1, c] - g[r0, c]) / Math.Max(1, r1 - r0);
+                float dzdc = (g[r, c1] - g[r, c0]) / Math.Max(1, c1 - c0);
+
+                var n = Vector3.Normalize(new Vector3(dzdr, dzdc, 1f));
+                normals[index * 3] = (byte)(sbyte)Math.Clamp((int)MathF.Round(n.X * 127f), -127, 127);
+                normals[(index * 3) + 1] = (byte)(sbyte)Math.Clamp((int)MathF.Round(n.Y * 127f), -127, 127);
+                normals[(index * 3) + 2] = (byte)(sbyte)Math.Clamp((int)MathF.Round(n.Z * 127f), -127, 127);
+            }
         }
         return normals;
+    }
+
+    private static int McvtIndex(int r, int c)
+    {
+        if ((r & 1) == 0 && (c & 1) == 0) return (r / 2) * 9 + (c / 2);
+        if ((r & 1) == 1 && (c & 1) == 1) return 81 + (r / 2) * 8 + (c / 2);
+        return -1;
     }
 
     private static (int X, int Y) McvtToDense(int index)
@@ -278,6 +374,110 @@ public sealed class MuseumPm4MapMerger
             return (index % 9 * 2, index / 9 * 2);
         int inner = index - 81;
         return ((inner % 8 * 2) + 1, (inner / 8 * 2) + 1);
+    }
+
+    /// <summary>
+    /// Inverse-distance-weighted surface from the recovered portal ground samples. Each sample is
+    /// one portal polygon's centroid XY and its minimum Z (the ground contact of the wall).
+    /// </summary>
+    private static float[,] BuildIdwField(
+        List<(float X, float Y, float Z)> samples, int tileX, int tileY)
+    {
+        var field = new float[DenseSize, DenseSize];
+        float meanZ = samples.Average(static s => s.Z);
+        for (int y = 0; y < DenseSize; y++)
+        {
+            float px = (MapOrigin - (tileY * TileSize)) - (y * TileSize / 256f);
+            for (int x = 0; x < DenseSize; x++)
+            {
+                float py = (MapOrigin - (tileX * TileSize)) - (x * TileSize / 256f);
+                float wsum = 0f, zsum = 0f;
+                foreach ((float sx, float sy, float sz) in samples)
+                {
+                    float dx = px - sx, dy = py - sy;
+                    float d2 = (dx * dx) + (dy * dy);
+                    if (d2 > MaxIdwDistance * MaxIdwDistance) continue;
+                    float w = 1f / (d2 + 1f);
+                    wsum += w;
+                    zsum += w * sz;
+                }
+                field[y, x] = wsum > 0f ? zsum / wsum : meanZ;
+            }
+        }
+        return field;
+    }
+
+    /// <summary>
+    /// Collects, per absent tile, one ground sample per portal polygon that a neighbouring PM4
+    /// file links to it. The link's MspiFirstIndex/MspiIndexCount window selects MSPI indices into
+    /// MSPV; those vertices are the portal wall in the source tile.
+    /// </summary>
+    private static (Dictionary<(int X, int Y), List<(float X, float Y, float Z)>> Samples,
+        HashSet<(int X, int Y)> ReferencedAbsent) CollectGhostSamples(
+        string pm4Directory, HashSet<(int X, int Y)> present, List<string> warnings)
+    {
+        var result = new Dictionary<(int, int), List<(float, float, float)>>();
+        var referenced = new HashSet<(int, int)>();
+        foreach (string path in Directory.EnumerateFiles(pm4Directory, "*.pm4"))
+        {
+            if (!TryParseTile(Path.GetFileNameWithoutExtension(path), out int sx, out int sy))
+                continue;
+
+            byte[] data = File.ReadAllBytes(path);
+            var chunks = ReadChunks(data);
+            if (!chunks.TryGetValue("MSLK", out byte[]? mslk)
+                || !chunks.TryGetValue("MSPI", out byte[]? mspi)
+                || !chunks.TryGetValue("MSPV", out byte[]? mspv))
+                continue;
+
+            int linkCount = mslk.Length / 20;
+            for (int i = 0; i < linkCount; i++)
+            {
+                int b = i * 20;
+                uint linkId = BinaryPrimitives.ReadUInt32LittleEndian(mslk.AsSpan(b + 0x0C));
+                if (((linkId >> 16) & 0xFFFF) != 0xFFFF) continue;
+                int tx = (int)(linkId & 0xFF);
+                int ty = (int)((linkId >> 8) & 0xFF);
+                if ((tx, ty) == (sx, sy) || present.Contains((tx, ty))) continue;
+                referenced.Add((tx, ty));
+
+                int first = ReadInt24(mslk, b + 0x08);
+                int count = mslk[b + 0x0B];
+                if (first < 0 || count < 2) continue;
+                if ((first + count) * 4 > mspi.Length) continue;
+
+                float minZ = float.MaxValue, cx = 0f, cy = 0f;
+                int n = 0;
+                bool ok = true;
+                for (int j = 0; j < count; j++)
+                {
+                    uint vi = BinaryPrimitives.ReadUInt32LittleEndian(mspi.AsSpan((first + j) * 4));
+                    if ((vi + 1) * 12 > mspv.Length) { ok = false; break; }
+                    var v = new Vector3(
+                        BinaryPrimitives.ReadSingleLittleEndian(mspv.AsSpan((int)vi * 12)),
+                        BinaryPrimitives.ReadSingleLittleEndian(mspv.AsSpan(((int)vi * 12) + 4)),
+                        BinaryPrimitives.ReadSingleLittleEndian(mspv.AsSpan(((int)vi * 12) + 8)));
+                    Vector3 p = Pm4CoordinateService.Pm4LocalToAdtPlacement(v);
+                    cx += p.X;
+                    cy += p.Y;
+                    minZ = Math.Min(minZ, p.Z);
+                    n++;
+                }
+                if (!ok || n == 0) continue;
+
+                if (!result.TryGetValue((tx, ty), out List<(float, float, float)>? list))
+                    result[(tx, ty)] = list = [];
+                list.Add((cx / n, cy / n, minZ));
+            }
+        }
+        return (result, referenced);
+    }
+
+    private static int ReadInt24(byte[] data, int offset)
+    {
+        int v = data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16);
+        if ((v & 0x800000) != 0) v -= 0x1000000;
+        return v;
     }
 
     private static Dictionary<(int X, int Y), string> IndexByTile(

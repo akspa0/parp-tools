@@ -107,13 +107,16 @@ public sealed class HybridTerrainHeightResolver
         {
             for (int x = 0; x < DenseSize; x++)
             {
-                float worldX = (tileX * 533.33333f) + (x * 533.33333f / 256f);
-                float worldY = (17066.666f - (tileY * 533.33333f)) - (y * 533.33333f / 256f);
+                // ADT placement space, matching MprlToAdtPlacement: X runs down from MapOrigin with
+                // the tile's SECOND index, Y with the FIRST. The old code mixed a raw 0..34133 band
+                // for X with a MapOrigin-relative band for Y, so MPRL distances were meaningless.
+                float placementX = (17066.666f - (tileY * 533.33333f)) - (y * 533.33333f / 256f);
+                float placementY = (17066.666f - (tileX * 533.33333f)) - (x * 533.33333f / 256f);
                 float baseZ = wdl is null ? fallbackBase : SampleWdl(wdl, x, y, fallbackBase);
                 float weightedResidual = 0f, weightSum = 0f;
 
-                int gx = (int)MathF.Floor(worldX / MprlInfluenceRadius);
-                int gy = (int)MathF.Floor(worldY / MprlInfluenceRadius);
+                int gx = (int)MathF.Floor(placementX / MprlInfluenceRadius);
+                int gy = (int)MathF.Floor(placementY / MprlInfluenceRadius);
                 for (int oy = -1; oy <= 1; oy++)
                 {
                     for (int ox = -1; ox <= 1; ox++)
@@ -122,7 +125,7 @@ public sealed class HybridTerrainHeightResolver
                             continue;
                         foreach (Vector3 contact in bucket)
                         {
-                            float distance = Vector2.Distance(new Vector2(worldX, worldY), new Vector2(contact.X, contact.Y));
+                            float distance = Vector2.Distance(new Vector2(placementX, placementY), new Vector2(contact.X, contact.Y));
                             if (distance >= MprlInfluenceRadius)
                                 continue;
                             float contactBase = wdl is null
@@ -201,12 +204,13 @@ public sealed class HybridTerrainHeightResolver
         return top + ((bottom - top) * ty);
     }
 
-    private static float SampleWdlAtWorld(WdlTileSummary wdl, float worldX, float worldY, int tileX, int tileY, float fallback)
+    private static float SampleWdlAtWorld(WdlTileSummary wdl, float placementX, float placementY, int tileX, int tileY, float fallback)
     {
-        float localX = worldX - (tileX * 533.33333f);
-        float localY = ((17066.666f - (tileY * 533.33333f)) - worldY);
-        int denseX = Math.Clamp((int)MathF.Round(localX * 256f / 533.33333f), 0, 256);
-        int denseY = Math.Clamp((int)MathF.Round(localY * 256f / 533.33333f), 0, 256);
+        // Inverse of the dense->placement mapping used in FromFallback.
+        int denseY = Math.Clamp(
+            (int)MathF.Round(((17066.666f - (tileY * 533.33333f)) - placementX) * 256f / 533.33333f), 0, 256);
+        int denseX = Math.Clamp(
+            (int)MathF.Round(((17066.666f - (tileX * 533.33333f)) - placementY) * 256f / 533.33333f), 0, 256);
         return SampleWdl(wdl, denseX, denseY, fallback);
     }
 
