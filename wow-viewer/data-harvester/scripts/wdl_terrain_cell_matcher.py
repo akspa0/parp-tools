@@ -31,6 +31,19 @@ OUTER = 17
 PITCH = 16
 FIELD = (GRID - 1) * PITCH + OUTER  # 1025
 
+# The development and donor maps can be rotated and mirrored against each other, so the search
+# covers all 8 dihedral transforms of the development patch, not just translation.
+TRANSFORMS = [
+    ("identity", lambda p: p),
+    ("rot90", lambda p: np.rot90(p, 1)),
+    ("rot180", lambda p: np.rot90(p, 2)),
+    ("rot270", lambda p: np.rot90(p, 3)),
+    ("mirrorH", lambda p: np.fliplr(p)),
+    ("mirrorV", lambda p: np.flipud(p)),
+    ("transpose", lambda p: p.T),
+    ("antiTranspose", lambda p: np.rot90(np.fliplr(p), 1)),
+]
+
 
 def read_wdl(path: Path) -> dict[tuple[int, int], np.ndarray]:
     d = path.read_bytes()
@@ -80,6 +93,8 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--margin", type=int, default=64)
     parser.add_argument("--ledger", type=Path, default=LEDGER)
+    parser.add_argument("--out", type=Path,
+                        default=ROOT.parent / "output" / "wdl_cell_matches.json")
     args = parser.parse_args()
 
     dev = read_wdl(DEV_WDL)
@@ -112,11 +127,16 @@ def main() -> None:
             w = min(FIELD - OUTER - rx, (2 * args.margin) + OUTER)
         region = donor_field[ry : ry + h + OUTER, rx : rx + w + OUTER]
         windows = sliding_window_view(region, (OUTER, OUTER))
-        ssd = ((windows - patch[None, None, :, :]) ** 2).sum(axis=(2, 3))
-        idx = int(np.argmin(ssd))
-        wy, wx = divmod(idx, ssd.shape[1])
-        best = float(ssd[wy, wx])
-        results.append((f"{tx}_{ty}", ry + wy, rx + wx, best))
+        best = (float("inf"), 0, 0, "identity")
+        for transform_name, transform in TRANSFORMS:
+            transformed = transform(patch)
+            ssd = ((windows - transformed[None, None, :, :]) ** 2).sum(axis=(2, 3))
+            idx = int(np.argmin(ssd))
+            wy, wx = divmod(idx, ssd.shape[1])
+            value = float(ssd[wy, wx])
+            if value < best[0]:
+                best = (value, ry + wy, rx + wx, transform_name)
+        results.append((f"{tx}_{ty}", best[1], best[2], best[0], best[3]))
 
     sd = np.asarray([r[3] for r in results])
     print(f"tiles sampled: {len(results)}")
@@ -125,6 +145,27 @@ def main() -> None:
     print(f"  SSD <= 256: {int((sd <= 256).sum())}")
     print(f"  median SSD: {float(np.median(sd)):.1f}")
     print(f"  best 10: {sorted(results, key=lambda r: r[3])[:10]}")
+
+    # Per-tile ledger: the best 17x17 window in the donor WDL field and its SSD.
+    ledger_out = {
+        "donorWdl": str(DONOR_WDL),
+        "pitch": PITCH,
+        "outer": OUTER,
+        "tiles": [
+            {
+                "developmentTile": name,
+                "windowY": int(wy),
+                "windowX": int(wx),
+                "ssd": float(ssd),
+                "transform": transform,
+                "exact": bool(ssd == 0.0),
+            }
+            for (name, wy, wx, ssd, transform) in results
+        ],
+    }
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(ledger_out, indent=2), encoding="utf-8")
+    print(f"cell ledger: {args.out}")
 
 
 if __name__ == "__main__":

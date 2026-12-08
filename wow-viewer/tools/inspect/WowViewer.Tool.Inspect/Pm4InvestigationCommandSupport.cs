@@ -37,6 +37,18 @@ public static class Pm4InvestigationCommandSupport
             return;
         }
 
+        if (args[0] == "clean-development-map")
+        {
+            RunCleanDevelopmentMap(args);
+            return;
+        }
+
+        if (args[0] == "arathi-object-shift")
+        {
+            RunArathiObjectShift(args);
+            return;
+        }
+
         if (args[0] == "rosetta-calibrate")
         {
             RunRosettaCalibrate(args);
@@ -282,6 +294,154 @@ public static class Pm4InvestigationCommandSupport
             Console.WriteLine($"  warning: {warning}");
     }
 
+    private static void RunCleanDevelopmentMap(string[] args)
+    {
+        string? museum = null, devAdt = null, pm4Src = null, wdl = null, output = null, map = "development";
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--museum": museum = Next(args, ref i); break;
+                case "--dev-adt": devAdt = Next(args, ref i); break;
+                case "--pm4-src": pm4Src = Next(args, ref i); break;
+                case "--wdl": wdl = Next(args, ref i); break;
+                case "--out": output = Next(args, ref i); break;
+                case "--map": map = Next(args, ref i) ?? map; break;
+                default:
+                    Console.Error.WriteLine($"Unknown option: {args[i]}");
+                    Environment.ExitCode = 1;
+                    return;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(museum) || string.IsNullOrWhiteSpace(devAdt)
+            || string.IsNullOrWhiteSpace(pm4Src) || string.IsNullOrWhiteSpace(output))
+        {
+            Console.Error.WriteLine("--museum, --dev-adt, --pm4-src and --out are required for clean-development-map.");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        var merger = new WowViewer.Core.IO.PM4Terrain.MuseumPm4MapMerger();
+        var result = merger.MergeWithDevelopmentTerrain(museum, devAdt, pm4Src, wdl, output, map ?? "development");
+        Console.WriteLine($"output: {result.OutputDirectory}");
+        Console.WriteLine($"  museum tiles: {result.MuseumTiles}");
+        Console.WriteLine($"  development ADTs: {result.DevelopmentTiles}");
+        Console.WriteLine($"  tiles patched from development terrain: {result.TilesDevelopmentPatched}");
+        Console.WriteLine($"  museum-only tiles copied verbatim: {result.TilesMuseumOnly}");
+        Console.WriteLine($"  chunks terrain replaced: {result.ChunksTerrainReplaced}");
+        Console.WriteLine($"  chunks kept: {result.ChunksKept}");
+        Console.WriteLine($"  ghost tiles rebuilt from PM4 links: {result.GhostTilesWritten}");
+        Console.WriteLine($"  ghost tiles without link geometry: {result.GhostTilesWithoutGeometry}");
+        Console.WriteLine($"  PM4 files copied: {result.Pm4FilesCopied}");
+        Console.WriteLine($"  WDT tiles: {result.WdtTiles}");
+        foreach (string warning in result.Warnings)
+            Console.WriteLine($"  warning: {warning}");
+    }
+
+    private static void RunArathiObjectShift(string[] args)
+    {
+        string? input = null, fit = null, output = null, map = "development";
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--in": input = Next(args, ref i); break;
+                case "--fit": fit = Next(args, ref i); break;
+                case "--out": output = Next(args, ref i); break;
+                case "--map": map = Next(args, ref i) ?? map; break;
+                default:
+                    Console.Error.WriteLine($"Unknown option: {args[i]}");
+                    Environment.ExitCode = 1;
+                    return;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(input) || string.IsNullOrWhiteSpace(fit) || string.IsNullOrWhiteSpace(output))
+        {
+            Console.Error.WriteLine("--in, --fit and --out are required for arathi-object-shift.");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        if (!Directory.Exists(input))
+        {
+            Console.Error.WriteLine($"input directory not found: {input}");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(fit));
+        if (!document.RootElement.TryGetProperty("tiles", out System.Text.Json.JsonElement tiles))
+        {
+            Console.Error.WriteLine("fit JSON has no 'tiles' array.");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        Directory.CreateDirectory(output);
+        int shiftedTiles = 0, shiftedModels = 0, shiftedWmos = 0;
+        foreach (System.Text.Json.JsonElement tile in tiles.EnumerateArray())
+        {
+            string tileName = tile.GetProperty("tile").GetString() ?? "";
+            double dx = tile.GetProperty("dx").GetDouble();
+            double dy = tile.GetProperty("dy").GetDouble();
+            string sourcePath = Path.Combine(input, $"development_{tileName}.adt");
+            if (!File.Exists(sourcePath))
+            {
+                Console.WriteLine($"  {tileName}: missing {sourcePath}");
+                continue;
+            }
+
+            byte[] source = File.ReadAllBytes(sourcePath);
+            WowViewer.Core.Maps.AdtPlacementCatalog catalog =
+                WowViewer.Core.IO.Maps.AdtPlacementReader.Read(sourcePath);
+
+            var edits = new List<WowViewer.Core.IO.Maps.AdtPlacementEdit>();
+            // Renderer frame is (MapOrigin - rawY, MapOrigin - rawX, rawZ). A raw shift (dx, dy)
+            // becomes (-dy, -dx) in the renderer frame.
+            for (int i = 0; i < catalog.ModelPlacements.Count; i++)
+            {
+                WowViewer.Core.Maps.AdtModelPlacement p = catalog.ModelPlacements[i];
+                var moved = new System.Numerics.Vector3(
+                    p.Position.X - (float)dy, p.Position.Y - (float)dx, p.Position.Z);
+                edits.Add(new WowViewer.Core.IO.Maps.AdtPlacementMoveEdit(
+                    WowViewer.Core.Maps.AdtPlacementKind.Model, i, p.UniqueId, moved));
+            }
+            for (int i = 0; i < catalog.WorldModelPlacements.Count; i++)
+            {
+                WowViewer.Core.Maps.AdtWorldModelPlacement p = catalog.WorldModelPlacements[i];
+                var moved = new System.Numerics.Vector3(
+                    p.Position.X - (float)dy, p.Position.Y - (float)dx, p.Position.Z);
+                edits.Add(new WowViewer.Core.IO.Maps.AdtPlacementMoveEdit(
+                    WowViewer.Core.Maps.AdtPlacementKind.WorldModel, i, p.UniqueId, moved));
+            }
+
+            WowViewer.Core.IO.Maps.AdtPlacementEditResult result =
+                WowViewer.Core.IO.Maps.AdtPlacementEditor.Apply(source, sourcePath, edits);
+            File.WriteAllBytes(Path.Combine(output, $"development_{tileName}.adt"), result.Bytes);
+            shiftedTiles++;
+            shiftedModels += catalog.ModelPlacements.Count;
+            shiftedWmos += catalog.WorldModelPlacements.Count;
+            Console.WriteLine($"  {tileName}: dx={dx:F1} dy={dy:F1} models={catalog.ModelPlacements.Count} wmos={catalog.WorldModelPlacements.Count}");
+        }
+
+        // Copy every other file so the output is a complete map folder.
+        foreach (string src in Directory.EnumerateFiles(input))
+        {
+            string name = Path.GetFileName(src);
+            if (name.EndsWith(".adt", StringComparison.OrdinalIgnoreCase)
+                && tiles.EnumerateArray().Any(t => name == $"development_{t.GetProperty("tile").GetString()}.adt"))
+                continue;
+            File.Copy(src, Path.Combine(output, name), overwrite: true);
+        }
+
+        Console.WriteLine($"output: {output}");
+        Console.WriteLine($"  tiles shifted: {shiftedTiles}");
+        Console.WriteLine($"  MDDF placements shifted: {shiftedModels}");
+        Console.WriteLine($"  MODF placements shifted: {shiftedWmos}");
+    }
+
     private static void RunRosettaCalibrate(string[] args)
     {
         string? adt = null, pm4 = null, wdl = null, tile = null;
@@ -457,6 +617,8 @@ public static class Pm4InvestigationCommandSupport
         Console.Error.WriteLine("       inspect pm4-investigation steep-shadow --root <dir> [--map development] --tile <y_x> [--out <dir>]");
         Console.Error.WriteLine("       inspect pm4-investigation export-folder --pm4-dir <dir> --out <dir> [--map development] [--donor-dir <dir>] [--wdl <file>]");
         Console.Error.WriteLine("       inspect pm4-investigation merge-museum-pm4 --museum <dir> --pm4-src <dir> --out <dir> [--wdl <file>] [--map development]");
+        Console.Error.WriteLine("       inspect pm4-investigation clean-development-map --museum <dir> --dev-adt <dir> --pm4-src <dir> --out <dir> [--wdl <file>] [--map development]");
+        Console.Error.WriteLine("       inspect pm4-investigation arathi-object-shift --in <dir> --fit <json> --out <dir> [--map development]");
         Environment.ExitCode = 1;
     }
 

@@ -14,6 +14,11 @@ Phases are ordered. `[x]` requires a §9.2 receipt with real output.
       tolerance up to 2 yd, median max|dZ| 81.5 yd. Same receipt.
 - [x] T003 Cell-level translation search. `wdl_terrain_cell_matcher.py`: 100 sampled tiles, 46 exact
       17×17 matches, mostly flat-on-flat; translation alone is insufficient. Same receipt.
+      **Extended 2026-12-08:** full 1,496-tile run with all 8 dihedral transforms (rotation +
+      mirror) plus translation: 612 exact 17×17 matches (609 identity, 2 `rot270`, 1 `rot90`),
+      645 within 1 yd, 651 within SSD 256; per-tile ledger `output/wdl_cell_matches.json` with
+      `windowY`/`windowX`/`ssd`/`transform`. Receipt
+      `evidence/per-tile-cell-match-2026-12-08.md`.
 - [x] T004 Museum ADT zero padding. 22 files, 16..324 trailing zero bytes; trimmed to 2,364/2,364
       valid. Receipt
       `../306-pm4-mprr-signal-completeness/evidence/museum-invalid-adts-and-multi-era-matching-2026-12-08.md`.

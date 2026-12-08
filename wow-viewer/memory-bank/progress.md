@@ -4,6 +4,48 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-08 — Spec 307 per-tile WDL cell matching (rotation + mirror)
+
+Operator correction: the global WDL gate was the wrong test; each tile must be matched separately
+against the donor WDL field, including terrain cells and rotation/mirror. `wdl_terrain_cell_matcher.py`
+now runs all 1,496 development WDL tiles with all 8 dihedral transforms plus translation: **612
+exact 17×17 matches** (609 identity, 2 `rot270`, 1 `rot90`), 645 within 1 yd, 651 within SSD 256,
+median SSD 12,945. Per-tile ledger `output/wdl_cell_matches.json`
+(`windowY`/`windowX`/`ssd`/`transform`). The global gate had rejected all 1,184 evaluable matches.
+Receipt `specs/307-hybrid-donor-map-restoration/evidence/per-tile-cell-match-2026-12-08.md`.
+**Next:** map each exact-match window to the donor `height_257` and patch MCVT/MCNR only.
+
+## 2026-12-08 — Spec 308 provenance atlas + Arathi object shift
+
+`tile_provenance_atlas.py` renders `output/exports/atlas/development_tile_provenance.png` + `.json`
+(dev-adt 466, museum 1,821, ghost-rebuilt 37, ghost-no-geometry 15, arathi-basin 16,
+corrupt-padding 9). All 16 Arathi tiles are Museum-only (no dev ADT); 9 have PM4.
+`arathi_shift_fit_probe.py` fits a per-tile translation by matching PM4 `MSUR` placement-Z to
+Museum placement heights: `40_41` (540,-300), `41_41` (110,160), `41_42` (590,-290) yd, hit rates
+4.5–8.1%. New `pm4-investigation arathi-object-shift` applies the shift via `AdtPlacementEditor`
+to 2,618 MDDF + 15 MODF rows on 3 tiles; output `output/exports/clean_development_arathi`,
+`adt validate` 2,303/2,303, re-fit returns `dx=0 dy=0`. Receipts
+`evidence/tile-provenance-atlas-and-arathi-shift-2026-12-08.md`,
+`evidence/arathi-object-shift-2026-12-08.md`. **Visual confirmation operator-owned.**
+
+## 2026-12-08 — Spec 308 clean development map rebuild
+
+Operator suspected the Museum base was fake. `map_source_audit_probe.py` refuted that: 352 tiles,
+13,066,240 chunk-vertex comparisons, 98.13% within 0.1 yd, 330/352 faithful, 9 bad tiles
+(`25_34`, `15_34`, `18_34`, `26_34`, `48_17`, `25_35`, `18_37`, `18_36`, `18_35`). Built
+`inspect pm4-investigation clean-development-map` (`MuseumPm4MapMerger.MergeWithDevelopmentTerrain`):
+Museum base, MCVT/MCNR replaced from the real development ADTs on all 352 overlapping tiles, ghost
+tiles, MH2O fill, trailing-zero trim. **Format correction:** the development root ADT's MCVT is
+interleaved and relative to the MCNK base height (not grouped/absolute); `ofsHeight` points at the
+data. Also fixed the interleaved `McvtToDense`/`EncodeNormals` order in the merger. Output
+`output/exports/clean_development`: 2,303 tiles, 405 patched, 1,898 Museum-only, 37 ghost rebuilt,
+22 without geometry, 616 PM4 files, WDT 2,297. `adt validate` 2,303/2,303; terrain
+13,066,240/13,066,240 within 0.01 yd (mean 0.000000, max 0.000061); non-mesh identity 2,302/2,303
+(one `MHDR.ofsMH2O` pointer); two runs byte-identical (2,994 files). 71/71 PM4/MPRR/HybridTerrain/
+CleanDevelopmentMap tests pass. Receipt
+`specs/308-clean-development-map-rebuild/evidence/clean-development-rebuild-2026-12-08.md`.
+**Live visual confirmation operator-owned.**
+
 ## 2026-12-08 — Steep↔shadow measured; Museum+PM4 merge rebuilt as "against the Museum"
 
 Operator corrections: (a) the steep↔minimap-shadow correlation was never actually measured;

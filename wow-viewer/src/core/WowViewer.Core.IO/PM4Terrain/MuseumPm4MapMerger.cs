@@ -23,6 +23,21 @@ public sealed record MuseumPm4MergeResult(
     int WdtUnionTiles,
     IReadOnlyList<string> Warnings);
 
+/// <summary>Result of a clean rebuild that takes terrain from the real development ADTs.</summary>
+public sealed record CleanDevelopmentMapResult(
+    string OutputDirectory,
+    int MuseumTiles,
+    int DevelopmentTiles,
+    int TilesDevelopmentPatched,
+    int TilesMuseumOnly,
+    int ChunksTerrainReplaced,
+    int ChunksKept,
+    int GhostTilesWritten,
+    int GhostTilesWithoutGeometry,
+    int Pm4FilesCopied,
+    int WdtTiles,
+    IReadOnlyList<string> Warnings);
+
 /// <summary>
 /// Merges a Museum map folder with PM4 terrain, using the Museum as the BASE and the PM4 data as
 /// the terrain authority.
@@ -176,6 +191,278 @@ public sealed class MuseumPm4MapMerger
             pm4Files,
             unionTiles,
             warnings);
+    }
+
+    /// <summary>
+    /// Clean rebuild: the Museum is the structural base, but terrain comes from the REAL development
+    /// ADTs wherever they exist. For every tile with a development root ADT the 145 MCVT floats and
+    /// 448 MCNR bytes are overwritten in place with the development heights (converted from the
+    /// alpha grouped order to the LK interleaved order and rebased on the Museum's own base height).
+    /// Every other byte is preserved. Tiles without a development ADT are copied verbatim; ghost
+    /// tiles without a development ADT are rebuilt from PM4 portal links; missing MH2O is filled
+    /// from the grounded MPRR liquid height; trailing zero padding is stripped.
+    /// </summary>
+    public CleanDevelopmentMapResult MergeWithDevelopmentTerrain(
+        string museumDirectory,
+        string developmentAdtDirectory,
+        string pm4SourceDirectory,
+        string? wdlPath,
+        string outputDirectory,
+        string mapName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(museumDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(developmentAdtDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(pm4SourceDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
+
+        if (Directory.Exists(outputDirectory))
+            Directory.Delete(outputDirectory, recursive: true);
+        Directory.CreateDirectory(outputDirectory);
+
+        var warnings = new List<string>();
+        var museumTiles = IndexByTile(museumDirectory, "*.adt", warnings);
+        var developmentTiles = IndexByTile(developmentAdtDirectory, "*.adt", warnings,
+            name => !name.Contains("_obj0", StringComparison.OrdinalIgnoreCase)
+                 && !name.Contains("_tex0", StringComparison.OrdinalIgnoreCase));
+        var pm4Tiles = IndexByTile(pm4SourceDirectory, "*.pm4", warnings);
+
+        // 1. Copy every Museum file except the WDT; trim trailing zero padding from ADTs.
+        foreach (string src in Directory.EnumerateFiles(museumDirectory))
+        {
+            string name = Path.GetFileName(src);
+            if (string.Equals(name, $"{mapName}.wdt", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (name.EndsWith(".adt", StringComparison.OrdinalIgnoreCase))
+                File.WriteAllBytes(Path.Combine(outputDirectory, name),
+                    TrimTrailingZeros(File.ReadAllBytes(src)));
+            else
+                File.Copy(src, Path.Combine(outputDirectory, name), overwrite: true);
+        }
+
+        int museumOnly = 0, patched = 0, replacedChunks = 0, keptChunks = 0;
+
+        // 2. Museum tiles: patch terrain from the development ADT when one exists, else copy verbatim.
+        foreach (var ((tileX, tileY), museumPath) in museumTiles)
+        {
+            string outPath = Path.Combine(outputDirectory, Path.GetFileName(museumPath));
+            if (!developmentTiles.TryGetValue((tileX, tileY), out string? developmentPath))
+            {
+                // Write the TRIMMED bytes, not File.Copy: step 1 already trimmed the copy, and a raw
+                // copy here would put the trailing zero padding back (the 22 invalid Museum ADTs).
+                File.WriteAllBytes(outPath, TrimTrailingZeros(File.ReadAllBytes(museumPath)));
+                museumOnly++;
+                continue;
+            }
+
+            pm4Tiles.TryGetValue((tileX, tileY), out string? pm4Path);
+            (int replaced, int kept) = PatchTerrainFromDevelopment(
+                museumPath, developmentPath, pm4Path, outPath, warnings);
+            replacedChunks += replaced;
+            keptChunks += kept;
+            patched++;
+        }
+
+        // 3. Ghost tiles: only those WITHOUT a development ADT (a real ADT already has terrain).
+        var present = pm4Tiles.Keys.ToHashSet();
+        (Dictionary<(int X, int Y), List<(float X, float Y, float Z)>> ghostSamples,
+         HashSet<(int X, int Y)> referencedAbsent) =
+            CollectGhostSamples(pm4SourceDirectory, present, warnings);
+        Dictionary<(int X, int Y), float> wlLiquid = LoadWlLiquid(pm4SourceDirectory);
+        int ghostWritten = 0;
+        foreach (var ((tileX, tileY), samples) in ghostSamples)
+        {
+            if (samples.Count == 0) continue;
+            if (developmentTiles.ContainsKey((tileX, tileY))) continue;
+            if (!museumTiles.TryGetValue((tileX, tileY), out string? museumPath))
+                continue;
+            string outPath = Path.Combine(outputDirectory, Path.GetFileName(museumPath));
+            wlLiquid.TryGetValue((tileX, tileY), out float wlZ);
+            float[,] neighbourField = BuildNeighbourField(museumTiles, tileX, tileY);
+            if (WriteGhostTile(museumPath, outPath, tileX, tileY, samples, wlZ, neighbourField, warnings))
+                ghostWritten++;
+        }
+        int ghostWithoutGeometry = referencedAbsent.Count - ghostWritten;
+
+        // 4. Copy the PM4 files so the result is inspectable with PM4s intact.
+        int pm4Files = 0;
+        foreach (string src in Directory.EnumerateFiles(pm4SourceDirectory, "*.pm4"))
+        {
+            File.Copy(src, Path.Combine(outputDirectory, Path.GetFileName(src)), overwrite: true);
+            pm4Files++;
+        }
+
+        // 5. WDT: the Museum WDT already marks the 1,496 development tiles.
+        int wdtTiles = 0;
+        string museumWdt = Path.Combine(museumDirectory, $"{mapName}.wdt");
+        if (File.Exists(museumWdt))
+        {
+            File.Copy(museumWdt, Path.Combine(outputDirectory, $"{mapName}.wdt"), overwrite: true);
+            wdtTiles = CountWdtTiles(museumWdt);
+        }
+
+        // 6. WDL: keep the Museum's, or copy the supplied development WDL when the Museum has none.
+        string museumWdl = Path.Combine(museumDirectory, $"{mapName}.wdl");
+        if (!File.Exists(museumWdl) && !string.IsNullOrWhiteSpace(wdlPath) && File.Exists(wdlPath))
+            File.Copy(wdlPath, Path.Combine(outputDirectory, $"{mapName}.wdl"), overwrite: true);
+
+        return new CleanDevelopmentMapResult(
+            outputDirectory,
+            museumTiles.Count,
+            developmentTiles.Count,
+            patched,
+            museumOnly,
+            replacedChunks,
+            keptChunks,
+            ghostWritten,
+            ghostWithoutGeometry,
+            pm4Files,
+            wdtTiles,
+            warnings);
+    }
+
+    /// <summary>
+    /// Replaces only MCVT/MCNR in the Museum ADT with the development ADT's absolute heights.
+    /// The development alpha MCVT is grouped (81 outer then 64 inner) and absolute; the Museum LK
+    /// MCVT is interleaved and relative to the MCNK base height. Every other byte is preserved.
+    /// </summary>
+    private static (int Replaced, int Kept) PatchTerrainFromDevelopment(
+        string museumPath, string developmentPath, string? pm4Path, string outPath, List<string> warnings)
+    {
+        byte[] adt = TrimTrailingZeros(File.ReadAllBytes(museumPath));
+        int mcin = FindChunkData(adt, "MCIN");
+        if (mcin < 0)
+        {
+            warnings.Add($"{Path.GetFileName(museumPath)}: no MCIN, copied verbatim");
+            File.WriteAllBytes(outPath, TrimTrailingZeros(adt));
+            return (0, 0);
+        }
+
+        Dictionary<(int X, int Y), float[]> developmentHeights = ReadDevelopmentAdtHeights(developmentPath);
+        if (developmentHeights.Count == 0)
+        {
+            warnings.Add($"{Path.GetFileName(developmentPath)}: no MCVT, Museum terrain kept");
+            File.WriteAllBytes(outPath, TrimTrailingZeros(adt));
+            return (0, 0);
+        }
+
+        int replaced = 0, kept = 0;
+        for (int i = 0; i < TileCount; i++)
+        {
+            int mcnk = ReadI32(adt, mcin + (i * 16));
+            if (mcnk <= 0) { kept++; continue; }
+            int cx = ReadI32(adt, mcnk + 8 + 0x04);
+            int cy = ReadI32(adt, mcnk + 8 + 0x08);
+            int ofsHeight = ReadI32(adt, mcnk + 8 + 0x14);
+            int ofsNormal = ReadI32(adt, mcnk + 8 + 0x18);
+            float baseHeight = ReadF32(adt, mcnk + 8 + 0x70);
+            if (ofsHeight <= 0 || (uint)cx >= 16u || (uint)cy >= 16u) { kept++; continue; }
+            if (!developmentHeights.TryGetValue((cx, cy), out float[]? development)) { kept++; continue; }
+
+            int mcvt = mcnk + ofsHeight;
+            var heights = new float[McvtFloatCount];
+            bool changed = false;
+            for (int v = 0; v < McvtFloatCount; v++)
+            {
+                float relative = development[v] - baseHeight;
+                heights[v] = relative;
+                if (Math.Abs(relative - ReadF32(adt, mcvt + 8 + (v * 4))) > 1e-4f)
+                    changed = true;
+            }
+
+            if (changed)
+            {
+                WriteTerrain(adt, mcnk, ofsHeight, ofsNormal, heights);
+                replaced++;
+            }
+            else
+            {
+                kept++;
+            }
+        }
+
+        // Fill a missing MH2O from the grounded MPRR liquid height when the tile has liquid leaves.
+        if (FindChunkData(adt, "MH2O") < 0 && !string.IsNullOrWhiteSpace(pm4Path) && File.Exists(pm4Path))
+        {
+            byte[]? mh2o = BuildMh2oFromMprr(pm4Path);
+            if (mh2o is not null)
+                adt = AppendMh2o(adt, mh2o);
+        }
+
+        File.WriteAllBytes(outPath, TrimTrailingZeros(adt));
+        return (replaced, kept);
+    }
+
+    /// <summary>
+    /// Reads a development root ADT's 145 MCVT heights per chunk as ABSOLUTE yards.
+    ///
+    /// The development root ADT uses reversed fourCC tags (<c>TVCM</c> for MCVT) but its MCVT is
+    /// the SAME interleaved order as LK and is stored RELATIVE to the MCNK base height at
+    /// <c>+0x70</c>. It is not the grouped/absolute alpha layout: measured on tile 0_0,
+    /// <c>raw + base</c> equals the Museum's absolute height exactly, while a grouped reorder
+    /// scrambles it. So: read the 145 floats in place, add the chunk's own base height, no reorder.
+    /// </summary>
+    private static Dictionary<(int X, int Y), float[]> ReadDevelopmentAdtHeights(string path)
+    {
+        byte[] d = File.ReadAllBytes(path);
+        var result = new Dictionary<(int X, int Y), float[]>();
+        int pos = 0;
+        while (pos + 8 <= d.Length)
+        {
+            string tag = Encoding.ASCII.GetString(d, pos, 4);
+            int size = BinaryPrimitives.ReadInt32LittleEndian(d.AsSpan(pos + 4, 4));
+            if (size < 0 || pos + 8 + size > d.Length) break;
+
+            if (tag is "MCNK" or "KNCM" && size >= 0x80)
+            {
+                int off = pos + 8;
+                int cx = BinaryPrimitives.ReadInt32LittleEndian(d.AsSpan(off + 0x04, 4));
+                int cy = BinaryPrimitives.ReadInt32LittleEndian(d.AsSpan(off + 0x08, 4));
+                float baseHeight = BinaryPrimitives.ReadSingleLittleEndian(d.AsSpan(off + 0x70, 4));
+                // Use the MCNK header's own MCVT offset, not a subchunk walk: the walk desyncs on
+                // chunks whose MCNR size field is short of its padded region.
+                int ofsHeight = BinaryPrimitives.ReadInt32LittleEndian(d.AsSpan(off + 0x14, 4));
+                // ofsHeight is relative to the MCNK PAYLOAD and already points at the MCVT data
+                // (payload + 136 on both the development and Museum files), so no +8 here.
+                if (ofsHeight > 0 && off + ofsHeight + (McvtFloatCount * 4) <= off + size)
+                {
+                    var heights = new float[McvtFloatCount];
+                    for (int v = 0; v < McvtFloatCount; v++)
+                        heights[v] = BinaryPrimitives.ReadSingleLittleEndian(
+                            d.AsSpan(off + ofsHeight + (v * 4), 4)) + baseHeight;
+                    result[(cx, cy)] = heights;
+                }
+            }
+
+            pos += 8 + size;
+        }
+        return result;
+    }
+
+    /// <summary>Counts the non-zero MAIN entries in a WDT (the tiles the map declares).</summary>
+    private static int CountWdtTiles(string wdtPath)
+    {
+        byte[] d = File.ReadAllBytes(wdtPath);
+        int pos = 0;
+        while (pos + 8 <= d.Length)
+        {
+            string tag = Encoding.ASCII.GetString(d, pos, 4);
+            int size = BinaryPrimitives.ReadInt32LittleEndian(d.AsSpan(pos + 4, 4));
+            if (size < 0 || pos + 8 + size > d.Length) break;
+            if (tag is "MAIN" or "NIAM")
+            {
+                int count = 0;
+                int data = pos + 8;
+                for (int i = 0; i < 64 * 64 && data + (i * 8) + 4 <= pos + 8 + size; i++)
+                {
+                    if (BinaryPrimitives.ReadInt32LittleEndian(d.AsSpan(data + (i * 8), 4)) > 0)
+                        count++;
+                }
+                return count;
+            }
+            pos += 8 + size;
+        }
+        return 0;
     }
 
     private static (int Replaced, int Kept) RefineTileTerrain(
@@ -557,13 +844,15 @@ public sealed class MuseumPm4MapMerger
     /// </summary>
     private static byte[] EncodeNormals(float[] heights)
     {
+        // heights is the on-disk INTERLEAVED MCVT order; McvtIndex maps (row, col) to that order.
         var g = new float[17, 17];
-        for (int r = 0; r < 9; r++)
-            for (int c = 0; c < 9; c++)
-                g[r * 2, c * 2] = heights[(r * 9) + c];
-        for (int r = 0; r < 8; r++)
-            for (int c = 0; c < 8; c++)
-                g[(r * 2) + 1, (c * 2) + 1] = heights[81 + (r * 8) + c];
+        for (int r = 0; r < 17; r++)
+            for (int c = 0; c < 17; c++)
+            {
+                int index = McvtIndex(r, c);
+                if (index >= 0)
+                    g[r, c] = heights[index];
+            }
 
         var normals = new byte[McnrByteCount];
         for (int r = 0; r < 17; r++)
@@ -594,12 +883,25 @@ public sealed class MuseumPm4MapMerger
         return -1;
     }
 
+    /// <summary>
+    /// Maps an on-disk MCVT float index to its (x, y) position in the 17x17 dense lattice.
+    /// LK MCVT is INTERLEAVED: even rows carry 9 outer vertices, odd rows 8 inner vertices.
+    /// The earlier grouped (81 outer then 64 inner) mapping is the ALPHA order and is wrong for
+    /// the Museum/LK files this merger writes.
+    /// </summary>
     private static (int X, int Y) McvtToDense(int index)
     {
-        if (index < 81)
-            return (index % 9 * 2, index / 9 * 2);
-        int inner = index - 81;
-        return ((inner % 8 * 2) + 1, (inner / 8 * 2) + 1);
+        int row = 0;
+        int remaining = index;
+        while (true)
+        {
+            int count = (row & 1) == 0 ? 9 : 8;
+            if (remaining < count) break;
+            remaining -= count;
+            row++;
+        }
+        int x = (row & 1) == 0 ? remaining * 2 : (remaining * 2) + 1;
+        return (x, row);
     }
 
     /// <summary>
@@ -753,7 +1055,7 @@ public sealed class MuseumPm4MapMerger
             : 0f;
 
     private static Dictionary<(int X, int Y), string> IndexByTile(
-        string directory, string pattern, List<string> warnings)
+        string directory, string pattern, List<string> warnings, Func<string, bool>? filter = null)
     {
         var map = new Dictionary<(int, int), string>();
         if (!Directory.Exists(directory))
@@ -764,6 +1066,8 @@ public sealed class MuseumPm4MapMerger
 
         foreach (string path in Directory.EnumerateFiles(directory, pattern))
         {
+            if (filter is not null && !filter(Path.GetFileName(path)))
+                continue;
             if (!TryParseTile(Path.GetFileNameWithoutExtension(path), out int x, out int y))
             {
                 warnings.Add($"unparsed tile name: {Path.GetFileName(path)}");

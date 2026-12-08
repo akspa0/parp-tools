@@ -58,7 +58,7 @@ def tile_of(stem: str):
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--threshold", type=float, default=0.82)
+    parser.add_argument("--threshold", type=float, default=0.90)
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args()
 
