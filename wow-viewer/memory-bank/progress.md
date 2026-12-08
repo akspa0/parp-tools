@@ -4,6 +4,31 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-08 — PM4↔minimap↔terrain correlation on real harvested data
+
+Corrected the prior discovery pass: the real data is the harvested corpora, not the stub
+`test_data` WDTs. Joined `development_elevation_corpus.npz` + `residual_elevation_corpus.npz`
+(230 train + 40 val tiles, `rgb` 256², `z`/`z_gt`/`z_init` 257²) to 616 real PM4 files by stem:
+**211/270 tiles join**. v60 zarr has `height_257`/`minimap_rgb`/`wdl_*`/object masks but no PM4
+(TBC-era); PM4 lives only in the development map.
+
+Two new read-only probes under `data-harvester/scripts/`:
+- `pm4_minimap_correlation_probe.py` (100 tiles): PM4 collision mask overlaps high-lum-gradient
+  minimap pixels at 0.1804 vs shuffled 0.1603 / wrong-tile 0.1574 (+0.02 lift, weak but real);
+  excluding it does **not** improve lum↔height correlation (+0.0002); PM4 footprints do **not**
+  sit on flat ground (Q3 below shuffled). "Omit PM4 objects from minimap" not supported as a
+  height lever.
+- `pm4_residual_refinement_probe.py` (120 tiles): MPRR steep fraction does **not** predict residual
+  (+0.0025, below shuffled +0.1472) but **does** correlate with ground-truth relief (+0.2891) and
+  the prior's relief underestimate (+0.1914), above shuffled (+0.1423). Residual is dominated by
+  relief (`corr(residual, relief)=+0.6380`); the WDL prior underestimates relief by ~196 yd mean
+  (median 151). **Dominant refinement target is relief compression, not object contamination.**
+
+Receipt: `specs/279-decode-pm4-format/evidence/pm4-minimap-terrain-correlation-real-data-2026-12-08.md`.
+Next bounded phases (operator chooses): P1 MPRR-conditioned relief restoration vs bilinear against
+`z_gt` with shuffled/wrong-tile controls; P2 per-pixel MPRR steep ↔ height-gradient; P3 WDL-prior
+relief calibration baseline. No training/GPU/harvest; no runtime/visual proof; no status promoted.
+
 ## 2026-12-08 — Minimap/PM4 terrain-correlation discovery (read-only)
 
 Operator asked how to use PM4 + minimap data for deterministic full-res terrain reconstruction, and
