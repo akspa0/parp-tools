@@ -43,6 +43,15 @@ so the merge must be **against** it, not a union; (d) tile `0_0` is a Rosetta st
   13 tiles (e.g. `35_40` minDelta 0.05, `50_28` 0.11, `31_20` 0.41). On the other 31 the portal
   minimum is far from the WDL (up to 258 yd on `34_42`), so the portal points alone cannot decide
   the tile Z. Receipt `evidence/ghost-portal-wdl-2026-12-08.md`.
+- **Ghost tiles from neighbours + minimap height measured (2026-12-08).** Ghost-tile terrain now
+  comes from the four neighbours' shared edges (exact boundary copy + weighted interior blend), so
+  the tile is seamless; fallbacks are the tile's own `MH2O` liquid surface (terrain within ~2.7 yd of
+  liquid), then a `WL*` body, then the portal IDW. 44 of 59 ghost tiles rebuild, 15 have no geometry.
+  `wl_liquid_grounding_probe.py`: 70 WL* files cover 118 tiles but only 4 ghost tiles. Separately,
+  `minimap_height_predictor_probe.py` shows a deterministic least-squares minimap→height model is
+  **not usable**: `r = 0.2017`, mean error `104.75` yd vs a `105.73` yd mean-height baseline (0.97 yd
+  improvement). The minimap is a residual signal, not a standalone height source. Receipts
+  `evidence/minimap-height-predictor-2026-12-08.md`.
 - **Relief removed + liquid grounded (2026-12-08).** Operator saw a `\` artifact and wonky chunks on
   every patched tile. Cause: the MPRR refiner's per-vertex relief is a step at every steep/non-steep
   leaf boundary, and MPRR carries no ground Z, so it cannot be a real improvement. `MaxMprrRelief`

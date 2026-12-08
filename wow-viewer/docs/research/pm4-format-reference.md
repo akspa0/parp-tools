@@ -581,6 +581,18 @@ the ADT's `MH2O` liquid surface within 0.25 yd on `53,359/54,065` comparisons (`
 `0.049` yd. `WL*` is not needed to ground it; the remaining use is the 26 tiles that have MPRR liquid
 leaves but no `MH2O`. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/mprr-liquid-height-2026-12-08.md)
 
+**The minimap alone does not predict height.** A deterministic least-squares model on minimap
+luminance, gradient, local variance and RGB reaches `r = 0.2017` and a mean error of `104.75` yd
+against a mean-height baseline of `105.73` yd — a `0.97` yd improvement, i.e. nothing. The minimap
+encodes slope shading and object colour, not absolute elevation; it is a residual signal on top of a
+real base, not a standalone height source. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/minimap-height-predictor-2026-12-08.md)
+
+**Ghost tiles are rebuilt from their neighbours' shared edges.** For a tile with no PM4 file, the
+four neighbours' edge heights are copied exactly onto the tile boundary and the interior is a
+weighted blend of the available edges, so the tile is seamless. Where a neighbour is missing the
+tile falls back to its own `MH2O` liquid surface (terrain within ~2.7 yd of liquid), then a `WL*`
+body, then the portal IDW. 44 of 59 ghost tiles rebuild; 15 have no link geometry.
+
 **Cross-tile links recover absent tiles.** 1,114 of 15,773 cross-tile `MSLK` links point to 59 tiles
 with no PM4 file. Each link's `MspiFirstIndex`/`MspiIndexCount` window selects `MSPI` indices into
 `MSPV`; those vertices are the portal wall in the source tile. 44 of the 59 absent tiles have
