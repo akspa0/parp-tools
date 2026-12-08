@@ -4,6 +4,18 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-08 — Spec 308 WL* terrain prior
+
+Operator correction: User Story 2 missed the `WL*` signals and the ±2.7 yd terrain band around the
+water plane. Spec now has FR-009–FR-011 + SC-006 and a plan section. `wl_terrain_prior_probe.py`:
+70 `WL*` files, 76 tiles with a body, 61 with a real development ADT, **15 prior-only** (no dev
+ADT), 3 `WLW` at ~0 sea level (`17_15..17_18` 0.133, `17_19`/`17_20`/`18_20` −0.002), deep bodies
+`19_18` −96.3 and `19_19` −163.7, high `34_48` 78.8. Manifest
+`output/exports/atlas/wl_terrain_prior.json`; receipt
+`specs/308-clean-development-map-rebuild/evidence/wl-terrain-prior-2026-12-08.md`.
+**Open:** whether the clean map writes the flat prior for the 15 prior-only tiles or keeps Museum
+terrain; the prior is the input for the future minimap model.
+
 ## 2026-12-08 — Spec 307 per-tile WDL cell matching (rotation + mirror)
 
 Operator correction: the global WDL gate was the wrong test; each tile must be matched separately

@@ -47,6 +47,18 @@
 6. WDT: copy the Museum WDT (1,496 tiles).
 7. WDL: copy the Museum WDL, or the supplied development WDL when the Museum has none.
 
+### WL* terrain prior (FR-009..FR-011)
+
+The `WLW`/`WLM`/`WLL` bodies place water at a plane Z. By map design, terrain sits within about
+±2.7 yd of that plane. The builder already reads `WL*` in `LoadWlLiquid` for the ghost-tile liquid
+anchor; it now also uses the plane as a terrain prior:
+
+1. For every tile with a `WL*` body, record the mean plane Z.
+2. If the tile has no terrain signal (absent/empty ADT, or a `WLW` at 0 sea level), write a flat
+   MCVT prior at the plane and record the tile as `prior-only` in the result/manifest.
+3. The prior is an input, not real terrain: the future minimap-based deterministic model replaces
+   it. It is never counted as a real-terrain tile.
+
 ### CLI
 
 `inspect pm4-investigation clean-development-map --museum <dir> --dev-adt <dir> --pm4-src <dir>

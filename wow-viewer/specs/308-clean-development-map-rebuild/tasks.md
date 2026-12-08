@@ -42,6 +42,14 @@ Phases are ordered. `[x]` requires a §9.2 receipt with real output.
 - [x] T040 §9.2 receipt: `evidence/clean-development-rebuild-2026-12-08.md`.
 - [x] T041 Update `memory-bank/activeContext.md`, `progress.md` and `specs/STATUS.md`.
 
+## Phase 5 — WL* terrain prior
+
+- [ ] T050 Read `WLW`/`WLM`/`WLL` plane Z per tile in the clean builder and record it.
+- [ ] T051 For a tile with a `WL*` body and no terrain signal (absent/empty ADT, `WLW` at 0 sea
+      level), write a flat MCVT prior at the plane and mark the tile `prior-only`.
+- [ ] T052 Probe: report every prior-only tile, its plane Z and the ±2.7 yd band; verify the prior
+      is within the band and never counted as real terrain.
+
 ## Open questions
 
 - Q1: Do the 15 geometry-less ghost tiles stay byte-identical? **Answered:** 22 without link

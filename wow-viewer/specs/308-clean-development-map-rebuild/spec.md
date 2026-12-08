@@ -42,13 +42,21 @@ equal the development ADT's MCVT absolute heights, and every non-mesh byte equal
 2. **Given** the 9 bad tiles, **When** the rebuild runs, **Then** their mean |dZ| against the
    development ADT is 0.0000 yd.
 
-### User Story 2 - Ghost tiles and liquid (Priority: P2)
+### User Story 2 - Ghost tiles, liquid and the WL* terrain prior (Priority: P2)
 
-An operator wants the 59 absent tiles rebuilt from PM4 portal links and missing `MH2O` filled from
-the grounded MPRR liquid height, as in the last major PM4 work.
+An operator wants the 59 absent tiles rebuilt from PM4 portal links, missing `MH2O` filled from the
+grounded MPRR liquid height, and the `WL*` liquid bodies used as a terrain prior: a `WL*` body
+places water at a Z height, and the map design keeps terrain within about **±2.7 yd** of the water
+plane. Where a `WLW` body sits at 0 sea level and no terrain signal exists, that plane is still a
+usable prior for the missing terrain.
 
 **Independent Test**: The 44 ghost tiles with link geometry differ from the Museum; the 15 without
-geometry are byte-identical; tiles with MPRR liquid leaves and no `MH2O` gain one.
+geometry are byte-identical; tiles with MPRR liquid leaves and no `MH2O` gain one; a tile with a
+`WL*` body and no terrain signal gets a flat prior at the water plane, within ±2.7 yd.
+
+**Why this priority**: The `WL*` plane is the only remaining reference for terrain where the
+development ADTs are absent and the donor pass has nothing to copy. It is the input the future
+minimap-based deterministic model will refine.
 
 ### User Story 3 - Clean, valid, reproducible folder (Priority: P2)
 
@@ -73,6 +81,13 @@ identical bytes; trailing zero padding is stripped.
 - **FR-007**: The rebuild MUST be exposed as `inspect pm4-investigation clean-development-map` and
   exit non-zero on error.
 - **FR-008**: The rebuild MUST be reproducible: two runs from the same inputs produce identical bytes.
+- **FR-009**: The rebuild MUST read the `WLW`/`WLM`/`WLL` liquid bodies and use each body's plane
+  Z as a terrain prior: terrain is expected within **±2.7 yd** of the water plane.
+- **FR-010**: Where a tile has a `WL*` body and no terrain signal (`WLW` at 0 sea level, absent or
+  empty ADT), the rebuild MUST write a flat prior at the water plane and record the tile as
+  prior-only, not as real terrain.
+- **FR-011**: The prior MUST be overridable by the future minimap-based deterministic model; it is
+  an input, not a claim of real terrain.
 
 ## Success Criteria *(mandatory)*
 
@@ -81,6 +96,8 @@ identical bytes; trailing zero padding is stripped.
 - **SC-003**: The 9 bad tiles have mean |dZ| 0.0000 yd against the development ADT.
 - **SC-004**: Two runs produce identical bytes.
 - **SC-005**: The 44 ghost tiles differ and the 15 geometry-less ghost tiles are byte-identical.
+- **SC-006**: Every tile with a `WL*` body and no terrain signal is recorded as prior-only, with a
+  flat prior at the water plane; the prior is within ±2.7 yd of the plane by construction.
 
 ## Assumptions
 

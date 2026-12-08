@@ -45,6 +45,14 @@ TRANSFORMS = [
 ]
 
 
+def read_donor_npz(path: Path) -> dict[tuple[int, int], np.ndarray]:
+    """Read a donor WDL NPZ (tile_xy, outer) in YARDS."""
+    data = np.load(path)
+    tile_xy = data["tile_xy"]
+    outer = data["outer"].astype(np.float32)
+    return {(int(tile_xy[i, 0]), int(tile_xy[i, 1])): outer[i] for i in range(len(tile_xy))}
+
+
 def read_wdl(path: Path) -> dict[tuple[int, int], np.ndarray]:
     d = path.read_bytes()
     pos = 0
@@ -93,14 +101,20 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--margin", type=int, default=64)
     parser.add_argument("--ledger", type=Path, default=LEDGER)
+    parser.add_argument("--donor-npz", type=Path, default=None,
+                        help="donor WDL NPZ (tile_xy, outer) in yards; overrides the WDL donor")
+    parser.add_argument("--dev-divisor", type=float, default=1.0,
+                        help="divide development WDL shorts by this (8 for a yards donor)")
     parser.add_argument("--out", type=Path,
                         default=ROOT.parent / "output" / "wdl_cell_matches.json")
     args = parser.parse_args()
 
     dev = read_wdl(DEV_WDL)
-    donor = read_wdl(DONOR_WDL)
+    if args.dev_divisor != 1.0:
+        dev = {key: value / args.dev_divisor for key, value in dev.items()}
+    donor = read_donor_npz(args.donor_npz) if args.donor_npz else read_wdl(DONOR_WDL)
     print(f"development WDL tiles: {len(dev)}")
-    print(f"3.3.5 development WDL tiles: {len(donor)}")
+    print(f"donor WDL tiles: {len(donor)}")
 
     dev_field = build_field(dev)
     donor_field = build_field(donor)
