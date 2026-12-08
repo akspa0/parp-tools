@@ -55,6 +55,37 @@ non-exact tiles even though the exact matches are almost all identity.
 The ledger carries one row per development tile: `developmentTile`, `windowY`, `windowX`, `ssd`,
 `transform`, `exact`.
 
+## 3.0.1 Northrend arm
+
+The same matcher runs against the 3.0.1 Northrend WDL (`output/northrend_wdl_301.npz`, 736 tiles,
+in yards) with `--donor-npz` and `--dev-divisor 8` (the development WDL is 1/8-yard shorts):
+
+```
+uv run python scripts/wdl_terrain_cell_matcher.py --limit 2252 --margin 64 \
+  --donor-npz ../output/northrend_wdl_301.npz --dev-divisor 8 \
+  --out ../output/wdl_cell_matches_301.json
+```
+
+```
+development WDL tiles: 1496
+donor WDL tiles: 736
+tiles sampled: 1261 (skipped, no donor guess in this era: 235)
+  exact cell matches (SSD = 0): 344
+  SSD <= 64 (mean |dZ| <= 1 yd): 400
+  SSD <= 256: 421
+  median SSD: 25426.0
+  best 10: [('0_3', 561, 304, 0.0, 'identity'), ('1_3', 561, 304, 0.0, 'identity'),
+            ('2_3', 561, 304, 0.0, 'identity'), ('3_2', 561, 304, 0.0, 'identity'),
+            ('3_4', 561, 304, 0.0, 'identity'), ('13_28', 561, 304, 0.0, 'identity'),
+            ('13_32', 561, 304, 0.0, 'identity'), ('13_39', 561, 304, 0.0, 'identity'),
+            ('13_40', 561, 304, 0.0, 'identity'), ('13_41', 561, 304, 0.0, 'identity')]
+cell ledger: output/wdl_cell_matches_301.json
+```
+
+The 3.0.1 arm finds **344 exact matches** of 1,261 Northrend-matched tiles (27.3%), and 400
+within 1 yd. Tiles skipped (235) have no 3.0.1 donor guess in the ledger, so they are not searched
+— that is the fix for the earlier whole-field slowdown.
+
 ## What this settles
 
 - **Settles:** the per-tile cell search finds **609 exact 17x17 matches** (40.7% of 1,496) where

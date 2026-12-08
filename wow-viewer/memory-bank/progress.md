@@ -4,6 +4,21 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-08 — Spec 308 weak-signal atlas + Spec 307 fast whole-field matcher
+
+Operator asked to farm erased/flattened tiles, mark them on the atlas, and derive a rehydration
+level from adjacent terrain. `weak_signal_atlas_probe.py` classifies every clean-map tile with the
+v60 signal-class rule: **1,304 weak, 898 strong, 101 other**; each weak tile gets `ownMedian`,
+`adjacentMedian` (four-neighbour median) and `rehydrationOffset` (e.g. `0_3` flat 0.0, adjacent
+15.586). Atlas `output/exports/atlas/development_weak_signal.png` + `.json`; receipt
+`specs/308-clean-development-map-rebuild/evidence/weak-signal-atlas-2026-12-08.md`.
+
+Operator also asked for ML/Python acceleration and whole-tile comparison not bounded by ADT
+boundaries. `wdl_cell_matcher_fast.py`: FFT SSD over the whole 1025×1025 donor field, 8 dihedral
+transforms, donor-coverage mask so zero padding cannot match, `--donor-npz`/`--dev-divisor` for the
+3.0.1 Northrend WDL. **Open:** repeated identical WDL windows make the exact-match location
+ambiguous without the minimap guess.
+
 ## 2026-12-08 — Spec 308 WL* terrain prior
 
 Operator correction: User Story 2 missed the `WL*` signals and the ±2.7 yd terrain band around the
