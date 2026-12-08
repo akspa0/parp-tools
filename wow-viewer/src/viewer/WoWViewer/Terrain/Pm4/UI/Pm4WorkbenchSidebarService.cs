@@ -366,9 +366,7 @@ internal sealed class Pm4WorkbenchSidebarService
         if (!SharedUiWidgets.SectionHeader("Live PM4 Alignment & Magnetization", defaultOpen: true, id: "Pm4AlignmentWidget"))
             return;
 
-        ImGui.TextWrapped(
-            "Magnetize reconstructive ADT object placements to authoritative PM4 collision hulls, " +
-            "pair models to hulls via Key+Click human teaching, and automate footprint placement.");
+        ImGui.TextWrapped("Snap ADT placements to PM4 hulls, pair models by click, or auto-place by footprint.");
         ImGui.Spacing();
 
         if (worldScene == null)
@@ -738,7 +736,7 @@ internal sealed class Pm4WorkbenchSidebarService
             }
 
             ImGui.Spacing();
-            ImGui.TextWrapped("💡 Tip: Click an object in the viewport to pair & align it with this PM4 hull, or match resident models below.");
+            ImGui.TextWrapped("Click a viewport object to pair it with this hull, or match resident models below.");
             ImGui.Spacing();
 
             if (SharedUiWidgets.ActionButton("Match this PM4 Footprint to Resident Models"))
@@ -813,7 +811,7 @@ internal sealed class Pm4WorkbenchSidebarService
             ImGui.TextDisabled($"Pos: ({inst.PlacementPosition.X:F1}, {inst.PlacementPosition.Y:F1}, {inst.PlacementPosition.Z:F1}) | Tile: ({inst.TileX}, {inst.TileY})");
             ImGui.Spacing();
 
-            ImGui.TextWrapped("💡 Tip: Click or Ctrl+Click a PM4 collision hull in the viewport to pair it with this model.");
+            ImGui.TextWrapped("Click or Ctrl+Click a PM4 hull in the viewport to pair it with this model.");
             ImGui.Spacing();
 
             if (SharedUiWidgets.ActionButton("Magnetize Selected Object to Nearest PM4 Hull"))
@@ -917,7 +915,7 @@ internal sealed class Pm4WorkbenchSidebarService
         {
             ImGui.TextDisabled("No object or PM4 collision hull selected.");
             ImGui.Spacing();
-            ImGui.TextWrapped("💡 Human Teaching Workflow: Click a PM4 collision hull in the viewport, then Ctrl+Click a scene model (or vice-versa) to pair, align, and teach.");
+            ImGui.TextWrapped("Click a PM4 hull, then Ctrl+Click a scene model (or vice versa) to pair and align them.");
         }
 
         ImGui.Spacing();

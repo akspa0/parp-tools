@@ -43,6 +43,14 @@
       "visible": true
     },
     {
+      "id": "manual",
+      "label": "Manual",
+      "region": "Top menu > Help",
+      "shortcut": null,
+      "help": "Open the in-app manual with PM4 format reference and other background material.",
+      "visible": true
+    },
+    {
       "id": "donor-group-transform-accept",
       "label": "Accept group transform",
       "region": "Right sidebar > Archaeology > Phase layers > Donor group transform",

@@ -10,6 +10,7 @@ internal sealed partial class MainMenuBarService
     private readonly TerrainFileOperationsService _terrainFiles;
     private readonly ModelWorldFileOperationsService _modelWorldFiles;
     public const string AboutPopupId = "About WoWViewer";
+    public const string ManualPopupId = "Viewer Manual";
     public const string ForgetBasePopupId = "Confirm Forget Known-Good Base";
     public const string KeyboardShortcutsPopupId = "Keyboard Shortcuts";
     public const string UiReferencePopupId = "UI Reference";
@@ -57,6 +58,7 @@ internal sealed partial class MainMenuBarService
     // The existing provider is a submenu: call inside a manager-owned world settings menu.
     public void DrawDatHeightScaleMenuContent() => _cascAhdrSource.DrawAhdrHeightScaleMenu();
     public void RequestAbout() => _openAboutPopup = true;
+    public void RequestManual() => _openManualPopup = true;
     public void RequestKeyboardShortcuts() => _showKeyboardShortcutsWindow = true;
     public void RequestUiReference() => _showUiReferenceWindow = true;
 
@@ -72,6 +74,11 @@ internal sealed partial class MainMenuBarService
         {
             _openAboutPopup = false;
             popupId = AboutPopupId;
+        }
+        else if (_openManualPopup)
+        {
+            _openManualPopup = false;
+            popupId = ManualPopupId;
         }
         else if (_showKeyboardShortcutsWindow)
         {
@@ -95,6 +102,9 @@ internal sealed partial class MainMenuBarService
             case AboutPopupId:
                 DrawAboutContent();
                 return SharedUiWidgets.ActionButton("Close##about");
+            case ManualPopupId:
+                DrawManualContent();
+                return SharedUiWidgets.ActionButton("Close##manual");
             case KeyboardShortcutsPopupId:
                 DrawKeyboardShortcutsContent();
                 return SharedUiWidgets.ActionButton("Close##shortcuts");
@@ -124,6 +134,54 @@ internal sealed partial class MainMenuBarService
         if (popupId == ForgetBasePopupId) _settings.ClearPendingForgetKnownGoodClientPath();
     }
 
+    /// <summary>
+    /// In-app manual: reference material that used to clutter the PM4 sidebar. Kept in one
+    /// scrollable window so the sidebars stay focused on controls and selection state.
+    /// </summary>
+    private static void DrawManualContent()
+    {
+        ImGui.TextUnformatted("Viewer Manual");
+        ImGui.TextDisabled("Reference material. For controls, see Help > UI Reference; for keys, Help > Keyboard Shortcuts.");
+        ImGui.Spacing();
+
+        if (!ImGui.TreeNodeEx("PM4 Format Reference##ManualPm4", ImGuiTreeNodeFlags.DefaultOpen))
+            return;
+
+        ImGui.TextWrapped("PM4 (per-ADT tile) and PD4 (per-WMO) are server-side navigation-mesh files. Authoritative reference: docs/wowdev-wiki/pm4-pd4-draft.md and Titi's PM4.md (github.com/T1ti/wowdecomp).");
+        ImGui.Spacing();
+
+        if (ImGui.TreeNodeEx("Surfaces & meshes (MSUR / MSVT / MSVI)##ManualPm4Surfaces", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            ImGui.TextWrapped("MSUR (32 B) - walkable floor polygon. 0x00 surface class: 0x01 bit0, 0x02 outdoor, 0x04 steep, 0x10 WMO; 0x03 = M2 doodad/outdoor (Z=0), 0x10..0x15 = WMO interior/exterior/steep. 0x01 + 0x14 = MSVI fan window into MSVT; 0x02 + 0x18 = MSLK adjacency window; 0x04..0x0C + 0x10 = plane; 0x1C = placement Z (float32, 0 for M2 0x03).");
+            ImGui.TextWrapped("MSVT (12 B) vertices and MSVI (4 B) polygon-fan indices use YXZ axis order.");
+            ImGui.TreePop();
+        }
+
+        if (ImGui.TreeNodeEx("Links, walls & contours (MSLK / MSPV / MSPI / MSCN)##ManualPm4Links", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            ImGui.TextWrapped("MSLK (20 B) directed adjacency edge. 0x00 flags: 0x01 full edge, 0x02 portal quad (carries MSPI/MSPV), 0x04 non-collinear, 0x08 target higher, 0x10 local WMO. 0x08..0x0B = MSPI window; 0x0C = target tile; 0x10/0x12 = MSUR polygon index or MSCN anchor when flagged.");
+            ImGui.TextWrapped("MSPV (12 B) / MSPI (4 B) are vertical wall quads on portal-quad links. MSCN (12 B) are exterior contour anchors (cyan).");
+            ImGui.TreePop();
+        }
+
+        if (ImGui.TreeNodeEx("Terrain, quadtree & destructibles (MPRL / MPRR / MSHD / MDB*)##ManualPm4Terrain", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            ImGui.TextWrapped("MPRL (24 B) ground contact: 0x00 tile id, 0x04 touched MSUR index, 0x08 placement-frame position, 0x14 polygon edge (-1 interior), 0x16 0x3FFF when interior.");
+            ImGui.TextWrapped("MPRR (16 B) implicit 512x512 quadtree: +0x03 node type (0 internal; leaf 0x03 walkable, 0x05 steep, 0x09 swim liquid, 0x11 object-covered, 0x19 liquid under MSUR, 0x29 liquid + object); +0x04 quarter-yard liquid height when bit 0x08 set.");
+            ImGui.TextWrapped("MSHD (32 B) header: 0x00/0x08 spans, 0x04 RegionId == 1 marks an empty stub. MDBH/MDBI/MDBF/MDOS/MDSF are the destructible tables and per-surface state links.");
+            ImGui.TreePop();
+        }
+
+        if (ImGui.TreeNodeEx("Coordinates & viewer grouping##ManualPm4Coords", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            ImGui.TextWrapped("MSVT/MSPV/MSCN use YXZ: world = (17066.666 - x, 17066.666 - y, z). MPRL uses ZXY with height in Y: world = (17066.666 - z, 17066.666 - x, y).");
+            ImGui.TextWrapped("MSUR.0x1C is the float32 placement Z. The viewer groups tiles into hulls by its top 24 bits (Ck24) plus connected components (Viewer Part).");
+            ImGui.TreePop();
+        }
+
+        ImGui.TreePop();
+    }
+
     private static void DrawAboutContent()
     {
         ImGui.TextUnformatted(ViewerProductName);
@@ -140,6 +198,7 @@ internal sealed partial class MainMenuBarService
         ImGui.TextWrapped("Thanks to...");
         ImGui.TextWrapped("Marlamin, schlumpf, Dovah, Pirate the Explorer, fean, implave, IS4, Mjollna, Adspartan (Noggit), and Skarn (Noggit-Red).");
         ImGui.TextWrapped("Special thanks to Kruithne for wow.export, whose tools and format research have been invaluable to the community.");
+        ImGui.TextWrapped("Special thanks to Titi for PM4/PD4 decoding research and documentation (github.com/T1ti/wowdecomp), the naming and semantics authority for our PM4 work.");
         ImGui.TextWrapped("Without the WoW Exploration community, this project would not exist. Everyone named here contributed inspiration to this project in some way.");
         ImGui.TextDisabled("This tooling is about restoration, not touching up or polishing what we recover - it is the instrument for restoring what already exists. Noggit and Noggit-Red remain the preferred editors for fine-tuning the results this library and tooling produce.");
         ImGui.Spacing();

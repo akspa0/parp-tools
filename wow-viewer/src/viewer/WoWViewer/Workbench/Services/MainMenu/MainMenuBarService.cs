@@ -62,6 +62,7 @@ internal sealed partial class MainMenuBarService
     // Host bridge: see MainMenuBarService.Host.cs.
 
     private bool _openAboutPopup;
+    private bool _openManualPopup;
     private bool _showUiReferenceWindow;
     private bool _wantAttachLooseMapFolder = false;
     private bool _wantOpenWdtFile = false;
@@ -179,6 +180,9 @@ internal sealed partial class MainMenuBarService
 
                 if (ImGui.MenuItem("UI Reference"))
                     RequestUiReference();
+
+                if (ImGui.MenuItem("Manual"))
+                    RequestManual();
 
                 if (ImGui.MenuItem("About"))
                 {

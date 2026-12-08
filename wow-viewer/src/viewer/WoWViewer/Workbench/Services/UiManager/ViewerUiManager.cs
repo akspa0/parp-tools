@@ -446,7 +446,11 @@ internal sealed partial class ViewerUiManager
 
         ImGui.SetCursorPos(origin);
         ImGui.BeginChild($"##LeftDockBody_{ActiveLeftPanel}", new Vector2(MathF.Max(1f, available.X - grip), MathF.Max(1f, available.Y)), false, ImGuiWindowFlags.AlwaysVerticalScrollbar);
+        // Wrap every text line to the dock width. Without this, long unwrapped ImGui.Text calls
+        // in any panel widen the child's content region and force horizontal (shift+) scrolling.
+        ImGui.PushTextWrapPos(0f);
         _host.WorkbenchPanels.DrawLeftContent(ActiveLeftPanel);
+        ImGui.PopTextWrapPos();
         ImGui.EndChild();
 
         // A thin splitter on the right edge. Dragging it right widens the dock; the width is
@@ -490,12 +494,16 @@ internal sealed partial class ViewerUiManager
 
         ImGui.SetCursorPos(origin + new Vector2(grip, 0f));
         ImGui.BeginChild(rightChildId, new Vector2(MathF.Max(1f, available.X - grip), MathF.Max(1f, available.Y)), false, ImGuiWindowFlags.AlwaysVerticalScrollbar);
+        // Wrap every text line to the dock width. Without this, long unwrapped ImGui.Text calls
+        // in any panel widen the child's content region and force horizontal (shift+) scrolling.
+        ImGui.PushTextWrapPos(0f);
         if (Destination == WorkbenchTab.Editor)
             DrawEditorDockContent();
         else if (Destination == WorkbenchTab.Archaeology)
             DrawArchaeologyDockContent();
         else
             _host.WorkbenchPanels.DrawViewerContent(ViewerPanel);
+        ImGui.PopTextWrapPos();
         ImGui.EndChild();
 
         // A thin splitter on the left edge. Dragging it left widens the dock; the width is
@@ -596,6 +604,7 @@ internal sealed partial class ViewerUiManager
         }, size: new(760f, 600f));
         foreach (string id in new[] { MainMenuBarService.AboutPopupId, MainMenuBarService.KeyboardShortcutsPopupId, MainMenuBarService.ForgetBasePopupId })
             _popups.Register(id, () => _host.MainMenuBar.DrawPopupContent(id), () => _host.MainMenuBar.OnPopupClosed(id));
+        _popups.Register(MainMenuBarService.ManualPopupId, () => _host.MainMenuBar.DrawPopupContent(MainMenuBarService.ManualPopupId), size: new(760f, 600f));
         _popups.Register(MainMenuBarService.UiReferencePopupId, () =>
         {
             _controlRegistry.DrawReferenceContent();

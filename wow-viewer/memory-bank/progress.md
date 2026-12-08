@@ -4,6 +4,29 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-08 — Sidebar wrapping, in-app Manual, Titi credit, PM4 upstream delta
+
+- **Horizontal scroll fixed in both docks.** `ViewerUiManager.DrawLeftDock`/`DrawRightDock` now wrap
+  all text to the dock width with `PushTextWrapPos(0f)`/`PopTextWrapPos()`. This complements the
+  earlier `SharedUiWidgets.DrawLabeledValue` measured-width wrap: unwrapped `ImGui.Text` calls in any
+  panel no longer widen the child content region and force shift+horizontal scrolling.
+- **Help moved out of the PM4 sidebar.** New `Help > Manual` popup (`ManualPopupId`, 760x600) holds
+  the PM4 format reference (surfaces, links, terrain/quadtree, coordinates) that used to be a
+  collapsed glossary section in `Pm4WorkbenchService`. The sidebar now carries a one-line pointer.
+  Registry entry `manual` added to `eng/ui/ui-controls.json`; `UI-REFERENCE.md` regenerated with
+  `Update-UiReference.ps1 -Write` (the build check rejects hand-edited docs).
+- **About box credits Titi** for PM4/PD4 decoding research and documentation, with the wowdecomp
+  repo link and the naming-authority note.
+- **PM4 sidebar text streamlined:** four verbose tips/blurbs shortened to one line each.
+- **Titi upstream check (mandatory at every PM4 task).** Fetched 72,665-byte PM4.md vs 42,112-byte
+  12-07 fetch (388 insertions / 59 deletions). New `Ruled out: do not retry` negative-results
+  register, `What is left` floor-miss breakdown and current scores, expanded Editor support.
+  Receipt: `specs/279-decode-pm4-format/evidence/titi-upstream-delta-2026-12-08.md`. External claims
+  only; no local status promoted, no probe run.
+- Full solution `0` errors. `UiControlDocumentationTests` 4/5 pass; the one failure is the
+  pre-existing `Reconstruction` vs `Weak Signal` icon-label drift, unrelated to this pass.
+  Live visual confirmation of wrapping and the Manual window operator-owned.
+
 ## 2026-12-08 — PM4 UI refactor continuation (semantic labels, object identity, MPRR leaf-class filter)
 
 Repaired and completed the operator's in-flight, uncommitted PM4 UI refactor. New

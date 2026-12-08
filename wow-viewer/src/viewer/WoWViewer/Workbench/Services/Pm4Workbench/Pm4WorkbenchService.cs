@@ -82,9 +82,7 @@ internal sealed partial class Pm4WorkbenchService
             return;
         }
 
-        ImGui.TextDisabled("Hover stays lightweight. Click a PM4 object to inspect it here.");
-        DrawPm4GlossarySummary();
-
+        ImGui.TextDisabled("Click a PM4 object to inspect it here. Format reference: Help > Manual.");
         _pendingPm4WorkbenchTab = null;
 
         // 1. Core PM4 Overlay & Geometry Layer Controls
@@ -116,78 +114,6 @@ internal sealed partial class Pm4WorkbenchService
     {
         if (_worldScene != null)
             Pm4WorkbenchSidebarService.Instance.DrawAlignmentAndDuplication(_worldScene.Pm4Overlay, _host, _worldScene);
-    }
-
-    private void DrawPm4GlossarySummary()
-    {
-        if (!SharedUiWidgets.SectionHeader("PM4 Glossary & Format Reference", defaultOpen: false, id: "Pm4Glossary"))
-            return;
-
-        ImGui.PushTextWrapPos(0f);
-        ImGui.TextWrapped(
-            "PM4 (per-ADT tile) and PD4 (per-WMO) are server-side navigation-mesh files. " +
-            "Authoritative reference: docs/wowdev-wiki/pm4-pd4-draft.md & Titi's PM4.md.");
-        ImGui.Spacing();
-
-        if (ImGui.TreeNodeEx("Core Surface & Mesh Chunks (MSUR / MSVT / MSVI)##Pm4GlossarySurfaces", ImGuiTreeNodeFlags.DefaultOpen))
-        {
-            ImGui.TextColored(new Vector4(0.85f, 0.75f, 0.45f, 1f), "MSUR (32 B) - Walkable floor polygon record:");
-            ImGui.TextWrapped(
-                "  * 0x00 (flags / surface_class): 0x01 bit0, 0x02 outdoor, 0x04 steep, 0x10 WMO. 0x03 = M2 doodad / outdoor (Z=0); 0x10..0x15 = WMO interior/exterior/steep classes.\n" +
-                "  * 0x01 (msvi_index_count) & 0x14 (MSVI_first_index): polygon fan MSVI[0x14 .. +0x01) into MSVT.\n" +
-                "  * 0x02 (mslk_index_count) & 0x18 (mslk_first_index): contiguous adjacency window MSLK[0x18 .. +0x02).\n" +
-                "  * 0x04..0x0C (normal) & 0x10 (plane_distance): plane equation (-dot(normal, v0) in raw MSVT space).\n" +
-                "  * 0x1C (placement_z): IEEE-754 float equal to producing MODF Position.Z (0.0f for 0x03 M2/unattributed buckets).");
-            ImGui.Spacing();
-            ImGui.TextColored(new Vector4(0.85f, 0.75f, 0.45f, 1f), "MSVT (12 B) & MSVI (4 B) - Surface mesh:");
-            ImGui.TextWrapped("Surface mesh vertices (C3Vector, YXZ axis order) and uint32 polygon-fan vertex indices.");
-            ImGui.TreePop();
-        }
-
-        if (ImGui.TreeNodeEx("Adjacency, Wall Quads & Contours (MSLK / MSPV / MSPI / MSCN)##Pm4GlossaryLinks", ImGuiTreeNodeFlags.DefaultOpen))
-        {
-            ImGui.TextColored(new Vector4(0.85f, 0.75f, 0.45f, 1f), "MSLK (20 B) - Directed surface-adjacency edge:");
-            ImGui.TextWrapped(
-                "  * 0x00 (flags): 0x01 Full Edge, 0x02 Portal Quad (carries MSPI/MSPV vertical quad), 0x04 Non-Collinear, 0x08 Target Higher, 0x10 Local WMO.\n" +
-                "  * 0x01 (group / edge_ordinal): per-surface edge/group byte.\n" +
-                "  * 0x08..0x0B (MSPI_first_index int24 + MSPI_index_count uint8): MSPI vertical-quad window (-1 if none).\n" +
-                "  * 0x0C (target_tile): packed tile address 0xFFFF0000 | (tileY << 8) | tileX.\n" +
-                "  * 0x10 (RefIndex uint16) & 0x12 (SystemFlag uint16): MSUR polygon index (or MSCN anchor when flagged).");
-            ImGui.Spacing();
-            ImGui.TextColored(new Vector4(0.85f, 0.75f, 0.45f, 1f), "MSPV (12 B) & MSPI (4 B) - Vertical wall quads:");
-            ImGui.TextWrapped("Vertical wall-quad vertices and indices referenced by portal-quad (0x02) MSLK entries.");
-            ImGui.Spacing();
-            ImGui.TextColored(new Vector4(0.85f, 0.75f, 0.45f, 1f), "MSCN (12 B) - Exterior boundary / collision normal anchors:");
-            ImGui.TextWrapped("C3Vector exterior contour anchors (cyan) referenced by MSLK RefIndex / boundary sequences.");
-            ImGui.TreePop();
-        }
-
-        if (ImGui.TreeNodeEx("Terrain Contact, Quadtree & Destructibles (MPRL / MPRR / MSHD / MDB*)##Pm4GlossaryTerrain", ImGuiTreeNodeFlags.DefaultOpen))
-        {
-            ImGui.TextColored(new Vector4(0.85f, 0.75f, 0.45f, 1f), "MPRL (24 B) - Terrain cell to object polygon contacts:");
-            ImGui.TextWrapped("0x00 = tile id (y<<8|x); 0x04 = TouchedMsurIndex (< len(MSUR), plane-coincident); 0x08 = placement-frame position; 0x14 = PolygonEdgeIndex (-1 = interior, >=0 = edge); 0x16 = 0x3FFF when interior else 0.");
-            ImGui.Spacing();
-            ImGui.TextColored(new Vector4(0.85f, 0.75f, 0.45f, 1f), "MPRR (16 B) - Implicit 512x512 Terrain Quadtree:");
-            ImGui.TextWrapped("Fixed 16-byte blocks: +0x03 nodeType (0 = internal 4 children; non-zero = leaf: 0x03 Walkable, 0x05 Too Steep, 0x09 Swim Liquid, 0x11 Object-Covered, 0x19 Liquid Under MSUR, 0x29 Liquid+Object; +0x04 quarter-yard liquid height when bit 0x08 set).");
-            ImGui.Spacing();
-            ImGui.TextColored(new Vector4(0.85f, 0.75f, 0.45f, 1f), "MSHD (32 B) - Tile Header:");
-            ImGui.TextWrapped("0x00 & 0x08 = world-unit spans (<= 534); 0x04 (RegionId) == 1 marks an empty stub tile; 0x0C..0x1C are tile metadata/zeroes.");
-            ImGui.Spacing();
-            ImGui.TextColored(new Vector4(0.85f, 0.75f, 0.45f, 1f), "MDBH / MDBI / MDBF / MDOS / MDSF - Destructibles:");
-            ImGui.TextWrapped("Destructible-building table and per-surface destruction state links (MDSF maps msur_index -> mdos_index -> MDBF filename).");
-            ImGui.TreePop();
-        }
-
-        if (ImGui.TreeNodeEx("Coordinates & Viewer Grouping (Placement Z / Viewer Part)##Pm4GlossaryViewer", ImGuiTreeNodeFlags.DefaultOpen))
-        {
-            ImGui.TextColored(new Vector4(0.85f, 0.75f, 0.45f, 1f), "Coordinates:");
-            ImGui.TextWrapped("MSVT/MSPV/MSCN use YXZ: world = (17066.666 - x, 17066.666 - y, z). MPRL uses ZXY with height in Y: world = (17066.666 - z, 17066.666 - x, y).");
-            ImGui.Spacing();
-            ImGui.TextColored(new Vector4(0.85f, 0.75f, 0.45f, 1f), "MSUR.0x1C (Placement Z & Ck24):");
-            ImGui.TextWrapped("IEEE-754 float32 placement Z (0.0 for M2 0x03 surfaces). Viewer groups tiles into hulls using its top 24 bits (Ck24 = MSUR._0x1C >> 8) plus connected components (Viewer Part).");
-            ImGui.TreePop();
-        }
-        ImGui.PopTextWrapPos();
     }
 
     internal void DrawPm4OverlayWorkbenchContent()
