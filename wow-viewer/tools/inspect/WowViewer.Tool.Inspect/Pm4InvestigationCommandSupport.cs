@@ -43,6 +43,12 @@ public static class Pm4InvestigationCommandSupport
             return;
         }
 
+        if (args[0] == "ghost-portal-wdl")
+        {
+            RunGhostPortalWdl(args);
+            return;
+        }
+
         if (args[0] != "source-topology")
         {
             ShowUsage();
@@ -324,11 +330,53 @@ public static class Pm4InvestigationCommandSupport
         }
     }
 
+    private static void RunGhostPortalWdl(string[] args)
+    {
+        string? pm4Src = null, wdl = null;
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--pm4-src": pm4Src = Next(args, ref i); break;
+                case "--wdl": wdl = Next(args, ref i); break;
+                default:
+                    Console.Error.WriteLine($"Unknown option: {args[i]}");
+                    Environment.ExitCode = 1;
+                    return;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(pm4Src) || string.IsNullOrWhiteSpace(wdl))
+        {
+            Console.Error.WriteLine("--pm4-src and --wdl are required for ghost-portal-wdl.");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        var r = WowViewer.Core.IO.PM4Terrain.GhostPortalWdlProbe.Run(pm4Src, wdl);
+        Console.WriteLine($"referenced absent tiles: {r.ReferencedAbsentTiles}");
+        Console.WriteLine($"  with portal geometry: {r.TilesWithGeometry}");
+        Console.WriteLine($"  without portal geometry: {r.TilesWithoutGeometry}");
+        Console.WriteLine($"  portal vs WDL within 5 yd (per-sample mean): {r.TilesWithin5Yd}/{r.Tiles.Count}");
+        Console.WriteLine($"  portal vs WDL r >= 0.5: {r.TilesCorrelated}/{r.Tiles.Count}");
+        Console.WriteLine($"  portal MIN vs WDL MIN within 5 yd: {r.TilesMinWithin5Yd}/{r.Tiles.Count}");
+        Console.WriteLine("  tile      n  portalZ(min..max,mean)      wdlZ(min..max,mean)        meanAbs     r   minDelta");
+        foreach (var t in r.Tiles)
+        {
+            Console.WriteLine(
+                $"  {t.TileX,2}_{t.TileY,-2} {t.PortalSamples,4}  " +
+                $"{t.PortalMinZ,7:F1}..{t.PortalMaxZ,7:F1},{t.PortalMeanZ,7:F1}  " +
+                $"{t.WdlMinZ,7:F1}..{t.WdlMaxZ,7:F1},{t.WdlMeanZ,7:F1}  " +
+                $"{t.MeanAbsDelta,8:F2} {t.Correlation,6:F3} {t.MinDelta,8:F2}");
+        }
+    }
+
     private static void ShowUsage()
     {
         Console.Error.WriteLine("Usage: inspect pm4-investigation source-topology --root <dir> [--map development] --tile <y_x> [--out <dir>] [--camera <state>] [--layers <state>]");
         Console.Error.WriteLine("       inspect pm4-investigation field-trace --pm4 <file> --tile <y_x> [--digest <sha>] [--out <dir>]");
         Console.Error.WriteLine("       inspect pm4-investigation rosetta-calibrate --adt <real.adt> --pm4 <file.pm4> --tile <x_y> [--wdl <file>]");
+        Console.Error.WriteLine("       inspect pm4-investigation ghost-portal-wdl --pm4-src <dir> --wdl <file>");
         Console.Error.WriteLine("       inspect pm4-investigation steep-shadow --root <dir> [--map development] --tile <y_x> [--out <dir>]");
         Console.Error.WriteLine("       inspect pm4-investigation export-folder --pm4-dir <dir> --out <dir> [--map development] [--donor-dir <dir>] [--wdl <file>]");
         Console.Error.WriteLine("       inspect pm4-investigation merge-museum-pm4 --museum <dir> --pm4-src <dir> --out <dir> [--wdl <file>] [--map development]");

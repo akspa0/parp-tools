@@ -78,6 +78,12 @@ FPS, audio or client behaviour. All tasks are read-only unless marked operator-o
 - [x] T019 Recompute MCNR normals from the refined heights. `EncodeNormals` builds the 17x17 MCVT
       lattice and writes `normalize(dZ/drow, dZ/dcol, 1)` as signed bytes; no chunk is flat-up any
       more.
+- [x] T020 Compare the ghost portal Z against the WDL. `inspect pm4-investigation ghost-portal-wdl`:
+      44/59 ghost tiles have portal geometry; per-sample mean within 5 yd `7/44`, `r >= 0.5`
+      `11/44`, but **tile-level `|portalMin - wdlMin| <= 5 yd` on 13/44 (30%)**. The portal polygons
+      are vertical walls, so their mean/max are wall tops, not ground; the minimum is the ground
+      contact and corroborates the WDL on those 13 tiles. Receipt
+      `evidence/ghost-portal-wdl-2026-12-08.md`.
 
 ## Operator-owned (not agent tasks)
 

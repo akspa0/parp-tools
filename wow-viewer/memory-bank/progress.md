@@ -36,6 +36,13 @@ so the merge must be **against** it, not a union; (d) tile `0_0` is a Rosetta st
   geometry and stay byte-identical. T019 recomputes MCNR normals from the refined heights. Verified:
   ghost 44 rebuilt / 15 identical / 0 problems, PM4 tiles MTEX/MDDF/MODF/MCLY 616/616, `|dZ|` mean
   0.61 / max 1.50 yd, `adt validate` passes, 70/70 PM4/MPRR/HybridTerrain tests.
+- **Ghost portal Z vs WDL** (`inspect pm4-investigation ghost-portal-wdl`): 44/59 ghost tiles have
+  portal geometry. Per-sample mean within 5 yd `7/44`, `r >= 0.5` `11/44`, but tile-level
+  `|portalMin - wdlMin| <= 5 yd` on **13/44 (30%)**. The portal polygons are vertical walls, so
+  their mean/max are wall tops; the minimum is the ground contact and corroborates the WDL on those
+  13 tiles (e.g. `35_40` minDelta 0.05, `50_28` 0.11, `31_20` 0.41). On the other 31 the portal
+  minimum is far from the WDL (up to 258 yd on `34_42`), so the portal points alone cannot decide
+  the tile Z. Receipt `evidence/ghost-portal-wdl-2026-12-08.md`.
 - **Open:** the 15 geometry-less ghost tiles stay Museum terrain; WDL/MPRL still do not reproduce the
   real `0_0` ADT (`r ~ 0`), so the fallback is not a usable terrain base.
 

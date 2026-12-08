@@ -412,7 +412,7 @@ public sealed class MuseumPm4MapMerger
     /// file links to it. The link's MspiFirstIndex/MspiIndexCount window selects MSPI indices into
     /// MSPV; those vertices are the portal wall in the source tile.
     /// </summary>
-    private static (Dictionary<(int X, int Y), List<(float X, float Y, float Z)>> Samples,
+    internal static (Dictionary<(int X, int Y), List<(float X, float Y, float Z)>> Samples,
         HashSet<(int X, int Y)> ReferencedAbsent) CollectGhostSamples(
         string pm4Directory, HashSet<(int X, int Y)> present, List<string> warnings)
     {
