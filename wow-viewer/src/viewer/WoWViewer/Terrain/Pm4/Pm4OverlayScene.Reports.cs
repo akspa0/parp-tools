@@ -403,7 +403,7 @@ public sealed partial class Pm4OverlayScene
                     pm4Path,
                     effectiveTileX,
                     effectiveTileY,
-                    _pm4SplitCk24ByMscnRef,
+                    false,
                     _pm4SplitCk24ByConnectivity,
                     _pm4ShowPathWalls,
                     ref remainingLineBudget,
@@ -538,7 +538,7 @@ public sealed partial class Pm4OverlayScene
             generatedAtUtc = DateTime.UtcNow,
             mapName,
             exportRoot,
-            splitCk24ByMscnRef = _pm4SplitCk24ByMscnRef,
+            splitCk24ByMscnRef = false,
             splitCk24ByConnectivity = _pm4SplitCk24ByConnectivity,
             includePathWalls = _pm4ShowPathWalls,
             summary = new
@@ -1146,7 +1146,7 @@ public sealed partial class Pm4OverlayScene
             Pm4OverlayColorMode.InstanceCluster => Pm4ColorCodingService.Instance.GetInstanceColor(obj, tileKey),
             Pm4OverlayColorMode.SemanticCategory => Pm4ColorCodingService.Instance.GetSemanticCategoryColor(obj.Ck24Type, obj.DominantGroupKey),
             Pm4OverlayColorMode.ElevationRamp => Pm4ColorCodingService.Instance.GetElevationColor(obj.PlacementAnchor.Z + obj.Center.Z, _pm4MinObjectZ, _pm4MaxObjectZ),
-            Pm4OverlayColorMode.MatchStatus => Pm4ColorCodingService.Instance.GetMatchStatusColor(false, false, obj.Ck24Type),
+            Pm4OverlayColorMode.MatchStatus => Pm4ColorCodingService.Instance.GetMatchStatusColor(false, false, obj.DominantGroupKey),
             Pm4OverlayColorMode.PlacementZ => ColorFromSeed(obj.Ck24),
             Pm4OverlayColorMode.Population => obj.Ck24 == 0
                 ? new Vector3(0.95f, 0.55f, 0.20f)
@@ -1180,7 +1180,6 @@ public sealed partial class Pm4OverlayScene
                     && _pm4GraphInfoCacheKey.HasValue
                     && _pm4GraphInfoCacheKey.Value.key == selectedObjectKey
                     && _pm4GraphInfoCacheKey.Value.group == selectedGroupKey
-                    && _pm4GraphInfoCacheSplitByMscnRef == _pm4SplitCk24ByMscnRef
                     && _pm4GraphInfoCacheSplitByConnectivity == _pm4SplitCk24ByConnectivity)
                 {
                     info = _pm4GraphInfoCacheValue.Value;
@@ -1272,7 +1271,7 @@ public sealed partial class Pm4OverlayScene
                     selectedObject.Ck24Type,
                     selectedObject.Ck24ObjectId,
                     selectedObject.ObjectPartId,
-                    _pm4SplitCk24ByMscnRef,
+                    false,
                     _pm4SplitCk24ByConnectivity,
                     groupObjects.Select(static entry => (entry.key.tileX, entry.key.tileY)).Distinct().Count(),
                     linkGroups.Count,
@@ -1287,7 +1286,7 @@ public sealed partial class Pm4OverlayScene
 
                 _pm4GraphInfoCacheKey = (selectedObjectKey, selectedGroupKey);
                 _pm4GraphInfoCacheValue = info;
-                _pm4GraphInfoCacheSplitByMscnRef = _pm4SplitCk24ByMscnRef;
+                _pm4GraphInfoCacheSplitByMscnRef = false;
                 _pm4GraphInfoCacheSplitByConnectivity = _pm4SplitCk24ByConnectivity;
 
                 return true;

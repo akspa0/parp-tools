@@ -6,7 +6,7 @@ using WowViewer.Core.Maps;
 namespace WoWViewer.Terrain.Pm4.Services;
 
 internal sealed record Pm4TerrainTileMesh(
-    int TileX, int TileY, Vector3[] Vertices, ushort[] Indices, byte[] Classification)
+    int TileX, int TileY, Vector3[] Vertices, ushort[] Indices, byte[] Classification, MprrTerrainGrid Grid)
 {
     private const int ChunksPerAxis = TerrainVertexLattice.ChunksPerAxis;
     private const int SamplesPerChunk = TerrainVertexLattice.SamplesPerChunk;
@@ -51,7 +51,7 @@ internal sealed record Pm4TerrainTileMesh(
             }
         }
 
-        return new Pm4TerrainTileMesh(tileX, tileY, vertices, indices, BuildClassification(grid));
+        return new Pm4TerrainTileMesh(tileX, tileY, vertices, indices, BuildClassification(grid), grid);
     }
 
     public static Pm4TerrainTileMesh FromFallback(
@@ -99,7 +99,7 @@ internal sealed record Pm4TerrainTileMesh(
             }
         }
 
-        return new Pm4TerrainTileMesh(tileX, tileY, vertices, indices, BuildClassification(grid));
+        return new Pm4TerrainTileMesh(tileX, tileY, vertices, indices, BuildClassification(grid), grid);
 
         Vector3 Point(float x, float y, float baseline)
         {
@@ -147,26 +147,6 @@ internal sealed record Pm4TerrainTileMesh(
         return float.Lerp(top, bottom, y - y0);
     }
 
-    private static byte[] BuildClassification(MprrTerrainGrid grid)
-    {
-        // One byte per MPRR cell. The shader uses the same class order for its palette.
-        const int edge = MprrTerrainGrid.GridSize;
-        var classes = new byte[edge * edge];
-        for (int y = 0; y < edge; y++)
-        {
-            for (int x = 0; x < edge; x++)
-            {
-                MprrTerrainCell cell = grid[x, y];
-                classes[y * edge + x] = cell switch
-                {
-                    { HasLiquid: true } => 3,
-                    { IsSteep: true } => 2,
-                    { IsObjectCovered: true } => 4,
-                    { IsWalkable: true } => 1,
-                    _ => 0
-                };
-            }
-        }
-        return classes;
-    }
+    internal static byte[] BuildClassification(MprrTerrainGrid grid) =>
+        Pm4SemanticLabels.BuildMprrTerrainClassification(grid);
 }

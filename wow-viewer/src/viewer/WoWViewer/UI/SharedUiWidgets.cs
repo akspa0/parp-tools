@@ -307,7 +307,16 @@ public static class SharedUiWidgets
         string? help = null)
     {
         string prefix = $"{label}: ";
-        if (value.Length > 96)
+        string fullText = prefix + value;
+
+        // Wrap on measured width, not a fixed character count. Flag lists such as
+        // "MCNK Flags: 0x... (HasMccv, FixedAlpha, ...)" are shorter than the old 96-char
+        // threshold yet still overflow a narrow Inspector sidebar, forcing horizontal
+        // (shift+) scrolling to read the tail of the list.
+        float availableWidth = ImGui.GetContentRegionAvail().X;
+        bool needsWrap = ImGui.CalcTextSize(fullText).X > availableWidth;
+
+        if (needsWrap)
         {
             if (important)
                 ImGui.TextColored(ImportantColor, prefix);
@@ -317,9 +326,9 @@ public static class SharedUiWidgets
             ImGui.TextWrapped(value);
         }
         else if (important)
-            ImGui.TextColored(ImportantColor, prefix + value);
+            ImGui.TextColored(ImportantColor, fullText);
         else
-            ImGui.TextDisabled(prefix + value);
+            ImGui.TextDisabled(fullText);
 
         if (!string.IsNullOrWhiteSpace(help))
             HelpMarker(help, $"{label}_{value}");

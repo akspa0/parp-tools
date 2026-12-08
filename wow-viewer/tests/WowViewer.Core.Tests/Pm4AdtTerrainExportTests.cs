@@ -309,7 +309,23 @@ public sealed class Pm4AdtTerrainExportTests
             for (int x = 0; x < 512; x++)
             {
                 MprrTerrainCell cell = grid[x, y];
-                int expected = cell.HasLiquid ? 3 : cell.IsSteep ? 2 : cell.IsObjectCovered ? 4 : cell.IsWalkable ? 1 : 0;
+                // Matches Pm4SemanticLabels.BuildMprrTerrainClassification: a cell owned by a leaf
+                // maps its leaf type via ToTerrainShaderClass (0x03->1, 0x05->2, 0x09->3, 0x11->4,
+                // 0x19->5, 0x29->6); otherwise (or when the leaf type is unknown) it falls back to
+                // the cell flags (HasLiquid->3, IsSteep->2, IsObjectCovered->4, IsWalkable->1, else 0).
+                MprrLeaf? leaf = grid.LeafAt(x, y);
+                int expected = leaf is null ? 0 : leaf.Type switch
+                {
+                    0x03 => 1,
+                    0x05 => 2,
+                    0x09 => 3,
+                    0x11 => 4,
+                    0x19 => 5,
+                    0x29 => 6,
+                    _ => 0
+                };
+                if (expected == 0)
+                    expected = cell.HasLiquid ? 3 : cell.IsSteep ? 2 : cell.IsObjectCovered ? 4 : cell.IsWalkable ? 1 : 0;
                 Assert.Equal(expected, classes[y * 512 + x]);
             }
         }

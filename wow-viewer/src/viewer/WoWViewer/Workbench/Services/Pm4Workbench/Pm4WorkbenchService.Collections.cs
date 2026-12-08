@@ -17,30 +17,6 @@ namespace WoWViewer;
 // Original file note: Partial class containing PM4 alignment and viewer utility windows.
 internal sealed partial class Pm4WorkbenchService
 {
-
-    /// <summary>MSUR._0x00 values seen corpus-wide, with what each was measured to separate.</summary>
-    private static readonly (byte Value, string Label)[] Pm4SurfaceClassLabels =
-    [
-        (0x03, "0x03  doodad surfaces"),
-        (0x10, "0x10  lowest floors"),
-        (0x11, "0x11  floors"),
-        (0x12, "0x12  floors (most common)"),
-        (0x13, "0x13  floors (upper)"),
-        (0x14, "0x14  highest / angled"),
-        (0x15, "0x15  lowest (rare)"),
-    ];
-
-    private static readonly Dictionary<byte, string> Pm4SurfaceClassTooltips = new()
-    {
-        [0x03] = "184,356 surfaces. 100.0% carry NO placement height - this is the doodad marker, and a second identifier for the M2 population independent of the Z field.",
-        [0x10] = "87,243 surfaces. Sits lowest inside its object (0.291 of its Z extent). 95.3% Z-dominant, 92.9% up-facing.",
-        [0x11] = "13,493 surfaces. 0.402 height in object, 95.2% Z-dominant.",
-        [0x12] = "161,359 surfaces, the most common placed class. 0.474 height in object, 91.8% Z-dominant.",
-        [0x13] = "71,293 surfaces. 0.427 height in object, 93.3% Z-dominant.",
-        [0x14] = "105 surfaces. Highest in its object (0.624) and the ONLY class that is mostly not Z-dominant (38.1%) - the closest thing to a non-floor here.",
-        [0x15] = "243 surfaces. Lowest of all (0.161) and almost perfectly flat: 99.2% Z-dominant, 99.6% up-facing.",
-    };
-
     private static string GetPm4ColorModeLabel(Pm4OverlayColorMode mode)
     {
         return mode switch
@@ -54,50 +30,11 @@ internal sealed partial class Pm4WorkbenchService
             Pm4OverlayColorMode.Tile => "Tile",
             Pm4OverlayColorMode.MshdRegionId => "MSHD RegionId (partial)",
             Pm4OverlayColorMode.SurfaceCount => "Surface count",
-            Pm4OverlayColorMode.GroupKey => "MSUR._0x00 (unmeasured)",
+            Pm4OverlayColorMode.GroupKey => "MSUR._0x00 Surface Class",
             Pm4OverlayColorMode.Height => "Height",
-            Pm4OverlayColorMode.TypeFlags => "MSLK._0x00 TypeFlags (partial)",
+            Pm4OverlayColorMode.TypeFlags => "MSLK._0x00 Connection Flags",
             _ => mode.ToString(),
         };
-    }
-
-    private void DrawPm4ColorLegend(string idSuffix = "")
-    {
-        if (_worldScene == null || !_worldScene.Pm4Overlay.ShowPm4Overlay)
-            return;
-
-        Pm4ColorLegendInfo legend = _worldScene.Pm4Overlay.GetPm4ColorLegend();
-        if (!ImGui.CollapsingHeader($"PM4 Color Legend##{idSuffix}", ImGuiTreeNodeFlags.DefaultOpen))
-            return;
-
-        if (!string.IsNullOrWhiteSpace(legend.Description))
-            ImGui.TextDisabled(legend.Description);
-
-        if (legend.Entries.Count == 0)
-        {
-            ImGui.TextDisabled("No loaded PM4 objects for the current legend mode.");
-            return;
-        }
-
-        for (int i = 0; i < legend.Entries.Count; i++)
-        {
-            Pm4ColorLegendEntry entry = legend.Entries[i];
-            ImGui.ColorButton(
-                $"##Pm4LegendColor{idSuffix}_{i}",
-                new Vector4(entry.Color, 1f),
-                ImGuiColorEditFlags.NoTooltip | ImGuiColorEditFlags.NoDragDrop,
-                new Vector2(14f, 14f));
-            ImGui.SameLine();
-            if (entry.IsSelected)
-                ImGui.TextColored(new Vector4(1f, 1f, 0.35f, 1f), $"{entry.Label}  [{entry.ObjectCount}]  selected");
-            else if (legend.IsContinuous)
-                ImGui.TextUnformatted(entry.Label);
-            else
-                ImGui.TextUnformatted($"{entry.Label}  [{entry.ObjectCount}]");
-        }
-
-        if (legend.IsTruncated)
-            ImGui.TextDisabled($"Showing {legend.Entries.Count} of {legend.TotalEntryCount} legend entries.");
     }
 
     private void DrawSelectedPm4RegionSummary(string idSuffix)

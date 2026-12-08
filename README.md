@@ -2,7 +2,7 @@
 
 Preservation, conversion, reverse engineering, analysis, and 3D visualization tooling for World of Warcraft client data.
 
-**Current Version**: `v0.7.1` (from `wow-viewer/eng/Version.props`). Client support is format- and build-specific; see the [support matrix](wow-viewer/README.md#client-era-support-matrix) and [active status/proof gates](wow-viewer/specs/STATUS.md). **Bring your own data** — no game data is shipped. [Latest release notes](wow-viewer/docs/releases/v0.7.1.md)
+**Current Version**: `v0.7.2` (from `wow-viewer/eng/Version.props`). Client support is format- and build-specific; see the [support matrix](wow-viewer/README.md#client-era-support-matrix) and [active status/proof gates](wow-viewer/specs/STATUS.md). **Bring your own data** — no game data is shipped. [Latest release notes](wow-viewer/docs/releases/v0.7.2.md)
 **Primary Project Directory**: `wow-viewer/`  
 **Target Runtime**: .NET 10 (`net10.0`) & Python 3.12+ (`uv`)
 

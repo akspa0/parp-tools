@@ -49,7 +49,7 @@ internal sealed class Pm4ColorCodingService
             Pm4ColorPalette.InstanceCluster  => GetInstanceColor(obj, tileKey),
             Pm4ColorPalette.SemanticCategory => GetSemanticCategoryColor(obj.Ck24Type, obj.DominantGroupKey),
             Pm4ColorPalette.ElevationRamp    => GetElevationColor(obj.PlacementAnchor.Z + obj.Center.Z, minZ, maxZ),
-            Pm4ColorPalette.MatchStatus      => GetMatchStatusColor(isMatched, isDuplicated, obj.Ck24Type),
+            Pm4ColorPalette.MatchStatus      => GetMatchStatusColor(isMatched, isDuplicated, obj.DominantGroupKey),
             Pm4ColorPalette.PlacementZ       => Pm4ColorCodingEngine.ColorFromSeed(obj.Ck24),
             Pm4ColorPalette.Tile             => Pm4ColorCodingEngine.ColorFromSeed((uint)HashCode.Combine(tileKey.tileX, tileKey.tileY)),
             Pm4ColorPalette.MshdRegion       => Pm4ColorCodingEngine.ColorFromSeed(obj.MshdRegionId + 1u),
@@ -165,7 +165,7 @@ internal sealed class Pm4ColorCodingService
                 {
                     foreach (Pm4OverlayObject obj in objects)
                     {
-                        if (obj.Ck24Type == 0x03) unmatched++;
+                        if (obj.DominantGroupKey == 0x03) unmatched++;
                         else structural++;
                     }
                 }

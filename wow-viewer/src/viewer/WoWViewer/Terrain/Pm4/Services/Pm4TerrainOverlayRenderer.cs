@@ -13,7 +13,13 @@ internal sealed class Pm4TerrainOverlayRenderer : IDisposable
     private ShaderProgram? _shader;
     private bool _shaderFailed;
 
-    public unsafe void Render(GL gl, IReadOnlyList<Pm4TerrainTileMesh> tiles, Matrix4x4 viewProjection, bool xRay)
+    public unsafe void Render(
+        GL gl,
+        IReadOnlyList<Pm4TerrainTileMesh> tiles,
+        Matrix4x4 viewProjection,
+        bool xRay,
+        uint visibleClassMask = 0x7Fu,
+        (int TileX, int TileY, Vector4 UvRect)? highlightedLeaf = null)
     {
         if (tiles.Count == 0 && _buffers.Count == 0)
             return;
@@ -73,6 +79,7 @@ internal sealed class Pm4TerrainOverlayRenderer : IDisposable
             _shader.SetMat4("uVP", viewProjection);
             _shader.SetInt("uClasses", 0);
             _shader.SetFloat("uTileWidth", WoWConstants.ChunkSize);
+            _shader.SetInt("uClassMask", unchecked((int)visibleClassMask));
             foreach (Pm4TerrainTileMesh mesh in tiles)
             {
                 if (!_buffers.TryGetValue(mesh, out TileBuffer buffer))
@@ -81,6 +88,9 @@ internal sealed class Pm4TerrainOverlayRenderer : IDisposable
                     _buffers.Add(mesh, buffer);
                 }
 
+                bool isHighlightTile = highlightedLeaf is { } hl && hl.TileX == mesh.TileX && hl.TileY == mesh.TileY;
+                _shader.SetInt("uHighlightActive", isHighlightTile ? 1 : 0);
+                _shader.SetVec4("uHighlightUvRect", isHighlightTile ? highlightedLeaf!.Value.UvRect : Vector4.Zero);
                 _shader.SetVec3("uCorner", mesh.Corner);
                 gl.BindTexture(TextureTarget.Texture2D, buffer.ClassificationTexture);
                 gl.BindVertexArray(buffer.VertexArray);
@@ -170,24 +180,50 @@ internal sealed class Pm4TerrainOverlayRenderer : IDisposable
     private const string FragmentShader = """
         #version 330 core
         uniform sampler2D uClasses;
+        uniform int uClassMask;
+        uniform int uHighlightActive;
+        uniform vec4 uHighlightUvRect;
         in vec2 vTileUv;
         out vec4 fragColor;
         void main() {
             int cellClass = int(round(texture(uClasses, vTileUv).r * 255.0));
+            bool inHighlight = uHighlightActive != 0
+                && vTileUv.x >= uHighlightUvRect.x && vTileUv.x <= uHighlightUvRect.z
+                && vTileUv.y >= uHighlightUvRect.y && vTileUv.y <= uHighlightUvRect.w;
+            int bit = 1 << clamp(cellClass, 0, 6);
+            if ((uClassMask & bit) == 0 && !inHighlight)
+                discard;
+
             vec3 color = vec3(0.55, 0.60, 0.68);
             if (cellClass == 1) color = vec3(0.25, 0.85, 0.40);
             if (cellClass == 2) color = vec3(0.95, 0.25, 0.25);
             if (cellClass == 3) color = vec3(0.20, 0.55, 1.00);
             if (cellClass == 4) color = vec3(0.95, 0.70, 0.20);
+            if (cellClass == 5) color = vec3(0.15, 0.88, 0.92);
+            if (cellClass == 6) color = vec3(0.75, 0.40, 0.95);
 
             vec2 cell = vTileUv * vec2(textureSize(uClasses, 0));
             vec2 derivative = max(fwidth(cell), vec2(0.001));
             vec2 edge = min(fract(cell), 1.0 - fract(cell));
             vec2 lines = 1.0 - smoothstep(vec2(0.0), derivative, edge);
             float grid = max(lines.x, lines.y) * (1.0 - smoothstep(0.20, 0.65, max(derivative.x, derivative.y)));
-            // Low alpha keeps the underlying terrain readable; the grid lines are only slightly
-            // stronger than the class fill so the overlay annotates rather than replaces.
-            fragColor = vec4(mix(color, color * 0.4, grid), mix(0.28, 0.45, grid));
+            vec3 finalColor = mix(color, color * 0.4, grid);
+            float finalAlpha = mix(0.28, 0.45, grid);
+
+            if (inHighlight)
+            {
+                vec2 rectSize = max(uHighlightUvRect.zw - uHighlightUvRect.xy, vec2(0.0001));
+                vec2 uvDeriv = max(fwidth(vTileUv), vec2(0.0001)) * 2.0;
+                float edgeDistX = min(vTileUv.x - uHighlightUvRect.x, uHighlightUvRect.z - vTileUv.x);
+                float edgeDistY = min(vTileUv.y - uHighlightUvRect.y, uHighlightUvRect.w - vTileUv.y);
+                float border = max(
+                    1.0 - smoothstep(0.0, uvDeriv.x, edgeDistX),
+                    1.0 - smoothstep(0.0, uvDeriv.y, edgeDistY));
+                finalColor = mix(mix(color, vec3(1.0, 0.96, 0.45), 0.35), vec3(1.0, 1.0, 0.65), border);
+                finalAlpha = max(finalAlpha, mix(0.55, 0.92, border));
+            }
+
+            fragColor = vec4(finalColor, finalAlpha);
         }
         """;
 }

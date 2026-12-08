@@ -4,6 +4,42 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-08 — PM4 UI refactor continuation (semantic labels, object identity, MPRR leaf-class filter)
+
+Repaired and completed the operator's in-flight, uncommitted PM4 UI refactor. New
+[`Pm4SemanticLabels.cs`](../src/viewer/WoWViewer/Terrain/Pm4/Pm4SemanticLabels.cs) (Titi-derived MSUR/MPRR/MSLK
+descriptions + `BuildMprrTerrainClassification` with 6 leaf-type shader classes) and
+[`Pm4ObjectIdentityBuilder.cs`](../src/viewer/WoWViewer/Terrain/Pm4/Services/Pm4ObjectIdentityBuilder.cs)
+(`Pm4ObjectIdentitySnapshot` feeding the Inspector + workbench) were left mid-flight and did not compile.
+
+- **Build repairs (5 files):** added the missing `using WoWViewer.Terrain.Pm4;` in `Pm4OverlayScene.Selection.cs`,
+  `InspectorPayloadsService.cs`, `Pm4WorkbenchService.cs`, `Pm4WorkbenchService.SceneGraph.cs`; made
+  `Pm4ObjectIdentitySnapshot` `public` (matches sibling `Pm4ObjectDebugInfo`); used the `Pm4File` alias for
+  `Pm4ResearchDocument`; scoped `ViewerApp.ExportDir`. Full solution `0` errors (UI-reference check passes).
+- **Wired the previously-orphaned MPRR leaf-class backend:** `Pm4WorkbenchSidebarService` gained a
+  "PM4 Terrain Leaf Classes (MPRR)" section exposing `TerrainOverlay.IsLeafClassVisible` /
+  `SetLeafClassVisible` (classes 1–6 via `Pm4SemanticLabels`) plus Show-all/Hide-all. The class-mask +
+  leaf-highlight shader/backend in `Pm4TerrainOverlay{Service,Renderer}` was unused by any UI.
+- **Fixed the PM4 terrain test** (`Pm4AdtTerrainExportTests.ViewerTerrainOverlay_MatchesRealAdtSurfaceAndFullMprrClassification`)
+  which asserted the old 4-class cell-only contract; it now mirrors the new leaf-type classification.
+  PM4 suite `7/7` pass.
+- **Unrelated failures unchanged:** `22` Core.Tests failures remain across Adt/Lit/Wc3/Wmo/Mccv/TerrainHole etc.
+  (real-client-data dependent) and one pre-existing `UiControlDocumentationTests` panel-label drift
+  (`Reconstruction` vs `Weak Signal`); none touch PM4.
+- Deprecated features removed by the refactor (already committed/untracked): `Pm4GeneratedPlacements`,
+  `ShowPm4PlacementZ*`, `ShowPm4ObjectCentroids`, `ShowPm4Type40/80/Other`, `Pm4SplitCk24ByMscnRef`.
+
+Uncommitted. Live visual confirmation of the new leaf-class filter operator-owned.
+
+## 2026-12-08 — Inspector readout wrapping (PM4 flag rows)
+
+Operator reported that PM4/ADT flag rows in the Context inspector (e.g. `MCNK Flags: 0x... (HasMccv, FixedAlpha)`)
+required shift+horizontal-scroll to read in the narrow sidebar. Root cause: `SharedUiWidgets.DrawLabeledValue`
+only wrapped when `value.Length > 96`, so shorter-but-still-overflowing flag lists rendered as one clipped line.
+Changed the wrap decision to measured width (`ImGui.CalcTextSize(fullText).X > ImGui.GetContentRegionAvail().X`),
+reusing the existing prefix + `SameLine` + `TextWrapped` path. Applies to every `StatusReadout` row, not just PM4.
+Full solution `0` errors. Live visual confirmation operator-owned.
+
 ## 2026-12-07 — `wl-draft.md` liquid renderer rules + all-3-doc PM4 auto-sync
 
 - **Liquid renderer alignment (`wl-draft.md` §5.4):** added `WlDisplayProcessor.ComputeVertexNormals` (area-weighted

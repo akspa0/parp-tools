@@ -25,12 +25,50 @@ internal sealed class Pm4TerrainOverlayService : IDisposable
     private (int minTileX, int minTileY, int maxTileX, int maxTileY)? _requestedWindow;
     private Dictionary<(int tileX, int tileY), Pm4TerrainTileMesh?> _loaded = new();
 
+    public uint VisibleLeafClassMask { get; set; } = 0x7Fu;
+
+    public (int TileX, int TileY, MprrLeaf Leaf)? HighlightedLeaf { get; set; }
+
+    public bool IsLeafClassVisible(int shaderClass)
+    {
+        int bit = 1 << Math.Clamp(shaderClass, 0, 6);
+        return (VisibleLeafClassMask & (uint)bit) != 0;
+    }
+
+    public void SetLeafClassVisible(int shaderClass, bool visible)
+    {
+        uint bit = 1u << Math.Clamp(shaderClass, 0, 6);
+        if (visible)
+            VisibleLeafClassMask |= bit;
+        else
+            VisibleLeafClassMask &= ~bit;
+    }
+
+    public IReadOnlyList<Pm4TerrainTileMesh> GetLoadedTilesSnapshot() =>
+        _loaded.Values
+            .OfType<Pm4TerrainTileMesh>()
+            .OrderBy(static t => t.TileX)
+            .ThenBy(static t => t.TileY)
+            .ToArray();
+
     public void Render(
         GL gl, IDataSource? source, string mapName, Vector3 cameraPosition,
         in Matrix4x4 view, in Matrix4x4 projection, bool showPm4, bool showTerrain, bool xRay)
     {
         var visibleTiles = Update(source, mapName, cameraPosition, showPm4, showTerrain);
-        _renderer.Render(gl, visibleTiles, view * projection, xRay);
+        (int TileX, int TileY, Vector4 UvRect)? highlight = null;
+        if (HighlightedLeaf is { } hl)
+        {
+            const float invEdge = 1.0f / MprrTerrainGrid.GridSize;
+            var uvRect = new Vector4(
+                hl.Leaf.FirstCellX * invEdge,
+                hl.Leaf.FirstCellY * invEdge,
+                (hl.Leaf.LastCellX + 1) * invEdge,
+                (hl.Leaf.LastCellY + 1) * invEdge);
+            highlight = (hl.TileX, hl.TileY, uvRect);
+        }
+
+        _renderer.Render(gl, visibleTiles, view * projection, xRay, VisibleLeafClassMask, highlight);
     }
 
     // Load and retain the current camera window independently of PM4 object coverage.

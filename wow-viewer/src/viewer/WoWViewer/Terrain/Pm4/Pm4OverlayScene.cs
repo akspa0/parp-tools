@@ -209,13 +209,8 @@ public sealed partial class Pm4OverlayScene
     internal bool _showPm4Ck24Bounds;
     internal bool _showPm4ExtrudedWalls;
     internal bool _pm4GateToLoadedTerrain;
-    internal bool _showPm4GeneratedPlacements;
-    internal bool _pm4GeneratedPlacementsTerrainlessOnly = true;
-    internal bool _showPm4PlacementZPlane;
-    internal bool _showPm4PlacementZForAllObjects;
     internal bool _pm4OverlayIgnoreDepth;
     internal bool _showPm4PositionRefs;
-    internal bool _showPm4ObjectCentroids;
     internal bool _showPm4MscnNodes;
     internal bool _showPm4MspvNodes;
     internal float _pm4MscnCubeSize = 0.8f;
@@ -230,10 +225,6 @@ public sealed partial class Pm4OverlayScene
     internal float _pm4WireframeLineWidth = 2.5f;
     internal bool _pm4RenderNodesAsCubes = true;
     private bool _pm4SplitCk24ByConnectivity = true;
-    private bool _showPm4Type40 = true;
-    private bool _showPm4Type80 = true;
-    private bool _showPm4TypeOther = true;
-    private bool _pm4SplitCk24ByMscnRef = false;
     // MSPV/MSPI path windows are a vertical planar quad mesh — the walls that stand between the
     // MSUR walkable surfaces. Measured corpus-wide: 98% of windows are exactly 4 indices, 99.6%
     // coplanar, and not one of 598,790 faces has Z as its dominant normal. The viewer has never
@@ -422,7 +413,7 @@ public sealed partial class Pm4OverlayScene
                 filePath,
                 tileX,
                 tileY,
-                _pm4SplitCk24ByMscnRef,
+                false,
                 _pm4SplitCk24ByConnectivity,
                 _pm4ShowPathWalls,
                 ref lineBudget,
@@ -527,68 +518,14 @@ public sealed partial class Pm4OverlayScene
     public bool ShowPm4Ck24Bounds { get => _showPm4Ck24Bounds; set => _showPm4Ck24Bounds = value; }
     public bool ShowPm4ExtrudedWalls { get => _showPm4ExtrudedWalls; set => _showPm4ExtrudedWalls = value; }
 
-    /// <summary>
-    /// Draws a flat marker at each object's <c>MSUR._0x1C</c> read as a Z height, so the claim that
-    /// the field is the producing placement's Z can be checked by eye rather than taken on trust.
-    /// </summary>
-    /// <remarks>
-    /// What to look for. For an object that carries a value, the marker should sit at the BASE of
-    /// the object - that is the claim, and if it floats or sinks the claim is wrong for that object.
-    /// For an object whose value is 0, the marker drops to world Z = 0, typically far below its
-    /// geometry: measured, 98.7% of that population has surface centroids nowhere near zero
-    /// (range -656.4..596.2, mean 120.2, only 1.329% within one unit of zero). That visible gap IS
-    /// the evidence that 0 is an absent value rather than a real placement height.
-    /// </remarks>
-    /// <summary>
-    /// Draw the placements recovered from PM4 geometry by <c>pm4 generate-placements</c>.
-    /// </summary>
-    /// <remarks>
-    /// These are boxes the file itself never carried: position and extents derived from the navmesh,
-    /// with an asset name that is a ranked guess. Colour is confidence, so a firm identification and a
-    /// shrug do not look alike. Defaults to showing only tiles with no surviving terrain, since on a
-    /// tile that still has its ADT the real placements are already drawn and these merely double them.
-    /// </remarks>
-    public bool ShowPm4GeneratedPlacements
-    {
-        get => _showPm4GeneratedPlacements;
-        set
-        {
-            _showPm4GeneratedPlacements = value;
-            if (value)
-                Pm4GeneratedPlacements.EnsureLoaded();
-        }
-    }
-
-    public bool Pm4GeneratedPlacementsTerrainlessOnly
-    {
-        get => _pm4GeneratedPlacementsTerrainlessOnly;
-        set => _pm4GeneratedPlacementsTerrainlessOnly = value;
-    }
-
-    public int Pm4GeneratedPlacementCount => Pm4GeneratedPlacements.Count;
-
-    public string? Pm4GeneratedPlacementSource => Pm4GeneratedPlacements.SourcePath;
-
     public bool Pm4GateToLoadedTerrain
     {
         get => _pm4GateToLoadedTerrain;
         set => _pm4GateToLoadedTerrain = value;
     }
 
-    public bool ShowPm4PlacementZPlane { get => _showPm4PlacementZPlane; set => _showPm4PlacementZPlane = value; }
-
-    /// <summary>
-    /// Draw a placement-Z marker for EVERY placed object rather than only the selected one.
-    /// </summary>
-    /// <remarks>
-    /// Off by default and worth leaving off. The marker answers "does this object's recorded height
-    /// sit at its base", which is a question about one object; drawing a thousand at once produces a
-    /// field of identical cubes that answers nothing and hides the geometry underneath.
-    /// </remarks>
-    public bool ShowPm4PlacementZForAllObjects { get => _showPm4PlacementZForAllObjects; set => _showPm4PlacementZForAllObjects = value; }
     public bool Pm4OverlayIgnoreDepth { get => _pm4OverlayIgnoreDepth; set => _pm4OverlayIgnoreDepth = value; }
     public bool ShowPm4PositionRefs { get => _showPm4PositionRefs; set => _showPm4PositionRefs = value; }
-    public bool ShowPm4ObjectCentroids { get => _showPm4ObjectCentroids; set => _showPm4ObjectCentroids = value; }
     public bool ShowPm4MscnNodes { get => _showPm4MscnNodes; set => _showPm4MscnNodes = value; }
     public bool ShowPm4MspvNodes { get => _showPm4MspvNodes; set => _showPm4MspvNodes = value; }
     public float Pm4MscnCubeSize { get => _pm4MscnCubeSize; set => _pm4MscnCubeSize = MathF.Max(0.1f, value); }
@@ -599,10 +536,6 @@ public sealed partial class Pm4OverlayScene
     public float Pm4WireframeLineWidth { get => _pm4WireframeLineWidth; set => _pm4WireframeLineWidth = MathF.Max(1.0f, value); }
     public bool Pm4RenderNodesAsCubes { get => _pm4RenderNodesAsCubes; set => _pm4RenderNodesAsCubes = value; }
     public bool Pm4SplitCk24ByConnectivity { get => _pm4SplitCk24ByConnectivity; set => _pm4SplitCk24ByConnectivity = value; }
-    public bool ShowPm4Type40 { get => _showPm4Type40; set => _showPm4Type40 = value; }
-    public bool ShowPm4Type80 { get => _showPm4Type80; set => _showPm4Type80 = value; }
-    public bool ShowPm4TypeOther { get => _showPm4TypeOther; set => _showPm4TypeOther = value; }
-    public bool Pm4SplitCk24ByMscnRef { get => _pm4SplitCk24ByMscnRef; set => _pm4SplitCk24ByMscnRef = value; }
     public bool Pm4ShowPathWalls { get => _pm4ShowPathWalls; set => _pm4ShowPathWalls = value; }
     public Pm4OverlayColorMode Pm4ColorMode { get => _pm4ColorMode; set => _pm4ColorMode = value; }
     public Vector3 Pm4OverlayTranslation { get => _pm4OverlayTranslation; set => _pm4OverlayTranslation = value; }
@@ -1058,7 +991,7 @@ public sealed partial class Pm4OverlayScene
             string candidateSignature = Pm4OverlayCacheService.BuildCandidateSignature(
                 _dataSource,
                 loadCandidates.Select(static candidate => candidate.path).ToList(),
-                _pm4SplitCk24ByMscnRef,
+                false,
                 _pm4SplitCk24ByConnectivity,
                 _pm4ShowPathWalls);
             var loadStopwatch = Stopwatch.StartNew();
@@ -1161,7 +1094,6 @@ public sealed partial class Pm4OverlayScene
                 // when the data source exposes it.
                 string normalizedPm4Path = pm4Path.Replace('\\', '/');
                 long memStamp = ((_pm4ShowPathWalls ? 1L : 0L) << 33)
-                    | ((_pm4SplitCk24ByMscnRef ? 1L : 0L) << 32)
                     | (_pm4SplitCk24ByConnectivity ? 1L : 0L);
                 if (_pm4PerFileInMemoryCache.TryGet(normalizedPm4Path, bytes.Length, memStamp, out CorePm4PerFileCacheEntry? cachedEntry)
                     && cachedEntry != null
@@ -1235,7 +1167,7 @@ public sealed partial class Pm4OverlayScene
                         pm4Path,
                         effectiveTileX,
                         effectiveTileY,
-                _pm4SplitCk24ByMscnRef,
+                        false,
                         _pm4SplitCk24ByConnectivity,
                         _pm4ShowPathWalls,
                         ref remainingLineBudget,
@@ -1314,7 +1246,7 @@ public sealed partial class Pm4OverlayScene
                         effectiveTileY,
                         objects,
                         tilePositionRefs,
-                        _pm4SplitCk24ByMscnRef,
+                        false,
                         _pm4SplitCk24ByConnectivity);
 
                     // Spec 054: also persist to the on-disk per-file

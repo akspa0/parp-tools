@@ -37,13 +37,13 @@ internal sealed class Pm4WorkbenchSidebarService
 
     private static readonly (byte Value, string Label, string Tooltip)[] SurfaceClassEntries =
     [
-        (0x03, "0x03  Doodad surfaces (M2)", "184,356 surfaces. 100.0% carry NO placement height — authoritative M2 doodad marker."),
-        (0x10, "0x10  Lowest floors (WMO)", "87,243 surfaces. Sits lowest inside its object (0.291 of Z extent). 95.3% Z-dominant."),
-        (0x11, "0x11  Floors (WMO)", "13,493 surfaces. 0.402 relative height in object, 95.2% Z-dominant."),
-        (0x12, "0x12  Floors (common)", "161,359 surfaces, most common placed class. 0.474 height, 91.8% Z-dominant."),
-        (0x13, "0x13  Floors (upper)", "71,293 surfaces. 0.427 height in object, 93.3% Z-dominant."),
-        (0x14, "0x14  Highest / angled", "105 surfaces. Highest in object (0.624) and non-horizontal surfaces."),
-        (0x15, "0x15  Lowest (rare)", "243 surfaces. Lowest of all (0.161) and almost perfectly flat.")
+        (0x03, "0x03  M2 Doodad / Outdoor Floor", "Titi: Outdoor Floor (0x02 + 0x01). Local findings: Z=0 — authoritative M2 doodad marker."),
+        (0x10, "0x10  WMO Interior", "Titi: WMO flag (0x10). Interior WMO walkable surface."),
+        (0x11, "0x11  WMO Interior + 0x01", "Titi: WMO flag (0x10) + bit 0x01. Interior WMO surface."),
+        (0x12, "0x12  WMO Exterior", "Titi: WMO (0x10) + Outdoor (0x02). Most common placed WMO exterior surface."),
+        (0x13, "0x13  WMO Exterior + 0x01", "Titi: WMO (0x10) + Outdoor (0x02) + bit 0x01."),
+        (0x14, "0x14  WMO Steep Interior", "Titi: WMO (0x10) + Steep (0x04). Sloped interior surface."),
+        (0x15, "0x15  WMO Steep Exterior", "Titi: WMO (0x10) + Steep (0x04) + bit 0x01.")
     ];
 
     private Pm4WorkbenchSidebarService() { }
@@ -127,11 +127,6 @@ internal sealed class Pm4WorkbenchSidebarService
             if (ImGui.Checkbox("PM4 MPRL Refs (terrain contacts)", ref showPm4Refs))
                 overlay.ShowPm4PositionRefs = showPm4Refs;
 
-            ImGui.SameLine();
-            bool showPm4Centroids = overlay.ShowPm4ObjectCentroids;
-            if (ImGui.Checkbox("PM4 Centroids", ref showPm4Centroids))
-                overlay.ShowPm4ObjectCentroids = showPm4Centroids;
-
             bool showExtrudedWalls = overlay.ShowPm4ExtrudedWalls;
             if (ImGui.Checkbox("PM4 Extruded 3D Footprint Walls", ref showExtrudedWalls))
                 overlay.ShowPm4ExtrudedWalls = showExtrudedWalls;
@@ -149,37 +144,49 @@ internal sealed class Pm4WorkbenchSidebarService
             {
                 ImGui.SetTooltip("When checked, only draws PM4 tiles whose terrain tile is resident.");
             }
+        }
 
-            bool showRecovered = overlay.ShowPm4GeneratedPlacements;
-            if (ImGui.Checkbox("Recovered placements (sidecar)", ref showRecovered))
-                overlay.ShowPm4GeneratedPlacements = showRecovered;
-            if (showRecovered)
+        if (SharedUiWidgets.SectionHeader("PM4 Terrain Leaf Classes (MPRR)", defaultOpen: false, id: "Pm4LeafClasses"))
+        {
+            Pm4.Services.Pm4TerrainOverlayService terrain = overlay.TerrainOverlay;
+            ImGui.TextDisabled("Toggle which MPRR leaf classes draw on the terrain overlay.");
+            ImGui.Spacing();
+            for (int shaderClass = 1; shaderClass <= 6; shaderClass++)
             {
+                Vector4 color = Pm4SemanticLabels.GetMprrLeafColor(shaderClass);
+                ImGui.ColorButton(
+                    $"##Pm4LeafSwatch_{shaderClass}",
+                    new Vector4(color.X, color.Y, color.Z, 1f),
+                    ImGuiColorEditFlags.NoTooltip | ImGuiColorEditFlags.NoDragDrop,
+                    new Vector2(14f, 14f));
                 ImGui.SameLine();
-                bool terrainlessOnly = overlay.Pm4GeneratedPlacementsTerrainlessOnly;
-                if (ImGui.Checkbox("Terrain-less tiles only", ref terrainlessOnly))
-                    overlay.Pm4GeneratedPlacementsTerrainlessOnly = terrainlessOnly;
+                bool visible = terrain.IsLeafClassVisible(shaderClass);
+                if (ImGui.Checkbox(
+                        $"{Pm4SemanticLabels.DescribeMprrLeafTypeByShaderClass(shaderClass)}##Pm4LeafClass_{shaderClass}",
+                        ref visible))
+                    terrain.SetLeafClassVisible(shaderClass, visible);
             }
-
-            bool showPlacementZ = overlay.ShowPm4PlacementZPlane;
-            if (ImGui.Checkbox("Placement Z markers (MSUR.0x1C)", ref showPlacementZ))
-                overlay.ShowPm4PlacementZPlane = showPlacementZ;
-            if (showPlacementZ)
+            ImGui.Spacing();
+            if (SharedUiWidgets.ActionButton("Show all leaf classes##Pm4LeafAll"))
             {
-                ImGui.SameLine();
-                bool allZ = overlay.ShowPm4PlacementZForAllObjects;
-                if (ImGui.Checkbox("all objects##Pm4PlacementZAll", ref allZ))
-                    overlay.ShowPm4PlacementZForAllObjects = allZ;
+                for (int shaderClass = 1; shaderClass <= 6; shaderClass++)
+                    terrain.SetLeafClassVisible(shaderClass, true);
+            }
+            ImGui.SameLine();
+            if (SharedUiWidgets.ActionButton("Hide all leaf classes##Pm4LeafNone"))
+            {
+                for (int shaderClass = 1; shaderClass <= 6; shaderClass++)
+                    terrain.SetLeafClassVisible(shaderClass, false);
             }
         }
 
         if (SharedUiWidgets.SectionHeader("Nodes & Wireframe Styling", defaultOpen: false, id: "Pm4NodeStyling"))
         {
             bool showPm4Mscn = overlay.ShowPm4MscnNodes;
-            if (ImGui.Checkbox("MSCN Nodes (cyan, boundary chain)", ref showPm4Mscn))
+            if (ImGui.Checkbox("MSCN Nodes (cyan, boundary chain / collision normals)", ref showPm4Mscn))
                 overlay.ShowPm4MscnNodes = showPm4Mscn;
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("MSCN: Ordered boundary contour chains forming navmesh perimeter loops and cross-tile connector anchors.");
+                ImGui.SetTooltip("MSCN: Indexed exterior boundary contour / collision normal anchors referenced by MSLK.RefIndex (upper bits 0x8000 / 0x0FFF mask).");
 
             bool showPm4Mspv = overlay.ShowPm4MspvNodes;
             if (ImGui.Checkbox("MSPV Nodes (magenta, MSLK wall vertices)", ref showPm4Mspv))
@@ -335,13 +342,6 @@ internal sealed class Pm4WorkbenchSidebarService
         if (ImGui.Checkbox("Split Object Z by Connectivity", ref splitCk24Conn))
         {
             overlay.Pm4SplitCk24ByConnectivity = splitCk24Conn;
-            overlay.ReloadPm4Overlay();
-        }
-
-        bool splitCk24Mscn = overlay.Pm4SplitCk24ByMscnRef;
-        if (ImGui.Checkbox("Split Object Z by MSUR.0x18 (mslk_first_index)", ref splitCk24Mscn))
-        {
-            overlay.Pm4SplitCk24ByMscnRef = splitCk24Mscn;
             overlay.ReloadPm4Overlay();
         }
     }

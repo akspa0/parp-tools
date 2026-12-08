@@ -79,6 +79,7 @@ using static WoWViewer.Terrain.Pm4OverlayCacheCodec;
 using static WoWViewer.Terrain.Pm4OverlayGeometry;
 using static WoWViewer.Terrain.Pm4.Pm4ObjectOverlaySet;
 using static WoWViewer.Terrain.Pm4OverlayCoordinates;
+using WoWViewer.Terrain.Pm4;
 using static WoWViewer.Terrain.Pm4OverlayColors;
 
 namespace WoWViewer.Terrain;
@@ -186,7 +187,7 @@ public sealed partial class Pm4OverlayScene
 
             foreach (Pm4OverlayObject obj in objects)
             {
-                if (!ShouldRenderPm4ObjectType(obj.Ck24Type))
+                if (!ShouldRenderPm4Object(obj))
                     continue;
 
                 var candidateKey = (tileKey.tileX, tileKey.tileY, obj.Ck24, obj.ObjectPartId);
@@ -365,6 +366,81 @@ public sealed partial class Pm4OverlayScene
             return false;
 
         return TryGetPm4ObjectDebugInfo(_selectedPm4ObjectKey.Value, out info);
+    }
+
+    public bool TryGetSelectedPm4IdentitySnapshot(out Pm4ObjectIdentitySnapshot snapshot)
+    {
+        snapshot = null!;
+        if (!_selectedPm4ObjectKey.HasValue)
+            return false;
+
+        return TryGetPm4IdentitySnapshot(_selectedPm4ObjectKey.Value, out snapshot);
+    }
+
+    public bool TryGetPm4IdentitySnapshot((int tileX, int tileY, uint ck24, int objectPart) objectKey, out Pm4ObjectIdentitySnapshot snapshot)
+    {
+        snapshot = null!;
+        if (!_pm4ObjectLookup.TryGetValue(objectKey, out Pm4OverlayObject? obj))
+            return false;
+
+        Matrix4x4 pm4Transform = BuildPm4OverlayTransformMatrix();
+        bool applyPm4Transform = _pm4OverlayTranslation != Vector3.Zero
+            || _pm4OverlayRotationDegrees.LengthSquared() > 0.0001f
+            || _pm4OverlayScale != Vector3.One;
+        Matrix4x4 objectTransform = BuildPm4ObjectTransform(objectKey, applyPm4Transform, pm4Transform, out bool applyObjectTransform);
+
+        Vector3 boundsMin = obj.BoundsMin;
+        Vector3 boundsMax = obj.BoundsMax;
+        if (applyObjectTransform)
+            TransformBounds(boundsMin, boundsMax, objectTransform, out boundsMin, out boundsMax);
+
+        TryResolvePm4Asset(
+            obj.Ck24,
+            obj.BoundsMin,
+            obj.BoundsMax,
+            out string? assetName,
+            out int uniqueId,
+            out float matchedPlacementZ);
+
+        _pm4HullToCompoundLookup.TryGetValue(objectKey, out Pm4CompoundObject? comp);
+        IReadOnlyList<(int TileX, int TileY)> spanningTiles = comp != null
+            ? comp.SpanningTiles.ToList()
+            : new[] { (objectKey.tileX, objectKey.tileY) };
+
+        Pm4File? doc = null;
+        if (!string.IsNullOrWhiteSpace(obj.SourcePath) && TryGetPm4ResearchContext(obj.SourcePath, out Pm4ResearchContext? context))
+            doc = context?.RawDocument;
+
+        var input = new Pm4ObjectIdentityInput(
+            TileX: objectKey.tileX,
+            TileY: objectKey.tileY,
+            Ck24: obj.Ck24,
+            ObjectPartId: obj.ObjectPartId,
+            DominantGroupKey: obj.DominantGroupKey,
+            LinkGroupObjectId: obj.LinkGroupObjectId,
+            SurfaceCount: obj.SurfaceCount,
+            TotalIndexCount: obj.TotalIndexCount,
+            TriangleCount: obj.Triangles.Count,
+            WallTriangleCount: obj.WallTriangles.Count,
+            LineCount: obj.Lines.Count,
+            WallLineCount: obj.WallLines.Count,
+            BoundsMin: boundsMin,
+            BoundsMax: boundsMax,
+            MshdField00: obj.MshdField00,
+            MshdRegionId: obj.MshdRegionId,
+            MshdField08: obj.MshdField08,
+            OwnedSurfaceIndices: obj.OwnedSurfaceIndices,
+            MatchedAssetName: assetName,
+            MatchedAssetUniqueId: uniqueId,
+            MatchedAssetPlacementZ: matchedPlacementZ,
+            CompoundId: comp?.CompoundId ?? -1,
+            IsCompoundCrossTile: comp?.IsCrossTile ?? false,
+            CompoundSpanningTiles: spanningTiles,
+            CompoundHullCount: comp?.ConstituentHulls.Count ?? 1,
+            CrossTileLinkCount: obj.MslkCrossTileTargets.Count);
+
+        snapshot = Pm4ObjectIdentityBuilder.Build(input, doc);
+        return true;
     }
 
     private (int tileX, int tileY, uint ck24, int objectPart)? _cachedSelectedResearchInfoKey;
@@ -761,17 +837,6 @@ public sealed partial class Pm4OverlayScene
         if (best <= zTolerance)
             return true;
 
-        // Nothing in the scene placed this object, which on a tile whose ADT is gone is the normal
-        // case rather than a failure. Fall back to the recovered-name side-car if one is present.
-        // The name is a guess and is marked as one by the caller; a unique id is not invented.
-        Pm4GeneratedPlacements.EnsureLoaded();
-        if (Pm4GeneratedPlacements.TryResolve(ck24, boundsMin, boundsMax, out string? inferred, out double inferredScore))
-        {
-            assetName = $"{inferred} (inferred {inferredScore:F2})";
-            uniqueId = 0;
-            return true;
-        }
-
         assetName = null;
         uniqueId = 0;
         return false;
@@ -879,7 +944,7 @@ public sealed partial class Pm4OverlayScene
             for (int i = 0; i < objects.Count; i++)
             {
                 Pm4OverlayObject obj = objects[i];
-                if (!ShouldRenderPm4ObjectType(obj.Ck24Type))
+                if (!ShouldRenderPm4Object(obj))
                     continue;
 
                 var objectKey = (tileEntry.Key.tileX, tileEntry.Key.tileY, obj.Ck24, obj.ObjectPartId);
@@ -920,16 +985,6 @@ public sealed partial class Pm4OverlayScene
         return true;
     }
 
-    internal bool ShouldRenderPm4ObjectType(byte ck24Type)
-    {
-        return ck24Type switch
-        {
-            0x40 => _showPm4Type40,
-            0x80 => _showPm4Type80,
-            _ => _showPm4TypeOther
-        };
-    }
-
     public bool IsPm4SurfaceClassVisible(byte surfaceClass) => !_pm4HiddenSurfaceClasses.Contains(surfaceClass);
 
     public void SetPm4SurfaceClassVisible(byte surfaceClass, bool visible)
@@ -941,8 +996,7 @@ public sealed partial class Pm4OverlayScene
     }
 
     internal bool ShouldRenderPm4Object(Pm4OverlayObject obj)
-        => ShouldRenderPm4ObjectType(obj.Ck24Type)
-           && !_pm4HiddenSurfaceClasses.Contains(obj.DominantGroupKey);
+        => !_pm4HiddenSurfaceClasses.Contains(obj.DominantGroupKey);
 
     internal Matrix4x4 BuildPm4OverlayTransformMatrix()
     {
@@ -966,9 +1020,6 @@ public sealed partial class Pm4OverlayScene
         {
             ulong hash = 14695981039346656037UL;
             hash = (hash ^ (ulong)Pm4ColorMode) * 1099511628211UL;
-            hash = (hash ^ (ulong)(_showPm4Type40 ? 1 : 0)) * 1099511628211UL;
-            hash = (hash ^ (ulong)(_showPm4Type80 ? 1 : 0)) * 1099511628211UL;
-            hash = (hash ^ (ulong)(_showPm4TypeOther ? 1 : 0)) * 1099511628211UL;
             hash = (hash ^ (ulong)(Pm4ShowPathWalls ? 1 : 0)) * 1099511628211UL;
 
             foreach (byte surfaceClass in _pm4HiddenSurfaceClasses.OrderBy(static value => value))

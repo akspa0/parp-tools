@@ -10,6 +10,7 @@ using WowViewer.Core.Wmo;
 using WoWViewer.Population;
 using WoWViewer.Rendering;
 using WoWViewer.Terrain;
+using WoWViewer.Terrain.Pm4;
 using WoWViewer.Workbench;
 using WoWViewer.Workbench.Services.Dialogue;
 using ObjectInstance = WowViewer.Core.Runtime.World.WorldObjectInstance;
@@ -46,24 +47,70 @@ internal sealed partial class InspectorPayloadsService
         if (_worldScene?.Pm4Overlay.HasSelectedPm4Object == true && _worldScene.Pm4Overlay.SelectedPm4ObjectKey is { } pm4Key)
         {
             builder.ObjectType = "PM4";
-            if (_worldScene.Pm4Overlay.TryGetSelectedPm4ObjectDebugInfo(out Pm4ObjectDebugInfo debug))
+            if (_worldScene.Pm4Overlay.TryGetSelectedPm4IdentitySnapshot(out Pm4ObjectIdentitySnapshot snap))
             {
-                float z = BitConverter.UInt32BitsToSingle(debug.Ck24 << 8);
-                builder.Headline = debug.Ck24 == 0
-                    ? $"PM4 Object ({pm4Key.tileX}, {pm4Key.tileY}) part {pm4Key.objectPart}"
-                    : $"PM4 Object ({pm4Key.tileX}, {pm4Key.tileY}) part {pm4Key.objectPart} (Z {z:F3} yd)";
+                if (!string.IsNullOrEmpty(snap.MatchedAssetName))
+                {
+                    string shortAsset = System.IO.Path.GetFileName(snap.MatchedAssetName);
+                    builder.Headline = $"{shortAsset} #{snap.MatchedAssetUniqueId} (PM4 {pm4Key.tileX:D2}_{pm4Key.tileY:D2})";
+                }
+                else if (snap.CompoundId >= 0)
+                {
+                    builder.Headline = snap.IsCompoundCrossTile
+                        ? $"PM4 Cross-Tile Object #{snap.CompoundId} ({snap.CompoundTilesSummary})"
+                        : $"PM4 Object #{snap.CompoundId} ({pm4Key.tileX:D2}_{pm4Key.tileY:D2})";
+                }
+                else
+                {
+                    builder.Headline = snap.HasPlacementZ
+                        ? $"PM4 Object ({pm4Key.tileX:D2}_{pm4Key.tileY:D2}) part {pm4Key.objectPart} (Z {snap.PlacementZ:F2} yd)"
+                        : $"PM4 Object ({pm4Key.tileX:D2}_{pm4Key.tileY:D2}) part {pm4Key.objectPart}";
+                }
 
                 var idSection = builder.AddSection("PM4 Object Identity");
-                idSection.Row("Tile", $"({pm4Key.tileX}, {pm4Key.tileY})", isImportant: true);
-                idSection.Row("Viewer Part", $"{pm4Key.objectPart}");
-                idSection.Row("Object Z", debug.Ck24 == 0 ? "none" : $"{z:F3} yd", isImportant: true);
-                idSection.Row("Surface Class", $"0x{debug.DominantGroupKey:X2}", isImportant: true);
-                idSection.Row("MSHD Region", $"{debug.MshdRegionId}");
-                idSection.Row("Dominant MSCN Ref", $"{debug.DominantMscnRefIndex}");
-                idSection.Row("MSLK Adjacency Records", $"{debug.DominantAttributeMask}");
-                idSection.Row("MSLK Group", $"0x{debug.LinkGroupObjectId:X8}");
-                idSection.Row("MPRL Linked Position Refs", $"{debug.LinkedPositionRefCount}");
-                idSection.Row("Raw MSUR._0x1C", $"0x{debug.Ck24:X6}");
+                idSection.Row("Tile", $"{snap.TileX:D2}_{snap.TileY:D2}", isImportant: true);
+                idSection.Row(
+                    "Asset Match",
+                    !string.IsNullOrEmpty(snap.MatchedAssetName)
+                        ? $"{System.IO.Path.GetFileName(snap.MatchedAssetName)} #{snap.MatchedAssetUniqueId} (Z {snap.MatchedAssetPlacementZ:F2} yd)"
+                        : "unmatched",
+                    isImportant: true);
+                idSection.Row(
+                    "Compound",
+                    snap.CompoundId >= 0
+                        ? $"#{snap.CompoundId} ({snap.CompoundHullCount} hulls{(snap.IsCompoundCrossTile ? $", tiles {snap.CompoundTilesSummary}" : string.Empty)})"
+                        : "standalone");
+                idSection.Row("Viewer Part", $"{snap.ObjectPartId}");
+                idSection.Row(
+                    "Placement Z (MSUR.0x1C)",
+                    snap.HasPlacementZ
+                        ? $"{snap.PlacementZ:F3} yd (raw 0x{snap.RawMsur0x1C:X8})"
+                        : $"none (raw 0x{snap.RawMsur0x1C:X8})",
+                    isImportant: true);
+                idSection.Row("Surface Class (MSUR.0x00)", snap.SurfaceClassSummary, isImportant: true);
+                if (!string.IsNullOrEmpty(snap.SurfaceClassBreakdown))
+                    idSection.Row("Surface Breakdown", snap.SurfaceClassBreakdown);
+                idSection.Row(
+                    "Geometry",
+                    $"{snap.SurfaceCount} MSUR surfs, {snap.TriangleCount} floor tris{(snap.WallTriangleCount > 0 ? $", {snap.WallTriangleCount} wall tris" : string.Empty)}");
+                idSection.Row("Dimensions", $"{snap.Dimensions.X:F1} x {snap.Dimensions.Y:F1} x {snap.Dimensions.Z:F1} yd");
+                idSection.Row(
+                    "MSLK Adjacency",
+                    snap.MslkEntryCount == 0
+                        ? "0 entries"
+                        : $"{snap.MslkEntryCount} entries ({snap.MslkFlagsSummary}, {snap.MslkPortalQuadCount} portals, {snap.CrossTileLinkCount} cross-tile)");
+                idSection.Row(
+                    "MPRL Contacts",
+                    snap.MprlContactCount == 0
+                        ? "0 contacts"
+                        : $"{snap.MprlContactCount} ({snap.MprlInteriorContactCount} interior, {snap.MprlEdgeContactCount} edge)");
+                if (snap.DestructibleSurfaceCount > 0)
+                {
+                    idSection.Row(
+                        "Destructible (MDOS/MDSF)",
+                        $"{snap.DestructibleSurfaceCount} surfs, state {snap.FirstDestructionState?.ToString() ?? "?"}{(string.IsNullOrEmpty(snap.DestructibleModelName) ? string.Empty : $", {snap.DestructibleModelName}")}");
+                }
+                idSection.Row("MSHD Header", snap.MshdSummary);
             }
             else
             {

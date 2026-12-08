@@ -108,9 +108,6 @@ internal static class Pm4OverlayColors
     /// <summary>Light pastel — MODF (WMO) instance bounds.</summary>
     internal static readonly Vector3 Pm4ColorModfBounds = new(0.75f, 0.95f, 1.00f);
 
-    /// <summary>Dark pastel — PM4 centroid pin (per-object center marker).</summary>
-    internal static readonly Vector3 Pm4ColorCentroid = new(0.70f, 0.55f, 0.50f);
-
     /// <summary>Saturated — MSCN scene-graph connector anchor. Bright cyan.</summary>
     internal static readonly Vector3 Pm4ColorMscn = new(0.10f, 0.95f, 1.00f);
 
@@ -191,9 +188,9 @@ internal static class Pm4OverlayColors
         return mode switch
         {
             Pm4OverlayColorMode.InstanceCluster => (uint)HashCode.Combine(obj.ObjectPartId, (int)MathF.Round(obj.PlacementAnchor.X * 0.2f), (int)MathF.Round(obj.PlacementAnchor.Y * 0.2f)),
-            Pm4OverlayColorMode.SemanticCategory => obj.Ck24Type,
+            Pm4OverlayColorMode.SemanticCategory => obj.DominantGroupKey,
             Pm4OverlayColorMode.ElevationRamp => BitConverter.SingleToUInt32Bits(obj.PlacementAnchor.Z + obj.Center.Z),
-            Pm4OverlayColorMode.MatchStatus => obj.Ck24Type == 0x03 ? 0u : 1u,
+            Pm4OverlayColorMode.MatchStatus => obj.DominantGroupKey == 0x03 ? 0u : 1u,
             Pm4OverlayColorMode.PlacementZ   => obj.Ck24,
             Pm4OverlayColorMode.Population    => obj.Ck24 == 0 ? 0u : 1u,
             Pm4OverlayColorMode.MshdRegionId  => obj.MshdRegionId,

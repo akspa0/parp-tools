@@ -91,8 +91,8 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
 
         var sw = Stopwatch.StartNew();
 
-        // ── 1. Bounds & Placement Markers ─────────────────────────────────────
-        if (overlay._showPm4ObjectBounds || overlay._showPm4PlacementZPlane || overlay._showPm4Ck24Bounds || overlay._showPm4ExtrudedWalls)
+        // ── 1. Bounds & Extruded Walls ────────────────────────────────────────
+        if (overlay._showPm4ObjectBounds || overlay._showPm4Ck24Bounds || overlay._showPm4ExtrudedWalls)
         {
             sw.Restart();
             RenderBoundsAndMarkers(bbRenderer, overlay, cameraPos, ref boundsPrepared);
@@ -205,8 +205,7 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
         // C. Wireframe Lines Pass
         bool hasLineGeometry = overlay._pm4VisibleLineCount > 0
             || overlay._pm4VisiblePositionRefCount > 0
-            || boundsPrepared > 0
-            || (overlay._showPm4ObjectCentroids && overlay._pm4VisibleObjectCount > 0);
+            || boundsPrepared > 0;
 
         if (hasLineGeometry)
         {
@@ -240,25 +239,7 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
                 gl.BindVertexArray(0);
             }
 
-            // Centroid pins (if enabled)
-            if (overlay._showPm4ObjectCentroids && overlay._pm4VisibleObjectCount > 0)
-            {
-                for (int i = 0; i < visibleTiles.Count; i++)
-                {
-                    var (tileKey, buffer) = visibleTiles[i];
-                    if (overlay._pm4TileObjects.TryGetValue(tileKey, out var objects))
-                    {
-                        for (int o = 0; o < objects.Count; o++)
-                        {
-                            var obj = objects[o];
-                            if (overlay.ShouldRenderPm4Object(obj))
-                                bbRenderer.BatchPin(obj.PlacementAnchor + obj.Center, 22f, 4f, Pm4ColorCentroid);
-                        }
-                    }
-                }
-            }
-
-            // Flush dynamic wireframe pins (MPRL refs / centroids)
+            // Flush dynamic wireframe pins (MPRL refs)
             gl.DepthMask(false);
             bbRenderer.FlushBatch(view, proj);
             gl.LineWidth(1.0f);
@@ -332,42 +313,6 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
         }
 
 
-        if (overlay._showPm4PlacementZPlane)
-        {
-            foreach (var tileEntry in overlay._pm4TileObjects)
-            {
-                if (!overlay.ShouldRenderPm4Tile(tileEntry.Key.tileX, tileEntry.Key.tileY))
-                    continue;
-
-                foreach (Pm4OverlayObject obj in tileEntry.Value)
-                {
-                    if (!overlay.ShouldRenderPm4Object(obj) || obj.Ck24 == 0)
-                        continue;
-
-                    var thisKey = (tileEntry.Key.tileX, tileEntry.Key.tileY, obj.Ck24, obj.ObjectPartId);
-                    if (!overlay._showPm4PlacementZForAllObjects)
-                    {
-                        if (!overlay._selectedPm4ObjectKey.HasValue || overlay._selectedPm4ObjectKey.Value != thisKey)
-                            continue;
-                    }
-
-                    Matrix4x4 objTransform = overlay.BuildPm4ObjectTransform(thisKey, applyPm4Transform, pm4Transform, out bool applyObj);
-                    if (!overlay.ShouldRenderPm4Object(obj, objTransform, applyObj, cameraPos, out _))
-                        continue;
-
-                    WorldScene.TransformBounds(obj.BoundsMin, obj.BoundsMax, Pm4OverlayScene.BuildPm4GeometryTransform(obj, objTransform, applyObj), out Vector3 bMin, out Vector3 bMax);
-
-                    float z = BitConverter.UInt32BitsToSingle(obj.Ck24 << 8);
-                    Vector3 centre = (bMin + bMax) * 0.5f;
-                    const float MarkerHalfWidth = 1.25f;
-                    Vector3 min = new(centre.X - MarkerHalfWidth, centre.Y - MarkerHalfWidth, z - 0.1f);
-                    Vector3 max = new(centre.X + MarkerHalfWidth, centre.Y + MarkerHalfWidth, z + 0.1f);
-                    bbRenderer.BatchBoxMinMax(min, max, new Vector3(0.35f, 0.95f, 0.45f));
-                    boundsPrepared++;
-                }
-            }
-        }
-
         if (overlay._showPm4Ck24Bounds)
         {
             var ck24Groups = new Dictionary<(int tileX, int tileY, uint ck24), (Vector3 min, Vector3 max, byte ck24Type)>();
@@ -378,7 +323,7 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
 
                 foreach (Pm4OverlayObject obj in objects)
                 {
-                    if (!overlay.ShouldRenderPm4ObjectType(obj.Ck24Type))
+                    if (!overlay.ShouldRenderPm4Object(obj))
                         continue;
 
                     var ck24Key = (tileKey.tileX, tileKey.tileY, obj.Ck24);
@@ -436,7 +381,7 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
                 var objectGroups = new Dictionary<string, List<Pm4OverlayObject>>();
                 foreach (Pm4OverlayObject obj in objects)
                 {
-                    if (!overlay.ShouldRenderPm4ObjectType(obj.Ck24Type))
+                    if (!overlay.ShouldRenderPm4Object(obj))
                         continue;
 
                     string groupKey = obj.Ck24 != 0
@@ -650,7 +595,7 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
         for (int o = 0; o < objects.Count; o++)
         {
             Pm4OverlayObject obj = objects[o];
-            if (!overlay.ShouldRenderPm4ObjectType(obj.Ck24Type) || !overlay.ShouldRenderPm4Object(obj))
+            if (!overlay.ShouldRenderPm4Object(obj))
                 continue;
 
             var objectKey = (tileKey.tileX, tileKey.tileY, obj.Ck24, obj.ObjectPartId);
