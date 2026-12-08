@@ -380,6 +380,34 @@ are copied exactly onto the tile boundary and the interior is a weighted blend o
 edges, so the tile is seamless. Fallbacks: the tile's own `MH2O` liquid surface (terrain within
 ~2.7 yd of liquid), then a `WL*` body, then the portal IDW. 44 of 59 ghost tiles rebuild.
 
+### Donor-map restoration: what the minimap and WDL actually tell us (2026-12-08)
+
+**Multi-era minimap matching.** At a 0.90 similarity gate, 1,747 development tiles match a 3.0.1
+Northrend tile and 1,878 match a 3.3.5 Kalimdor tile; 1,894 of the 2,252 development minimaps get a
+donor, preferring 3.0.1. Ledger `output/multi_era_donor_matches.json`. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/donor-match-wdl-gate-2026-12-08.md)
+
+**The WDL gate rejects every cross-map match.** Comparing the development tile's WDL to the matched
+donor tile's WDL rejects **all 1,184** evaluable 3.0.1 matches: `0/1184` within 2 yd, median
+`max|dZ| = 652` shorts (`81.5` yd). Minimap similarity is texture and colour, not terrain identity.
+[Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/donor-match-wdl-gate-2026-12-08.md)
+
+**Copy/paste re-aligns onto the optimal square tile grid; it does not rescale.** The Strand of the
+Ancients block is `52_21`..`56_25` on the development map and `29_26`..`34_31` on the donor map: the
+terrain is the same size, but the editor re-cut it onto a new tile grid with a **sub-tile offset**,
+so the cells line up with neither map's ADT boundaries. A tile-to-tile compare can therefore never
+match. The translation must be derived from **object anchors** — PM4 object hulls on the development
+map against real object placements on the donor map. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/donor-match-wdl-gate-2026-12-08.md)
+
+**A translation-only terrain-cell search finds only trivial matches.** Sliding a 17×17 development
+window over the donor WDL field gives 46 exact matches in 100 sampled tiles, but most are
+flat-on-flat regions, not a location. Scale is not the missing parameter (the paste is 1:1); the
+missing parameter is the object-anchored sub-tile offset.
+
+**Museum ADT housekeeping.** 22 of the 2,364 Museum ADTs failed a strict chunk walk; every one was
+**trailing zero padding** after the last real chunk (`16` bytes on 19 files, `324` on 3, all zero).
+Trimming them makes the folder `2364/2364` valid. Tiles with MPRR liquid leaves but no `MH2O` get an
+`MH2O` chunk from the grounded liquid height (`24/26` filled). [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/museum-invalid-adts-and-multi-era-matching-2026-12-08.md)
+
 **Cross-tile links recover absent tiles.** 1,114 of 15,773 cross-tile `MSLK` links point to 59 tiles
 with no PM4 file. Each link's `MspiFirstIndex`/`MspiIndexCount` window selects `MSPI` indices into
 `MSPV`; those vertices are the portal wall in the source tile. 44 of the 59 absent tiles have
