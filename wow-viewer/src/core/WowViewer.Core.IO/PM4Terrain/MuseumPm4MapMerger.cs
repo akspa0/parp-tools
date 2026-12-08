@@ -119,6 +119,7 @@ public sealed class MuseumPm4MapMerger
         (Dictionary<(int X, int Y), List<(float X, float Y, float Z)>> ghostSamples,
          HashSet<(int X, int Y)> referencedAbsent) =
             CollectGhostSamples(pm4SourceDirectory, present, warnings);
+        Dictionary<(int X, int Y), float> wlLiquid = LoadWlLiquid(pm4SourceDirectory);
         int ghostWritten = 0;
         foreach (var ((tileX, tileY), samples) in ghostSamples)
         {
@@ -126,7 +127,9 @@ public sealed class MuseumPm4MapMerger
             if (!museumTiles.TryGetValue((tileX, tileY), out string? museumPath))
                 continue;
             string outPath = Path.Combine(outputDirectory, Path.GetFileName(museumPath));
-            if (WriteGhostTile(museumPath, outPath, tileX, tileY, samples, warnings))
+            wlLiquid.TryGetValue((tileX, tileY), out float wlZ);
+            float[,] neighbourField = BuildNeighbourField(museumTiles, tileX, tileY);
+            if (WriteGhostTile(museumPath, outPath, tileX, tileY, samples, wlZ, neighbourField, warnings))
                 ghostWritten++;
         }
         int ghostWithoutGeometry = referencedAbsent.Count - ghostWritten;
@@ -234,7 +237,8 @@ public sealed class MuseumPm4MapMerger
 
     private static bool WriteGhostTile(
         string museumPath, string outPath, int tileX, int tileY,
-        List<(float X, float Y, float Z)> samples, List<string> warnings)
+        List<(float X, float Y, float Z)> samples, float wlLiquidZ,
+        float[,] neighbourField, List<string> warnings)
     {
         byte[] adt = File.ReadAllBytes(museumPath);
         int mcin = FindChunkData(adt, "MCIN");
@@ -245,6 +249,7 @@ public sealed class MuseumPm4MapMerger
         }
 
         float[,] field = BuildIdwField(samples, tileX, tileY);
+        Dictionary<(int X, int Y), float> liquid = ReadMh2oLayers(adt);
         int replaced = 0;
         for (int i = 0; i < TileCount; i++)
         {
@@ -257,13 +262,25 @@ public sealed class MuseumPm4MapMerger
             float baseHeight = ReadF32(adt, mcnk + 8 + 0x70);
             if (ofsHeight <= 0 || (uint)cx >= 16u || (uint)cy >= 16u) continue;
 
+            // Priority: the four neighbours' shared edges (Coons patch) give a seamless surface;
+            // then the tile's own MH2O liquid surface (terrain sits within ~2.7 yd of it); then a
+            // WL* body; then the portal IDW.
+            float liquidAnchor = liquid.TryGetValue((cx, cy), out float liquidZ)
+                ? liquidZ - 0.5f
+                : (wlLiquidZ != 0f ? wlLiquidZ - 0.5f : float.NaN);
+
             int mcvt = mcnk + ofsHeight;
             var heights = new float[McvtFloatCount];
             bool changed = false;
             for (int v = 0; v < McvtFloatCount; v++)
             {
                 (int dx, int dy) = McvtToDense(v);
-                heights[v] = field[(cy * 16) + dy, (cx * 16) + dx] - baseHeight;
+                int gx = (cx * 16) + dx;
+                int gy = (cy * 16) + dy;
+                float target = neighbourField[gy, gx];
+                if (float.IsNaN(target))
+                    target = float.IsNaN(liquidAnchor) ? field[gy, gx] : liquidAnchor;
+                heights[v] = target - baseHeight;
                 if (Math.Abs(heights[v] - ReadF32(adt, mcvt + 8 + (v * 4))) > 1e-4f)
                     changed = true;
             }
@@ -277,6 +294,130 @@ public sealed class MuseumPm4MapMerger
         if (replaced == 0) return false;
         File.WriteAllBytes(outPath, adt);
         return true;
+    }
+
+    private enum Edge { Row0, Row256, Col0, Col256 }
+
+    /// <summary>
+    /// Builds a 257x257 field for a ghost tile from its four neighbours' shared edges. Boundaries
+    /// are copied exactly from the neighbour so the tile is seamless; the interior is a weighted
+    /// blend of the available edges. NaN where no neighbour supplies a value.
+    /// </summary>
+    private static float[,] BuildNeighbourField(
+        Dictionary<(int X, int Y), string> museumTiles, int tileX, int tileY)
+    {
+        var field = new float[DenseSize, DenseSize];
+        for (int y = 0; y < DenseSize; y++)
+            for (int x = 0; x < DenseSize; x++)
+                field[y, x] = float.NaN;
+
+        // Ghost row 0 = north neighbour (tileY-1) row 256; row 256 = south (tileY+1) row 0;
+        // col 0 = west (tileX-1) col 256; col 256 = east (tileX+1) col 0.
+        float[]? north = EdgeOf(museumTiles, tileX, tileY - 1, Edge.Row256);
+        float[]? south = EdgeOf(museumTiles, tileX, tileY + 1, Edge.Row0);
+        float[]? west = EdgeOf(museumTiles, tileX - 1, tileY, Edge.Col256);
+        float[]? east = EdgeOf(museumTiles, tileX + 1, tileY, Edge.Col0);
+
+        if (north is not null) for (int x = 0; x < DenseSize; x++) field[0, x] = north[x];
+        if (south is not null) for (int x = 0; x < DenseSize; x++) field[256, x] = south[x];
+        if (west is not null) for (int y = 0; y < DenseSize; y++) field[y, 0] = west[y];
+        if (east is not null) for (int y = 0; y < DenseSize; y++) field[y, 256] = east[y];
+
+        for (int y = 1; y < DenseSize - 1; y++)
+        {
+            float v = y / 256f;
+            for (int x = 1; x < DenseSize - 1; x++)
+            {
+                float u = x / 256f;
+                float sum = 0f, wsum = 0f;
+                if (north is not null) { sum += (1f - v) * north[x]; wsum += 1f - v; }
+                if (south is not null) { sum += v * south[x]; wsum += v; }
+                if (west is not null) { sum += (1f - u) * west[y]; wsum += 1f - u; }
+                if (east is not null) { sum += u * east[y]; wsum += u; }
+                field[y, x] = wsum > 0f ? sum / wsum : float.NaN;
+            }
+        }
+        return field;
+    }
+
+    private static float[]? EdgeOf(
+        Dictionary<(int X, int Y), string> museumTiles, int tileX, int tileY, Edge edge)
+    {
+        if (!museumTiles.TryGetValue((tileX, tileY), out string? path)) return null;
+        byte[] adt = File.ReadAllBytes(path);
+        int mcin = FindChunkData(adt, "MCIN");
+        if (mcin < 0) return null;
+        float[,] coarse = BuildCoarseField(adt, mcin);
+        var values = new float[DenseSize];
+        for (int i = 0; i < DenseSize; i++)
+        {
+            values[i] = edge switch
+            {
+                Edge.Row0 => coarse[0, i],
+                Edge.Row256 => coarse[256, i],
+                Edge.Col0 => coarse[i, 0],
+                Edge.Col256 => coarse[i, 256],
+                _ => float.NaN,
+            };
+        }
+        return values;
+    }
+
+    /// <summary>Reads each chunk's MH2O liquid surface height (flat heightLevel).</summary>
+    private static Dictionary<(int X, int Y), float> ReadMh2oLayers(byte[] adt)
+    {
+        var result = new Dictionary<(int, int), float>();
+        int mh2o = FindChunkData(adt, "MH2O");
+        if (mh2o < 0) return result;
+        int size = ReadI32(adt, mh2o - 4);
+        for (int i = 0; i < TileCount; i++)
+        {
+            int h = mh2o + (i * 12);
+            if (h + 12 > mh2o + size) break;
+            int ofsData = ReadI32(adt, h);
+            int layerCount = ReadI32(adt, h + 4);
+            if (ofsData == 0 || layerCount == 0) continue;
+            int info = mh2o + ofsData;
+            if (info + 24 > mh2o + size) continue;
+            float heightLevel = ReadF32(adt, info + 4);
+            result[(i % 16, i / 16)] = heightLevel;
+        }
+        return result;
+    }
+
+    /// <summary>Mean WL* liquid Z per tile, from the map folder's WLW/WLM/WLL files.</summary>
+    private static Dictionary<(int X, int Y), float> LoadWlLiquid(string mapDirectory)
+    {
+        var sums = new Dictionary<(int, int), (double Sum, int Count)>();
+        foreach (string path in Directory.EnumerateFiles(mapDirectory))
+        {
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext is not (".wlw" or ".wlm" or ".wll")) continue;
+            byte[] d = File.ReadAllBytes(path);
+            if (d.Length < 16) continue;
+            int blockCount = ReadI32(d, 12);
+            for (int b = 0; b < blockCount; b++)
+            {
+                int baseOffset = 16 + (b * 360);
+                if (baseOffset + 360 > d.Length) break;
+                for (int v = 0; v < 16; v++)
+                {
+                    float x = ReadF32(d, baseOffset + (v * 12));
+                    float y = ReadF32(d, baseOffset + (v * 12) + 4);
+                    float z = ReadF32(d, baseOffset + (v * 12) + 8);
+                    int tx = (int)MathF.Floor((MapOrigin - y) / TileSize);
+                    int ty = (int)MathF.Floor((MapOrigin - x) / TileSize);
+                    if ((uint)tx >= 64u || (uint)ty >= 64u) continue;
+                    sums.TryGetValue((tx, ty), out (double Sum, int Count) acc);
+                    sums[(tx, ty)] = (acc.Sum + z, acc.Count + 1);
+                }
+            }
+        }
+
+        var result = new Dictionary<(int, int), float>();
+        foreach (var (key, acc) in sums)
+            result[key] = (float)(acc.Sum / acc.Count);
+        return result;
     }
 
     /// <summary>Overwrites the MCVT floats and MCNR bytes in place; nothing else changes.</summary>
