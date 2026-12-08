@@ -34,10 +34,14 @@ polygon, transforms it to world space, and fans it into triangles, grouped by ta
 ## Real output
 
 ```
-ghost tiles: 44 absent tiles, 571 portal polygons -> ..\output\tmp\pm4_glb\ghost_portals.glb
-bytes= 93952 magic_ok= True total_ok= True
-prims= 44 materials= 44
+ghost tiles: 44 absent tiles, 571 portal polygons -> ..\output\exports\pm4_glb\ghost_portals.glb
+bytes= 111216 magic_ok= True total_ok= True
+prims= 45 materials= 45
 ```
+
+The GLB has 45 primitives: one marker set (a small cube at the centre of **all 59** absent tiles, so
+every ghost tile is visible) plus 44 per-tile portal-boundary primitives. Output lives at
+`wow-viewer/output/exports/pm4_glb/` (the viewer's export convention), not the temp root.
 
 ## Finding
 

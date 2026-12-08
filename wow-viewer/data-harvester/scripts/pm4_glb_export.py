@@ -306,11 +306,57 @@ def export_ghost(output_path: Path, resolution: int = 64) -> None:
             if ok and len(poly) >= 2:
                 portals[(tx, ty)].append(poly)
 
-    if not portals:
-        print("no cross-tile portal geometry found for absent tiles")
-        return
+    # All absent tiles get a centre marker so the GLB shows where every ghost tile is.
+    all_absent = set(portals.keys())
+    for path in files:
+        chunks = read_pm4_chunks(path)
+        if "MSLK" not in chunks:
+            continue
+        parts = path.stem.split("_")
+        if len(parts) < 3 or not parts[-1].isdigit() or not parts[-2].isdigit():
+            continue
+        sx, sy = int(parts[-2]), int(parts[-1])
+        off, size = chunks["MSLK"]
+        data = path.read_bytes()
+        for i in range(size // 20):
+            base = off + i * 20
+            link_id = struct.unpack_from("<I", data, base + 0x0C)[0]
+            if (link_id >> 16) & 0xFFFF != 0xFFFF:
+                continue
+            tx, ty = link_id & 0xFF, (link_id >> 8) & 0xFF
+            if (tx, ty) != (sx, sy) and (tx, ty) not in present:
+                all_absent.add((tx, ty))
 
     primitives, bin_parts = [], []
+    # Centre markers for every absent tile (small cube at tile centre, 20 yd tall).
+    marker_positions, marker_indices = [], []
+    for (tx, ty) in sorted(all_absent):
+        cx = (tx + 0.5) * TILE_WORLD_SIZE
+        cz = (ty + 0.5) * TILE_WORLD_SIZE
+        s = 8.0
+        h = 20.0
+        base = len(marker_positions)
+        marker_positions.extend([
+            [cx - s, 0, cz - s], [cx + s, 0, cz - s], [cx + s, 0, cz + s], [cx - s, 0, cz + s],
+            [cx - s, h, cz - s], [cx + s, h, cz - s], [cx + s, h, cz + s], [cx - s, h, cz + s],
+        ])
+        marker_indices.extend([base + 4, base + 5, base + 6, base + 4, base + 6, base + 7])
+        marker_indices.extend([base + 0, base + 1, base + 5, base + 0, base + 5, base + 4])
+        marker_indices.extend([base + 1, base + 2, base + 6, base + 1, base + 6, base + 5])
+        marker_indices.extend([base + 2, base + 3, base + 7, base + 2, base + 7, base + 6])
+        marker_indices.extend([base + 3, base + 0, base + 4, base + 3, base + 4, base + 7])
+    if marker_indices:
+        mp = np.array(marker_positions, dtype=np.float32)
+        mi = np.array(marker_indices, dtype=np.uint32)
+        mu = np.zeros((len(mp), 2), dtype=np.float32)
+        primitives.append({
+            "_pos_bytes": mp.tobytes(), "_uv_bytes": mu.tobytes(), "_idx_bytes": mi.tobytes(),
+            "_pos_count": len(mp), "_idx_count": len(mi), "_color": (0.2, 0.6, 1.0, 0.9),
+            "_name": "ghost_tile_markers",
+            "_min": mp.min(axis=0).tolist(), "_max": mp.max(axis=0).tolist(),
+        })
+        bin_parts.extend([mp.tobytes(), mu.tobytes(), mi.tobytes()])
+
     for (tx, ty), polys in sorted(portals.items()):
         positions = []
         indices = []

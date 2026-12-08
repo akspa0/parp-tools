@@ -43,9 +43,11 @@ Operator follow-ups: (a) hidden low-signal bands, (b) dead data / absent tiles. 
   335-dev ADTs (untrusted). Reconstructed the absent tiles' **portal boundaries** from the PM4
   cross-tile links: each link's `MspiFirstIndex`/`MspiIndexCount` window selects MSPI→MSPV portal
   quads in the source tile; transformed to world space they are the absent tile's boundary. Result:
-  **44 of 59 absent tiles** have recoverable portal geometry (571 polygons), exported as a valid
-  93,952-byte GLB with 44 per-tile primitives. 15 tiles are anchor-only links (no portal quad).
-  This is real PM4-link data, not a third-party ADT. Receipt `evidence/ghost-portal-reconstruction-2026-12-08.md`.
+  **44 of 59 absent tiles** have recoverable portal geometry (571 polygons); the GLB also carries a
+  centre marker for **all 59** absent tiles. Valid 111,216-byte GLB, 45 primitives, at
+  `wow-viewer/output/exports/pm4_glb/ghost_portals.glb` (viewer export convention, not temp). 15
+  tiles are anchor-only links (no portal quad). Real PM4-link data, not a third-party ADT. Receipt
+  `evidence/ghost-portal-reconstruction-2026-12-08.md`.
 
 No production code, training, GPU or status promotion.
 
