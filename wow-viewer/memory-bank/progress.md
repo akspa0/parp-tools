@@ -4,6 +4,27 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-09 — Epic 311 E-05 provenance atlas + sampled reviews (Slice C)
+
+Operator: "I want to see an atlas of all the tiles we patched, where they came from, where they are
+on the development map... proof in the pudding", plus "use a random selection of tiles we
+regenerated, too" (not just `0_0`). Delivered:
+
+- `output/exports/atlas/three_way_merge_provenance.png` + `.json` — 64×64 development grid over the
+  minimap, legend, caption "proposal-level provenance; nothing applied". 519 tiles: donor-proposed
+  290, ghost-rebuilt 44, ghost-no-geometry 15, base-only 163, no-PM4 7. Every row carries
+  tile/x/y/status/donorBuild/donorMap/donorTile/window/transform/cellSsd/ghostStatus/pm4File/
+  baseAdt/decision. Ghost 44/15 reproduced exactly and cross-checked against `clean_development`.
+- `output/tmp/three-way-real/sampled-reviews/` — 17 real `--propose` review files (seed 3018303,
+  16 random + `0_0` forced), zero ADTs, all `decision: pending`.
+- Script `data-harvester/scripts/three_way_provenance_atlas.py` (+ verifier) reuses the existing
+  atlas convention; no forked format. Receipt
+  `specs/311-epic-donor-map-corpus-regeneration/evidence/three-way-provenance-atlas-2026-12-09.md`.
+- Corpus facts surfaced: 1,261 ledger rows = 295 on base tiles + 46 on ghost tiles + 966 with no
+  base ADT (not patchable); 6 ghost tiles also carry base ADTs; 222 PM4-only tiles.
+- Independent check: PNG/JSON/counts/fields verified, 17 reviews pending, 0 ADTs. Atlas is
+  proposal-level provenance; nothing applied. No status promotion.
+
 ## 2026-12-09 — Epic 311 E-05 review-gated three-way merge (Slices A+B)
 
 Operator: PM4 + donor-cell data must land on new ADTs for viewer exploration, merged with the

@@ -1,0 +1,106 @@
+"""Focused verification for the Slice C three-way provenance atlas (run after generation).
+
+Checks: JSON top-level convention, required per-tile fields, counts conservation, ghost status
+vocabulary, sample size/rosetta, sampled rows decision=pending, sampled-reviews dir has 17
+parseable review files with all-pending decisions and zero ADTs.
+"""
+from __future__ import annotations
+
+import json
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WOW = ROOT.parent
+MANIFEST = WOW / "output" / "exports" / "atlas" / "three_way_merge_provenance.json"
+PNG = WOW / "output" / "exports" / "atlas" / "three_way_merge_provenance.png"
+REVIEWS = WOW / "output" / "tmp" / "three-way-real" / "sampled-reviews"
+
+REQUIRED = ["tile", "x", "y", "status", "donorBuild", "donorMap", "donorTile", "window",
+            "transform", "cellSsd", "ghostStatus", "pm4File", "baseAdt", "decision"]
+GHOST_VOCAB = {"rebuilt", "no-geometry", "not-ghost", "unknown"}
+STATUS_VOCAB = {"donor-proposed", "ghost-rebuilt", "ghost-no-geometry", "base-only", "no-PM4"}
+
+
+def main() -> None:
+    failures: list[str] = []
+
+    m = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    for key in ("grid", "tilePx", "counts", "tiles"):
+        if key not in m:
+            failures.append(f"top-level key missing: {key}")
+    if m.get("grid") != 64 or m.get("tilePx") != 16:
+        failures.append(f"grid/tilePx wrong: {m.get('grid')}/{m.get('tilePx')}")
+
+    bad_fields = [(t.get("tile"), [k for k in REQUIRED if k not in t])
+                  for t in m["tiles"]]
+    bad_fields = [x for x in bad_fields if x[1]]
+    if bad_fields:
+        failures.append(f"tiles missing required fields: {bad_fields[:5]}")
+
+    counts_sum = sum(m["counts"].values())
+    if counts_sum != len(m["tiles"]):
+        failures.append(f"counts sum {counts_sum} != tiles {len(m['tiles'])}")
+
+    statuses = {t["status"] for t in m["tiles"]}
+    if not statuses <= STATUS_VOCAB:
+        failures.append(f"unexpected statuses: {statuses - STATUS_VOCAB}")
+    ghost_statuses = {t["ghostStatus"] for t in m["tiles"]}
+    if not ghost_statuses <= GHOST_VOCAB:
+        failures.append(f"unexpected ghostStatus values: {ghost_statuses - GHOST_VOCAB}")
+
+    sample = m.get("sample", {})
+    sampled = sample.get("tiles", [])
+    if not (12 <= len(sampled) - 1 <= 20) or "0_0" not in sampled:
+        failures.append(f"sample size/rosetta wrong: {len(sampled)} tiles, rosetta in: "
+                        f"{'0_0' in sampled}")
+    by_tile = {t["tile"]: t for t in m["tiles"]}
+    for tile in sampled:
+        row = by_tile.get(tile)
+        if row is None:
+            failures.append(f"sampled tile not in atlas: {tile}")
+        elif row["decision"] != "pending":
+            failures.append(f"sampled tile decision != pending: {tile} = {row['decision']}")
+
+    files = sorted(REVIEWS.iterdir())
+    adts = [f for f in files if f.suffix == ".adt"]
+    jsons = [f for f in files if f.suffix == ".json"]
+    if adts:
+        failures.append(f"ADT files in sampled-reviews: {[f.name for f in adts]}")
+    if len(jsons) != len(sampled):
+        failures.append(f"review files {len(jsons)} != sampled {len(sampled)}")
+    review_tiles = set()
+    for f in jsons:
+        d = json.loads(f.read_text(encoding="utf-8"))
+        decisions = {p["decision"] for p in d["proposals"]}
+        if decisions != {"pending"}:
+            failures.append(f"{f.name}: decisions {decisions}")
+        review_tiles.add(d["tile"])
+    if review_tiles != set(sampled):
+        failures.append(f"review tiles != sampled: {review_tiles ^ set(sampled)}")
+
+    if not PNG.is_file() or PNG.stat().st_size == 0:
+        failures.append("PNG missing or empty")
+
+    print(f"counts: {dict(sorted(m['counts'].items()))}")
+    print(f"counts sum: {counts_sum} == tiles: {len(m['tiles'])}")
+    print(f"ghostStatus distribution: "
+          f"{dict(sorted(Counter(t['ghostStatus'] for t in m['tiles']).items()))}")
+    print(f"decision distribution: "
+          f"{dict(sorted(Counter(t['decision'] for t in m['tiles']).items()))}")
+    print(f"sample: seed={sample.get('seed')} population={sample.get('population')} "
+          f"tiles={len(sampled)} (incl 0_0: {'0_0' in sampled})")
+    print(f"sampled tiles: {', '.join(sorted(sampled))}")
+    print(f"review files: {len(jsons)} json, {len(adts)} adt")
+    print(f"png: {PNG} ({PNG.stat().st_size} bytes)" if PNG.is_file() else "png: MISSING")
+
+    if failures:
+        print("FAILURES:")
+        for f in failures:
+            print(f"  - {f}")
+        raise SystemExit(1)
+    print("ALL CHECKS PASSED")
+
+
+if __name__ == "__main__":
+    main()

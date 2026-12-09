@@ -17,6 +17,16 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   **Open:** approved-client ADT format adapter (bounded proof used a real-byte stand-in), donor
   selection policy across the whole corpus, `wdlDeltaYd` from the fast matcher, PM4 ghost/anchor
   byte-level writers. No viewer smoke/visual proof — operator-owned.
+- **Epic 311 E-05 — provenance atlas + sampled reviews (2026-12-09, Slice C).** Operator asked for
+  proof-in-the-pudding: an atlas of every tile the merge would patch, with source and location, plus
+  a random sample of regenerated tiles (not just `0_0`). Delivered
+  `output/exports/atlas/three_way_merge_provenance.{png,json}` (519 tiles: donor-proposed 290,
+  ghost-rebuilt 44, ghost-no-geometry 15, base-only 163, no-PM4 7; seed 3018303) and 17 real
+  `--propose` review files at `output/tmp/three-way-real/sampled-reviews/` (zero ADTs). Script
+  `data-harvester/scripts/three_way_provenance_atlas.py` reuses the existing atlas convention.
+  Receipt `specs/311-epic-donor-map-corpus-regeneration/evidence/three-way-provenance-atlas-2026-12-09.md`.
+  Atlas is proposal-level provenance; nothing applied. Independent check: PNG/JSON/counts/fields
+  verified, 17 reviews pending, 0 ADTs.
 
 - **Spec 305 — PM4 investigation / terrain regeneration.** US1–US3 complete (T001–T026). Amendment A1: translucent PM4 overlay, deterministic MPRR refiner baseline, steep↔shadow hypothesis. A2: `Pm4TerrainFolderExporter` regenerates LK ADT/WDT/WDL folders; real run exported 4 tiles (2 patched, 2 inferred), including `33_38`/`42_49` absent from the source WDT. A3: Titi-derived MPRL contact refinement (±1.6 yd step residual). **Open:** US4–US5, trained refiner, A1.3 steep↔shadow probe re-pointed at the regenerated WDT. Receipts in `specs/305-pm4-investigation-regeneration/evidence/`.
 - **Spec 304 — PM4/WL*/LIT forensics.** Phases 0–3, 4D and 4E source work landed. **Open:** T073 live visual proof, Phase 4 LIT rendering (T032–T040), Phase 4C weak-signal UI (T059–T060). REA/Ghidra T044–T053 **deferred by operator**.
