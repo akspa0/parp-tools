@@ -4,6 +4,28 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-09 — Epic 311 E-05 review-gated three-way merge (Slices A+B)
+
+Operator: PM4 + donor-cell data must land on new ADTs for viewer exploration, merged with the
+base corpus, but neither donor nor base auto-wins — dry-run proposals first, operator accepts.
+Diagnosis: no 3-way merge existed; four disconnected 2-way paths, PM4 terrain leg disabled
+(`MaxMprrRelief = 0f`), donor cell ledger orphaned. Amendment recorded in
+`specs/311-epic-donor-map-corpus-regeneration/spec.md`; data scope restricted to the two approved
+3.3.5/3.0.1 clients (+8334/8391/Cata beta 11927 for dungeons), `original_development` and PM4.
+
+- Slice A (read-only): `evidence/donor-extraction-and-proposal-schema-2026-12-09.md`. Corrected
+  premise — no approved client ships a `development` map; donors are whole client map corpora
+  (EmeraldDream 256 tiles in all five roots, Northrend, …). Defined review-file JSON schema and
+  cell-ledger regeneration commands from approved-client WDL NPZs (never the Museum WDL).
+- Slice B (implementation): `ThreeWayProposal.cs`, `ThreeWayMergeEngine.cs`,
+  `Pm4ThreeWayMergeSupport.cs` + CLI registration + 6 tests; one additive public
+  `FillMissingMh2oFromPm4` on `MuseumPm4MapMerger` (no writer fork). Receipt
+  `evidence/three-way-merge-cli-2026-12-09.md`. Independent check: build 0 errors, 6/6 tests,
+  propose 0 ADTs, apply 1 ADT, `adt validate` 1/1, non-terrain SHA-256 identical, deterministic.
+- **Open:** approved-client ADT format adapter (bounded proof used a real-byte stand-in), donor
+  selection policy across the whole corpus, `wdlDeltaYd` from the fast matcher, PM4 ghost/anchor
+  byte-level writers. Viewer smoke/visual proof operator-owned. No status promotion.
+
 ## 2026-12-08 — Spec 310 corpus-wide tile regeneration authored
 
 Operator: index a folder of game clients better than the listfile, match every tile visually across

@@ -128,17 +128,19 @@ def main() -> None:
 
     tiles = sorted(dev.items())[: args.limit]
     results = []
+    skipped = 0
     for (tx, ty), patch in tiles:
-        if (tx, ty) not in donor:
-            # search the whole field for this one
-            ry, rx = 0, 0
-            h, w = FIELD - OUTER, FIELD - OUTER
-        else:
-            gx, gy = guess.get(f"development_{tx}_{ty}", (tx, ty))
-            ry = max(0, (gy * PITCH) - args.margin)
-            rx = max(0, (gx * PITCH) - args.margin)
-            h = min(FIELD - OUTER - ry, (2 * args.margin) + OUTER)
-            w = min(FIELD - OUTER - rx, (2 * args.margin) + OUTER)
+        guess_tile = guess.get(f"development_{tx}_{ty}")
+        if guess_tile is None or guess_tile not in donor:
+            # No donor-minimap guess for this tile in this era: skip rather than search the
+            # whole field for a match that cannot exist.
+            skipped += 1
+            continue
+        gx, gy = guess_tile
+        ry = max(0, (gy * PITCH) - args.margin)
+        rx = max(0, (gx * PITCH) - args.margin)
+        h = min(FIELD - OUTER - ry, (2 * args.margin) + OUTER)
+        w = min(FIELD - OUTER - rx, (2 * args.margin) + OUTER)
         region = donor_field[ry : ry + h + OUTER, rx : rx + w + OUTER]
         windows = sliding_window_view(region, (OUTER, OUTER))
         best = (float("inf"), 0, 0, "identity")
@@ -153,7 +155,7 @@ def main() -> None:
         results.append((f"{tx}_{ty}", best[1], best[2], best[0], best[3]))
 
     sd = np.asarray([r[3] for r in results])
-    print(f"tiles sampled: {len(results)}")
+    print(f"tiles sampled: {len(results)} (skipped, no donor guess in this era: {skipped})")
     print(f"  exact cell matches (SSD = 0): {int((sd == 0).sum())}")
     print(f"  SSD <= 64 (mean |dZ| <= 1 yd): {int((sd <= 64).sum())}")
     print(f"  SSD <= 256: {int((sd <= 256).sum())}")

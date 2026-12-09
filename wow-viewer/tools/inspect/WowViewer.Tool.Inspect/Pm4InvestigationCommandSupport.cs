@@ -37,9 +37,21 @@ public static class Pm4InvestigationCommandSupport
             return;
         }
 
+        if (args[0] == "merge-three-way")
+        {
+            Pm4ThreeWayMergeSupport.Run(args);
+            return;
+        }
+
         if (args[0] == "clean-development-map")
         {
             RunCleanDevelopmentMap(args);
+            return;
+        }
+
+        if (args[0] == "wl-terrain-prior")
+        {
+            RunWlTerrainPrior(args);
             return;
         }
 
@@ -64,6 +76,12 @@ public static class Pm4InvestigationCommandSupport
         if (args[0] == "wdl-search")
         {
             RunWdlSearch(args);
+            return;
+        }
+
+        if (args[0] == "donor-mesh-transfer")
+        {
+            RunDonorMeshTransfer(args);
             return;
         }
 
@@ -335,8 +353,62 @@ public static class Pm4InvestigationCommandSupport
         Console.WriteLine($"  ghost tiles without link geometry: {result.GhostTilesWithoutGeometry}");
         Console.WriteLine($"  PM4 files copied: {result.Pm4FilesCopied}");
         Console.WriteLine($"  WDT tiles: {result.WdtTiles}");
+        Console.WriteLine($"  WL* files: {result.WlTerrainPrior.WlFiles}");
+        Console.WriteLine($"  WL* tiles with a body: {result.WlTerrainPrior.TilesWithBody}");
+        Console.WriteLine($"  WL* tiles with real terrain: {result.WlTerrainPrior.TilesWithRealTerrain}");
+        Console.WriteLine($"  WL* ghost-rebuilt tiles: {result.WlTerrainPrior.TilesGhostRebuilt}");
+        Console.WriteLine($"  WL* prior-only tiles: {result.WlTerrainPrior.PriorOnlyTiles} " +
+                          $"(written: {result.WlTerrainPrior.PriorOnlyWritten})");
+        Console.WriteLine($"  WL* prior manifest: " +
+                          $"{Path.Combine(result.OutputDirectory, WowViewer.Core.IO.PM4Terrain.WlTerrainPriorManifest.FileName)}");
         foreach (string warning in result.Warnings)
             Console.WriteLine($"  warning: {warning}");
+    }
+
+    private static void RunWlTerrainPrior(string[] args)
+    {
+        string? output = null, manifest = null;
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--out": output = Next(args, ref i); break;
+                case "--manifest": manifest = Next(args, ref i); break;
+                default:
+                    Console.Error.WriteLine($"Unknown option: {args[i]}");
+                    Environment.ExitCode = 1;
+                    return;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            Console.Error.WriteLine("--out is required for wl-terrain-prior.");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        WowViewer.Core.IO.PM4Terrain.WlTerrainPriorProbeReport report =
+            WowViewer.Core.IO.PM4Terrain.WlTerrainPriorProbe.Run(output, manifest);
+        Console.WriteLine($"output: {report.OutputDirectory}");
+        Console.WriteLine($"manifest: {report.ManifestPath}");
+        Console.WriteLine($"  WL* tiles with a body: {report.TilesWithBody}");
+        Console.WriteLine($"  real-terrain tiles: {report.RealTerrainTiles}");
+        Console.WriteLine($"  ghost-rebuilt tiles: {report.GhostTiles}");
+        Console.WriteLine($"  prior-only tiles: {report.PriorOnlyTiles} (written: {report.PriorOnlyWritten})");
+        Console.WriteLine($"  prior-only verified flat at plane Z: {report.PriorOnlyVerified}/{report.PriorOnlyTiles}");
+        Console.WriteLine($"  prior-only / real-terrain overlap: {report.Overlap}");
+        Console.WriteLine($"  failures: {report.Failures}");
+        foreach (WowViewer.Core.IO.PM4Terrain.WlTerrainPriorProbeTile tile in report.Tiles)
+        {
+            if (!tile.PriorOnly) continue;
+            string error = tile.Error is null ? "" : $" error={tile.Error}";
+            Console.WriteLine($"    {tile.TileX}_{tile.TileY}: planeZ={tile.PlaneZ:F3} " +
+                              $"band=[{tile.BandLow:F3}, {tile.BandHigh:F3}] " +
+                              $"maxDev={tile.MaxDeviationYd:F4} flat={tile.Flat} inBand={tile.InBand}{error}");
+        }
+        if (report.Failures > 0)
+            Environment.ExitCode = 1;
     }
 
     private static void RunArathiObjectShift(string[] args)
@@ -608,6 +680,198 @@ public static class Pm4InvestigationCommandSupport
         }
     }
 
+    /// <summary>
+    /// Spec 307 T021/T022: patches MCVT/MCNR in each accepted self-donor pair's source tile from the
+    /// matched development tile's 257x257 height lattice, then exports only the changed tiles plus
+    /// the WDT and PM4 files. Loose development ADTs only; no MPQ reads.
+    /// </summary>
+    private static void RunDonorMeshTransfer(string[] args)
+    {
+        string? devAdt = null, gate = null, output = null, map = "development";
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--dev-adt": devAdt = Next(args, ref i); break;
+                case "--gate": gate = Next(args, ref i); break;
+                case "--out": output = Next(args, ref i); break;
+                case "--map": map = Next(args, ref i) ?? map; break;
+                default:
+                    Console.Error.WriteLine($"Unknown option: {args[i]}");
+                    Environment.ExitCode = 1;
+                    return;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(devAdt) || string.IsNullOrWhiteSpace(gate) || string.IsNullOrWhiteSpace(output))
+        {
+            Console.Error.WriteLine("--dev-adt, --gate and --out are required for donor-mesh-transfer.");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        if (!Directory.Exists(devAdt))
+        {
+            Console.Error.WriteLine($"development ADT directory not found: {devAdt}");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        if (!File.Exists(gate))
+        {
+            Console.Error.WriteLine($"gate ledger not found: {gate}");
+            Environment.ExitCode = 1;
+            return;
+        }
+
+        var pairs = new List<(string Tile, string MatchedTile)>();
+        using (var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(gate)))
+        {
+            if (!document.RootElement.TryGetProperty("selfDonorGate", out System.Text.Json.JsonElement selfGate)
+                || !selfGate.TryGetProperty("acceptedPairs", out System.Text.Json.JsonElement accepted)
+                || accepted.ValueKind != System.Text.Json.JsonValueKind.Array)
+            {
+                Console.Error.WriteLine("gate ledger has no selfDonorGate.acceptedPairs array.");
+                Environment.ExitCode = 1;
+                return;
+            }
+
+            foreach (System.Text.Json.JsonElement pair in accepted.EnumerateArray())
+            {
+                if (pair.TryGetProperty("accepted", out System.Text.Json.JsonElement flag)
+                    && flag.ValueKind == System.Text.Json.JsonValueKind.False)
+                    continue;
+                string? tile = pair.TryGetProperty("tile", out System.Text.Json.JsonElement t) ? t.GetString() : null;
+                string? matched = pair.TryGetProperty("matchedTile", out System.Text.Json.JsonElement m) ? m.GetString() : null;
+                if (string.IsNullOrWhiteSpace(tile) || string.IsNullOrWhiteSpace(matched)) continue;
+                pairs.Add((tile, matched));
+            }
+        }
+
+        Directory.CreateDirectory(output);
+
+        var warnings = new List<string>();
+        int written = 0, unchanged = 0, skipped = 0, replaced = 0, kept = 0;
+        var writtenTiles = new HashSet<(int X, int Y)>();
+        foreach (var (tile, matchedTile) in pairs)
+        {
+            string sourcePath = Path.Combine(devAdt, $"{tile}.adt");
+            string donorPath = Path.Combine(devAdt, $"{matchedTile}.adt");
+            if (!IsUsableAdt(sourcePath) || !IsUsableAdt(donorPath))
+            {
+                skipped++;
+                continue;
+            }
+
+            float[,] donorHeight257 =
+                WowViewer.Core.IO.PM4Terrain.MuseumPm4MapMerger.ReadDevelopmentAdtHeight257(donorPath);
+            string outPath = Path.Combine(output, $"{tile}.adt");
+            (int tileReplaced, int tileKept) = WowViewer.Core.IO.PM4Terrain.MuseumPm4MapMerger
+                .PatchTileTerrainFromHeight257(sourcePath, donorHeight257, outPath, warnings);
+            replaced += tileReplaced;
+            kept += tileKept;
+
+            if (tileReplaced > 0)
+            {
+                written++;
+                writtenTiles.Add(ParseTile(tile));
+            }
+            else
+            {
+                // Only changed tiles belong in the export.
+                File.Delete(outPath);
+                unchanged++;
+            }
+        }
+
+        // Copy every source ADT that was not regenerated so the map is structurally complete. The
+        // viewer expects the WDT's tile set to be backed by real ADTs; a 59-tile subset is not a
+        // valid map.
+        int copied = 0;
+        foreach (string src in Directory.EnumerateFiles(devAdt, "*.adt"))
+        {
+            string dst = Path.Combine(output, Path.GetFileName(src));
+            if (!File.Exists(dst))
+            {
+                File.Copy(src, dst, overwrite: true);
+                copied++;
+            }
+        }
+
+        // WDT + PM4 files complete the map folder. Keep the source WDT unchanged so its tile set
+        // matches the complete ADT set.
+        string wdt = Path.Combine(devAdt, $"{map}.wdt");
+        bool wdtCopied = File.Exists(wdt);
+        if (wdtCopied)
+            File.Copy(wdt, Path.Combine(output, $"{map}.wdt"), overwrite: true);
+        else
+            warnings.Add($"missing WDT: {wdt}");
+
+        int pm4Copied = 0;
+        foreach (string pm4 in Directory.EnumerateFiles(devAdt, "*.pm4"))
+        {
+            File.Copy(pm4, Path.Combine(output, Path.GetFileName(pm4)), overwrite: true);
+            pm4Copied++;
+        }
+
+        Console.WriteLine($"output: {output}");
+        Console.WriteLine($"  accepted pairs: {pairs.Count}");
+        Console.WriteLine($"  tiles regenerated: {written}");
+        Console.WriteLine($"  tiles unchanged (regenerated to identical): {unchanged}");
+        Console.WriteLine($"  source ADTs copied verbatim: {copied}");
+        Console.WriteLine($"  pairs skipped (missing/empty ADT): {skipped}");
+        Console.WriteLine($"  chunks replaced: {replaced}");
+        Console.WriteLine($"  chunks kept: {kept}");
+        Console.WriteLine($"  WDT copied: {(wdtCopied ? 1 : 0)}");
+        Console.WriteLine($"  PM4 files copied: {pm4Copied}");
+        foreach (string warning in warnings)
+            Console.WriteLine($"  warning: {warning}");
+    }
+
+    private static (int X, int Y) ParseTile(string tile)
+    {
+        string[] parts = tile.Split('_');
+        return (int.Parse(parts[^2]), int.Parse(parts[^1]));
+    }
+
+    /// <summary>
+    /// Clears the WDT MAIN HasAdt flag for every tile not in <paramref name="tiles"/> and sets it for
+    /// the written tiles. The alpha WDT stores MAIN as 64x64 entries of 8 bytes (flags + asyncId);
+    /// HasAdt is bit 0. Without this, a partial export declares 1,496 tiles but ships 59 ADTs.
+    /// </summary>
+    private static void RewriteWdtMainTiles(string wdtPath, HashSet<(int X, int Y)> tiles)
+    {
+        byte[] d = File.ReadAllBytes(wdtPath);
+        int pos = 0;
+        while (pos + 8 <= d.Length)
+        {
+            string tag = System.Text.Encoding.ASCII.GetString(d, pos, 4);
+            int size = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(d.AsSpan(pos + 4, 4));
+            if (size < 0 || pos + 8 + size > d.Length) break;
+            if (tag is "MAIN" or "NIAM")
+            {
+                int data = pos + 8;
+                for (int y = 0; y < 64; y++)
+                {
+                    for (int x = 0; x < 64; x++)
+                    {
+                        int off = data + (((y * 64) + x) * 8);
+                        if (off + 4 > pos + 8 + size) break;
+                        uint flags = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(off, 4));
+                        flags = tiles.Contains((x, y)) ? (flags | 0x1u) : (flags & ~0x1u);
+                        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(off, 4), flags);
+                    }
+                }
+                File.WriteAllBytes(wdtPath, d);
+                return;
+            }
+            pos += 8 + size;
+        }
+    }
+
+    private static bool IsUsableAdt(string path)
+        => File.Exists(path) && new FileInfo(path).Length > 0;
+
     private static void ShowUsage()
     {
         Console.Error.WriteLine("Usage: inspect pm4-investigation source-topology --root <dir> [--map development] --tile <y_x> [--out <dir>] [--camera <state>] [--layers <state>]");
@@ -617,8 +881,12 @@ public static class Pm4InvestigationCommandSupport
         Console.Error.WriteLine("       inspect pm4-investigation steep-shadow --root <dir> [--map development] --tile <y_x> [--out <dir>]");
         Console.Error.WriteLine("       inspect pm4-investigation export-folder --pm4-dir <dir> --out <dir> [--map development] [--donor-dir <dir>] [--wdl <file>]");
         Console.Error.WriteLine("       inspect pm4-investigation merge-museum-pm4 --museum <dir> --pm4-src <dir> --out <dir> [--wdl <file>] [--map development]");
+        Console.Error.WriteLine("       inspect pm4-investigation merge-three-way --propose --base <dir> --pm4-src <dir> --cell-ledger <json> --donor-adt <dir> --out <dir> [--map development] [--tile <x_y>] [--donor-build <s>] [--donor-map <s>] [--donor-archive <s>] [--donor-wdl <s>]");
+        Console.Error.WriteLine("       inspect pm4-investigation merge-three-way --apply --proposals <dir> --base <dir> --out <dir> [--map development] [--donor-adt <dir>] [--pm4-src <dir>]");
         Console.Error.WriteLine("       inspect pm4-investigation clean-development-map --museum <dir> --dev-adt <dir> --pm4-src <dir> --out <dir> [--wdl <file>] [--map development]");
+        Console.Error.WriteLine("       inspect pm4-investigation wl-terrain-prior --out <dir> [--manifest <path>]");
         Console.Error.WriteLine("       inspect pm4-investigation arathi-object-shift --in <dir> --fit <json> --out <dir> [--map development]");
+        Console.Error.WriteLine("       inspect pm4-investigation donor-mesh-transfer --dev-adt <dir> --gate <wdl_gate_50.json> --out <dir> [--map development]");
         Environment.ExitCode = 1;
     }
 

@@ -120,7 +120,10 @@ public sealed class Pm4AdtTerrainExporter
             var mprlWorld = document.KnownChunks.Mprl
                 .Select(static point => Pm4CoordinateService.MprlToAdtPlacement(point.Position))
                 .ToList();
-            resolver = HybridTerrainHeightResolver.FromFallback(wdl, mprlWorld, tileX, tileY);
+            // WDL lattice supplies the initial Z; MPRR refines it with a bounded steep-cell relief.
+            resolver = HybridTerrainHeightResolver
+                .FromFallback(wdl, mprlWorld, tileX, tileY)
+                .RefineWithMprr(grid);
         }
 
         LkAdtData blank = BlankAdtFactory.CreateBlank(mapName, tileX, tileY);

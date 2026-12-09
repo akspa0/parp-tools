@@ -146,6 +146,28 @@ public sealed class HybridTerrainHeightResolver
         return new HybridTerrainHeightResolver(null, dense, TerrainHeightSource.WdlMprl);
     }
 
+    /// <summary>
+    /// Refines the WDL+MPRL dense field with the MPRR grid (steep-cell relief) and returns a new
+    /// resolver over the refined field. The WDL lattice supplies the initial Z; MPRR only adds a
+    /// bounded local relief prior. No-op for a donor resolver (real MCVT wins).
+    /// </summary>
+    public HybridTerrainHeightResolver RefineWithMprr(MprrTerrainGrid grid)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        if (_dense is null) return this;
+
+        float[,] refined = new MprrHeightRefiner(_dense, grid).Refine(); // 512x512
+        var dense257 = new float[DenseSize, DenseSize];
+        int last = MprrTerrainGrid.GridSize - 1;
+        for (int y = 0; y < DenseSize; y++)
+        {
+            for (int x = 0; x < DenseSize; x++)
+                dense257[y, x] = refined[Math.Min(last, y * 2), Math.Min(last, x * 2)];
+        }
+
+        return new HybridTerrainHeightResolver(null, dense257, TerrainHeightSource.WdlMprl);
+    }
+
     public TerrainChunkHeights ResolveChunk(int chunkX, int chunkY)
     {
         if ((uint)chunkX >= 16u || (uint)chunkY >= 16u)
@@ -178,10 +200,21 @@ public sealed class HybridTerrainHeightResolver
 
     private static (int x, int y) McvtToDense(int index)
     {
-        if (index < 81)
-            return (index % 9 * 2, index / 9 * 2);
-        int inner = index - 81;
-        return ((inner % 8 * 2) + 1, (inner / 8 * 2) + 1);
+        // LK MCVT is INTERLEAVED: even rows carry 9 outer vertices, odd rows 8 inner vertices.
+        // The previous grouped mapping (81 outer then 64 inner) is the ALPHA order and shifts every
+        // chunk's terrain by one cell when applied to LK data. This is the inverse of the writer's
+        // interleaved order.
+        int row = 0;
+        int remaining = index;
+        while (true)
+        {
+            int count = (row & 1) == 0 ? 9 : 8;
+            if (remaining < count) break;
+            remaining -= count;
+            row++;
+        }
+        int x = (row & 1) == 0 ? remaining * 2 : (remaining * 2) + 1;
+        return (x, row);
     }
 
     private static float SampleWdl(WdlTileSummary wdl, int denseX, int denseY, float fallback)

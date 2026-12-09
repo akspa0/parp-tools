@@ -97,13 +97,19 @@ internal sealed partial class Pm4WorkbenchService
             DrawPm4SelectionWorkbenchContent();
         }
 
-        // 4. PM4 Outliner & Hierarchy
+        // 4. PM4 Leaf & Class Hierarchy
+        if (SharedUiWidgets.SectionHeader("PM4 Leaf & Class Hierarchy", defaultOpen: true, id: "Pm4LeafClassHierarchy"))
+        {
+            Pm4HierarchyTreeService.Instance.Draw(_worldScene.Pm4Overlay);
+        }
+
+        // 5. PM4 Outliner & Hierarchy
         if (SharedUiWidgets.SectionHeader("PM4 Outliner & Hierarchy", defaultOpen: false, id: "Pm4OutlinerWidget"))
         {
             DrawPm4Outliner();
         }
 
-        // 5. PM4 Object Groups
+        // 6. PM4 Object Groups
         if (SharedUiWidgets.SectionHeader("PM4 Object Groups", defaultOpen: false, id: "Pm4ObjectGroupsWidget"))
         {
             DrawPm4ObjectGroups();

@@ -5,6 +5,19 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **Epic 311 E-05 — review-gated three-way merge (2026-12-09).** Operator decision: neither donor
+  nor base auto-wins terrain; `--propose` writes per-tile review files and zero ADTs, `--apply`
+  writes only accepted proposals. Amendment in `specs/311-epic-donor-map-corpus-regeneration/spec.md`.
+  Slice A evidence (`evidence/donor-extraction-and-proposal-schema-2026-12-09.md`) corrected the
+  premise: no approved client ships a `development` map; donors are whole client map corpora
+  (EmeraldDream, Northrend, …). Slice B landed `ThreeWayProposal.cs`, `ThreeWayMergeEngine.cs`,
+  `Pm4ThreeWayMergeSupport.cs` + CLI registration + 6 tests; receipt
+  `evidence/three-way-merge-cli-2026-12-09.md`. Independent check: build 0 errors, 6/6 tests,
+  propose 0 ADTs, apply 1 ADT, `adt validate` 1/1, non-terrain SHA-256 identical, deterministic.
+  **Open:** approved-client ADT format adapter (bounded proof used a real-byte stand-in), donor
+  selection policy across the whole corpus, `wdlDeltaYd` from the fast matcher, PM4 ghost/anchor
+  byte-level writers. No viewer smoke/visual proof — operator-owned.
+
 - **Spec 305 — PM4 investigation / terrain regeneration.** US1–US3 complete (T001–T026). Amendment A1: translucent PM4 overlay, deterministic MPRR refiner baseline, steep↔shadow hypothesis. A2: `Pm4TerrainFolderExporter` regenerates LK ADT/WDT/WDL folders; real run exported 4 tiles (2 patched, 2 inferred), including `33_38`/`42_49` absent from the source WDT. A3: Titi-derived MPRL contact refinement (±1.6 yd step residual). **Open:** US4–US5, trained refiner, A1.3 steep↔shadow probe re-pointed at the regenerated WDT. Receipts in `specs/305-pm4-investigation-regeneration/evidence/`.
 - **Spec 304 — PM4/WL*/LIT forensics.** Phases 0–3, 4D and 4E source work landed. **Open:** T073 live visual proof, Phase 4 LIT rendering (T032–T040), Phase 4C weak-signal UI (T059–T060). REA/Ghidra T044–T053 **deferred by operator**.
 - **Spec 275 — asset streaming.** Phases 0/1/3/4/5 + CASC-2 landed. **Open:** Phase 2 MPQ lookahead, operator flight captures T020/T027.

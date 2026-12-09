@@ -62,6 +62,11 @@
     <!-- Spec 275 Phase 4: pure camera-distance and frustum priority queue. -->
     <Compile Include="..\..\src\viewer\WoWViewer\Terrain\Streaming\WorldAssetPriorityQueue.cs"
              Link="Streaming\WorldAssetPriorityQueue.cs" />
+    <!-- PM4 semantic decoders and object identity snapshot builder shared with viewer UI. -->
+    <Compile Include="..\..\src\viewer\WoWViewer\Terrain\Pm4\Pm4SemanticLabels.cs"
+             Link="PM4\Pm4SemanticLabels.cs" />
+    <Compile Include="..\..\src\viewer\WoWViewer\Terrain\Pm4\Services\Pm4ObjectIdentityBuilder.cs"
+             Link="PM4\Pm4ObjectIdentityBuilder.cs" />
   </ItemGroup>
 
   <ItemGroup>
