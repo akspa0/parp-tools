@@ -15,8 +15,8 @@
 
 1. The development MCNK flag value is `0x8000`, not the standard low-byte water bit; the flag
    layout for the split format needs pinning before the band signal is trustworthy.
-2. Dungeon maps (DeadminesInstance) are still inside client MPQs; they must be extracted to test the
-   operator's band observation.
+2. Dungeon maps (DeadminesInstance) are usable only when already present as loose files on hand; no
+   client MPQ is read or indexed.
 3. No flag/leaf-type correlation and no lineage graph yet.
 
 ## Technical approach
@@ -44,7 +44,8 @@
 
 - **Phase 0** — Band detector over the development corpus (done; no band found, flag layout open).
 - **Phase 1** — Pin the split-format MCNK flag layout; re-run.
-- **Phase 2** — Extract dungeon/map ADTs from the client MPQs; run the detector there.
+- **Phase 2** — Run the detector on already-extracted loose dungeon/map folders on hand (no MPQ
+  reads).
 - **Phase 3** — Flag/leaf-type correlation with controls.
 - **Phase 4** — Lineage manifest + receipt.
 

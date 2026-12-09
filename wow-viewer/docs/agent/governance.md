@@ -48,6 +48,9 @@ the spec in the same change or add a dated amendment note. Code and spec agree a
 
 ## Cleanup ledger
 
+- 2026-12-09 — operator-directed spec correction: 308–311 audited; MPQ-read/index language removed
+  from 309/310/311; 310 narrowed to data on hand + terrain only; 308 plan class names corrected.
+  Receipt: `wow-viewer/specs/251-epic-viewer-ux-and-code-health/evidence/cleanup-2026-12-09.md`.
 - Last reconciliation: 2026-12-05 — harness consolidation: 31 completed specs archived, memory bank
   compressed, weekly cadence adopted. Receipt:
   `wow-viewer/specs/251-epic-viewer-ux-and-code-health/evidence/reconciliation-2026-12-05.md`.

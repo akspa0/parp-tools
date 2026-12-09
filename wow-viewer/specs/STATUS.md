@@ -10,10 +10,11 @@ prior 2026-12-05 reconciliation: [`251-epic-viewer-ux-and-code-health/evidence/r
 
 Nothing new is scheduled. The operator marks each epic backlog item **Want / Drop / Later** in
 [`TRIAGE.md`](TRIAGE.md); only then does an epic get phased `tasks.md` and a chosen approach.
-Live implementation lanes are Specs 279, 304 and 305. Spec 279's PM4 research lane is active through
-phases 2K–2R (two-stage generation probe, exact collidable face rule, stage-1 reconstruction and
-shape audit); its open question is the ~57% unclassified stage-1 ring gap. Specs 304 and 305 still
-need operator visual proof.
+Live implementation lanes are Specs 279, 304 and 305, plus **Epic 311**, which binds Specs 307–310
+into one donor-map/corpus delivery line built in delegated sub-agent slices (S1–S5). Spec 279's PM4
+research lane is active through phases 2K–2R (two-stage generation probe, exact collidable face rule,
+stage-1 reconstruction and shape audit); its open question is the ~57% unclassified stage-1 ring gap.
+Specs 304 and 305 still need operator visual proof.
 
 ## Active epics
 
@@ -26,6 +27,7 @@ need operator visual proof.
 | [252 World Simulation, Audio & Interaction](252-epic-world-simulation-and-audio/spec.md) | Audio, area context, camera, picking, 5.0.1 physics/weather | W-01…W-25 | Triage pending |
 | [253 PM4/PD4 Navmesh](253-epic-pm4-navmesh-research/spec.md) | Decode, field naming, matching, placement restore, generation | P-01…P-11 | P-01/P-02 + P-03 docs selected via Spec 279; rest pending |
 | [254 Datasets, Client Datastore & Terrain ML](254-epic-datasets-and-terrain-ml/spec.md) | Multi-build datastore, v50/v60 models, archaeology tooling | D-01…D-30, D-9x | Triage pending |
+| [311 Donor-Map Restoration & Corpus Regeneration](311-epic-donor-map-corpus-regeneration/spec.md) | Binds Specs 307–310: donor anchor/transfer, clean map, lineage, dataset index (data on hand) | E-01…E-04 | Active; gates G1–G5; slices S1–S5 via sub-agents |
 
 ## Active specs
 
@@ -53,8 +55,8 @@ need operator visual proof.
 | [306 PM4/MPRR Signal Completeness & Missing-ADT Input](306-pm4-mprr-signal-completeness/spec.md) | PM4 as input where no ADT; MPRR completeness, hidden signals, subdivision depth | Spec/plan/tasks authored; Phase 0–3 queued; no implementation |
 | [307 Hybrid Donor-Map Restoration](307-hybrid-donor-map-restoration/spec.md) | Multi-era donor matching (3.0.1/3.3.5/4.0.1), WDL gate, PM4 object anchor, mesh-only transfer | Phase 0 + per-tile cell matching landed: 1,894 donors at 0.90; global WDL gate rejected all 1,184, but per-tile 8-transform cell search finds 612 exact 17×17 matches (ledger `output/wdl_cell_matches.json`); mesh transfer queued |
 | [308 Clean Development Map Rebuild](308-clean-development-map-rebuild/spec.md) | Museum base + real dev-ADT terrain on 352 tiles, ghost tiles, MH2O, trim, provenance atlas, Arathi object shift | Source/evidence complete: `clean_development` 2,303 tiles, 405 patched, 37 ghost, validate 2,303/2,303, terrain exact, reproducible; atlas + `clean_development_arathi` (3 tiles, 2,618 MDDF/15 MODF shifted); operator visual proof owed |
-| [309 Map Lineage & Editor-Construction Forensics](309-map-lineage-forensics/spec.md) | Water-band signature, chunk-flag/MPRR correlation, lineage graph | Spec/plan/tasks authored; Phase 0 probe landed (development corpus: no perimeter-only band; split-format flag layout open; dungeon maps still in MPQs); Phase 1 queued |
-| [310 Corpus-Wide Tile Regeneration](310-corpus-tile-regeneration/spec.md) | Index a client folder, match every tile visually across the corpus, selectively regenerate terrain/normals/textures/layers, viewer data-source switch | Spec/plan/tasks authored; Phase 0 corpus index queued |
+| [309 Map Lineage & Editor-Construction Forensics](309-map-lineage-forensics/spec.md) | Water-band signature, chunk-flag/MPRR correlation, lineage graph | Phase 1–2 complete: flag layout pinned (`+0x00`, liquid `0x3C`, `0x40`=MCCV, `0x8000`=dev constant) with unit test; dev corpus 0 flag band / 55 `MH2O` liquid-band tiles; loose `DeadminesInstance` 36 ADTs + `ExteriorTest` 29 ADTs on hand with SHA-256 manifests; `DeadminesInstance` 19 bandOnly tiles vs `ExteriorTest` 0. Receipt `evidence/flag-layout-and-dungeon-band-2026-12-08.md`. No client MPQ reads (operator directive 2026-12-09). Phase 3 (correlation) + museum-free self-reference amendment queued |
+| [310 Corpus-Wide Tile Regeneration](310-corpus-tile-regeneration/spec.md) | Index the datasets on hand (v60 zarr + loose ADTs), match every tile visually, selectively regenerate terrain/normals only | Spec/plan/tasks authored; Phase 0 dataset index queued; no MPQ reads; textures/layers/liquid/viewer switch deferred |
 
 ## Operator verification owed on shipped code
 

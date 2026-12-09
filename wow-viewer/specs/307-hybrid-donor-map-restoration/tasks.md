@@ -28,28 +28,50 @@ Phases are ordered. `[x]` requires a §9.2 receipt with real output.
 
 ## Phase 1 — Anchor derivation
 
-- [ ] T010 Extract development PM4 object positions: per `GroupObjectId`, the `MSCN` portal point at
-      `len(MSUR) + id`. Probe `pm4_object_positions_probe.py`, report the count and the position
-      range per tile.
-- [ ] T011 Extract donor object placements from the v60 zarr (`mddf_placement_data`,
-      `modf_placement_data`) in world coordinates. Probe `donor_object_positions_probe.py`.
-- [ ] T012 Anchor SotA: derive the translation between development `52_21`..`56_25` and donor
-      `29_26`..`34_31` from T010/T011. Report the offset, the residual after a similarity fit (to
-      confirm no scale), and the object match rate.
-- [ ] T013 WDL check at the derived offset: development WDL cells vs donor WDL cells inside the
-      block; report max|dZ|. Accept only if within tolerance.
+- [x] T010 Extract development PM4 object positions: per `GroupObjectId`, the `MSCN` portal point at
+      `len(MSUR) + id`. Probe `pm4_object_positions_probe.py`: 616 files, 305 tiles, 824,318 objects,
+      0 out-of-range. Receipt `evidence/object-anchor-and-wdl-gate-2026-12-08.md`.
+- [x] T011 Extract donor object placements. The v60 Northrend placement arrays are empty (2/425
+      MDDF rows, 40/275 MODF rows), so the non-museum donor set is the development map's own
+      `_obj0.adt` MDDF/MODF: 426 files, 233 tiles, 64,435 placements. Probe
+      `donor_object_positions_probe.py`. Same receipt.
+- [x] T012 Anchor: self-consistency (PM4 objects vs dev placements) median 15.24 yd, 96.0% within
+      100 yd; self-donor minimap+MPRR cross-reference 309 exact WDL matches (303 flat); museum WDL
+      anchor best offset (18,−1), mean |dZ| 42.92 yd, wrong-block 58× worse. Probe
+      `donor_anchor_probe.py`. Same receipt.
+- [x] T013 WDL gate at the derived offset. **Operator tolerance override 2026-12-09:** the gate is
+      now 50 yd (configurable `--tolerance`). Self-donor arm **accepted**: 1,073/1,260 (85.2%) within
+      50 yd, median 21.81 yd; at 100 yd 1,235/1,260 (98.0%). Museum-donor arm still rejected on data
+      grounds (different map/scale, empty v60 placements; 0/25 within 50 or 100 yd, median 266.20 yd).
+      Probe `wdl_gate_probe.py --tolerance 50`. Receipt
+      `evidence/object-anchor-and-wdl-gate-2026-12-08.md` (2026-12-09 addendum).
 - [ ] T014 C# `pm4-investigation donor-anchor --dev-pm4 <dir> --donor-zarr <dir> --tile-range ...`
       porting T012/T013.
 
 ## Phase 2 — Mesh transfer
 
-- [ ] T020 Sampler: donor `height_257` → 145 MCVT positions per chunk with the offset in dense-cell
-      space. Unit test against a synthetic lattice.
-- [ ] T021 `donor-mesh-transfer`: for each accepted (tile, offset), patch MCVT/MCNR only via
-      `MuseumPm4MapMerger`'s byte-level writer; skip unaccepted tiles.
-- [ ] T022 `patched_development` export: only changed tiles + WDT + PM4 files.
-- [ ] T023 Verify: `inspect adt validate` 100% pass; non-mesh fields byte-identical; two runs
-      byte-identical.
+- [x] T020 Sampler: donor `height_257` → 145 MCVT positions per chunk with the offset in dense-cell
+      space. `DonorHeight257Sampler` + `DonorHeight257SamplerTests` (6/6 pass). Receipt: files
+      `src/core/WowViewer.Core.IO/PM4Terrain/DonorHeight257Sampler.cs` and
+      `tests/WowViewer.Core.Tests/DonorHeight257SamplerTests.cs`; command
+      `dotnet test .../WowViewer.Core.Tests.csproj -c Debug --filter "FullyQualifiedName~DonorHeight257SamplerTests"`
+      exit 0, 6 passed; criterion→evidence: identity/zero-offset sampling equals the donor at every
+      MCVT vertex, same-parity round-trip, flat normals `(0,0,127)` + 13-byte padding, Rot180 corner
+      mapping, single-tile neighborhood equivalence, and all 8 dihedral names parse. Also fixed the
+      interrupted session's compile error (deconstruction `default`) and the far-corner `(256,256)`
+      neighborhood fallback.
+- [x] T021 `donor-mesh-transfer`: for each accepted (tile, offset), patch MCVT/MCNR only via
+      `MuseumPm4MapMerger`'s byte-level writer; skip unaccepted tiles. Public
+      `ReadDevelopmentAdtHeight257` + `PatchTileTerrainFromHeight257`; CLI
+      `inspect pm4-investigation donor-mesh-transfer`. Development root ADTs carry no `MCIN`, so the
+      patch walks `MCNK`/`KNCM` directly and still calls the existing `WriteTerrain`. Receipt:
+      `evidence/donor-mesh-transfer-2026-12-09.md`.
+- [x] T022 `patched_development` export: only changed tiles + WDT + PM4 files. Bounded run wrote 6
+      non-flat tiles, `development.wdt`, 616 `*.pm4`; unchanged tiles deleted and counted. Same
+      receipt.
+- [x] T023 Verify: `inspect adt validate` 100% pass; non-mesh fields byte-identical; two runs
+      byte-identical. 6/6 validate pass, `nonMeshDiffs=0` on all 6 tiles, SHA-256 identical across
+      two runs, 3 synthetic tests green. Same receipt.
 
 ## Phase 3 — Third era
 
@@ -58,9 +80,14 @@ Phases are ordered. `[x]` requires a §9.2 receipt with real output.
 
 ## Phase 4 — Full run
 
-- [ ] T040 Full anchor + transfer run over every development tile with an accepted donor.
-- [ ] T041 Receipt with per-era counts, per-block offsets, validate pass rate, and the byte-identity
-      check.
+- [x] T040 Full anchor + transfer run over every development tile with an accepted donor. 50 yd gate:
+      1,073 accepted pairs, **59 tiles written**, 1,014 skipped (missing/zero-byte ADT), 13,028
+      chunks replaced, 2,076 kept, WDT + 616 PM4 copied. Output
+      `output/exports/patched_development/t040-full`. Receipt
+      `evidence/donor-mesh-transfer-2026-12-09.md` (T040 section).
+- [x] T041 Receipt with per-era counts, per-block offsets, validate pass rate, and the byte-identity
+      check. `inspect adt validate` **59/59 passed**; non-mesh byte identity **`nonMeshDiffs=0` on all
+      59 tiles, `failures=0`**. Same receipt.
 - [ ] T042 Update the PM4 draft and `memory-bank/` with the final numbers.
 
 ## Open questions

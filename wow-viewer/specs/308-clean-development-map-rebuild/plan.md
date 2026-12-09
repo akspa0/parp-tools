@@ -19,25 +19,25 @@
 
 ## Technical approach
 
-### Development ADT reader
+**Implemented in `MuseumPm4MapMerger`** (`src/core/WowViewer.Core.IO/PM4Terrain/MuseumPm4MapMerger.cs`),
+not in the separate classes this plan originally proposed. The measured format correction is that the
+development root ADT's MCVT is the **same interleaved order as LK** and is stored **relative** to the
+MCNK base height at `+0x70`; it is not the grouped/absolute alpha layout.
 
-`DevelopmentAdtTerrainReader` (new, in `WowViewer.Core.IO/PM4Terrain/`):
+### Development ADT reader — `MuseumPm4MapMerger.ReadDevelopmentAdtHeights`
 
-1. Scan top-level chunks; detect alpha by `REVM`/`RDHM`.
+1. Scan top-level chunks; detect the reversed-fourCC development format (`REVM`/`RDHM`).
 2. For each `KNCM`/`MCNK`, read `indexX` at `+0x04`, `indexY` at `+0x08`, `baseHeight` at `+0x70`.
-3. Walk subchunks from `+0x80`; on `TVCM`/`MCVT` read 145 floats.
-4. Reorder alpha grouped layout (81 outer 9x9 row-major, then 64 inner 8x8 row-major) to the
-   interleaved 17x17 order.
-5. Alpha heights are absolute; do not add `baseHeight`.
+3. Walk subchunks from `+0x80`; on `TVCM`/`MCVT` read 145 floats in interleaved 17x17 order.
+4. Heights are relative to the MCNK base height; the builder converts to absolute with
+   `devRaw + devBase`.
 
-### Clean builder
-
-`CleanDevelopmentMapBuilder` (new, in `WowViewer.Core.IO/PM4Terrain/`):
+### Clean builder — `MuseumPm4MapMerger.MergeWithDevelopmentTerrain`
 
 1. Index Museum ADTs, development root ADTs and PM4 files by tile.
 2. Copy every Museum file except the WDT; trim trailing zeros from ADTs.
 3. For each Museum tile with a development root ADT:
-   - Read the development 145 absolute heights per chunk.
+   - Read the development 145 relative heights per chunk.
    - Read the Museum MCNK `baseHeight` and MCVT offset.
    - Write `devAbsolute - museumBaseHeight` into the Museum MCVT.
    - Recompute MCNR from the patched 17x17 lattice.

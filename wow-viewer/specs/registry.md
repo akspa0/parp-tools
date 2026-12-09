@@ -4,7 +4,7 @@ Companion to [STATUS.md](STATUS.md). After the 2026-09-23 reconciliation the reg
 
 | Class | Where | How to use |
 |---|---|---|
-| Active epics | `specs/248-…` to `specs/254-…` | The only live plans. Select one item from [TRIAGE.md](TRIAGE.md) once it is marked Want. |
+| Active epics | `specs/248-…` to `specs/254-…`, plus `specs/311-…` | The only live plans. Select one item from [TRIAGE.md](TRIAGE.md) once it is marked Want. Epic 311 binds Specs 307–310 and is built in delegated slices. |
 | Archived specs | `specs/archived/<id>-<name>/` | History. Each carries a banner naming its disposition and successor epic. |
 | Reconciliation receipt | [archived/reconciliation-2026-09-23/](archived/reconciliation-2026-09-23/README.md) | Per-spec disposition ledger + audit reports. |
 | Earlier archive rationale | [archived/ARCHIVED.md](archived/ARCHIVED.md) | Specs archived before 2026-09-23. |

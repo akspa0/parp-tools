@@ -3,6 +3,10 @@
 **Type:** §9.2-style research receipt. **Owning spec:** 309 (`T001`).
 **Probe:** `data-harvester/scripts/adt_water_band_probe.py`.
 
+**Superseded note (2026-12-09):** the operator directed that no client MPQ be read or indexed. The
+"extract from client MPQs" next step below is historical; the dungeon band scan now runs on loose
+maps already on hand.
+
 ## Operator observation
 
 > "ADTs will have a band of map chunks along their perimeter that are flagged for water. This

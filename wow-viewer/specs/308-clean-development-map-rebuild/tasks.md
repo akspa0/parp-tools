@@ -44,11 +44,19 @@ Phases are ordered. `[x]` requires a §9.2 receipt with real output.
 
 ## Phase 5 — WL* terrain prior
 
-- [ ] T050 Read `WLW`/`WLM`/`WLL` plane Z per tile in the clean builder and record it.
-- [ ] T051 For a tile with a `WL*` body and no terrain signal (absent/empty ADT, `WLW` at 0 sea
-      level), write a flat MCVT prior at the plane and mark the tile `prior-only`.
-- [ ] T052 Probe: report every prior-only tile, its plane Z and the ±2.7 yd band; verify the prior
-      is within the band and never counted as real terrain.
+**Status:** complete — receipt
+[`evidence/wl-terrain-prior-builder-2026-12-08.md`](evidence/wl-terrain-prior-builder-2026-12-08.md).
+76 `WL*` tiles recorded, 61 real-terrain, 15 prior-only (15 written), probe 15/15 flat and in band,
+0 overlap, `adt validate` 2303/2303, two runs byte-identical.
+
+- [x] T050 Read `WLW`/`WLM`/`WLL` plane Z per tile in the clean builder and record it. Result
+      `WlTerrainPrior` + `wl_terrain_prior_manifest.json`: 70 files, 76 tiles.
+- [x] T051 For a tile with a `WL*` body and no terrain signal (absent/empty ADT, `WLW` at 0 sea
+      level), write a flat MCVT prior at the plane and mark the tile `prior-only`. Precedence:
+      real dev terrain > ghost > Museum > `WL*` prior. 15 prior-only, 15 written.
+- [x] T052 Probe: report every prior-only tile, its plane Z and the ±2.7 yd band; verify the prior
+      is within the band and never counted as real terrain. `inspect pm4-investigation
+      wl-terrain-prior`: 15/15 flat, 0 overlap, 0 failures.
 
 ## Open questions
 

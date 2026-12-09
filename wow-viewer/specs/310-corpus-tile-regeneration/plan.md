@@ -2,6 +2,9 @@
 
 **Spec**: [spec.md](spec.md) · **Branch**: `310-corpus-tile-regeneration` · **Created**: 2026-12-08
 
+**Operator correction 2026-12-09:** no client MPQ is read or indexed. The corpus is the data already
+on hand (v60 zarr stores and loose ADT folders). Scope is terrain only for now.
+
 ## What already exists (measured 2026-12-08)
 
 - `multi_era_donor_matcher.py`: 32×32 minimap embedding, 0.90 gate, 1,894 donors across 3.0.1 and
@@ -16,20 +19,21 @@
 
 ## Gaps
 
-1. No corpus index that enumerates builds → maps → tiles → data kinds from a client folder.
+1. No corpus index that enumerates builds → maps → tiles → terrain data from the datasets on hand.
 2. The matcher is per-era and per-map, not corpus-wide per tile.
-3. No selective transfer that replaces only missing/selected fields.
-4. No viewer control to switch the loaded map's data source between clients.
+3. No selective terrain transfer that replaces only missing/selected fields.
 
 ## Technical approach
 
-### Corpus index
+### Corpus index (data on hand)
 
-1. Walk the operator's client folder; for each build, enumerate the maps and tiles present.
-2. Record per tile the data kinds available (minimap, terrain, textures, layers, alpha, liquid).
-3. Write a queryable index (manifest + per-tile lookup) so a tile query returns every client that
+1. Walk the operator's dataset folder; for each build, enumerate the maps and tiles present in the
+   v60 zarr stores and loose ADT folders.
+2. Record per tile the terrain data available (height lattice, normals, minimap).
+3. Write a queryable index (manifest + per-tile lookup) so a tile query returns every dataset that
    carries it.
-4. Prefer content fingerprints over the listfile; a client that lacks a listfile still indexes.
+4. Do not read client MPQs or listfiles; a dataset that lacks a listfile is irrelevant because the
+   index is built from the dataset contents.
 
 ### Visual matching
 
@@ -39,38 +43,30 @@
    to get the sub-tile offset.
 4. Controls: shuffled donor labels and wrong-map donors.
 
-### Selective regeneration
+### Selective terrain regeneration
 
-1. Options: `terrain`, `textures`, `layers-alpha`, `liquid`, and combinations.
-2. For each accepted (tile, donor, transform), copy only the selected fields where the target is
+1. Option: `terrain` (MCVT/MCNR). Textures, layers-alpha and liquid are deferred.
+2. For each accepted (tile, donor, transform), copy only the terrain fields where the target is
    missing or the operator forced a replacement.
-3. Preserve every unselected field byte-identically.
+3. Preserve every non-terrain field byte-identically.
 4. Emit a transactional lineage manifest per run.
-
-### Viewer data-source switch
-
-1. Add a client-folder root to the data-source session.
-2. Switching re-resolves the loaded map against the chosen client and redraws.
-3. Regeneration actions reuse the same pipeline with the current map as the target.
 
 ## Phases
 
-- **Phase 0** — Corpus index probe over an operator folder (read-only manifest).
+- **Phase 0** — Corpus index probe over an operator dataset folder (read-only manifest).
 - **Phase 1** — Corpus-wide matcher (per-tile best donor across builds) + ledger.
-- **Phase 2** — Selective transfer with lineage receipts (start with terrain+normals).
-- **Phase 3** — Textures, layer masks/alpha, liquid transfer.
-- **Phase 4** — Viewer data-source switch + regeneration buttons.
-- **Phase 5** — Whole-corpus run + receipt.
+- **Phase 2** — Selective terrain transfer with lineage receipts.
+- **Phase 3** — Whole-corpus terrain run + receipt.
 
 ## Validation
 
-- Index covers every client/tile; a two-client tile query returns both.
+- Index covers every dataset/tile; a two-dataset tile query returns both.
 - A known cross-era donor ranks first above the gate.
-- Terrain-only run leaves texture/layer bytes identical; texture-only run leaves terrain identical.
+- Terrain-only run leaves every non-terrain byte identical.
 - Lineage manifest names source and changed fields for every touched tile.
 
 ## Risks
 
 - Minimap similarity is a candidate generator, not proof; the cell/WDL gate is mandatory.
-- Clients without minimaps cannot be visually matched.
+- Datasets without minimaps cannot be visually matched.
 - Selective transfer must not drop MH2O/MFBO (use the byte-level writer, not a round-trip).

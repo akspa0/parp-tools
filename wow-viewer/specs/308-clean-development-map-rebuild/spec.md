@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-08
 
-**Status**: Draft
+**Status**: Implemented — source/evidence complete; operator visual proof owed
 
 **Input**: Operator instruction: "you may have been patching a bad, fake wowmuseum development map. I need you to build a clean new map folder with all the patches applied to fix the bad tiles and patch them properly as you did in the last major pm4 work." Scope confirmed as option A: Museum base (1,496 WDT tiles), replace MCVT/MCNR from the real development ADTs on all 352 overlapping tiles, then ghost-tile + MH2O + trim, byte-level patch, everything else preserved.
 
@@ -102,8 +102,8 @@ identical bytes; trailing zero padding is stripped.
 ## Assumptions
 
 - The Museum map is the structural base; its objects/textures/layers are kept.
-- The development root ADTs are the alpha split format (reversed fourCC, absolute non-interleaved
-  MCVT, `TVCM`/`RNCM` subchunks).
+- The development root ADTs use reversed fourCC (`REVM`/`RDHM`/`KNCM`/`TVCM`/`RNCM`); their MCVT is
+  interleaved and stored relative to the MCNK base height at `+0x70` (measured 2026-12-08).
 - No runtime, visual, FPS, audio or client behaviour is proven by this feature.
 
 ## Out of Scope

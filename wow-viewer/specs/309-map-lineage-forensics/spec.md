@@ -60,13 +60,44 @@ unrelated maps have no edge.
 
 ## Assumptions
 
-- The development corpus is the first target; dungeon maps must be extracted from the client MPQs.
-- The MCNK flag layout differs between the development split format and standard LK; the detector
-  must handle both.
+- The development corpus and any already-extracted loose map folders are the only inputs. No client
+  MPQ is read or indexed; dungeon maps are usable only when they already exist as loose files on
+  hand.
+- The MCNK flag values differ between the development split format and standard LK (both use the
+  same `+0x00` flag offset); the detector must handle both.
 - No runtime, visual or client proof is claimed by this feature.
 
 ## Out of Scope
 
-- Recovering erased terrain data (that is the weak-signal rehydration lane, Spec 308).
+- Reading or indexing client MPQs or listfiles.
+- Recovering erased terrain data (that is the weak-signal rehydration lane, Spec 304 US5).
 - Training any model.
 - Modifying the map corpus.
+
+## Amendments
+
+### 2026-12-08 — museum-free self-reference lane (operator instruction)
+
+The operator added a requirement during the Phase 1–2 slice:
+
+> "PM4 MPRR data that matches other map regions by minimap alone — cross-reference the development
+> map onto itself, so we can regenerate data that may exist in other parts of the very same map we
+> are trying to regenerate — only using PM4 data and the original development map data, as the
+> inputs, since we do not want any 'poisoned' data from the museum to influence this stage of data
+> regeneration. We should produce various outputs that are representative of the intended
+> regeneration here, showing terrain cells that we accurately identify and match to specific builds
+> or versions of data."
+
+Scope: a **museum-free self-reference lane** that uses only PM4 MPRR data and the original
+development map data (no Museum input) to match cells/tiles of the development map against other
+regions of the same map, and emits a provenance manifest of matched cells with source tile and
+build/version. This is a Phase 3 extension (S2b) and is not part of the frozen T010–T021 contract.
+It is recorded here for a separate bounded sub-agent slice; no code for it is written in the
+Phase 1–2 receipt.
+
+### 2026-12-09 — no client MPQ reads (operator directive)
+
+The operator directed that client MPQs must not be read or indexed directly. The corpus is the data
+already on hand: the development/Museum loose ADT folders, the v60 zarr stores, and the PM4 files.
+Dungeon maps are usable only when they already exist as loose files; no MPQ extraction is in scope.
+The Phase 2 extraction recorded in `tasks.md` T020 is historical and is not a forward requirement.
