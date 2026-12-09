@@ -4,6 +4,33 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-09 — Epic 311 Slice F: PM4-only ADT coverage + MCCV bake + Museum texture transfer
+
+Operator asked "are all PM4-derived tiles in there?" — no: 394/616 base ADTs, 222 pm4-only with no
+ADT. Delivered:
+
+- New CLI `inspect pm4-investigation export-pm4-only-adts --pm4-src --base --out [--map]
+  [--bake-minimap] [--bake-tiles] [--wdl] [--wdt] [--museum-textures] [--mccv-sharpen]` reusing
+  `Pm4AdtTerrainExporter` (one generator, not forked) via new `Pm4OnlyAdtCoverageExporter`.
+- Proof set `output/exports/mccv_minimap_proof_full/` (new folder, not in-place): 466 base ADTs +
+  222 generated ADTs = 688, WDT declaring 688, minimap PNGs. `adt validate` 688/688. Two runs
+  SHA-256 identical on all 222 generated ADTs + WDT.
+- MCCV baked on a deterministic mini-sample of 5 pm4-only tiles (0_2, 1_2, 13_36, 13_50, 13_51) —
+  none of the 17 seeded review-sample tiles fall in the 222, so the mini-sample was added and stated.
+  49_60 has no minimap PNG → no MCCV, reported, never fabricated.
+- **Dated amendment (operator 2026-12-09):** MCCV bake quality + Museum texturing. (1) Opt-in
+  sharpen/contrast filter `--mccv-sharpen` (`MccvBakeFilter`/`MccvBakeFilters.MuseumStyle`); default
+  null keeps the Slice E byte contract (existing `MccvMinimapBakerTests` unchanged, still pass).
+  (2) `--museum-textures` transfers Museum MTEX/MCLY/MCAL onto generated tiles at write time
+  (190/222; Museum approved as an input for this amendment only).
+- Atlas `three_way_merge_provenance.json` updated: pm4-only rows carry `generatedAdt`;
+  `notes.generatedAdtCoverage` (count 222, baked 5, textureOverlayTiles 190, mccvFilter,
+  missingMinimap ['49_60']). `verify_three_way_atlas.py` extended and ALL CHECKS PASSED; generator
+  gained `--coverage-manifest`.
+- Focused tests 5/5 new (`Pm4OnlyAdtCoverageExporterTests`); exporter/baker regression set 23/23;
+  `dotnet build wow-viewer/WowViewer.slnx -c Debug` 0 errors.
+- Receipt `specs/311-epic-donor-map-corpus-regeneration/evidence/pm4-only-adt-coverage-2026-12-09.md`.
+
 ## 2026-12-09 — Epic 311 E-05 all-maps donor ledger + expanded targets + WDL gate (Slice D1)
 
 Operator directives: all 3.0.1-8303 maps as donors; targets = base + ghost + PM4-only tiles; WDL

@@ -15,7 +15,8 @@ public sealed record Pm4AdtExportResult(
     int FallbackChunks,
     int LiquidChunks,
     int MprrLeafCount,
-    int CoveredCells);
+    int CoveredCells,
+    bool TextureOverlayApplied = false);
 
 /// <summary>
 /// Builds a complete LK v18 ADT terrain mesh from PM4 MPRR classification and a hybrid Z source.
@@ -81,7 +82,8 @@ public sealed class Pm4AdtTerrainExporter
         int tileX,
         int tileY,
         string? donorAdtPath = null,
-        string? wdlPath = null)
+        string? wdlPath = null,
+        string? textureOverlayAdtPath = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pm4Path);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputDirectory);
@@ -126,6 +128,23 @@ public sealed class Pm4AdtTerrainExporter
                 .RefineWithMprr(grid);
         }
 
+        // Slice F amendment (operator-approved 2026-12-09): transfer Museum-authored texturing
+        // (MTEX names + per-chunk MCLY layers + MCAL alpha) onto the freshly generated terrain ADT
+        // when a Museum ADT exists for the tile. Terrain (MCVT/MCNR), liquid and MCCV are untouched;
+        // only the texture layer payload is replaced. The overlay ADT is read-only input; the
+        // generated file is still written once by this exporter (no round-trip on existing tiles).
+        LkAdtData? textureOverlay = null;
+        bool textureOverlayApplied = false;
+        if (!string.IsNullOrWhiteSpace(textureOverlayAdtPath) && File.Exists(textureOverlayAdtPath))
+        {
+            LkAdtData candidate = LkAdtReader.Read(File.ReadAllBytes(textureOverlayAdtPath), null, null, tileX, tileY);
+            if (candidate.TextureNames.Count > 0 && candidate.Chunks.Count == ChunkCount)
+            {
+                textureOverlay = candidate;
+                textureOverlayApplied = true;
+            }
+        }
+
         LkAdtData blank = BlankAdtFactory.CreateBlank(mapName, tileX, tileY);
         var chunks = new LkMcnkData[ChunkCount];
         int donorChunks = 0, fallbackChunks = 0, liquidChunks = 0;
@@ -167,21 +186,25 @@ public sealed class Pm4AdtTerrainExporter
                         : heights.Heights;
                 }
 
+                LkMcnkData tex = textureOverlayApplied && textureOverlay!.Chunks[index].Layers.Count > 0
+                    ? textureOverlay.Chunks[index]
+                    : source;
+
                 chunks[index] = new LkMcnkData
                 {
                     IndexX = cx,
                     IndexY = cy,
                     Flags = source.Flags | (liquid ? 0x04 : 0),
                     AreaId = source.AreaId,
-                    NLayers = source.NLayers,
+                    NLayers = tex.NLayers,
                     HoleMask = source.HoleMask,
                     BaseHeight = baseHeight,
                     Heights = relativeHeights,
                     Normals = heights.Normals,
                     ShadowMap = source.ShadowMap,
-                    AlphaMapData = source.AlphaMapData,
-                    AlphaMapSize = source.AlphaMapSize,
-                    Layers = source.Layers,
+                    AlphaMapData = tex.AlphaMapData,
+                    AlphaMapSize = tex.AlphaMapSize,
+                    Layers = tex.Layers,
                     DoodadRefs = source.DoodadRefs,
                     WorldModelRefs = source.WorldModelRefs,
                     LiquidData = source.LiquidData,
@@ -204,7 +227,7 @@ public sealed class Pm4AdtTerrainExporter
             MapName = mapName,
             TileX = tileX,
             TileY = tileY,
-            TextureNames = blank.TextureNames,
+            TextureNames = textureOverlayApplied ? textureOverlay!.TextureNames : blank.TextureNames,
             ModelNames = blank.ModelNames,
             WorldModelNames = blank.WorldModelNames,
             ModelPlacements = blank.ModelPlacements,
@@ -224,6 +247,9 @@ public sealed class Pm4AdtTerrainExporter
             spec = "304-A1",
             sourcePm4 = Path.GetFileName(pm4Path),
             donorAdt = string.IsNullOrWhiteSpace(donorAdtPath) ? null : Path.GetFileName(donorAdtPath),
+            textureOverlay = textureOverlayApplied
+                ? Path.GetFileName(textureOverlayAdtPath)
+                : null,
             wdl = string.IsNullOrWhiteSpace(wdlPath) ? null : Path.GetFileName(wdlPath),
             tileX,
             tileY,
@@ -239,6 +265,6 @@ public sealed class Pm4AdtTerrainExporter
         File.WriteAllText(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
 
         return new Pm4AdtExportResult(adtPath, manifestPath, ChunkCount, donorChunks, fallbackChunks,
-            liquidChunks, grid.LeafCount, grid.CoveredCellCount);
+            liquidChunks, grid.LeafCount, grid.CoveredCellCount, textureOverlayApplied);
     }
 }

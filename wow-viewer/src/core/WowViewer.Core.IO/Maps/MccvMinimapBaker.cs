@@ -152,15 +152,18 @@ public static class MccvMinimapBaker
     /// <see cref="AdtMccvImageSampler.SampleMccvFromPng"/>, applies the brightness mapping and
     /// writes the patched ADT to <paramref name="outPath"/>. Returns <c>Baked=false</c> (with a
     /// warning) when the PNG is missing/unreadable or the ADT cannot be patched safely.
+    /// <paramref name="filter"/> is an optional pre-sampling filter (Slice F amendment: sharpening/
+    /// contrast, e.g. <see cref="MccvBakeFilters.MuseumStyle"/>); <c>null</c> keeps the Slice E
+    /// byte contract exactly.
     /// </summary>
     public static MccvBakeTileResult BakeTileFile(
         string baseAdtPath, string minimapPngPath, string outPath,
-        MccvBrightnessMode mode, List<string> warnings)
+        MccvBrightnessMode mode, List<string> warnings, MccvBakeFilter? filter = null)
     {
         ArgumentNullException.ThrowIfNull(warnings);
         string tile = TileIdFromFileName(baseAdtPath);
 
-        Dictionary<int, byte[]>? sampled = AdtMccvImageSampler.SampleMccvFromPng(minimapPngPath);
+        Dictionary<int, byte[]>? sampled = AdtMccvImageSampler.SampleMccvFromPng(minimapPngPath, filter);
         if (sampled is null)
         {
             warnings.Add($"{tile}: minimap PNG missing or unreadable ({minimapPngPath}), tile not baked");

@@ -19,19 +19,27 @@ public static class AdtMccvImageSampler
     /// Samples an image into 256 MCCV chunk arrays, indexed by (chunkY * 16 + chunkX).
     /// </summary>
     public static Dictionary<int, byte[]> SampleMccvFromImage(Image<Rgba32> image)
+        => SampleMccvFromImage(image, filter: null);
+
+    /// <summary>
+    /// Samples an image into 256 MCCV chunk arrays, optionally applying a pre-sampling filter
+    /// (e.g. <see cref="MccvBakeFilters.MuseumStyle"/>) so edges survive the 145-vertex downsampling.
+    /// </summary>
+    public static Dictionary<int, byte[]> SampleMccvFromImage(Image<Rgba32> image, MccvBakeFilter? filter)
     {
         ArgumentNullException.ThrowIfNull(image);
 
         if (image.Width <= 0 || image.Height <= 0)
             throw new ArgumentException("Image must have non-zero dimensions.", nameof(image));
 
+        using Image<Rgba32> sampled = filter is null ? image.Clone() : MccvBakeFilters.Apply(image, filter);
         var result = new Dictionary<int, byte[]>(TileChunks * TileChunks);
 
         for (int cy = 0; cy < TileChunks; cy++)
         {
             for (int cx = 0; cx < TileChunks; cx++)
             {
-                byte[] chunkBytes = SampleChunkMccv(image, cx, cy);
+                byte[] chunkBytes = SampleChunkMccv(sampled, cx, cy);
                 result[cy * TileChunks + cx] = chunkBytes;
             }
         }
@@ -43,6 +51,13 @@ public static class AdtMccvImageSampler
     /// Loads a PNG from disk and samples it into 256 MCCV chunk arrays.
     /// </summary>
     public static Dictionary<int, byte[]>? SampleMccvFromPng(string pngPath)
+        => SampleMccvFromPng(pngPath, filter: null);
+
+    /// <summary>
+    /// Loads a PNG from disk and samples it into 256 MCCV chunk arrays, optionally applying a
+    /// pre-sampling filter.
+    /// </summary>
+    public static Dictionary<int, byte[]>? SampleMccvFromPng(string pngPath, MccvBakeFilter? filter)
     {
         if (string.IsNullOrWhiteSpace(pngPath) || !File.Exists(pngPath))
             return null;
@@ -50,7 +65,7 @@ public static class AdtMccvImageSampler
         try
         {
             using var image = Image.Load<Rgba32>(pngPath);
-            return SampleMccvFromImage(image);
+            return SampleMccvFromImage(image, filter);
         }
         catch
         {

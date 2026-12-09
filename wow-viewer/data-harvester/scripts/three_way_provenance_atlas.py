@@ -199,6 +199,10 @@ def main() -> None:
     parser.add_argument("--sample-size", type=int, default=16)
     parser.add_argument("--seed", type=int, default=3018303)
     parser.add_argument(
+        "--coverage-manifest", type=Path, default=None,
+        help="Slice F pm4-only coverage manifest (development.pm4-only-coverage.json); when given, "
+             "pm4-only tiles are stamped with generatedAdt and notes.generatedAdtCoverage")
+    parser.add_argument(
         "--emit-donor-standins", type=Path, default=None,
         help="scratch dir for stand-in donor ADTs (byte copies of sampled tiles' own base "
              "ADTs) so the real merge-three-way --propose CLI can emit terrain proposals")

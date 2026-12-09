@@ -69,6 +69,25 @@ def main() -> None:
     pm4_only_count = sum(1 for t in m["tiles"] if t["status"] == "pm4-only")
     if pm4_only_notes != pm4_only_count:
         failures.append(f"pm4-only count {pm4_only_count} != notes.pm4OnlyTiles {pm4_only_notes}")
+
+    # Slice F: every pm4-only tile must carry a generatedAdt stamped from the coverage manifest.
+    coverage_path = Path(m.get("notes", {}).get("generatedAdtCoverage", {}).get("manifest", ""))
+    if not coverage_path.is_file():
+        failures.append(f"generatedAdtCoverage.manifest missing or unreadable: {coverage_path}")
+    else:
+        coverage = json.loads(coverage_path.read_text(encoding="utf-8"))
+        generated = {t["Tile"] for t in coverage["tiles"]}
+        bad_gen = [t["tile"] for t in m["tiles"] if t["status"] == "pm4-only"
+                   and t.get("generatedAdt") != f"{coverage['mapName']}_{t['tile']}.adt"]
+        if bad_gen:
+            failures.append(f"pm4-only tiles without matching generatedAdt: {bad_gen[:5]}")
+        if generated != {t["tile"] for t in m["tiles"] if t["status"] == "pm4-only"}:
+            failures.append("coverage manifest generated set != atlas pm4-only set")
+        cov_notes = m.get("notes", {}).get("generatedAdtCoverage", {})
+        if cov_notes.get("count") != len(generated):
+            failures.append(f"generatedAdtCoverage.count {cov_notes.get('count')} != generated {len(generated)}")
+        if cov_notes.get("baked") != coverage["bakedTiles"]:
+            failures.append(f"generatedAdtCoverage.baked {cov_notes.get('baked')} != manifest {coverage['bakedTiles']}")
     donor_maps = m.get("notes", {}).get("donorMapsInLedger", [])
     bad_donor = [t["tile"] for t in m["tiles"]
                  if t["status"] in ("donor-proposed", "over-tolerance")
@@ -118,6 +137,9 @@ def main() -> None:
     print(f"wdl gate: tolerance={tolerance} yd; over-tolerance tiles={m['counts'].get('over-tolerance', 0)}")
     print(f"donorMapsInLedger: {', '.join(donor_maps)}")
     print(f"pm4-only: tiles={pm4_only_count} == notes.pm4OnlyTiles={pm4_only_notes}")
+    cov_notes = m.get("notes", {}).get("generatedAdtCoverage", {})
+    print(f"generatedAdt coverage: count={cov_notes.get('count')} baked={cov_notes.get('baked')} "
+          f"missingMinimap={cov_notes.get('missingMinimapTiles')}")
     print(f"sample: seed={sample.get('seed')} population={sample.get('population')} "
           f"tiles={len(sampled)} (incl 0_0: {'0_0' in sampled})")
     print(f"sampled tiles: {', '.join(sorted(sampled))}")

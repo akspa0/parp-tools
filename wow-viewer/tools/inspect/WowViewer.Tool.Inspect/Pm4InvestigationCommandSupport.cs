@@ -31,6 +31,12 @@ public static class Pm4InvestigationCommandSupport
             return;
         }
 
+        if (args[0] == "export-pm4-only-adts")
+        {
+            Pm4OnlyAdtExportSupport.Run(args);
+            return;
+        }
+
         if (args[0] == "merge-museum-pm4")
         {
             RunMergeMuseumPm4(args);

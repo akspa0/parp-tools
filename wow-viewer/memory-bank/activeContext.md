@@ -5,6 +5,20 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **Epic 311 Slice F — PM4-only ADT coverage + MCCV bake + Museum texture transfer (2026-12-09).**
+  All 616 PM4 tiles now exist as ADTs: generated the 222 pm4-only tiles via `Pm4AdtTerrainExporter`
+  (reused, not forked) in a new CLI `inspect pm4-investigation export-pm4-only-adts`. Proof set
+  `output/exports/mccv_minimap_proof_full/` = 466 base + 222 generated = 688 ADTs + WDT declaring
+  688; `adt validate` 688/688; two runs SHA-256 identical 222/222. MCCV baked on a deterministic
+  mini-sample of 5 (0_2,1_2,13_36,13_50,13_51; none of the 17 seeded sample fall in the 222);
+  49_60 has no minimap PNG (reported, not fabricated). **Dated amendment (operator 2026-12-09):**
+  (1) opt-in MCCV sharpen/contrast filter `--mccv-sharpen` (`MccvBakeFilters.MuseumStyle`, default
+  null keeps Slice E bytes); (2) `--museum-textures` overlays Museum MTEX/MCLY/MCAL onto generated
+  tiles (190/222; Museum approved as input for this amendment only). Atlas updated: pm4-only rows
+  carry `generatedAdt`, `notes.generatedAdtCoverage` (count 222, baked 5, overlay 190); verifier
+  ALL CHECKS PASSED. Focused tests 5/5 new; build 0 errors. Receipt
+  `specs/311-epic-donor-map-corpus-regeneration/evidence/pm4-only-adt-coverage-2026-12-09.md`.
+  **Open:** real-client visual proof operator-owned; 32 generated tiles got no Museum overlay.
 - **Epic 311 Slice E — minimap→MCCV bake (byte-level) + proposal type + proof set (2026-12-09).**
   Development-map minimaps (`test_data/original_development/World/Textures/Minimap`, in scope; no
   Museum input) baked into ADT MCCV via byte-level patching: overwrite 580 payload bytes in place
