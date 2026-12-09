@@ -16,8 +16,10 @@ public sealed record ThreeWayDonorSource(
 
 public sealed record ThreeWayProposalSources(
     [property: JsonPropertyName("base")] string Base,
-    [property: JsonPropertyName("pm4")] string Pm4,
-    [property: JsonPropertyName("donor")] ThreeWayDonorSource Donor);
+    [property: JsonPropertyName("pm4")] string? Pm4,
+    [property: JsonPropertyName("donor")] ThreeWayDonorSource? Donor,
+    [property: JsonPropertyName("minimap")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Minimap = null);
 
 public sealed record ThreeWayProposalEvidence(
     [property: JsonPropertyName("cellSsd")] double? CellSsd,
@@ -46,8 +48,8 @@ public sealed record ThreeWayProposalFile(
     public const string DecisionAccept = "accept";
     public const string DecisionReject = "reject";
 
-    public static readonly string[] AllowedFields = ["MCVT", "MCNR", "MH2O", "ghost-geometry", "object-anchor"];
-    public static readonly string[] AllowedSources = ["donor", "pm4"];
+    public static readonly string[] AllowedFields = ["MCVT", "MCNR", "MH2O", "MCCV", "ghost-geometry", "object-anchor"];
+    public static readonly string[] AllowedSources = ["donor", "pm4", "minimap"];
     public static readonly string[] AllowedActions = ["replace", "fill", "add"];
     public static readonly string[] AllowedDecisions = [DecisionPending, DecisionAccept, DecisionReject];
     public static readonly string[] AllowedTransforms =
@@ -91,6 +93,19 @@ public sealed record ThreeWayProposalFile(
             errors.Add($"schemaVersion: expected {CurrentSchemaVersion}, got {file.SchemaVersion}");
         if (string.IsNullOrWhiteSpace(file.Map))
             errors.Add("map: required");
+
+        if (file.Proposals is null || file.Proposals.Count == 0)
+        {
+            errors.Add("proposals: at least one item required");
+        }
+
+        // Slice E: sources are validated against what the proposals actually use, so MCCV-only
+        // review files (no donor, no pm4) stay parseable and valid while donor/pm4 files keep the
+        // original contract.
+        bool usesDonor = file.Proposals is not null && file.Proposals.Any(static p => p is not null && p.Source == "donor");
+        bool usesPm4 = file.Proposals is not null && file.Proposals.Any(static p => p is not null && p.Source == "pm4");
+        bool usesMinimap = file.Proposals is not null && file.Proposals.Any(static p => p is not null && p.Source == "minimap");
+
         if (file.Sources is null)
         {
             errors.Add("sources: required");
@@ -98,12 +113,13 @@ public sealed record ThreeWayProposalFile(
         else
         {
             if (string.IsNullOrWhiteSpace(file.Sources.Base)) errors.Add("sources.base: required");
-            if (string.IsNullOrWhiteSpace(file.Sources.Pm4)) errors.Add("sources.pm4: required");
-            if (file.Sources.Donor is null)
+            if (usesPm4 && string.IsNullOrWhiteSpace(file.Sources.Pm4)) errors.Add("sources.pm4: required");
+            if (usesMinimap && string.IsNullOrWhiteSpace(file.Sources.Minimap)) errors.Add("sources.minimap: required");
+            if (usesDonor && file.Sources.Donor is null)
             {
                 errors.Add("sources.donor: required");
             }
-            else
+            else if (file.Sources.Donor is not null)
             {
                 if (string.IsNullOrWhiteSpace(file.Sources.Donor.ClientBuild)) errors.Add("sources.donor.clientBuild: required");
                 if (string.IsNullOrWhiteSpace(file.Sources.Donor.Map)) errors.Add("sources.donor.map: required");
@@ -115,10 +131,7 @@ public sealed record ThreeWayProposalFile(
         if (file.Tile is null || !System.Text.RegularExpressions.Regex.IsMatch(file.Tile, "^[0-9]+_[0-9]+$"))
             errors.Add($"tile: expected '<x>_<y>', got '{file.Tile}'");
         if (file.Proposals is null || file.Proposals.Count == 0)
-        {
-            errors.Add("proposals: at least one item required");
             return errors;
-        }
 
         for (int i = 0; i < file.Proposals.Count; i++)
         {

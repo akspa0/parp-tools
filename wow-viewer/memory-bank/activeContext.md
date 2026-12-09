@@ -5,6 +5,39 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **Epic 311 Slice E — minimap→MCCV bake (byte-level) + proposal type + proof set (2026-12-09).**
+  Development-map minimaps (`test_data/original_development/World/Textures/Minimap`, in scope; no
+  Museum input) baked into ADT MCCV via byte-level patching: overwrite 580 payload bytes in place
+  when MCCV exists, otherwise insert an MCCV sub-chunk, set flag 0x40 and fix MCIN/MHDR/MCNK-size
+  offsets. Brightness mapping `png >> 1` so the viewer's rgb*2 multiply reconstructs the minimap
+  colour (white→neutral 127) instead of doubling it. Proposal type `field:"MCCV"`,
+  `source:"minimap"`, `action:"replace"` through the review gate (`ProposeMccv`/`Apply`, optional
+  `sources.minimap`, old review files still parse/validate). CLI
+  `inspect pm4-investigation bake-minimap-mccv --probe|--propose|--apply|--verify`. Phase 0:
+  466 root ADTs, 90,112 MCNKs, 10,550 chunks already carry MCCV+flag (51 ADTs) → both paths used.
+  Proof set `output/exports/mccv_minimap_proof/` (WDT + 466 ADTs + 2,252 PNGs, 17 seeded tiles
+  baked): `adt validate` 466/466, masked non-MCCV identity 17/17, two-run SHA-256 identical 17/17.
+  Focused tests 16/16 (10 new `MccvMinimapBakerTests`); full suite 22 pre-existing unrelated
+  failures. Receipt
+  `specs/311-epic-donor-map-corpus-regeneration/evidence/minimap-mccv-bake-2026-12-09.md`.
+  **Open:** viewer visual proof operator-owned; scaling the bake beyond the 17-tile sample.
+- **Epic 311 E-05 — all-maps donor ledger + expanded targets + WDL gate (2026-12-09, Slice D1).**
+  All 3.0.1-8303 maps as donors (89 WDL maps); targets = base + ghost (59/44/15 unchanged) +
+  PM4-only (222) tiles; WDL gate = candidate filter, tolerance amended by operator 533 → 100 →
+  **133 yd final**; **self-donor added** (original development WDL, byte-identical to the PM4 base,
+  own window masked) — best donor for 1,095/1,496 tiles. Union ledger
+  `output/tmp/three-way-real/cell-ledger-301-8303-allmaps.json` (1,496 chosen + 8,976 candidate
+  rows, `donorMap`/`donorBuild`/`wdlDeltaYd` per row) from 5 validated maps + self-donor; full
+  89-map batch operator-owned (commands in the receipt, ~10 min/map, resumable). **Fixed a real
+  matcher defect** in `wdl_cell_matcher_fast.py` (reversed-patch FFT SSD → spurious exact zeros +
+  rot180-shifted transform labels; `antiTranspose` duplicated `transpose`); brute-force validated.
+  CLI `--tolerance` gate added (skip + warning, never silent); atlas regenerated in place: 741
+  tiles (donor-proposed 346, pm4-only 222, ghost 44/15, base-only 114), sample seed 3018303
+  population 352 → 17 review files via the real CLI (zero ADTs, all pending, `wdlDeltaYd`
+  populated; 1 real self-donor donor ADT for `0_0`). Verifier ALL CHECKS PASSED. Receipt
+  `specs/311-epic-donor-map-corpus-regeneration/evidence/all-maps-donor-ledger-2026-12-09.md`.
+  **Open:** operator 89-map batch + atlas re-run; client-donor ADT extraction (stand-ins remain
+  for 16 of 17 sampled tiles); per-map MPQ archive resolution for review metadata.
 - **Epic 311 E-05 — review-gated three-way merge (2026-12-09).** Operator decision: neither donor
   nor base auto-wins terrain; `--propose` writes per-tile review files and zero ADTs, `--apply`
   writes only accepted proposals. Amendment in `specs/311-epic-donor-map-corpus-regeneration/spec.md`.
@@ -27,6 +60,22 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   Receipt `specs/311-epic-donor-map-corpus-regeneration/evidence/three-way-provenance-atlas-2026-12-09.md`.
   Atlas is proposal-level provenance; nothing applied. Independent check: PNG/JSON/counts/fields
   verified, 17 reviews pending, 0 ADTs.
+- **Epic 311 E-05 — all-maps donor ledger + minimap→MCCV bake (2026-12-09, Slices D1+E).** D1:
+  `build_all_maps_donor_ledger.py` loops every 3.0.1-8303 WDL map → union ledger
+  `output/tmp/three-way-real/cell-ledger-301-8303-allmaps.json` (1,496 chosen + 8,976 candidates,
+  `donorMap` per row; self-donor = original development WDL, own window masked, best donor for
+  1,095/1,496; Expansion01 bit-exact on 401). **Matcher defect fixed:** `wdl_cell_matcher_fast.py`
+  placed the reversed patch in FFT padding (spurious zeros, wrong transforms, only 7/8 dihedral
+  elements) — fixed and brute-force validated; gate default now 133 yd (operator amendments
+  533→100→133), over-tolerance rows recorded not dropped. Atlas regenerated: 741 tiles
+  (donor-proposed 346, ghost 44/15, base-only 114, pm4-only 222). Full 89-map batch commands are
+  operator-owned (receipt §8). E: minimap→MCCV bake via byte-level `MccvMinimapBaker.cs`
+  (insert+overwrite, flag 0x40, MCIN/MHDR offset fix), proposal type `MCCV`/`minimap`, CLI
+  `bake-minimap-mccv --probe|--propose|--apply|--verify`; brightness `stored = png >> 1` so the
+  viewer's rgb*2 multiply reconstructs the minimap. Proof set `output/exports/mccv_minimap_proof/`
+  (WDT + 466 ADTs + 2,252 minimaps, 17 seeded tiles baked). Independent check: 16/16 focused tests,
+  `adt validate` 466/466, masked non-MCCV identity 17/17, deterministic 17/17. **Open:** operator
+  viewer visual proof; approved-client ADT height adapter (D2); full 89-map batch; corpus-wide bake.
 
 - **Spec 305 — PM4 investigation / terrain regeneration.** US1–US3 complete (T001–T026). Amendment A1: translucent PM4 overlay, deterministic MPRR refiner baseline, steep↔shadow hypothesis. A2: `Pm4TerrainFolderExporter` regenerates LK ADT/WDT/WDL folders; real run exported 4 tiles (2 patched, 2 inferred), including `33_38`/`42_49` absent from the source WDT. A3: Titi-derived MPRL contact refinement (±1.6 yd step residual). **Open:** US4–US5, trained refiner, A1.3 steep↔shadow probe re-pointed at the regenerated WDT. Receipts in `specs/305-pm4-investigation-regeneration/evidence/`.
 - **Spec 304 — PM4/WL*/LIT forensics.** Phases 0–3, 4D and 4E source work landed. **Open:** T073 live visual proof, Phase 4 LIT rendering (T032–T040), Phase 4C weak-signal UI (T059–T060). REA/Ghidra T044–T053 **deferred by operator**.

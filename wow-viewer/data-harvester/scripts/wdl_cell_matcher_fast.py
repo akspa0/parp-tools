@@ -32,6 +32,9 @@ OUTER = 17
 PITCH = 16
 FIELD = (GRID - 1) * PITCH + OUTER  # 1025
 
+# 2026-12-09 (Slice D1) matcher fix: antiTranspose previously duplicated transpose
+# (rot90(fliplr(p)) == p.T), so only 7 of the 8 dihedral elements were ever searched. The true
+# anti-transpose (anti-diagonal mirror) is fliplr(rot90(p)).
 TRANSFORMS = [
     ("identity", lambda p: p),
     ("rot90", lambda p: np.rot90(p, 1)),
@@ -40,7 +43,7 @@ TRANSFORMS = [
     ("mirrorH", lambda p: np.fliplr(p)),
     ("mirrorV", lambda p: np.flipud(p)),
     ("transpose", lambda p: p.T),
-    ("antiTranspose", lambda p: np.rot90(np.fliplr(p), 1)),
+    ("antiTranspose", lambda p: np.fliplr(np.rot90(p, 1))),
 ]
 
 
@@ -106,13 +109,19 @@ def ssd_map(field: np.ndarray, patch: np.ndarray, field_fft, field_sq_fft, ones_
     p = patch.astype(np.float64)
     p_sq = float((p * p).sum())
 
-    # sum(p * f_window) via FFT correlation.
+    # 2026-12-09 (Slice D1) matcher fix: the previous formulation placed the REVERSED patch in
+    # the padding and sliced the correlation by (h-1, w-1). Brute-force ground truth (small
+    # synthetic field) shows irfft2(conj(rfft2(p_padded)) * field_fft) with the UNREVERSED patch
+    # equals sum(f[d+i]*p[i]) at index d = window top-left with NO slice, while the s2 box
+    # convolution needs the (h-1, w-1) slice. The old mix correlated the flipped patch against
+    # one window and the f^2 term against another, producing spurious exact-zero SSDs.
+    # sum(p * f_window) via FFT correlation; index d = window top-left, no slice.
     p_padded = np.zeros((FIELD, FIELD), dtype=np.float64)
-    p_padded[:h, :w] = p[::-1, ::-1]
+    p_padded[:h, :w] = p
     corr = np.fft.irfft2(np.conj(np.fft.rfft2(p_padded)) * field_fft, s=(FIELD, FIELD))
-    corr = corr[h - 1 : FIELD, w - 1 : FIELD]
+    corr = corr[0 : FIELD - h + 1, 0 : FIELD - w + 1]
 
-    # sum(f_window^2) via FFT convolution with ones.
+    # sum(f_window^2) via FFT convolution with ones; sliced so index = window top-left.
     s2 = np.fft.irfft2(ones_fft * field_sq_fft, s=(FIELD, FIELD))[h - 1 : FIELD, w - 1 : FIELD]
 
     ssd = np.maximum(p_sq - (2.0 * corr) + s2, 0.0)

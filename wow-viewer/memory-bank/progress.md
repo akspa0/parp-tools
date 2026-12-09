@@ -4,6 +4,63 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-09 — Epic 311 E-05 all-maps donor ledger + expanded targets + WDL gate (Slice D1)
+
+Operator directives: all 3.0.1-8303 maps as donors; targets = base + ghost + PM4-only tiles; WDL
+gate as a candidate filter (tolerance amended 533 → 100 → **133 yd** final); **the original
+development map itself donates to other parts of itself** (self-donor). Delivered:
+
+- `data-harvester/scripts/build_all_maps_donor_ledger.py` — resumable loop over every WDL map in
+  the client root (89 in 8303): `WdlRead` → NPZ → corrected fast matcher → union ledger
+  `output/tmp/three-way-real/cell-ledger-301-8303-allmaps.json` (1,496 chosen rows + 8,976
+  candidate rows, every row with `donorMap`/`donorBuild`/`wdlDeltaYd`). 5-map validation
+  (Kalimdor/Expansion01/Northrend/Azeroth/EmeraldDream + self-donor): self-donor best for 1,095
+  tiles, Expansion01 best for 401 tiles **all exact**.
+- **Matcher defect fixed** in `wdl_cell_matcher_fast.py`: reversed-patch FFT correlation produced
+  meaningless SSDs (~24k spurious exact zeros/tile, transform labels off by rot180) and
+  `antiTranspose` duplicated `transpose` (7/8 dihedral coverage). Brute-force validated to 4e-6.
+- CLI `merge-three-way --propose` gained `--tolerance` (default 133 yd): over-tolerance rows are
+  skipped with a warning, never silently dropped. Build 0 errors, 6/6 ThreeWay tests.
+- Atlas regenerated (OVERWRITTEN in place): 741 tiles = donor-proposed 346 + ghost-rebuilt 44 +
+  ghost-no-geometry 15 + base-only 114 + pm4-only 222; ghost 44/15 unchanged; over-tolerance rows
+  listed in `notes.overToleranceRows` (1 row: `22_49`, 133.75 yd). Sample seed 3018303, population
+  352, 17 tiles incl `0_0`; donor ADTs: 1 real self-donor tile (`0_0` ← `development_0_1.adt`) +
+  16 stand-ins. 17 real `--propose` review files (two donor-group invocations), zero ADTs, all
+  pending; `wdlDeltaYd` now populated. Verifier ALL CHECKS PASSED.
+- Receipt `specs/311-epic-donor-map-corpus-regeneration/evidence/all-maps-donor-ledger-2026-12-09.md`
+  includes the operator-owned full 89-map batch commands (~10 min/map, resumable).
+
+## 2026-12-09 — Epic 311 E-05 all-maps donor ledger (D1) + minimap→MCCV bake (E)
+
+Operator: all 3.0.1 maps as donors; targets = original_development + ghost + PM4-only; WDL gate
+loosened (amended 533→100→133 yd, review file remains the real gate); ignore Museum maps; bake
+minimap imagery into MCCV so terrain is legible in the viewer.
+
+- **D1** (`build_all_maps_donor_ledger.py`): resumable loop over 3.0.1-8303 WDL maps → union ledger
+  `output/tmp/three-way-real/cell-ledger-301-8303-allmaps.json`: 1,496 chosen + 8,976 candidates,
+  `donorMap`/`donorBuild` per row. Original development WDL is the self-donor (byte-identical to the
+  PM4 base, own window masked) and wins 1,095/1,496; Expansion01 matches 401 tiles bit-exactly;
+  506 exact SSD=0. **Matcher defect found and fixed** in `wdl_cell_matcher_fast.py`: the reversed
+  patch sat in FFT padding (spurious ~24k zeros per tile, transform labels off by rot180,
+  `antiTranspose` duplicated `transpose` — only 7/8 dihedral elements searched); fixed and
+  brute-force validated (max err 4e-6). Atlas regenerated in place: 741 tiles = donor-proposed 346 +
+  ghost-rebuilt 44 + ghost-no-geometry 15 + base-only 114 + pm4-only 222. 17 seeded review files
+  (seed 3018303), zero ADTs. Receipt `evidence/all-maps-donor-ledger-2026-12-09.md` carries the
+  operator-owned full 89-map batch commands (~10 min/map, resumable).
+- **E** (`MccvMinimapBaker.cs` + `Pm4MccvBakeSupport.cs`): byte-level MCCV bake of minimap PNGs
+  (`test_data/original_development/World/Textures/Minimap`) into ADT vertex colours — overwrite in
+  place when MCCV exists, otherwise insert sub-chunk + MCNK flag 0x40 + MCIN/MHDR/MCNK offset
+  fixes; both FourCC orientations (development files store `KNCM`/`RDHM`); refuse-to-corrupt on
+  walk failure. Phase 0: 10,550/90,112 MCNKs already carry MCCV (51 ADTs), so both paths exercised.
+  Brightness: `stored = png >> 1` so the viewer's rgb*2 multiply reconstructs the minimap colour.
+  Proposal type `MCCV`/`minimap` wired through the review gate (old review files still parse). CLI
+  `inspect pm4-investigation bake-minimap-mccv --probe|--propose|--apply|--verify`. Proof set
+  `output/exports/mccv_minimap_proof/`: WDT + 466 root ADTs + 2,252 minimaps, 17 seeded tiles
+  baked. Independent check: build 0 errors, 16/16 focused tests, `adt validate` 466/466, masked
+  non-MCCV identity 17/17, two-run SHA-256 identical 17/17. Receipt
+  `evidence/minimap-mccv-bake-2026-12-09.md`. **Open:** operator viewer visual proof; approved-client
+  ADT height adapter (D2); full 89-map batch; corpus-wide bake.
+
 ## 2026-12-09 — Epic 311 E-05 provenance atlas + sampled reviews (Slice C)
 
 Operator: "I want to see an atlas of all the tiles we patched, where they came from, where they are

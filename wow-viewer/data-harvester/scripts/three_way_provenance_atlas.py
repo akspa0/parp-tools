@@ -6,13 +6,17 @@ regenerated tiles for real review-file testing (0_0 alone is a rosetta stone, no
 
 Statuses (mutually exclusive, first match wins):
 
-  donor-proposed     base ADT present AND a regenerated cell-ledger row exists; the three-way
-                     merge would propose donor MCVT/MCNR replacement for this tile
+  donor-proposed     base ADT present AND a regenerated cell-ledger row exists within the WDL
+                     candidate tolerance; the merge would propose donor MCVT/MCNR replacement
+  over-tolerance     base ADT present, ledger row exists but wdlDeltaYd exceeds --tolerance
+                     (default 533 yd): recorded here, NOT silently dropped; the CLI's
+                     --tolerance gate skips it and the per-tile review file remains the real gate
   ghost-rebuilt      tile absent from the base corpus, referenced by a PM4 MSLK portal link that
                      carries MSPV/MSPI geometry (rebuilt from neighbours/portals)
   ghost-no-geometry  tile absent from the base corpus, referenced only by anchor-only links
   base-only          base ADT present, no ledger row, PM4 file present (merge would not patch)
   no-PM4             base ADT present, no ledger row, no PM4 file (no object data source)
+  pm4-only           PM4 file present, no base ADT, no ghost link (expanded Slice D1 target set)
 
 PROVENANCE LEVEL: proposal-level. donorBuild/donorMap/donorTile/window come from the real
 regenerated cell ledger (Slice A WDL matching); they are NOT a claim of verified donor-map
@@ -45,7 +49,7 @@ ROOT = Path(__file__).resolve().parents[1]        # data-harvester/
 WOW = ROOT.parent                                  # wow-viewer/
 BASE = WOW / "test_data" / "original_development" / "World" / "Maps" / "development"
 PM4 = WOW / "test_data" / "development" / "World" / "Maps" / "development"
-LEDGER = WOW / "output" / "tmp" / "slice-a-wdl" / "cell-ledger-301-8303.json"
+LEDGER = WOW / "output" / "tmp" / "three-way-real" / "cell-ledger-301-8303-allmaps.json"
 CLEAN_EXPORT = WOW / "output" / "exports" / "clean_development"
 MINIMAP = WOW / "test_data" / "original_development" / "World" / "Textures" / "Minimap"
 OUT = WOW / "output" / "exports" / "atlas"
@@ -58,10 +62,12 @@ ROSETTA = "0_0"
 
 COLORS = {
     "donor-proposed": (40, 200, 60),
+    "over-tolerance": (250, 210, 0),
     "ghost-rebuilt": (255, 140, 0),
     "ghost-no-geometry": (220, 30, 30),
     "base-only": (150, 150, 150),
     "no-PM4": (100, 100, 200),
+    "pm4-only": (170, 60, 200),
     "no-data": (0, 0, 0),
 }
 
@@ -137,7 +143,7 @@ def ghost_tiles(pm4_dir: Path) -> tuple[set[tuple[int, int]], set[tuple[int, int
     return absent, with_geometry
 
 
-def load_ledger(path: Path) -> dict[str, dict]:
+def load_ledger(path: Path) -> tuple[dict[str, dict], dict]:
     doc = json.loads(path.read_text(encoding="utf-8"))
     rows: dict[str, dict] = {}
     for row in doc.get("tiles", []):
@@ -145,7 +151,7 @@ def load_ledger(path: Path) -> dict[str, dict]:
         if not isinstance(tile, str) or "_" not in tile:
             continue
         rows[tile] = row
-    return rows
+    return rows, doc
 
 
 def load_decisions(review_dirs: list[Path]) -> dict[str, str]:
@@ -186,6 +192,10 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument("--donor-build", default="3.0.1.8303")
     parser.add_argument("--donor-map", default="EmeraldDream")
+    parser.add_argument("--tolerance", type=float, default=133.0,
+                        help="WDL gate candidate filter, yards (operator amendment 2026-12-09: "
+                             "133, initially 533); rows above it are shown as over-tolerance, "
+                             "not dropped")
     parser.add_argument("--sample-size", type=int, default=16)
     parser.add_argument("--seed", type=int, default=3018303)
     parser.add_argument(
@@ -207,8 +217,10 @@ def main() -> None:
             if t is not None:
                 pm4_names[t] = p.name
     absent, geom = ghost_tiles(args.pm4_src)
-    ledger = load_ledger(args.ledger)
+    ledger, ledger_doc = load_ledger(args.ledger)
     decisions = load_decisions(args.reviews)
+    self_donor_map = (ledger_doc.get("selfDonor") or {}).get("map")
+    ledger_tolerance = ledger_doc.get("toleranceYd", args.tolerance)
 
     # Ghost = referenced by a PM4 portal link AND absent from the PM4 corpus (no PM4 object data
     # of its own). This is the corpus definition behind the established 59 absent / 44 rebuilt /
@@ -234,7 +246,8 @@ def main() -> None:
     def tile_str(t: tuple[int, int]) -> str:
         return f"{t[0]}_{t[1]}"
 
-    all_tiles: set[tuple[int, int]] = base_tiles | absent
+    # Expanded target set (Slice D1): every base tile + every ghost tile + every PM4-only tile.
+    all_tiles: set[tuple[int, int]] = base_tiles | absent | pm4_names.keys()
     ledger_tiles = {t for t in (parse_tile(k) for k in ledger) if t is not None}
     pm4_only = {t for t in pm4_names if t not in base_tiles and t not in absent}
 
@@ -251,19 +264,28 @@ def main() -> None:
         has_base = tile in base_tiles
         pm4_file = pm4_names.get(tile)
 
+        wdl_delta = row.get("wdlDeltaYd") if row is not None else None
+        over_tolerance = bool(
+            row is not None and wdl_delta is not None and float(wdl_delta) > args.tolerance)
         if is_ghost:
             status = "ghost-rebuilt" if tile in geom else "ghost-no-geometry"
             ghost_status = "rebuilt" if tile in geom else "no-geometry"
         elif has_base:
-            if row is not None:
+            if row is not None and over_tolerance:
+                status = "over-tolerance"
+            elif row is not None:
                 status = "donor-proposed"
             elif pm4_file is not None:
                 status = "base-only"
             else:
                 status = "no-PM4"
             ghost_status = "not-ghost"
+        elif tile in pm4_only:
+            # PM4-only target (Slice D1): PM4 object data but no base ADT and no ghost link.
+            status = "pm4-only"
+            ghost_status = "not-ghost"
         else:
-            # referenced by a ledger row or PM4 name but neither base ADT nor ghost link
+            # referenced by a ledger row but neither base ADT nor ghost link nor PM4 file
             status = "no-PM4"
             ghost_status = "unknown"
         if row is not None and is_ghost:
@@ -276,7 +298,8 @@ def main() -> None:
             window = [wx, wy]
             transform = row.get("transform")
             cell_ssd = row.get("ssd")
-            donor_build, donor_map = args.donor_build, args.donor_map
+            donor_build = row.get("donorBuild") or args.donor_build
+            donor_map = row.get("donorMap") or args.donor_map
         else:
             donor_tile = window = transform = cell_ssd = None
             donor_build = donor_map = None
@@ -300,6 +323,7 @@ def main() -> None:
             "window": window,
             "transform": transform,
             "cellSsd": cell_ssd,
+            "wdlDeltaYd": wdl_delta,
             "ghostStatus": ghost_status,
             "pm4File": pm4_file,
             "baseAdt": base_adt,
@@ -314,13 +338,14 @@ def main() -> None:
             continue
         print(f"  {name}: {counts.get(name, 0)}")
     print(f"  (represented tiles: {len(tiles_out)}; ledger rows on ghost tiles: "
-          f"{overlap_ledger_ghost})")
+          f"{overlap_ledger_ghost}; ledger tolerance: {ledger_tolerance:g} yd)")
 
     # Deterministic random sample of regenerated (propose-able) tiles: ledger rows whose base
-    # ADT exists -- exactly the population the real CLI can emit review files for.
-    # (ledger row + base ADT present == status donor-proposed)
+    # ADT exists and which pass the WDL candidate filter -- exactly the population the real CLI
+    # can emit review files for (over-tolerance rows are skipped by the CLI's --tolerance gate).
     population = sorted(
-        t["tile"] for t in tiles_out if t["inLedger"] and t["baseAdt"] is not None
+        t["tile"] for t in tiles_out
+        if t["inLedger"] and t["baseAdt"] is not None and t["status"] != "over-tolerance"
     )
     rng = random.Random(args.seed)
     sample_size = min(args.sample_size, len(population))
@@ -332,17 +357,48 @@ def main() -> None:
     for s in sampled:
         print(f"  {s}")
 
+    donor_adt_sources: dict[str, dict] = {}
     if args.emit_donor_standins is not None:
         standin_dir = args.emit_donor_standins
         standin_dir.mkdir(parents=True, exist_ok=True)
+        rows_by_tile = {t["tile"]: t for t in tiles_out}
         for s in sampled:
             sx, sy = (int(v) for v in s.split("_"))
             src = args.base / f"development_{sx}_{sy}.adt"
             if not src.is_file():
                 print(f"  stand-in skipped, no base ADT: {s}")
                 continue
-            shutil.copyfile(src, standin_dir / f"donor_{sx}_{sy}.adt")
-        print(f"stand-in donor ADTs (byte copies of each tile's own base ADT): {standin_dir}")
+            # Self-donor rows (operator directive 2026-12-09: the development map donates to
+            # other parts of itself): when the matched window is the donor tile's own aligned
+            # identity window, the DONOR tile's base ADT is the real full-resolution donor
+            # terrain -- copy it instead of a stand-in. Everything else stays a stand-in
+            # (byte copy of the tile's own base ADT, no donor lineage claim).
+            row = rows_by_tile.get(s) or {}
+            real_src: Path | None = None
+            if (row.get("donorMap") == self_donor_map
+                    and row.get("transform") == "identity"
+                    and row.get("window") is not None
+                    and row["window"][0] % PITCH == 0 and row["window"][1] % PITCH == 0):
+                dx, dy = row["window"][0] // PITCH, row["window"][1] // PITCH
+                if (dx, dy) != (sx, sy):
+                    cand = args.base / f"development_{dx}_{dy}.adt"
+                    if cand.is_file():
+                        real_src = cand
+            if real_src is not None:
+                shutil.copyfile(real_src, standin_dir / f"donor_{sx}_{sy}.adt")
+                donor_adt_sources[s] = {
+                    "source": "donor-tile", "from": real_src.name,
+                    "note": "real full-resolution self-donor terrain (identity, tile-aligned)",
+                }
+            else:
+                shutil.copyfile(src, standin_dir / f"donor_{sx}_{sy}.adt")
+                donor_adt_sources[s] = {
+                    "source": "stand-in", "from": src.name,
+                    "note": "byte copy of the tile's own base ADT; no donor lineage claim",
+                }
+        real_n = sum(1 for v in donor_adt_sources.values() if v["source"] == "donor-tile")
+        print(f"donor ADTs for sampled tiles: {standin_dir} "
+              f"(real self-donor tiles: {real_n}; stand-ins: {len(donor_adt_sources) - real_n})")
 
     # Render: faint minimap background + status colour, legend below.
     atlas = Image.new("RGB", (GRID * TILE_PX, GRID * TILE_PX), (0, 0, 0))
@@ -388,12 +444,29 @@ def main() -> None:
             "population": len(population),
             "rosetta": ROSETTA,
             "tiles": sampled,
+            "donorAdt": donor_adt_sources,
         },
         "notes": {
             "provenanceLevel": "proposal",
             "statement": "donorBuild/donorMap/donorTile/window are proposal-level labels from "
-                         "the regenerated cell ledger (Slice A WDL matching); no verified "
-                         "donor-map lineage is claimed for the Slice B stand-in donor ADT",
+                         "the regenerated cell ledger (Slice A/D1 WDL matching); no verified "
+                         "donor-map lineage is claimed for stand-in donor ADTs; self-donor "
+                         "tiles with an aligned identity window use the real donor tile's base "
+                         "ADT (see sample.donorAdt)",
+            "ledgerPath": str(args.ledger),
+            "toleranceYd": args.tolerance,
+            "ledgerToleranceYd": ledger_tolerance,
+            "overToleranceTiles": counts.get("over-tolerance", 0),
+            "overToleranceRows": [
+                {"tile": row.get("developmentTile"), "donorMap": row.get("donorMap"),
+                 "donorBuild": row.get("donorBuild"), "wdlDeltaYd": row.get("wdlDeltaYd"),
+                 "note": "above the WDL candidate tolerance; skipped by the CLI --tolerance "
+                         "gate, kept visible here and in the ledger"}
+                for row in ledger_doc.get("tiles", [])
+                if row.get("wdlDeltaYd") is not None and float(row["wdlDeltaYd"]) > args.tolerance
+            ],
+            "donorMapsInLedger": sorted({t["donorMap"] for t in tiles_out if t["donorMap"]}),
+            "selfDonor": ledger_doc.get("selfDonor"),
             "ghostSource": "PM4 MSLK portal links (MSPI/MSPV geometry) over "
                            "test_data/development PM4 files; ghost = linked AND absent from "
                            "the PM4 corpus",

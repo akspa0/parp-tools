@@ -43,6 +43,12 @@ public static class Pm4InvestigationCommandSupport
             return;
         }
 
+        if (args[0] == "bake-minimap-mccv")
+        {
+            Pm4MccvBakeSupport.Run(args);
+            return;
+        }
+
         if (args[0] == "clean-development-map")
         {
             RunCleanDevelopmentMap(args);
@@ -881,7 +887,7 @@ public static class Pm4InvestigationCommandSupport
         Console.Error.WriteLine("       inspect pm4-investigation steep-shadow --root <dir> [--map development] --tile <y_x> [--out <dir>]");
         Console.Error.WriteLine("       inspect pm4-investigation export-folder --pm4-dir <dir> --out <dir> [--map development] [--donor-dir <dir>] [--wdl <file>]");
         Console.Error.WriteLine("       inspect pm4-investigation merge-museum-pm4 --museum <dir> --pm4-src <dir> --out <dir> [--wdl <file>] [--map development]");
-        Console.Error.WriteLine("       inspect pm4-investigation merge-three-way --propose --base <dir> --pm4-src <dir> --cell-ledger <json> --donor-adt <dir> --out <dir> [--map development] [--tile <x_y>] [--donor-build <s>] [--donor-map <s>] [--donor-archive <s>] [--donor-wdl <s>]");
+        Console.Error.WriteLine("       inspect pm4-investigation merge-three-way --propose --base <dir> --pm4-src <dir> --cell-ledger <json> --donor-adt <dir> --out <dir> [--map development] [--tile <x_y>] [--donor-build <s>] [--donor-map <s>] [--donor-archive <s>] [--donor-wdl <s>] [--tolerance <yd>=133]");
         Console.Error.WriteLine("       inspect pm4-investigation merge-three-way --apply --proposals <dir> --base <dir> --out <dir> [--map development] [--donor-adt <dir>] [--pm4-src <dir>]");
         Console.Error.WriteLine("       inspect pm4-investigation clean-development-map --museum <dir> --dev-adt <dir> --pm4-src <dir> --out <dir> [--wdl <file>] [--map development]");
         Console.Error.WriteLine("       inspect pm4-investigation wl-terrain-prior --out <dir> [--manifest <path>]");

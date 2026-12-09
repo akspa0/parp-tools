@@ -20,6 +20,7 @@ internal static class Pm4ThreeWayMergeSupport
         string? baseDir = null, pm4Src = null, ledger = null, donorAdt = null, output = null, proposals = null;
         string map = "development";
         string donorBuild = "unspecified", donorMap = "unspecified", donorArchive = "unspecified", donorWdl = "unspecified";
+        double toleranceYd = 133.0;
         var tiles = new List<string>();
 
         for (int i = 1; i < args.Length; i++)
@@ -40,6 +41,14 @@ internal static class Pm4ThreeWayMergeSupport
                 case "--donor-map": donorMap = Next(args, ref i) ?? donorMap; break;
                 case "--donor-archive": donorArchive = Next(args, ref i) ?? donorArchive; break;
                 case "--donor-wdl": donorWdl = Next(args, ref i) ?? donorWdl; break;
+                case "--tolerance":
+                    if (!double.TryParse(Next(args, ref i), out toleranceYd) || toleranceYd < 0)
+                    {
+                        Console.Error.WriteLine("merge-three-way: --tolerance requires a non-negative number (yards).");
+                        Environment.ExitCode = 1;
+                        return;
+                    }
+                    break;
                 case "--tile":
                     string? tile = Next(args, ref i);
                     if (!string.IsNullOrWhiteSpace(tile)) tiles.Add(tile);
@@ -72,7 +81,7 @@ internal static class Pm4ThreeWayMergeSupport
 
                 var result = ThreeWayMergeEngine.Propose(new ThreeWayProposeOptions(
                     baseDir!, pm4Src!, ledger!, donorAdt!, output!, map,
-                    donorBuild, donorMap, donorArchive, donorWdl, tiles));
+                    donorBuild, donorMap, donorArchive, donorWdl, tiles, toleranceYd));
                 Console.WriteLine($"propose: review files={result.ReviewFilesWritten} adt files={result.AdtFilesWritten}");
                 foreach (string tile in result.Tiles)
                     Console.WriteLine($"  review: {tile}.json");

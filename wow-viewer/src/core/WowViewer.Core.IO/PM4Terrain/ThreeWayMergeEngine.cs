@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using WowViewer.Core.IO.Maps;
 
 namespace WowViewer.Core.IO.PM4Terrain;
 
@@ -17,6 +18,18 @@ public sealed record ThreeWayProposeOptions(
     string DonorMap,
     string DonorArchive,
     string DonorWdlVirtualPath,
+    IReadOnlyList<string>? TileFilter = null,
+    double ToleranceYd = 133.0);
+
+/// <summary>
+/// Inputs for the Slice E MCCV propose phase: one review file per tile that has both a base ADT
+/// and a minimap PNG. No ADT is written.
+/// </summary>
+public sealed record ThreeWayMccvProposeOptions(
+    string BaseDirectory,
+    string MinimapDirectory,
+    string OutputDirectory,
+    string Map,
     IReadOnlyList<string>? TileFilter = null);
 
 /// <summary>Inputs for the operator-gated write phase.</summary>
@@ -26,7 +39,8 @@ public sealed record ThreeWayApplyOptions(
     string OutputDirectory,
     string Map,
     string? DonorAdtDirectory = null,
-    string? Pm4Directory = null);
+    string? Pm4Directory = null,
+    string? MinimapDirectory = null);
 
 public sealed record ThreeWayProposeResult(
     int ReviewFilesWritten,
@@ -40,7 +54,8 @@ public sealed record ThreeWayApplyResult(
     int DeferredPm4Proposals,
     int SkippedProposals,
     IReadOnlyList<string> Tiles,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    int MccvBakesApplied = 0);
 
 /// <summary>
 /// Epic 311 E-05 two-phase merge engine.
@@ -57,7 +72,13 @@ public sealed record ThreeWayApplyResult(
 /// </summary>
 public static class ThreeWayMergeEngine
 {
-    private sealed record LedgerRow(string Tile, double? CellSsd, double? WdlDeltaYd, string Transform);
+    /// <summary>
+    /// One cell-ledger row. <see cref="GateDeltaYd"/> is the WDL gate metric (max |dZ| in yards
+    /// between the base tile lattice and the matched donor window); <see cref="EvidenceDeltaYd"/>
+    /// is what review-file evidence reports (falls back to the older RMS field for legacy rows).
+    /// </summary>
+    private sealed record LedgerRow(
+        string Tile, double? CellSsd, double? GateDeltaYd, double? EvidenceDeltaYd, string Transform);
 
     public static ThreeWayProposeResult Propose(ThreeWayProposeOptions options)
     {
@@ -98,6 +119,15 @@ public static class ThreeWayMergeEngine
                 continue;
             }
 
+            // WDL gate as a candidate filter (Slice D1): rows above tolerance never enter
+            // proposals. They stay visible in the ledger and the provenance atlas records them
+            // as over-tolerance; the per-tile review file remains the real gate.
+            if (row.GateDeltaYd is double gateDelta && gateDelta > options.ToleranceYd)
+            {
+                warnings.Add($"{tile}: wdlDeltaYd {gateDelta:0.##} yd > tolerance {options.ToleranceYd:0.##} yd, skipped (over-tolerance)");
+                continue;
+            }
+
             string? donorAdt = FindDonorAdt(options.DonorAdtDirectory, tile);
             if (donorAdt is null)
                 warnings.Add($"{tile}: donor ADT missing, terrain proposals omitted");
@@ -110,7 +140,7 @@ public static class ThreeWayMergeEngine
             {
                 string suffix = DonorIdSuffix(options.DonorMap, options.DonorClientBuild);
                 var evidence = new ThreeWayProposalEvidence(
-                    row.CellSsd, row.WdlDeltaYd, NormalizeTransform(row.Transform), null);
+                    row.CellSsd, row.EvidenceDeltaYd, NormalizeTransform(row.Transform), null);
                 proposals.Add(new ThreeWayProposalItem(
                     $"donor-mcv-{tile}-{suffix}", "MCVT", "donor", "replace", evidence, ThreeWayProposalFile.DecisionPending));
                 proposals.Add(new ThreeWayProposalItem(
@@ -167,6 +197,88 @@ public static class ThreeWayMergeEngine
         return new ThreeWayProposeResult(written.Count, adtCount, written, warnings);
     }
 
+    /// <summary>
+    /// Epic 311 Slice E: MCCV propose phase. Writes one review file per tile that has both a base
+    /// ADT and a minimap PNG, each carrying a single <c>field: "MCCV", source: "minimap",
+    /// action: "replace"</c> proposal. Writes ZERO ADTs.
+    /// </summary>
+    public static ThreeWayProposeResult ProposeMccv(ThreeWayMccvProposeOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var warnings = new List<string>();
+
+        if (!Directory.Exists(options.BaseDirectory)) throw new DirectoryNotFoundException($"base: {options.BaseDirectory}");
+        if (!Directory.Exists(options.MinimapDirectory)) throw new DirectoryNotFoundException($"minimap: {options.MinimapDirectory}");
+
+        Directory.CreateDirectory(options.OutputDirectory);
+
+        IEnumerable<string> tiles = options.TileFilter is { Count: > 0 }
+            ? options.TileFilter.Where(static t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.Ordinal).OrderBy(static t => t, StringComparer.Ordinal)
+            : EnumerateMinimapTiles(options.MinimapDirectory, options.Map);
+
+        var written = new List<string>();
+        foreach (string tile in tiles)
+        {
+            if (!IsTileId(tile))
+            {
+                warnings.Add($"{tile}: invalid tile id, skipped");
+                continue;
+            }
+
+            string baseAdt = Path.Combine(options.BaseDirectory, $"{options.Map}_{tile}.adt");
+            if (!File.Exists(baseAdt))
+            {
+                warnings.Add($"{tile}: base ADT missing, skipped");
+                continue;
+            }
+
+            string png = Path.Combine(options.MinimapDirectory, $"{options.Map}_{tile}.png");
+            if (!File.Exists(png))
+            {
+                warnings.Add($"{tile}: minimap PNG missing, skipped");
+                continue;
+            }
+
+            var file = new ThreeWayProposalFile(
+                ThreeWayProposalFile.CurrentSchemaVersion,
+                options.Map,
+                new ThreeWayProposalSources(options.BaseDirectory, null, null, options.MinimapDirectory),
+                tile,
+                [
+                    new ThreeWayProposalItem(
+                        $"minimap-mccv-{tile}", "MCCV", "minimap", "replace",
+                        new ThreeWayProposalEvidence(null, null, "none", null),
+                        ThreeWayProposalFile.DecisionPending)
+                ]);
+
+            IReadOnlyList<string> errors = ThreeWayProposalFile.Validate(file);
+            if (errors.Count > 0)
+            {
+                warnings.Add($"{tile}: generated review failed validation: {string.Join("; ", errors)}");
+                continue;
+            }
+
+            string outPath = Path.Combine(options.OutputDirectory, $"{tile}.json");
+            File.WriteAllText(outPath, ThreeWayProposalFile.ToJson(file), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            written.Add(tile);
+        }
+
+        int adtCount = Directory.EnumerateFiles(options.OutputDirectory, "*.adt", SearchOption.AllDirectories).Count();
+        return new ThreeWayProposeResult(written.Count, adtCount, written, warnings);
+    }
+
+    private static IEnumerable<string> EnumerateMinimapTiles(string minimapDirectory, string map)
+    {
+        foreach (string path in Directory.EnumerateFiles(minimapDirectory, $"{map}_*_*.png", SearchOption.TopDirectoryOnly))
+        {
+            string stem = Path.GetFileNameWithoutExtension(path);
+            string[] parts = stem.Split('_');
+            if (parts.Length != 3) continue;
+            if (!int.TryParse(parts[1], out int x) || !int.TryParse(parts[2], out int y)) continue;
+            yield return $"{x}_{y}";
+        }
+    }
+
     public static ThreeWayApplyResult Apply(ThreeWayApplyOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -176,7 +288,7 @@ public static class ThreeWayMergeEngine
         if (!Directory.Exists(options.BaseDirectory)) throw new DirectoryNotFoundException($"base: {options.BaseDirectory}");
 
         Directory.CreateDirectory(options.OutputDirectory);
-        int adtsWritten = 0, terrainApplied = 0, pm4Deferred = 0, skipped = 0;
+        int adtsWritten = 0, terrainApplied = 0, pm4Deferred = 0, skipped = 0, mccvBakes = 0;
         var tiles = new List<string>();
 
         foreach (string path in Directory.EnumerateFiles(options.ProposalsDirectory, "*.json", SearchOption.TopDirectoryOnly)
@@ -276,9 +388,49 @@ public static class ThreeWayMergeEngine
                     pm4Deferred++;
                 }
             }
+
+            var mccv = accepted.Where(static p => p.Source == "minimap" && p.Field == "MCCV" && p.Action == "replace").ToList();
+            if (mccv.Count > 0)
+            {
+                string? minimapDir = options.MinimapDirectory ?? file.Sources.Minimap;
+                if (string.IsNullOrWhiteSpace(minimapDir))
+                {
+                    warnings.Add($"{tile}: accepted MCCV proposal but no minimap directory (--minimap or sources.minimap), skipped");
+                    skipped++;
+                }
+                else
+                {
+                    string png = Path.Combine(minimapDir, $"{options.Map}_{tile}.png");
+                    if (!File.Exists(png))
+                    {
+                        warnings.Add($"{tile}: minimap PNG missing ({png}), skipped");
+                        skipped++;
+                    }
+                    else
+                    {
+                        // Bake last so MCCV lands on the final terrain/liquid state of the tile.
+                        string source = File.Exists(outAdt) ? outAdt : baseAdt;
+                        MccvBakeTileResult bake = MccvMinimapBaker.BakeTileFile(
+                            source, png, outAdt, MccvBrightnessMode.Halved, warnings);
+                        if (bake.Baked)
+                        {
+                            mccvBakes++;
+                            if (!tiles.Contains(tile, StringComparer.Ordinal))
+                            {
+                                tiles.Add(tile);
+                                adtsWritten++;
+                            }
+                        }
+                        else
+                        {
+                            skipped++;
+                        }
+                    }
+                }
+            }
         }
 
-        return new ThreeWayApplyResult(adtsWritten, terrainApplied, pm4Deferred, skipped, tiles, warnings);
+        return new ThreeWayApplyResult(adtsWritten, terrainApplied, pm4Deferred, skipped, tiles, warnings, mccvBakes);
     }
 
     /// <summary>SHA-256 of a file, lowercase hex. Used by receipts and determinism checks.</summary>
@@ -303,11 +455,12 @@ public static class ThreeWayMergeEngine
             if (!IsTileId(tile)) continue;
 
             double? ssd = ReadDouble(row, "ssd") ?? ReadDouble(row, "cellSsd");
-            double? delta = ReadDouble(row, "wdlDeltaYd") ?? ReadDouble(row, "meanAbsZd");
+            double? gateDelta = ReadDouble(row, "wdlDeltaYd");
+            double? evidenceDelta = gateDelta ?? ReadDouble(row, "meanAbsZd");
             string transform = row.TryGetProperty("transform", out JsonElement t) && t.ValueKind == JsonValueKind.String
                 ? t.GetString() ?? "none"
                 : "none";
-            result[tile] = new LedgerRow(tile, ssd, delta, transform);
+            result[tile] = new LedgerRow(tile, ssd, gateDelta, evidenceDelta, transform);
         }
 
         return result;

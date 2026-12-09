@@ -17,9 +17,10 @@ PNG = WOW / "output" / "exports" / "atlas" / "three_way_merge_provenance.png"
 REVIEWS = WOW / "output" / "tmp" / "three-way-real" / "sampled-reviews"
 
 REQUIRED = ["tile", "x", "y", "status", "donorBuild", "donorMap", "donorTile", "window",
-            "transform", "cellSsd", "ghostStatus", "pm4File", "baseAdt", "decision"]
+            "transform", "cellSsd", "wdlDeltaYd", "ghostStatus", "pm4File", "baseAdt", "decision"]
 GHOST_VOCAB = {"rebuilt", "no-geometry", "not-ghost", "unknown"}
-STATUS_VOCAB = {"donor-proposed", "ghost-rebuilt", "ghost-no-geometry", "base-only", "no-PM4"}
+STATUS_VOCAB = {"donor-proposed", "over-tolerance", "ghost-rebuilt", "ghost-no-geometry",
+                "base-only", "no-PM4", "pm4-only"}
 
 
 def main() -> None:
@@ -48,6 +49,32 @@ def main() -> None:
     ghost_statuses = {t["ghostStatus"] for t in m["tiles"]}
     if not ghost_statuses <= GHOST_VOCAB:
         failures.append(f"unexpected ghostStatus values: {ghost_statuses - GHOST_VOCAB}")
+
+    # WDL gate (Slice D1): over-tolerance rows must carry wdlDeltaYd above the tolerance and
+    # stay visible; donor-proposed rows must be within it.
+    tolerance = m.get("notes", {}).get("toleranceYd")
+    if tolerance is None:
+        failures.append("notes.toleranceYd missing")
+    else:
+        over_rows = [t for t in m["tiles"] if t["status"] == "over-tolerance"]
+        bad_over = [t["tile"] for t in over_rows
+                    if t.get("wdlDeltaYd") is None or t["wdlDeltaYd"] <= tolerance]
+        if bad_over:
+            failures.append(f"over-tolerance rows without wdlDeltaYd > tolerance: {bad_over[:5]}")
+        bad_in = [t["tile"] for t in m["tiles"] if t["status"] == "donor-proposed"
+                  and t.get("wdlDeltaYd") is not None and t["wdlDeltaYd"] > tolerance]
+        if bad_in:
+            failures.append(f"donor-proposed rows above tolerance: {bad_in[:5]}")
+    pm4_only_notes = m.get("notes", {}).get("pm4OnlyTiles")
+    pm4_only_count = sum(1 for t in m["tiles"] if t["status"] == "pm4-only")
+    if pm4_only_notes != pm4_only_count:
+        failures.append(f"pm4-only count {pm4_only_count} != notes.pm4OnlyTiles {pm4_only_notes}")
+    donor_maps = m.get("notes", {}).get("donorMapsInLedger", [])
+    bad_donor = [t["tile"] for t in m["tiles"]
+                 if t["status"] in ("donor-proposed", "over-tolerance")
+                 and (t.get("donorMap") not in donor_maps or not t.get("donorBuild"))]
+    if bad_donor:
+        failures.append(f"ledger rows missing donorMap/donorBuild: {bad_donor[:5]}")
 
     sample = m.get("sample", {})
     sampled = sample.get("tiles", [])
@@ -88,6 +115,9 @@ def main() -> None:
           f"{dict(sorted(Counter(t['ghostStatus'] for t in m['tiles']).items()))}")
     print(f"decision distribution: "
           f"{dict(sorted(Counter(t['decision'] for t in m['tiles']).items()))}")
+    print(f"wdl gate: tolerance={tolerance} yd; over-tolerance tiles={m['counts'].get('over-tolerance', 0)}")
+    print(f"donorMapsInLedger: {', '.join(donor_maps)}")
+    print(f"pm4-only: tiles={pm4_only_count} == notes.pm4OnlyTiles={pm4_only_notes}")
     print(f"sample: seed={sample.get('seed')} population={sample.get('population')} "
           f"tiles={len(sampled)} (incl 0_0: {'0_0' in sampled})")
     print(f"sampled tiles: {', '.join(sorted(sampled))}")
