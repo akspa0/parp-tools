@@ -32,10 +32,31 @@ Phases are ordered. `[x]` requires a §9.2 receipt with real output.
 - [ ] T030 Run one era and the whole corpus; report per-era/per-tile counts.
 - [ ] T031 Receipt: index coverage, match rates, transfer counts, validate pass rate, lineage.
 
+## Phase 4 — Full data port into the proof map (Epic 311 amendment 2026-12-10)
+
+Operator finding: the MPRR-generated terrain looks good, but texturing from the original corpus,
+rebuilt ghost tiles and object placements are still missing from the proof map. This phase is bound
+by Epic 311 Slice I; Museum is an approved input for this amendment only (no Museum ADT terrain as a
+height source).
+
+- [ ] T040 Port MTEX/MCLY/MCAL/MCSH from `original_development` ADTs into the proof map for every
+      tile that carries them; report coverage and texture-file resolvability (loose overlay root or
+      client archive).
+- [ ] T041 Bring the 44 PM4-link ghost tiles with portal geometry into the proof map as rebuilt ADTs
+      (15 geometry-less tiles reported, not fabricated); provenance per tile.
+- [ ] T042 Carry MDDF/MODF object placements from the original corpus and approved Museum tiles into
+      the proof map; generated PM4-only tiles are terrain-only today — close that gap or report it.
+- [ ] T043 Emit `development.wdl` automatically with the WDT (Slice F wrote WDT only, breaking
+      spawn-area selection); final folder must be viewer-openable with WDT + WDL + ADTs + textures.
+- [ ] T044 Gates: `adt validate` 100%; WDT/WDL declared tile counts agree; per-field provenance for
+      terrain/texturing/ghost/objects; two runs SHA-256 identical; operator visual proof.
+
 ## Deferred (not in this phase)
 
-- Textures, layer masks/alpha and liquid transfer.
+- Liquid transfer.
 - Viewer data-source switch and regeneration buttons.
+- Donor texture transfer onto base tiles (Slice G) and approved-client ADT height adapter (D2) —
+  queued after Slice I.
 
 ## Open questions
 

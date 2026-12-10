@@ -90,6 +90,17 @@ Phases are ordered. `[x]` requires a §9.2 receipt with real output.
       59 tiles, `failures=0`**. Same receipt.
 - [ ] T042 Update the PM4 draft and `memory-bank/` with the final numbers.
 
+## Epic 311 Slice I-3 — object placement port (2026-12-10)
+
+Bound by Epic 311 amendment 2026-12-10. Operator finding: the proof map is missing objects. Museum
+is an approved input for this amendment only (no Museum ADT terrain as a height source).
+
+- [ ] T050 Carry MDDF/MODF object placements from the original corpus and approved Museum tiles into
+      the proof map; generated PM4-only tiles are terrain-only today — close that gap or report it
+      explicitly with counts.
+- [ ] T051 Verify: `adt validate` 100%; placement counts per source; two runs identical; operator
+      visual proof of objects in the viewer.
+
 ## Open questions
 
 - Q1: Does the donor `height_257` resolution match the development MCVT, or does sampling need a

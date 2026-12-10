@@ -66,6 +66,18 @@ Phases are ordered. `[x]` requires a §9.2 receipt with real output.
   yes (e.g. `25_34` dev base `-652.9` vs Museum `0.0`); the builder converts
   `devAbsolute - museumBase`, so the absolute terrain is exact.
 
+## Epic 311 Slice I-2 — ghost-tile rebuild port (2026-12-10)
+
+Bound by Epic 311 amendment 2026-12-10. Operator finding: the proof map does not bring over the
+rebuilt ghost tiles. Museum is an approved input for this amendment only (no Museum ADT terrain as a
+height source).
+
+- [ ] T060 Bring the 44 PM4-link ghost tiles with portal geometry into the proof map as rebuilt ADTs
+      (15 geometry-less tiles reported, not fabricated); per-tile provenance from PM4 links and/or
+      the approved Museum rebuild.
+- [ ] T061 Verify: `adt validate` 100% on the ghost tiles; WDT/WDL declare them; two runs identical;
+      operator visual proof of the rebuilt terrain.
+
 ## Residual gaps
 
 - 53 development ADTs are zero-byte placeholders; those tiles keep Museum terrain.

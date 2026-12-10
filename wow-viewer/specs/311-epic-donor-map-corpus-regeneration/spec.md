@@ -132,6 +132,52 @@ the tool MUST be regenerated from the approved clients' WDLs, not from the Museu
 6. Implementation via delegated slices; primary agent keeps architecture, conflict resolution and
    operator handoff.
 
+## Amendment 2026-12-10 — Full data port into the proof map
+
+Operator finding 2026-12-10: the MPRR-generated terrain now looks good, but the proof map is still
+incomplete — "maps that have data in the original corpus that are not being brought over — data
+like texturing is still missing... we are not bringing any ghost tiles rebuilt either, and we're
+missing objects too." This amendment binds the remaining work as **Slice I** and supersedes the
+"terrain only for now" scope in Spec 310 for the proof-map deliverable only.
+
+### Scope
+
+1. **Texturing from the original corpus.** Every tile whose `original_development` ADT carries
+   MTEX/MCLY/MCAL/MCSH must carry that data in the proof map. The current Museum overlay covers only
+   190 of the 222 generated tiles; the original corpus is the authority where it has data. Texture
+   BLPs must be resolvable by the viewer (loose overlay root or client archive) — report which.
+2. **Ghost tiles rebuilt.** The 44 PM4-link ghost tiles with portal geometry (15 have none) must be
+   present as rebuilt ADTs in the proof map, sourced from PM4 links and/or the operator-approved
+   Museum rebuild — not silently omitted.
+3. **Object placements.** MDDF/MODF from the original corpus and the operator-approved Museum tiles
+   must be carried into the proof map. Generated PM4-only tiles are terrain-only today; that is a
+   known gap, not an accepted end state.
+4. **Complete map folder.** The deliverable is a viewer-openable folder: `development.wdt` +
+   `development.wdl` + all ADTs + textures + objects. The WDL copy defect (Slice F wrote WDT only)
+   must not recur — the exporter must emit WDL automatically.
+
+### Gates
+
+- `adt validate` 100% on the final folder; WDT and WDL both present and declared tile counts agree.
+- Per-field provenance: for every tile, which source supplied terrain, texturing, ghost geometry and
+  objects; no field silently dropped.
+- Two runs SHA-256 identical; byte-level patching only; no `LkAdtReader`→`LkAdtWriter` round-trip on
+  existing tiles.
+- Operator owns the live viewer confirmation of texturing, ghost tiles and objects.
+
+### Slice I (new, after H)
+
+| Item | Owner | Write scope |
+|---|---|---|
+| I-1 original-corpus texture/alpha port | 310 | `PM4Terrain/` exporter + CLI + tests |
+| I-2 ghost-tile rebuild port | 308 | `PM4Terrain/` + `specs/308-…/evidence/` |
+| I-3 object placement port | 307 | `PM4Terrain/` + `specs/307-…/evidence/` |
+| I-4 complete-folder verification + WDL auto-copy | 311 | `PM4Terrain/` + `specs/311-…/evidence/` |
+
+No slice may edit `WorldScene`/`ViewerApp` or another spec's `tasks.md`. Museum is an approved input
+for this amendment only (MCCV copy, texture overlay, ghost rebuild, object source); no Museum ADT
+terrain is used as a height source.
+
 ## Validation commands
 
 ```powershell
