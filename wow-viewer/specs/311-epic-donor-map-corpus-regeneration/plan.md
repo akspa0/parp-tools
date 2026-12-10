@@ -120,7 +120,8 @@ A tile is not "done" until every row has a recorded source or an explicit "prese
 | `MDDF` | doodad placements | original → donor | rows appended/replaced; unique IDs preserved |
 | `MODF` | WMO placements | original → donor | rows appended/replaced; doodad refs stay in bounds |
 | `MFBO` | flight bounds | base | preserved verbatim (round-trip would drop it) |
-| `MH2O` | liquid surfaces | original → PM4 leaf / WL* → Museum partial guide | insert + `MHDR.ofsMH2O` fix; never fabricate a surface |
+| `MH2O` | liquid surfaces (WotLK+ format) | original → PM4 leaf / WL* → Museum partial guide | insert + `MHDR.ofsMH2O` fix; never fabricate a surface |
+| `MCLQ` | legacy per-chunk liquid (pre-WotLK / early LK) | 3.0.1 donors may carry this **instead of** MH2O; 3.3.5 used where 3.0.1 lacks the data | preserved verbatim; convert with `LiquidConverter.MclqToMh2o` only when the target needs MH2O |
 | `MCRF` / `MCSE` | render flags / sound emitters | base | preserved verbatim |
 
 ### Per-MCNK chunks (×256)
@@ -228,7 +229,7 @@ flowchart TD
         O2["MCVT 145 floats + MCNR 448 bytes<br/>terrain: original / donor / ghost / PM4<br/>MCNR recomputed from final MCVT"]
         O3["MTEX + MCLY + MCAL + MCSH<br/>texturing: original or donor"]
         O4["MMDX/MMID + MWMO/MWID + MDDF/MODF<br/>objects: original or donor<br/>skybox-bearing M2 + WMO ShowSkybox flag"]
-        O5["MH2O + MCLQ<br/>liquid: original / PM4 leaf / WL* / Museum guide"]
+        O5["MH2O + MCLQ<br/>liquid: original / PM4 leaf / WL* / Museum guide<br/>3.0.1 donors may carry MCLQ, 3.3.5 MH2O<br/>preserve native format; convert only if required"]
         O6["MCCV + MCLV<br/>vertex colour: original / minimap / Museum guide<br/>written LAST"]
         O7["MCSE/MCMS/MCRW/MCBB/MCMT + MFBO<br/>preserved from base; never defaulted"]
         O0 --> O1 --> O2 --> O3 --> O4 --> O5 --> O6 --> O7
@@ -252,7 +253,7 @@ flowchart TD
 - `MCVT`/`MCNR`: heights from the winning terrain source, normals recomputed from those exact heights; chunk edges continuous; hole flags preserved (PM4 underground paths).
 - `MTEX`/`MCLY`/`MCAL`: original names where present, donor fill where original has none; `NLayers` consistent with `MCLY`.
 - `MDDF`/`MODF`: original placements where present, donor fill otherwise; name tables and indices consistent; skybox-bearing M2 and WMO `ShowSkybox` flag intact.
-- `MH2O`: original surface where present, else PM4 grounded leaf or WL* prior; Museum partial only as a guide; never fabricated.
+- `MH2O`/`MCLQ`: original surface where present, else PM4 grounded leaf or WL* prior; Museum partial only as a guide; 3.0.1 donors may carry MCLQ where 3.3.5 carries MH2O — preserve the native format and convert only if the target requires it; never fabricated.
 - `MCCV`: original colours where present, else minimap bake; written last so it reflects final terrain/liquid.
 - `MCSE`/`MCMS`/`MCRW`/`MCBB`/`MCMT`/`MFBO`: byte-identical to base — these are the fields a partial output would silently drop, and G3s exists to catch that.
 
@@ -264,7 +265,7 @@ flowchart TD
 | `MTEX` / `MCLY` / `MCAL` / `MCSH` | original when present; donor fills missing texturing | original tiles usually have none — donor-fill is the common case |
 | `MCCV` | original when present; minimap bake; Museum byte copy as guide only | Museum is not a wholesale MCCV source |
 | `MDDF` / `MODF` | original when present; donor fills missing objects | original tiles usually have none |
-| `MH2O` | original when present; PM4 liquid leaf / WL* prior; Museum MH2O partial as guide | never fabricate a surface |
+| `MH2O` / `MCLQ` | original when present; PM4 liquid leaf / WL* prior; Museum partial as guide; **3.0.1 donors may supply MCLQ where 3.3.5 supplies MH2O** | never fabricate a surface; preserve the donor's native format, convert only when the target requires it |
 | Ghost geometry | PM4 portal rebuild, then patched like any other low-res terrain | 15 no-geometry tiles stay anchor-only |
 
 ## Sub-ADT window sizes (operator direction)
