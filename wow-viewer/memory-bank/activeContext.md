@@ -5,6 +5,15 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **Epic 311 T015 — terrain harvest lane (2026-12-10, DONE at source/evidence level).**
+   New `TerrainHarvestLane.cs` + `harvest-terrain` CLI emit a development-frame 257×257 lattice,
+   256×448 MCNR bytes and per-tile provenance (source, SSD, `wdlDeltaYd`, transform, window, hashes)
+   as **candidate data only** — no merged ADT, no writer fork. Bounded 9-tile real run: 2 original,
+   5 donor, 1 ghost, 1 original (`16_40` via repaired base); 0 `.adt` files in either output root.
+   Build 0 errors; focused tests 3/3. Receipt
+   `specs/311-epic-donor-map-corpus-regeneration/evidence/terrain-harvest-lane-2026-12-10.md`.
+   **Open:** `GeneratedWdlMprr` path wired but unexercised (no tile lacked both ledger and ghost);
+   live WDL+MPRL resolver inputs remain a later slice. Operator visual proof owed.
 - **Epic 311 T004–T006 — Phase 0 minimap quick filter + PM4 object mask (2026-12-10, DONE at source/evidence level).**
    New `data-harvester/scripts/phase0_quick_filter.py` (529 lines) reuses `multi_era_donor_matcher`
    (32×32 RGB+gradient cosine, era priority, 0.90), `teacher_prior` mask chain and `asset_matcher`

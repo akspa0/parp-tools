@@ -59,7 +59,7 @@ description: "Task list for Epic 311 unified donor-map regeneration"
 
 **Independent Test**: For each lane, non-target fields are byte-identical to the source (G2).
 
-- [ ] T015 [P] [US1] Terrain lane: sample donor MCVT/MCNR including ghost low-res terrain via `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/DonorHeight257Sampler.cs`
+- [x] T015 [P] [US1] Terrain lane: sample donor MCVT/MCNR including ghost low-res terrain via `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/DonorHeight257Sampler.cs` — new `TerrainHarvestLane` + `harvest-terrain` CLI emit a development-frame 257×257 lattice, MCNR bytes and per-tile provenance as candidate data only (no merged ADT); receipt: [`terrain-harvest-lane-2026-12-10.md`](evidence/terrain-harvest-lane-2026-12-10.md)
 - [ ] T016 [P] [US1] Texture/alpha lane: harvest MTEX/MCLY/MCAL/MCSH from `original_development` first, donor second, via `wow-viewer/src/core/WowViewer.Core.IO/Maps/AdtTextureReader.cs`
 - [ ] T017 [P] [US1] MCCV lane: minimap bake via `wow-viewer/src/core/WowViewer.Core.IO/Maps/MccvMinimapBaker.cs`, Museum byte copy as guide only
 - [ ] T018 [P] [US1] Object lane: harvest MMDX/MMID/MWMO/MWID/MDDF/MODF via `wow-viewer/src/core/WowViewer.Core.IO/Maps/AdtPlacementEditor.cs`
