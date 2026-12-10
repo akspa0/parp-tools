@@ -32,6 +32,14 @@ public sealed record ThreeWayMccvProposeOptions(
     string Map,
     IReadOnlyList<string>? TileFilter = null);
 
+/// <summary>
+/// Inputs for the Epic 311 T023 unified propose phase: one review file per tile covering every
+/// field resolved from the terrain and field harvest manifests. No ADT is written.
+/// </summary>
+public sealed record UnifiedProposeOptions(
+    string TerrainManifestPath, string FieldManifestPath, string BaseDirectory,
+    string OutputDirectory, string Map, IReadOnlyList<string>? TileFilter = null);
+
 /// <summary>Inputs for the operator-gated write phase.</summary>
 public sealed record ThreeWayApplyOptions(
     string ProposalsDirectory,
@@ -522,5 +530,130 @@ public static class ThreeWayMergeEngine
             pos += 8 + size;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Epic 311 T023: manifest-driven unified propose. Resolves one winner per field per tile via
+    /// <see cref="UnifiedMergeService.ResolveFromManifests"/> and emits ONE
+    /// <see cref="ThreeWayProposalFile"/> per tile covering ALL resolved fields (one item per
+    /// winner). Every item is <c>decision: pending</c>. Writes ZERO ADTs; the returned
+    /// <see cref="ThreeWayProposeResult.AdtFilesWritten"/> is a real on-disk <c>*.adt</c> count.
+    /// </summary>
+    public static ThreeWayProposeResult ProposeUnified(UnifiedProposeOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.TerrainManifestPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.FieldManifestPath);
+        if (!File.Exists(options.TerrainManifestPath)) throw new FileNotFoundException("terrain-manifest", options.TerrainManifestPath);
+        if (!File.Exists(options.FieldManifestPath)) throw new FileNotFoundException("field-manifest", options.FieldManifestPath);
+
+        var warnings = new List<string>();
+        IReadOnlyList<UnifiedFieldWinner> winners = UnifiedMergeService.ResolveFromManifests(
+            options.TerrainManifestPath, options.FieldManifestPath, options.TileFilter);
+
+        Directory.CreateDirectory(options.OutputDirectory);
+
+        // The review schema requires non-empty provenance for whichever sources the items use.
+        // The manifests are the only provenance available at propose time, so they are recorded
+        // verbatim; no ADT, PM4 or minimap payload is read or written here.
+        string baseSource = string.IsNullOrWhiteSpace(options.BaseDirectory) ? "." : options.BaseDirectory;
+        var sources = new ThreeWayProposalSources(
+            baseSource,
+            options.TerrainManifestPath,
+            new ThreeWayDonorSource(
+                "unified-manifest", options.Map, options.TerrainManifestPath, options.FieldManifestPath),
+            options.FieldManifestPath);
+
+        var byTile = new Dictionary<string, List<UnifiedFieldWinner>>(StringComparer.Ordinal);
+        foreach (UnifiedFieldWinner winner in winners)
+        {
+            if (winner is null) continue;
+            if (!byTile.TryGetValue(winner.Tile, out List<UnifiedFieldWinner>? list))
+                byTile[winner.Tile] = list = [];
+            list.Add(winner);
+        }
+
+        var written = new List<string>();
+        foreach (string tile in byTile.Keys.OrderBy(static t => t, StringComparer.Ordinal))
+        {
+            if (!IsTileId(tile))
+            {
+                warnings.Add($"{tile}: invalid tile id, skipped");
+                continue;
+            }
+
+            var items = new List<ThreeWayProposalItem>();
+            foreach (UnifiedFieldWinner winner in byTile[tile])
+            {
+                string source = MapUnifiedSource(winner.Source);
+                string action = MapUnifiedAction(winner.Decision);
+                string id = SanitizeProposalId($"{winner.Field}-{tile}");
+
+                if (!ThreeWayProposalFile.AllowedFields.Contains(winner.Field, StringComparer.Ordinal)
+                    || !ThreeWayProposalFile.AllowedSources.Contains(source, StringComparer.Ordinal)
+                    || !ThreeWayProposalFile.AllowedActions.Contains(action, StringComparer.Ordinal))
+                {
+                    warnings.Add($"{tile}/{winner.Field}: invalid row (field={winner.Field}, source={source}, action={action}), skipped");
+                    continue;
+                }
+
+                // The review evidence schema has no free-form string member, so the winner's
+                // reason and hashes are not representable here; the standard null evidence with
+                // transform "none" is used, matching the existing PM4/MCCV propose paths.
+                items.Add(new ThreeWayProposalItem(
+                    id, winner.Field, source, action,
+                    new ThreeWayProposalEvidence(null, null, "none", null),
+                    ThreeWayProposalFile.DecisionPending));
+            }
+
+            if (items.Count == 0)
+            {
+                warnings.Add($"{tile}: no valid rows, no review file written");
+                continue;
+            }
+
+            var file = new ThreeWayProposalFile(
+                ThreeWayProposalFile.CurrentSchemaVersion, options.Map, sources, tile, items);
+
+            IReadOnlyList<string> errors = ThreeWayProposalFile.Validate(file);
+            if (errors.Count > 0)
+            {
+                warnings.Add($"{tile}: generated review failed validation: {string.Join("; ", errors)}");
+                continue;
+            }
+
+            string outPath = Path.Combine(options.OutputDirectory, $"{tile}.json");
+            File.WriteAllText(outPath, ThreeWayProposalFile.ToJson(file), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            written.Add(tile);
+        }
+
+        int adtCount = Directory.EnumerateFiles(options.OutputDirectory, "*.adt", SearchOption.AllDirectories).Count();
+        return new ThreeWayProposeResult(written.Count, adtCount, written, warnings);
+    }
+
+    /// <summary>Winner sources are already allowed values; fall back to <c>base</c> defensively.</summary>
+    private static string MapUnifiedSource(string? source)
+        => source is not null && ThreeWayProposalFile.AllowedSources.Contains(source, StringComparer.Ordinal)
+            ? source
+            : "base";
+
+    /// <summary>Maps a precedence decision to an allowed review action.</summary>
+    private static string MapUnifiedAction(string? decision)
+        => decision switch
+        {
+            "replaced" => "replace",
+            "filled-missing" => "fill",
+            "kept-base" => "keep",
+            "deferred" => "preserve",
+            _ => "keep"
+        };
+
+    /// <summary>Keeps only <c>[A-Za-z0-9_.-]</c> in a proposal id.</summary>
+    private static string SanitizeProposalId(string value)
+    {
+        var sb = new StringBuilder(value.Length);
+        foreach (char ch in value)
+            sb.Append(char.IsAsciiLetterOrDigit(ch) || ch is '_' or '.' or '-' ? ch : '_');
+        return sb.ToString();
     }
 }

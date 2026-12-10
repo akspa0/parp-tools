@@ -5,6 +5,18 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **Epic 311 T021–T024 — unified merge service / US2 safe crossing (2026-12-10, DONE at source/evidence level).**
+   New `UnifiedMergeService.cs` (938 lines) holds the 28-field precedence table, manifest-driven winner
+   resolution and fixed byte-level write order (terrain → liquid → texture → objects → MCCV last), reusing
+   `PatchTileTerrainFromHeight257`, `FillMissingMh2oFromPm4` and `MccvMinimapBaker.BakeTileFile`.
+   `ThreeWayProposal` allowed-value arrays expanded to supersets (old files still validate);
+   `ThreeWayMergeEngine.ProposeUnified` emits one 28-field review file per tile with zero ADTs; new
+   `merge-unified --propose|--apply` CLI. Real 12-tile propose: 12 files, 336 proposals, 0 ADTs.
+   Bounded 2-tile apply: 22 accepted → 2 ADTs, `adt validate` 2/2, non-target identity 0 diffs,
+   two-run SHA-256 identical. Build 0 errors; focused tests 27/27. Receipt
+   `specs/311-epic-donor-map-corpus-regeneration/evidence/unified-merge-service-2026-12-10.md`.
+   **Open:** MCLY/MCAL/MCSH per-MCNK rewrite deferred to the texture lane; no grounded PM4 liquid on the
+   sampled tiles (MH2O kept from base); T025–T027 and all US3 tasks remain open; operator live-viewer proof owed.
 - **Epic 311 T015 — terrain harvest lane (2026-12-10, DONE at source/evidence level).**
    New `TerrainHarvestLane.cs` + `harvest-terrain` CLI emit a development-frame 257×257 lattice,
    256×448 MCNR bytes and per-tile provenance (source, SSD, `wdlDeltaYd`, transform, window, hashes)

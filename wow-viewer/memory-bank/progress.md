@@ -4,6 +4,29 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-10 — Epic 311 T021–T024: unified merge service (US2 safe crossing)
+
+Three delegated slices (service + schema, propose, CLI), primary-integrated and verified.
+
+- New `UnifiedMergeService.cs` (938 lines): 28-field precedence table, manifest-driven winner
+  resolution, byte-level `ReplaceTopLevelChunk`, and fixed apply order terrain → liquid →
+  texture → objects → MCCV last. Reuses `PatchTileTerrainFromHeight257`, `FillMissingMh2oFromPm4`
+  and `MccvMinimapBaker.BakeTileFile`; no writer fork, no reader/writer round-trip.
+- `ThreeWayProposal` allowed-value arrays expanded to supersets (old review files still validate);
+  `ThreeWayMergeEngine.ProposeUnified` emits one 28-field review file per tile with zero ADTs;
+  new `merge-unified --propose|--apply` CLI with runtime-only path arguments.
+- Integration fixes: terrain lattices resolved from the terrain manifest's own directory (US1
+  wrote them to a sibling root); PM4 matching by parsed coordinates so `development_00_00.pm4`
+  matches tile `0_0` without matching `10_0`; MCCV falls back to the proven baker when the base
+  has no equal-length MCCV subchunk.
+- Real 12-tile propose: 12 review files, 336 proposals, 0 ADTs. Bounded 2-tile apply: 22 accepted
+  → 2 ADTs, 34 skipped → 0 writes; `adt validate` 2/2; non-target identity 0 diffs (256/256 MCNK
+  structural headers and 256/256 non-target subchunk sets per tile); two-run SHA-256 identical.
+- Build exit 0 (0 errors); focused tests 27/27. Receipt:
+  `specs/311-epic-donor-map-corpus-regeneration/evidence/unified-merge-service-2026-12-10.md`.
+- **Open:** MCLY/MCAL/MCSH per-MCNK rewrite deferred to the texture lane; no grounded PM4 liquid
+  on sampled tiles (MH2O kept from base); T025–T027 and US3 remain open; operator visual proof owed.
+
 ## 2026-12-10 — Epic 311 T004–T006: Phase 0 minimap quick filter + PM4 object mask
 
 Two delegated slices (Python quick filter; C# PM4 mask builder), primary-verified.

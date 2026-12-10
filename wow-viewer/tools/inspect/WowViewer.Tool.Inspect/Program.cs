@@ -92,6 +92,9 @@ switch (area)
 	case "pm4-investigation":
 		WowViewer.Tool.Inspect.Pm4InvestigationCommandSupport.Run(tail);
 		break;
+	case "merge-unified":
+		WowViewer.Tool.Inspect.UnifiedMergeSupport.Run(tail);
+		break;
 	case "restore-unauthored":
 		WowViewer.Tool.Inspect.Pm4RestoreUnauthoredSupport.Run(tail);
 		break;

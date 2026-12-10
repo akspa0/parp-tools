@@ -48,9 +48,10 @@ public sealed record ThreeWayProposalFile(
     public const string DecisionAccept = "accept";
     public const string DecisionReject = "reject";
 
-    public static readonly string[] AllowedFields = ["MCVT", "MCNR", "MH2O", "MCCV", "ghost-geometry", "object-anchor"];
-    public static readonly string[] AllowedSources = ["donor", "pm4", "minimap"];
-    public static readonly string[] AllowedActions = ["replace", "fill", "add"];
+    public static readonly string[] AllowedFields = [.. UnifiedFields.All];
+    public static readonly string[] AllowedSources =
+        ["donor", "pm4", "minimap", "original", "generated", "museum-guide", "base"];
+    public static readonly string[] AllowedActions = ["replace", "fill", "add", "keep", "preserve", "convert"];
     public static readonly string[] AllowedDecisions = [DecisionPending, DecisionAccept, DecisionReject];
     public static readonly string[] AllowedTransforms =
     [
