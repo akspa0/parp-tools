@@ -4,6 +4,30 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-10 — Epic 311 T004–T006: Phase 0 minimap quick filter + PM4 object mask
+
+Two delegated slices (Python quick filter; C# PM4 mask builder), primary-verified.
+
+- New `data-harvester/scripts/phase0_quick_filter.py` (529 lines) wires the existing
+  `multi_era_donor_matcher` primitives, the unchanged `teacher_prior` mask chain and
+  `asset_matcher` as two discriminators. No primitive modified; no new matcher.
+- Bounded real run (24 tiles, real dev + 736/988 donor minimaps, 37 v60 object-mask zarr stores,
+  5,841-asset library with 512 captures materialised): **easy=0, hard=24, total=24,
+  rowCountCheck=PASS**. 16/24 clear the 0.90 minimap threshold; 11 have a real object mask;
+  max agreement 0.4118 < 0.50 floor. Hard reasons: minimap 8, missing mask 13, agreement 11
+  (rows may carry two). No threshold lowered; hard tiles recorded, not dropped.
+- `AdtPm4MaskBuilder.cs` 324→427 lines: `TryBuildWithObjects` adds a 257×257 object-footprint
+  mask from MSUR surfaces grouped by `Pm4ObjectSegmentBuilder` identity; `TryBuild` delegates
+  with `out _` so legacy masks/return are unchanged. New focused test 1/1 (shape, determinism,
+  tile-boundedness, object⊆building, legacy equality).
+- Build `dotnet build wow-viewer/WowViewer.slnx -c Debug` exit 0, 0 errors, 18 pre-existing warnings.
+- Required Titi PM4 upstream check: 72,665 bytes vs 19,889 snapshot, 823 insertions/215 deletions;
+  delta at `specs/279-decode-pm4-format/evidence/titi-upstream-delta-2026-12-10.md`. No naming or
+  semantics change affecting T005.
+- Receipt: `specs/311-epic-donor-map-corpus-regeneration/evidence/phase0-quick-filter-and-pm4-object-mask-2026-12-10.md`.
+- **Open:** no 3.3.5/development-native object mask; cross-era asset scores may be conservative;
+  operator decides agreement floor or supplies masks, then re-run. No runtime/visual proof.
+
 ## 2026-12-10 — Epic 311 Slice D2: terrain (MCVT/MCNR) donor transfer proof + WRONG-TURN correction on texture direction
 
 **The true goal of the week's Epic 311 restoration:** merge from `original_development` + PM4 MPRR data +

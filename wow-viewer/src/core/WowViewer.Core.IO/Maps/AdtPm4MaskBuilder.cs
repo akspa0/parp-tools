@@ -1,4 +1,5 @@
 using System.Numerics;
+using WowViewer.Core.PM4.Matching;
 using WowViewer.Core.PM4.Models;
 using WowViewer.Core.PM4.Research;
 using WowViewer.Core.PM4.Services;
@@ -6,9 +7,9 @@ using WowViewer.Core.PM4.Services;
 namespace WowViewer.Core.IO.Maps;
 
 /// <summary>
-/// Rasterizes PM4 path and building-footprint data onto 257×257 masks for a single ADT tile.
-/// Scans the entire map directory for all PM4 files (MdxViewer pattern) and rasterizes
-/// any geometry that falls within the target tile.
+/// Rasterizes PM4 path, building-footprint, MPRL portal and object-footprint data onto 257×257
+/// masks for a single ADT tile. Scans the entire map directory for all PM4 files (MdxViewer
+/// pattern) and rasterizes any geometry that falls within the target tile.
 /// </summary>
 public static class AdtPm4MaskBuilder
 {
@@ -23,11 +24,54 @@ public static class AdtPm4MaskBuilder
     /// <param name="buildingFootprintMask">Output 257×257 building footprint mask (0.0–1.0).</param>
     /// <param name="mprlMask">Output 257×257 MPRL portal mask (1.0 = portal region, 0.0 = none).</param>
     /// <returns>True if any PM4 data was found and rasterized.</returns>
+    /// <remarks>
+    /// The object-footprint mask is additive: it is produced by <see cref="TryBuildWithObjects"/>
+    /// but does not participate in this method's return value, so existing callers keep exactly the
+    /// behaviour they had before the object mask existed.
+    /// </remarks>
     public static bool TryBuild(string adtPath, out float[,]? pathMask, out float[,]? buildingFootprintMask, out float[,]? mprlMask)
+        => TryBuildWithObjects(adtPath, out pathMask, out buildingFootprintMask, out mprlMask, out _);
+
+    /// <summary>
+    /// Reads all PM4 files in the map directory and produces path, building, MPRL portal and PM4
+    /// object-footprint masks for the given ADT tile.
+    /// </summary>
+    /// <param name="adtPath">Full path to the root ADT file.</param>
+    /// <param name="pathMask">Output 257×257 path mask (1.0 = path, 0.0 = no path).</param>
+    /// <param name="buildingFootprintMask">Output 257×257 building footprint mask (0.0–1.0).</param>
+    /// <param name="mprlMask">Output 257×257 MPRL portal mask (1.0 = portal region, 0.0 = none).</param>
+    /// <param name="objectFootprintMask">Output 257×257 PM4 object-footprint mask (1.0 = object surface, 0.0 = none).</param>
+    /// <returns>True if any path, building or MPRL data was rasterized — unchanged from <see cref="TryBuild"/>.</returns>
+    /// <remarks>
+    /// <para><b>Object source signal.</b> MSUR surfaces grouped into object components by
+    /// <see cref="Pm4ObjectSegmentBuilder"/>, which keys non-zero <c>CK24</c> objects and splits the
+    /// zero-<c>CK24</c> remainder by <c>(GroupKey, AttributeMask)</c> and MSLK link identity. Each
+    /// component's surface triangles are rasterized into this mask. MDBI/MDBF/MDOS/MDSF are
+    /// destructible-building metadata, not placements, and are deliberately not used.</para>
+    ///
+    /// <para><b>Coordinate convention.</b> Identical to the existing MSUR building branch: each MSVT
+    /// vertex is converted with <see cref="Pm4CoordinateService.Pm4LocalToAdtPlacement(Vector3,int,int)"/>,
+    /// filtered by <see cref="IsWithinTile"/> against the corner-relative tile box
+    /// (<c>tileX * TileSize</c> … <c>(tileX + 1) * TileSize</c>), and projected with
+    /// <see cref="WorldToPixelX"/>/<see cref="WorldToPixelY"/> reading <c>.X</c>/<c>.Z</c> as the
+    /// horizontal pair. No placement-fit or renderer transform is applied, so the mask stays in the
+    /// same unverified corner-relative space as the three existing masks. The MPRL branch's raw
+    /// components are left untouched.</para>
+    ///
+    /// <para>Rasterization writes are order-independent max assignments, so the mask is deterministic
+    /// even though <see cref="Directory.GetFiles(string,string,SearchOption)"/> does not promise an order.</para>
+    /// </remarks>
+    public static bool TryBuildWithObjects(
+        string adtPath,
+        out float[,]? pathMask,
+        out float[,]? buildingFootprintMask,
+        out float[,]? mprlMask,
+        out float[,]? objectFootprintMask)
     {
         pathMask = null;
         buildingFootprintMask = null;
         mprlMask = null;
+        objectFootprintMask = null;
 
         if (!TryParseAdtTileCoords(adtPath, out int tileX, out int tileY))
             return false;
@@ -53,9 +97,11 @@ public static class AdtPm4MaskBuilder
         float[,] path = new float[TileHeightmapSize, TileHeightmapSize];
         float[,] building = new float[TileHeightmapSize, TileHeightmapSize];
         float[,] mprl = new float[TileHeightmapSize, TileHeightmapSize];
+        float[,] objects = new float[TileHeightmapSize, TileHeightmapSize];
         bool anyPath = false;
         bool anyBuilding = false;
         bool anyMprl = false;
+        bool anyObject = false;
 
         foreach (string pm4Path in pm4Files)
         {
@@ -181,6 +227,62 @@ public static class AdtPm4MaskBuilder
                     anyMprl = true;
                 }
             }
+
+            // ── Rasterize PM4 object-component surface footprints ────────────
+            // Source signal: MSUR surfaces grouped into object components by
+            // Pm4ObjectSegmentBuilder (CK24 / GroupKey+AttributeMask / MSLK link identity).
+            // Coordinate convention: the same corner-relative space as the MSUR building branch.
+            try
+            {
+                IReadOnlyList<Pm4BuiltObjectSegment> segments = Pm4ObjectSegmentBuilder.Build(doc, tileX, tileY);
+                foreach (Pm4BuiltObjectSegment segment in segments)
+                {
+                    foreach (Pm4ObjectSegmentSurface surface in segment.Surfaces)
+                    {
+                        if ((uint)surface.SurfaceIndex >= (uint)known.Msur.Count)
+                            continue;
+
+                        Pm4MsurEntry msur = known.Msur[surface.SurfaceIndex];
+                        int firstIdx = (int)msur.MsviFirstIndex;
+                        int count = msur.IndexCount;
+                        if (firstIdx < 0 || count < 3 || firstIdx + count > known.Msvi.Count)
+                            continue;
+
+                        var positions = new List<Vector3>(count);
+                        for (int i = 0; i < count; i++)
+                        {
+                            uint msviIdx = known.Msvi[firstIdx + i];
+                            if (msviIdx < known.Msvt.Count)
+                                positions.Add(known.Msvt[(int)msviIdx]);
+                        }
+
+                        if (positions.Count < 3)
+                            continue;
+
+                        var tilePositions = new List<Vector3>(positions.Count);
+                        foreach (Vector3 localPos in positions)
+                        {
+                            Vector3 adtPos = Pm4CoordinateService.Pm4LocalToAdtPlacement(localPos, tileX, tileY);
+                            if (IsWithinTile(adtPos, tileX, tileY))
+                                tilePositions.Add(adtPos);
+                        }
+
+                        if (tilePositions.Count < 3)
+                            continue;
+
+                        anyObject = true;
+                        for (int i = 0; i + 2 < tilePositions.Count; i += 3)
+                        {
+                            RasterizeTriangle(objects, tilePositions[i], tilePositions[i + 1], tilePositions[i + 2], tileX, tileY);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Object segmentation is research-grade; a malformed file must not break the
+                // three established masks. Leave this file's object contribution empty.
+            }
         }
 
         if (anyPath)
@@ -189,6 +291,8 @@ public static class AdtPm4MaskBuilder
             buildingFootprintMask = building;
         if (anyMprl)
             mprlMask = mprl;
+        if (anyObject)
+            objectFootprintMask = objects;
 
         return anyPath || anyBuilding || anyMprl;
     }

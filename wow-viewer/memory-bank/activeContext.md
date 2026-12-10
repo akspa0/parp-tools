@@ -5,6 +5,17 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **Epic 311 T004–T006 — Phase 0 minimap quick filter + PM4 object mask (2026-12-10, DONE at source/evidence level).**
+   New `data-harvester/scripts/phase0_quick_filter.py` (529 lines) reuses `multi_era_donor_matcher`
+   (32×32 RGB+gradient cosine, era priority, 0.90), `teacher_prior` mask chain and `asset_matcher`
+   as two discriminators; writes a classification ledger only. Bounded 24-tile real run:
+   **easy=0, hard=24, 24/24 rows (no drops)**; 16 clear the minimap threshold, 11 have a real
+   donor object mask, max agreement 0.4118 < 0.50 floor — zero easy is honest, no gate lowered.
+   `AdtPm4MaskBuilder.cs` 324→427 lines adds `TryBuildWithObjects` with an identity-grouped MSUR
+   object-footprint mask; legacy `TryBuild` unchanged. Build 0 errors; focused test 1/1.
+   Receipt `specs/311-epic-donor-map-corpus-regeneration/evidence/phase0-quick-filter-and-pm4-object-mask-2026-12-10.md`.
+   **Open:** no 3.3.5/development-native object mask; 0.5.3 asset library vs 3.0.1 masks may be
+   conservative; operator decides agreement floor or supplies masks, then re-run. No runtime/visual proof.
 - **Epic 311 T007–T009 — self-donor anchor fix + non-vacuous proof (2026-12-10, DONE).**
    Root cause: `ApprovedClientAdtAdapter` forced `anchor = development tile` for self-donor rows, but
    ledger `windowX/windowY` are absolute donor-WDL positions; 709/1,095 self-donor rows sampled the
