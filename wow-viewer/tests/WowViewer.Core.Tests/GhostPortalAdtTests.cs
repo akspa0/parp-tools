@@ -88,6 +88,47 @@ public sealed class GhostPortalAdtTests
         }
     }
 
+    [Fact]
+    public void SharedByteLevelPatch_ChangesOnlyMcvtAndMcnrOnGhostLayout()
+    {
+        // T013: the ghost ADT layout (MCIN + MCNK + MCVT + MCNR) must be patchable through the
+        // same byte-level path used for WDL / original / MPRR terrain. No reader/writer round-trip.
+        string dir = Path.Combine(Path.GetTempPath(), "ghost-portal-patch-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            byte[] source = MakeAdt();
+            string sourcePath = Path.Combine(dir, "development_1_2.adt");
+            string outPath = Path.Combine(dir, "patched.adt");
+            File.WriteAllBytes(sourcePath, source);
+
+            string before = GhostPortalAdtWriter.ComputeNonMeshHash(source);
+            var donor = new float[257, 257];
+            for (int y = 0; y < 257; y++)
+                for (int x = 0; x < 257; x++)
+                    donor[y, x] = 10.0f;
+
+            var warnings = new List<string>();
+            (int replaced, int kept) = MuseumPm4MapMerger.PatchTileTerrainFromHeight257(
+                sourcePath, donor, outPath, warnings);
+
+            Assert.Equal(1, replaced);
+            Assert.Equal(0, kept);
+            byte[] patched = File.ReadAllBytes(outPath);
+            Assert.Equal(before, GhostPortalAdtWriter.ComputeNonMeshHash(patched));
+
+            int mcvtPayload = McnkOffset + (256 * 16) + 8 + 0x80 + 8;
+            Assert.Equal(10.0f, BinaryPrimitives.ReadSingleLittleEndian(patched.AsSpan(mcvtPayload)));
+            Assert.NotEqual(
+                BinaryPrimitives.ReadSingleLittleEndian(source.AsSpan(mcvtPayload)),
+                BinaryPrimitives.ReadSingleLittleEndian(patched.AsSpan(mcvtPayload)));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     private static GhostPortalAdtResult MakeResult(string dir) => new(
         dir,
         Path.Combine(dir, GhostPortalAdtWriter.ManifestFileName),
