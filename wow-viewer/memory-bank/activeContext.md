@@ -5,6 +5,18 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **Epic 311 T007–T009 — self-donor anchor fix + non-vacuous proof (2026-12-10, DONE).**
+   Root cause: `ApprovedClientAdtAdapter` forced `anchor = development tile` for self-donor rows, but
+   ledger `windowX/windowY` are absolute donor-WDL positions; 709/1,095 self-donor rows sampled the
+   wrong ADT. Fixed to `FloorDiv(window, 16)` for **all** rows (no stand-in guarantee kept). Added a
+   cross-tile regression test (`16_40`: window `(257,630)` → anchor `(16,39)` ≠ dev `(16,40)`) that
+   fails on the old anchor. Non-vacuous proof on `16_40`: output SHA-256 `dcbe56a9…` ≠ base
+   `0d7d4017…`; `adt validate` 1/1; edge continuity 2160/2160 exact per axis and 576 across-tile
+   edges max|dZ|=0.000004. Build 0 errors; focused tests 11/11. **Data caveat:** the base corpus's
+   `16_39`/`16_40` ADTs have zeroed MCNK offsets, so a staged copy under `output/tmp/` had its two
+   header offset fields repaired before the proof; without that repair the result is vacuous.
+   Receipt `specs/311-epic-donor-map-corpus-regeneration/evidence/self-donor-anchor-fix-nonvacuous-2026-12-10.md`.
+   **Open:** operator live-viewer proof; decide authority of flat-header corpus ADTs; non-identity D4 rows untested.
 - **Epic 311 Slice D2 — terrain (MCVT/MCNR) donor transfer + texture direction (2026-12-10).**
   **Goal:** restore to a **single set of LK ADTs** (root `Adt`, 128-byte-header MCNK), merging from
   `original_development` + PM4 MPRR data + on-disk approved clients. We do **NOT** write split

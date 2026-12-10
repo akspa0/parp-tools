@@ -171,11 +171,12 @@ public static class ApprovedClientAdtAdapter
         bool selfDonor = string.Equals(row.DonorMap, SelfDonorMap, StringComparison.OrdinalIgnoreCase)
                          && string.Equals(row.DonorBuild, SelfDonorBuild, StringComparison.OrdinalIgnoreCase);
 
-        (int devX, int devY) = ParseTileId(row.DevelopmentTile);
-        // Self-donor rows point at the loose original-development ADT of the development tile itself;
-        // approved-client rows point at the tile containing the matched WDL window.
-        int anchorX = selfDonor ? devX : FloorDiv(row.WindowX, WindowPitch);
-        int anchorY = selfDonor ? devY : FloorDiv(row.WindowY, WindowPitch);
+        // The ledger's windowX/windowY are ABSOLUTE positions in the donor WDL field, so the anchor
+        // tile is the tile containing that window for EVERY row — including self-donor rows. Forcing
+        // the development tile for self-donor rows sampled the wrong ADT whenever the window tile
+        // differed from the development tile (709 of 1,095 self-donor rows).
+        int anchorX = FloorDiv(row.WindowX, WindowPitch);
+        int anchorY = FloorDiv(row.WindowY, WindowPitch);
 
         string cache = cacheDirectory ?? DefaultCacheDirectory();
         Directory.CreateDirectory(cache);
@@ -321,16 +322,6 @@ public static class ApprovedClientAdtAdapter
 
     private static string BuildVirtualPath(string donorMap, int tx, int ty)
         => $"World\\Maps\\{donorMap}\\{donorMap}_{tx}_{ty}.adt";
-
-    private static (int X, int Y) ParseTileId(string tile)
-    {
-        string[] parts = tile.Split('_');
-        if (parts.Length != 2
-            || !int.TryParse(parts[0], out int x)
-            || !int.TryParse(parts[1], out int y))
-            throw new ArgumentException($"Invalid development tile id '{tile}'.", nameof(tile));
-        return (x, y);
-    }
 
     private static string StageBytes(byte[] bytes, string cache, string build, string map, int tx, int ty)
     {

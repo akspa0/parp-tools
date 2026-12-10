@@ -80,6 +80,71 @@ public sealed class ApprovedClientAdtAdapterTests
                 Assert.Equal((240 + x) + (y * 300f), result[y, x], precision: 3);
     }
 
+    // --- Self-donor anchor regression (Epic 311 T007/T008) -------------------------------------
+
+    [Fact]
+    public void ResolveAndSample_SelfDonorCrossTileWindow_SamplesWindowTileNotDevelopmentTile()
+    {
+        // The real ledger row for development tile 16_40 has windowX=257, windowY=630. FloorDiv by
+        // 16 gives donor tile (16,39), which is NOT the development tile (16,40). The old code forced
+        // the anchor to the development tile for self-donor rows, so it sampled the wrong ADT.
+        const int devX = 16, devY = 40;
+        const int windowX = 257, windowY = 630;
+        int expectedAnchorX = windowX / 16; // 16
+        int expectedAnchorY = windowY / 16; // 39
+
+        string work = Path.Combine(
+            AppContext.BaseDirectory, "test-work", "spec311-t008-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try
+        {
+            string mapDir = Path.Combine(work, "World", "Maps", "development");
+            Directory.CreateDirectory(mapDir);
+            // A 3x3 neighborhood around the window tile covers every tile the straddling window
+            // reads. Each tile carries one globally continuous linear height function, so a wrong
+            // anchor produces a measurably different lattice rather than a missing-tile fallback.
+            for (int ty = expectedAnchorY - 1; ty <= expectedAnchorY + 1; ty++)
+                for (int tx = expectedAnchorX - 1; tx <= expectedAnchorX + 1; tx++)
+                    File.WriteAllBytes(
+                        Path.Combine(mapDir, $"development_{tx}_{ty}.adt"), BuildDevelopmentAdt(tx, ty));
+
+            var row = new DonorLedgerRow(
+                DevelopmentTile: $"{devX}_{devY}",
+                WindowY: windowY,
+                WindowX: windowX,
+                Ssd: 0d,
+                MeanAbsZd: 0d,
+                WdlDeltaYd: 0d,
+                Transform: "identity",
+                Exact: true,
+                DonorMap: "development",
+                DonorBuild: "original-development");
+
+            DonorAdtSample sample = ApprovedClientAdtAdapter.ResolveAndSample(
+                row,
+                clientRoot: Path.Combine(work, "unused-client-root"), // self-donor rows never read the client
+                baseDirectory: work,
+                invertLedgerTransform: true,
+                cacheDirectory: Path.Combine(work, "cache"));
+
+            // Provenance names the WINDOW tile, not the development tile.
+            Assert.Equal(
+                $@"World\Maps\development\development_{expectedAnchorX}_{expectedAnchorY}.adt",
+                sample.VirtualPath);
+
+            // The sampled lattice carries the window tile's heights. With the old development-tile
+            // anchor this point would be 128 yards higher (one tile pitch in Y at 0.5 yd/cell).
+            int offsetX = (windowX % 16) * 16; // 16
+            int offsetY = (windowY % 16) * 16; // 224
+            float expected = HeightAt((expectedAnchorX * 256) + offsetX, (expectedAnchorY * 256) + offsetY);
+            Assert.Equal(expected, sample.Height257[0, 0], precision: 3);
+        }
+        finally
+        {
+            if (Directory.Exists(work)) Directory.Delete(work, recursive: true);
+        }
+    }
+
     // --- Provenance ----------------------------------------------------------------------------
 
     [Fact]
@@ -165,6 +230,49 @@ public sealed class ApprovedClientAdtAdapterTests
     }
 
     // --- Helpers -------------------------------------------------------------------------------
+
+    private static float HeightAt(int globalX, int globalY) => 1000f + globalX + (0.5f * globalY);
+
+    /// <summary>
+    /// A development root ADT with 256 KNCM chunks carrying a globally continuous linear height
+    /// field. Mirrors DonorMeshTransferTests.BuildDevelopmentAdt so ReadDevelopmentAdtHeight257 can
+    /// reconstruct the exact 257x257 lattice for any tile coordinate.
+    /// </summary>
+    private static byte[] BuildDevelopmentAdt(int tileX, int tileY)
+    {
+        const int mcvtFloats = 145;
+        const int mcnrBytes = 448;
+        const int mcvtOffset = 0x80 + 8; // 136, payload-relative (points at MCVT data)
+        const int mcnrOffset = mcvtOffset + (mcvtFloats * 4) + 8;
+        int mcnkSize = 0x80 + 8 + (mcvtFloats * 4) + 8 + mcnrBytes;
+
+        using var ms = new MemoryStream();
+        using var bw = new BinaryWriter(ms);
+        WriteChunk(bw, "REVM", 4, () => bw.Write(0));
+        WriteChunk(bw, "RDHM", 64, () => bw.Write(new byte[64]));
+        for (int i = 0; i < 256; i++)
+        {
+            int cx = i % 16, cy = i / 16;
+            var payload = new byte[mcnkSize];
+            BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(0x04, 4), cx);
+            BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(0x08, 4), cy);
+            BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(0x14, 4), mcvtOffset);
+            BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(0x18, 4), mcnrOffset);
+            BinaryPrimitives.WriteSingleLittleEndian(payload.AsSpan(0x70, 4), 0f); // base height
+            Encoding.ASCII.GetBytes("TVCM").CopyTo(payload, 0x80);
+            BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(0x84, 4), mcvtFloats * 4);
+            for (int v = 0; v < mcvtFloats; v++)
+            {
+                (int lx, int ly) = DonorHeight257Sampler.McvtToLocalDense(v);
+                float h = HeightAt((tileX * 256) + (cx * 16) + lx, (tileY * 256) + (cy * 16) + ly);
+                BinaryPrimitives.WriteSingleLittleEndian(payload.AsSpan(mcvtOffset + (v * 4), 4), h);
+            }
+            Encoding.ASCII.GetBytes("RNCM").CopyTo(payload, mcnrOffset - 8);
+            BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(mcnrOffset - 4, 4), mcnrBytes);
+            WriteChunk(bw, "KNCM", payload.Length, () => bw.Write(payload));
+        }
+        return ms.ToArray();
+    }
 
     private sealed record MaskedComparison(
         bool NonMeshIdentical, bool MeshChanged, string MaskedHashA, string MaskedHashB,
