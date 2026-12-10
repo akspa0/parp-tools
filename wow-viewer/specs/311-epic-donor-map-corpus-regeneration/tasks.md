@@ -1,0 +1,169 @@
+---
+
+description: "Task list for Epic 311 unified donor-map regeneration"
+---
+
+# Tasks: Epic 311 — Unified Donor-Map Regeneration
+
+**Input**: Design documents from `/specs/311-epic-donor-map-corpus-regeneration/`
+
+**Prerequisites**: `plan.md` (required), `spec.md` (required for user stories). No `research.md`, `data-model.md`, `contracts/` or `quickstart.md` exist for this epic; the plan carries the technical context and the spec carries the amendments.
+
+**Tests**: Tests are OPTIONAL and were not explicitly requested. Validation tasks below are the plan's gates (GQ/G0/G1/G2/G3/G3s/G4/G4r/G5), which are §9.2 receipts, not a TDD test-first workflow.
+
+**Organization**: Tasks are grouped by user story to enable independent implementation and testing of each story.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: Can run in parallel (different files, no dependencies)
+- **[Story]**: Which user story this task belongs to (US1, US2, US3)
+- Include exact file paths in descriptions
+
+---
+
+## Phase 1: Setup (Shared Infrastructure)
+
+**Purpose**: Confirm the environment and output roots before any foundation work.
+
+- [ ] T001 Confirm approved client roots and build fingerprints (3.0.1-8303/8334/8391, 3.3.5-12340, Cata beta 11927); record exact roots and hashes in `wow-viewer/specs/311-epic-donor-map-corpus-regeneration/evidence/` — no hardcoded client paths in source
+- [ ] T002 [P] Create output roots under `wow-viewer/output/exports/` for the unified regeneration, lineage JSON and report set
+- [ ] T003 [P] Confirm baseline `dotnet build wow-viewer/WowViewer.slnx -c Debug` and `dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug` pass before changes
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: The Phase 0 discriminators and anchor fix. No user story work can begin until this phase is complete.
+
+**⚠️ CRITICAL**: No user story work can begin until this phase is complete.
+
+- [ ] T004 [P] Wire the existing minimap colour+gradient matcher into the Phase 0 quick filter; record a similarity score per tile in `wow-viewer/data-harvester/scripts/multi_era_donor_matcher.py` output (GQ)
+- [ ] T005 [P] Update PM4 object-mask rasterization for object footprints in `wow-viewer/src/core/WowViewer.Core.IO/Maps/AdtPm4MaskBuilder.cs`
+- [ ] T006 Wire `wow-viewer/data-harvester/src/harvester/asset_matcher.py` as the second discriminator (object-mask component vs asset thumbnail); record agreement per tile
+- [ ] T007 Fix the self-donor anchor in `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/ApprovedClientAdtAdapter.cs`: derive anchor from `FloorDiv(window, 16)` for all rows, removing the forced development-tile anchor
+- [ ] T008 [P] Add a regression test in `wow-viewer/tests/WowViewer.Core.Tests/ApprovedClientAdtAdapterTests.cs` asserting a cross-tile self-donor row samples the window's tile, not the development tile
+- [ ] T009 Run the non-vacuous proof tile `16_40` through `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DonorAdtTransferSupport.cs`; assert output ≠ base and edge continuity passes (G0)
+- [ ] T010 Extend `wow-viewer/data-harvester/scripts/wdl_cell_matcher_fast.py` to search 2-based sub-ADT windows (2×2, 2×4, 4×4, 8×8, 16×16) using MPRR subdivision as the guide
+- [ ] T011 [P] Add shuffled and wrong-map controls for the sub-ADT window matcher in `wow-viewer/data-harvester/scripts/wdl_cell_matcher_fast.py` (G1)
+- [ ] T012 Run ghost-tile reconstruction as a low-res terrain source via `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/GhostPortalAdtWriter.cs` and `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/GhostPortalAdtSupport.cs`
+- [ ] T013 [P] Verify ghost tiles are patched the same way as WDL / original / MPRR terrain in `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/GhostPortalAdtWriter.cs`; record the 15 no-geometry tiles as anchor-only
+- [ ] T014 Run the full 89-map donor batch via `wow-viewer/data-harvester/scripts/build_all_maps_donor_ledger.py` (operator-owned, resumable, ~10 min/map); record the exact command and fingerprint in `wow-viewer/specs/311-epic-donor-map-corpus-regeneration/evidence/`
+
+**Checkpoint**: Foundation ready — user story implementation can now begin in parallel.
+
+---
+
+## Phase 3: User Story 1 — Harvest Lanes (Priority: P1) 🎯 MVP
+
+**Goal**: Produce per-field candidate data from every source, with each lane read-only on the output.
+
+**Independent Test**: For each lane, non-target fields are byte-identical to the source (G2).
+
+- [ ] T015 [P] [US1] Terrain lane: sample donor MCVT/MCNR including ghost low-res terrain via `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/DonorHeight257Sampler.cs`
+- [ ] T016 [P] [US1] Texture/alpha lane: harvest MTEX/MCLY/MCAL/MCSH from `original_development` first, donor second, via `wow-viewer/src/core/WowViewer.Core.IO/Maps/AdtTextureReader.cs`
+- [ ] T017 [P] [US1] MCCV lane: minimap bake via `wow-viewer/src/core/WowViewer.Core.IO/Maps/MccvMinimapBaker.cs`, Museum byte copy as guide only
+- [ ] T018 [P] [US1] Object lane: harvest MMDX/MMID/MWMO/MWID/MDDF/MODF via `wow-viewer/src/core/WowViewer.Core.IO/Maps/AdtPlacementEditor.cs`
+- [ ] T019 [P] [US1] Liquid lane: era-aware MH2O/MCLQ harvest; 3.0.1 donors may carry MCLQ where 3.3.5 carries MH2O; convert only when required via `wow-viewer/src/core/WowViewer.Core.IO/Liquids/LiquidConverter.cs`
+- [ ] T020 [US1] Verify G2: per-lane non-target fields byte-identical to source; record hashes in `wow-viewer/specs/311-epic-donor-map-corpus-regeneration/evidence/`
+
+**Checkpoint**: All five harvest lanes produce independently verifiable candidate data.
+
+---
+
+## Phase 4: User Story 2 — Unified Merge Convergence (Priority: P1)
+
+**Goal**: One review file per tile covering all fields, and byte-level writes in a fixed order that preserve every structural field.
+
+**Independent Test**: `adt validate` 100%, two runs SHA-256 identical, structural validity (G3/G3s).
+
+- [ ] T021 [US2] Define the field precedence table (original → donor → PM4 → generated, with keep-existing flags) in a new owned service under `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/` — do not add members to the 1,485-line `MuseumPm4MapMerger.cs`
+- [ ] T022 [US2] Expand `ThreeWayProposal.cs` `AllowedFields` from MCVT/MCNR/MH2O/MCCV/ghost-geometry/object-anchor to every ADT field in the plan's signal inventory
+- [ ] T023 [US2] Extend `ThreeWayMergeEngine.Propose` in `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/ThreeWayMergeEngine.cs` to emit one review file per tile covering all fields, preserving the zero-ADT contract
+- [ ] T024 [US2] Implement the fixed byte-level write order (terrain → liquid → texture/alpha → objects → MCCV last) in the new merge service under `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/`, reusing `MuseumPm4MapMerger.PatchTileTerrainFromHeight257` and `FillMissingMh2oFromPm4`
+- [ ] T025 [US2] Preserve structural fields — MCNK Flags, AreaId, NLayers, HoleMask, positions, MCSE/MCMS/MCRW/MCBB/MCMT, MFBO, skybox-bearing placements and WMO `ShowSkybox` flag — with a structural validity check (G3s) in `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/`
+- [ ] T026 [US2] Handle era-specific MCLQ vs MH2O in the merge service under `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/`: preserve the donor's native liquid format, convert only when the target requires it via `wow-viewer/src/core/WowViewer.Core.IO/Liquids/LiquidConverter.cs`
+- [ ] T027 [US2] Verify G3: `adt validate` 100%, two runs SHA-256 identical, one review file per tile covering all fields; record in `wow-viewer/specs/311-epic-donor-map-corpus-regeneration/evidence/`
+
+**Checkpoint**: The safe crossing exists — all lanes converge into one valid LK ADT set.
+
+---
+
+## Phase 5: User Story 3 — Output, Lineage, Reports and Proof (Priority: P2)
+
+**Goal**: A cohesive viewer-openable folder, full per-field lineage, and a report set that tells the reconstruction story from real manifests.
+
+**Independent Test**: WDT+WDL present with agreeing tile counts; lineage record for every tile/field; reports generated from manifests (G4/G4r).
+
+- [ ] T028 [US3] Emit the cohesive folder (WDT + WDL + all ADTs + textures + objects + liquids) under `wow-viewer/output/exports/`; WDL auto-copy must not regress
+- [ ] T029 [US3] Write the per-tile/per-field lineage JSON record (source, evidence, decision, before/after SHA-256, gate) extending `donor-provenance.json` and the atlas rows
+- [ ] T030 [P] [US3] Generate `wow-viewer/output/exports/reports/README.md` — the achievement report from real counts and before/after images
+- [ ] T031 [P] [US3] Generate `wow-viewer/output/exports/reports/workflow.md` embedding the two mermaid charts and gate table from `wow-viewer/specs/311-epic-donor-map-corpus-regeneration/plan.md`
+- [ ] T032 [P] [US3] Generate `wow-viewer/output/exports/reports/lineage.md` from the lineage JSON
+- [ ] T033 [P] [US3] Generate `wow-viewer/output/exports/reports/atlas.md` embedding the existing PNGs from `wow-viewer/data-harvester/scripts/three_way_provenance_atlas.py` and `wow-viewer/data-harvester/scripts/tile_provenance_atlas.py`
+- [ ] T034 [P] [US3] Generate `wow-viewer/output/exports/reports/gates.md` as the proof ledger with real gate output, operator visual proof left pending
+- [ ] T035 [US3] Verify G4/G4r in `wow-viewer/output/exports/reports/gates.md`: WDT+WDL tile counts agree, per-field provenance complete, every number and image in reports comes from a manifest or receipt
+- [ ] T036 [US3] Hand off G5 operator live viewer confirmation in `wow-viewer/specs/311-epic-donor-map-corpus-regeneration/evidence/` — operator-owned, not provable by builds or tests
+
+**Checkpoint**: The deliverable is complete at the source/evidence level; only operator visual proof remains.
+
+---
+
+## Phase 6: Polish & Cross-Cutting Concerns
+
+**Purpose**: Continuity and final validation.
+
+- [ ] T037 [P] Update `wow-viewer/memory-bank/activeContext.md` and `wow-viewer/memory-bank/progress.md` with the delivered slices and receipts
+- [ ] T038 [P] Update `wow-viewer/specs/STATUS.md` Epic 311 row with the new gates and output root
+- [ ] T039 Run the final build and test sweep: `dotnet build wow-viewer/WowViewer.slnx -c Debug` and `dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug`
+- [ ] T040 Commit the named artifacts only; preserve unrelated dirty work per AGENTS.md
+
+---
+
+## Dependencies & Execution Order
+
+### Phase Dependencies
+
+- **Setup (Phase 1)**: No dependencies — can start immediately
+- **Foundational (Phase 2)**: Depends on Setup completion — BLOCKS all user stories
+- **User Stories (Phase 3+)**: All depend on Foundational completion
+  - US1 (harvest lanes) can run in parallel across its five [P] tasks
+  - US2 (convergence) depends on US1 candidate data
+  - US3 (output/reports) depends on US2
+- **Polish (Phase 6)**: Depends on all user stories being complete
+
+### User Story Dependencies
+
+- **US1 (P1)**: Can start after Foundational — no dependencies on other stories
+- **US2 (P1)**: Depends on US1 — the merge needs the harvested candidates
+- **US3 (P2)**: Depends on US2 — reports read the merged output and lineage
+
+### Within Each User Story
+
+- Core implementation before integration
+- Verification gate at the end of each story
+- No phase N+1 until phase N is validated, not merely coded (constitution Development Workflow)
+
+### Parallel Opportunities
+
+- All [P] tasks in Phase 1 and Phase 2 can run in parallel within their phase
+- US1's five harvest lanes (T015–T019) are disjoint sub-agent slices and can run in parallel
+- US3's five report tasks (T030–T034) can run in parallel once lineage JSON exists
+- Different user stories cannot run in parallel here because US2 depends on US1 and US3 depends on US2
+
+---
+
+## Implementation Strategy
+
+**MVP scope**: Phase 2 (Foundational) + US1 (harvest lanes). This produces the discriminators and the per-field candidate data — the "first step" the operator asked for — without yet writing the unified output.
+
+**Incremental delivery**:
+
+1. Foundation: correct donor index, quick filter, sub-ADT matcher, ghost source, full batch
+2. US1: five independent harvest lanes with byte-identity gates
+3. US2: the safe crossing — one merge service, one review file per tile, structural validity
+4. US3: cohesive folder, lineage, reports, operator proof
+5. Polish: continuity and final validation
+
+**Sub-agent strategy**: Per root AGENTS.md §2, each long-horizon slice runs in a fresh sub-agent with a named deliverable, disjoint write scope and file-based verification. The primary agent keeps architecture, spec interpretation, conflict resolution and operator handoff. No slice may edit `WorldScene`, `ViewerApp`, `AlphaWdtWriter`, or another spec's `tasks.md`.
+
+**Deferred**: ML training, GPU jobs, minimap→mesh-shape models and the zarr/tensorstore dataset work are explicitly out of scope (plan's Deferred section).
