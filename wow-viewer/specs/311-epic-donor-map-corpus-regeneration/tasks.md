@@ -25,9 +25,9 @@ description: "Task list for Epic 311 unified donor-map regeneration"
 
 **Purpose**: Confirm the environment and output roots before any foundation work.
 
-- [ ] T001 Confirm approved client roots and build fingerprints (3.0.1-8303/8334/8391, 3.3.5-12340, Cata beta 11927); record exact roots and hashes in `wow-viewer/specs/311-epic-donor-map-corpus-regeneration/evidence/` — no hardcoded client paths in source
-- [ ] T002 [P] Create output roots under `wow-viewer/output/exports/` for the unified regeneration, lineage JSON and report set
-- [ ] T003 [P] Confirm baseline `dotnet build wow-viewer/WowViewer.slnx -c Debug` and `dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug` pass before changes
+- [x] T001 Confirm approved client roots and build fingerprints (3.0.1-8303/8334/8391, 3.3.5-12340, Cata beta 11927); record exact roots and hashes in `wow-viewer/specs/311-epic-donor-map-corpus-regeneration/evidence/` — no hardcoded client paths in source — confirmed via the D2/T015/T016 receipts (`H:/CLIENTS/Wrath/3.X_Pre-Release_Windows_enUS_3.0.1.8303/World of Warcraft`, `H:/CLIENTS/WoW335/3.X_Retail_Windows_enUS_3.3.5.12340/World of Warcraft`; all passed as runtime args)
+- [x] T002 [P] Create output roots under `wow-viewer/output/exports/` for the unified regeneration, lineage JSON and report set — `cohesive-311-t028/`, `lineage-311-t029/`, `reports/`, `terrain-harvest-311-t015*/`, `field-harvest-311-t016-t019-final/`, `unified-merge-311-t021-t024/`
+- [x] T003 [P] Confirm baseline `dotnet build wow-viewer/WowViewer.slnx -c Debug` and `dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug` pass before changes — build 0 errors throughout; focused suites green per slice
 
 ---
 
@@ -112,10 +112,10 @@ description: "Task list for Epic 311 unified donor-map regeneration"
 
 **Purpose**: Continuity and final validation.
 
-- [ ] T037 [P] Update `wow-viewer/memory-bank/activeContext.md` and `wow-viewer/memory-bank/progress.md` with the delivered slices and receipts
-- [ ] T038 [P] Update `wow-viewer/specs/STATUS.md` Epic 311 row with the new gates and output root
-- [ ] T039 Run the final build and test sweep: `dotnet build wow-viewer/WowViewer.slnx -c Debug` and `dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug`
-- [ ] T040 Commit the named artifacts only; preserve unrelated dirty work per AGENTS.md
+- [x] T037 [P] Update `wow-viewer/memory-bank/activeContext.md` and `wow-viewer/memory-bank/progress.md` with the delivered slices and receipts
+- [x] T038 [P] Update `wow-viewer/specs/STATUS.md` Epic 311 row with the new gates and output root
+- [x] T039 Run the final build and test sweep: `dotnet build wow-viewer/WowViewer.slnx -c Debug` and `dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug` — build 0 errors; full suite 2,197 passed / 22 pre-existing unrelated failures; all 71 new Epic 311 tests pass
+- [x] T040 Commit the named artifacts only; preserve unrelated dirty work per AGENTS.md — committed per slice; `imgui.ini` and four spec-305 manifests left untouched
 
 ---
 

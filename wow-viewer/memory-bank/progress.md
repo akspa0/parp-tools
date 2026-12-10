@@ -51,6 +51,18 @@ Two delegated slices (Python quick filter; C# PM4 mask builder), primary-verifie
 - **Open:** no 3.3.5/development-native object mask; cross-era asset scores may be conservative;
   operator decides agreement floor or supplies masks, then re-run. No runtime/visual proof.
 
+## 2026-12-10 — Epic 311 unified pipeline T001–T035: from donor index to cohesive 466-tile folder
+
+The full Spec Kit chain (`spec.md` → `plan.md` → `tasks.md`) was executed in delegated slices. Delivered:
+
+- **Foundational**: self-donor anchor fix (T007–T009, non-vacuous proof on `16_40`), 2-based sub-ADT WDL matcher with shuffled/wrong-map controls (T010–T011), minimap quick filter + PM4 object mask (T004–T006), ghost reconstruction as low-res terrain source (T012–T013).
+- **US1 harvest lanes**: terrain (T015), texture/alpha, MCCV, objects, liquids (T016–T019), G2 verification gate with negative control (T020).
+- **US2 safe crossing**: `UnifiedMergeService` with 28-field precedence (T021–T024), structural validity + era-specific MCLQ/MH2O + G3/G3s gates (T025–T027).
+- **US3 output**: cohesive 466-tile viewer-openable folder + per-field lineage 13,048 rows (T028–T029), report set (T030–T034), G4/G4r verification (T035).
+- **Gates**: GQ/G0/G1/G2/G3/G3s/G4/G4r all PASS at source/evidence level. `adt validate` 466/466; WDT 466 == ADT 466; WDL byte-identical; two-run determinism.
+- **Operator-owned remaining**: T014 full 89-map batch, T036 G5 live-viewer proof of `output/exports/cohesive-311-t028/`.
+- Receipts in `specs/311-epic-donor-map-corpus-regeneration/evidence/` (12 new). Reports at `output/exports/reports/`.
+
 ## 2026-12-10 — Epic 311 Slice D2: terrain (MCVT/MCNR) donor transfer proof + WRONG-TURN correction on texture direction
 
 **The true goal of the week's Epic 311 restoration:** merge from `original_development` + PM4 MPRR data +

@@ -27,7 +27,7 @@ Specs 304 and 305 still need operator visual proof.
 | [252 World Simulation, Audio & Interaction](252-epic-world-simulation-and-audio/spec.md) | Audio, area context, camera, picking, 5.0.1 physics/weather | W-01…W-25 | Triage pending |
 | [253 PM4/PD4 Navmesh](253-epic-pm4-navmesh-research/spec.md) | Decode, field naming, matching, placement restore, generation | P-01…P-11 | P-01/P-02 + P-03 docs selected via Spec 279; rest pending |
 | [254 Datasets, Client Datastore & Terrain ML](254-epic-datasets-and-terrain-ml/spec.md) | Multi-build datastore, v50/v60 models, archaeology tooling | D-01…D-30, D-9x | Triage pending |
-| [311 Donor-Map Restoration & Corpus Regeneration](311-epic-donor-map-corpus-regeneration/spec.md) | Binds Specs 307–310: donor anchor/transfer, clean map, lineage, dataset index (data on hand) | E-01…E-04 | Active; gates G1–G5; slices S1–S5 via sub-agents |
+| [311 Donor-Map Restoration & Corpus Regeneration](311-epic-donor-map-corpus-regeneration/spec.md) | Binds Specs 307–310: donor anchor/transfer, clean map, lineage, dataset index (data on hand) | E-01…E-04 | Active; unified pipeline landed T001–T035: anchor fix, sub-ADT matcher, quick filter, ghost source, 5 harvest lanes, unified merge (28-field precedence), G2/G3/G3s/G4/G4r gates, cohesive 466-tile folder, lineage 13,048 rows, report set. G5 operator viewer proof + T014 89-map batch + T036 owed |
 
 ## Active specs
 
