@@ -4,6 +4,45 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-10 — Epic 311 Slice D2: terrain (MCVT/MCNR) donor transfer proof + WRONG-TURN correction on texture direction
+
+**The true goal of the week's Epic 311 restoration:** merge from `original_development` + PM4 MPRR data +
+on-disk approved clients into a **single set of LK ADTs** (root `Adt`, 128-byte-header MCNK). We restore to
+one LK ADT set. We do **NOT** write split `_tex0`/`_obj0`/`_obj1` companion files, and we do **NOT** write
+Cataclysm-format ADTs. This session briefly went down the wrong direction of flow; it is fully reverted and
+corrected here so a fresh chat resumes from the right intent.
+
+**What the terrain slice delivered (LK-only, intact, verified):** `DonorAdtTransferSupport.RunDonorAdtTransfer`
+(`--ledger --client-root --base --out [--tile ...] [--accept]`) resolves real approved-client donor ADT bytes
+through `ApprovedClientAdtAdapter` (MPQ for Expansion01, loose original-development for self-donors, full
+archive/virtual-path provenance, throws on a missing anchor — no stand-ins), stages them, and writes only
+MCVT/MCNR through the unchanged byte-level `MuseumPm4MapMerger.PatchTileTerrainFromHeight257` via the three-way
+propose/apply review gate. Registered in `Pm4InvestigationCommandSupport`; no `Program.cs` change. **7-tile proof**
+already run + recorded in `specs/311-epic-donor-map-corpus-regeneration/evidence/donor-adt-transfer-2026-12-10.md`:
+`output/exports/donor-mesh-transfer-full/` (7 ADTs: `0_0`,`0_1`,`13_28..13_32`) + run2 determinism copy; `adt validate`
+7/7, non-mesh identity 7/7, edge continuity passed=7/0, two runs byte-identical, `ApprovedClientAdtAdapter` tests 10/10.
+
+**WRONG-TURN (fully reverted):** a task brief this session was framed as a "texture-transfer extension" writing a
+byte-level per-MCNK MTEX/MCLY/MCAL transfer **into a `_tex0.adt`** (headerless split MCNK, Cataclysm400 profile). That
+is the wrong direction — it is split-file/Cataclysm writing, which we do not do. I implemented it, then reverted it in
+full on operator direction: deleted `DonorTextureTransfer.cs` and `DonorTextureTransferTests.cs`, restored
+`DonorAdtTransferSupport.cs` to its LK-only state (removed `--texture`/`--texture-donor`, the `texture` manifest field,
+and the `_tex0` copy/transfer block). Verified: build exit 0, zero texture references remain, 19 LK-related tests pass.
+The LK merge path was never touched.
+
+**What the operator actually wants next (correct direction):** harvest texture and alpha-mask layer data (MTEX names +
+per-MCNK MCLY layers + MCAL alpha) **from `original_development`** and fold it into the **single merged LK ADT set** —
+i.e. apply original_development texturing onto the LK root ADTs we are already producing. This mirrors the existing
+in-core precedent `Pm4AdtTerrainExporter` Museum-texture overlay (MTEX/MCLY/MCAL via `LkAdtReader`→`LkAdtWriter` on a
+generated LK ADT), and the Slice H `--museum-textures` overlay — but the source must be `original_development`, and the
+output must stay a single LK ADT, never a split `_tex0`/`_obj0`. **No new work has been done on this texture-from-
+original_development path in this session** (it was mis-scoped and reverted). A fresh chat should start there.
+Operator-owned and NOT yet done: running the full tile set / real-client run, runtime/visual/FPS proof.
+
+**Open items carried forward from the 7-tile proof:** transform-direction rule is derived, not empirically proven
+(identity rows only); non-aligned self-donor windows (`1_0`) shift terrain and were excluded; runtime/visual/real-client
+proof is operator-owned.
+
 ## 2026-12-10 — Epic 311 Slice H follow-up: across-tile edge continuity
 
 The original Slice H fix (interleaved MCVT snap, Museum MCCV copy, texture overlay) was already

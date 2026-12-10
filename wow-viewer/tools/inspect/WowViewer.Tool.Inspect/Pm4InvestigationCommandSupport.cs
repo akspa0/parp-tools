@@ -115,6 +115,12 @@ public static class Pm4InvestigationCommandSupport
             return;
         }
 
+        if (args[0] == "donor-adt-transfer")
+        {
+            DonorAdtTransferSupport.RunDonorAdtTransfer(args);
+            return;
+        }
+
         if (args[0] != "source-topology")
         {
             ShowUsage();
@@ -920,6 +926,7 @@ public static class Pm4InvestigationCommandSupport
         Console.Error.WriteLine("       inspect pm4-investigation wl-terrain-prior --out <dir> [--manifest <path>]");
         Console.Error.WriteLine("       inspect pm4-investigation arathi-object-shift --in <dir> --fit <json> --out <dir> [--map development]");
         Console.Error.WriteLine("       inspect pm4-investigation donor-mesh-transfer --dev-adt <dir> --gate <wdl_gate_50.json> --out <dir> [--map development]");
+        Console.Error.WriteLine("       inspect pm4-investigation donor-adt-transfer --ledger <json> --client-root <root> --base <dir> --out <dir> [--tolerance <yd>=133] [--map development] [--tile <x_y>] [--accept]");
         Environment.ExitCode = 1;
     }
 

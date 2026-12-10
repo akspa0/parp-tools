@@ -1,10 +1,25 @@
 # Active Context — wow-viewer
 
-**Updated 2026-12-07.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
+**Updated 2026-12-10.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes
 
+- **Epic 311 Slice D2 — terrain (MCVT/MCNR) donor transfer + texture direction (2026-12-10).**
+  **Goal:** restore to a **single set of LK ADTs** (root `Adt`, 128-byte-header MCNK), merging from
+  `original_development` + PM4 MPRR data + on-disk approved clients. We do **NOT** write split
+  `_tex0`/`_obj0`/`_obj1` or Cataclysm-format ADTs. Terrain lane DONE + 7-tile proof (see
+  `progress.md` 2026-12-10 entry; `output/exports/donor-mesh-transfer-full/`; receipt
+  `specs/311-epic-donor-map-corpus-regeneration/evidence/donor-adt-transfer-2026-12-10.md`).
+  **WRONG-TURN reverted:** a mis-scoped "texture-transfer" task brief framed the work as writing a
+  byte-level per-MCNK MTEX/MCLY/MCAL transfer **into a `_tex0.adt`** (split headerless MCNK,
+  Cataclysm400). That is the wrong direction of flow (split-file/Cataclysm writing). It was
+  implemented then fully reverted (deleted `DonorTextureTransfer.cs` + `DonorTextureTransferTests.cs`,
+  restored `DonorAdtTransferSupport.cs` to LK-only). Verified build 0, zero texture refs, 19 LK tests.
+  **Correct NEXT (not done):** harvest texture + alpha-mask layer data (MTEX names + per-MCNK MCLY +
+  MCAL alpha) **from `original_development`** and apply it into the **single merged LK ADT set** — never
+  a split `_tex0`/`_obj0`. Precedent: `Pm4AdtTerrainExporter` Museum-texture overlay and Slice H
+  `--museum-textures`, but with `original_development` as the texture source and LK root output.
 - **Epic 311 Slice G — ghost portal mesh → ADT terrain (2026-12-10, DONE at file-proof level).**
   New `GhostPortalAdtWriter` stages a minimal Museum byte-template base and calls the shipped
   `MuseumPm4MapMerger.Merge` unchanged (no writer fork), then extracts 44 rebuilt ghost ADTs +
@@ -193,6 +208,14 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 - **Spec 310 corpus-wide tile regeneration authored (2026-12-08).** Operator: index a folder of game clients better than the listfile, match every tile visually across the whole corpus, selectively regenerate terrain/normals/textures/layers-alpha/liquid from donors, and let the viewer switch data sources between clients. Spec/plan/tasks/checklist at `specs/310-corpus-tile-regeneration/`. Starting tooling: `multi_era_donor_matcher.py`, `wdl_cell_matcher_fast.py`, `donor_restoration_probe.py`. **Supporting numbers:** fast 3.0.1 cell matcher **861 exact** matches; `donor_restoration_probe.py` on that ledger gives **742 fill-missing**, 122 skip-exists, 632 skip-poor-match; the 3.0.1 store carries `height_257`, `normal_xyz`, `mcly_texture_ids`, `mcly_layer_mask`, `alpha_256` for every matched tile. Phase 0 (corpus index) queued.
 
 ## Next bounded action
+
+**Correct next step (operator's actual request, NOT done yet): harvest texture and alpha-mask layer
+data (MTEX names + per-MCNK MCLY layers + MCAL alpha) from `original_development` and apply it into the
+single merged LK ADT set.** The output stays a single LK root ADT; do NOT write split `_tex0`/`_obj0`/`_obj1`
+or Cataclysm files. Start from `original_development` root ADTs (per-tile `development_<x>_<y>.adt`), read
+their MTEX/MCLY/MCAL (reuse `LkAdtReader`/`AdtTextureReader`), and overlay onto the merged LK ADTs via the
+existing `Pm4AdtTerrainExporter`/Slice-H `--museum-textures` precedent, but sourced from `original_development`.
+Nothing has been built on this yet (the earlier attempt was mis-scoped to `_tex0` and reverted).
 
 Spec 308 is complete at the source/evidence level: `output/exports/clean_development` is the clean
 map (2,303 tiles, 405 patched from the real development ADTs, 37 ghost rebuilt, 22 without
