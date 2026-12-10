@@ -67,6 +67,12 @@ public static class Pm4InvestigationCommandSupport
             return;
         }
 
+        if (args[0] == "ghost-portal-adt")
+        {
+            GhostPortalAdtSupport.Run(args);
+            return;
+        }
+
         if (args[0] == "clean-development-map")
         {
             RunCleanDevelopmentMap(args);
@@ -909,6 +915,7 @@ public static class Pm4InvestigationCommandSupport
         Console.Error.WriteLine("       inspect pm4-investigation merge-museum-pm4 --museum <dir> --pm4-src <dir> --out <dir> [--wdl <file>] [--map development]");
         Console.Error.WriteLine("       inspect pm4-investigation merge-three-way --propose --base <dir> --pm4-src <dir> --cell-ledger <json> --donor-adt <dir> --out <dir> [--map development] [--tile <x_y>] [--donor-build <s>] [--donor-map <s>] [--donor-archive <s>] [--donor-wdl <s>] [--tolerance <yd>=133]");
         Console.Error.WriteLine("       inspect pm4-investigation merge-three-way --apply --proposals <dir> --base <dir> --out <dir> [--map development] [--donor-adt <dir>] [--pm4-src <dir>]");
+        Console.Error.WriteLine("       inspect pm4-investigation ghost-portal-adt --pm4-src <dir> --base <dir> --out <dir> [--wdl <file>] [--map development]");
         Console.Error.WriteLine("       inspect pm4-investigation clean-development-map --museum <dir> --dev-adt <dir> --pm4-src <dir> --out <dir> [--wdl <file>] [--map development]");
         Console.Error.WriteLine("       inspect pm4-investigation wl-terrain-prior --out <dir> [--manifest <path>]");
         Console.Error.WriteLine("       inspect pm4-investigation arathi-object-shift --in <dir> --fit <json> --out <dir> [--map development]");

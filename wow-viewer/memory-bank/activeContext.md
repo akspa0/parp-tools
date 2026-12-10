@@ -5,6 +5,18 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **Epic 311 Slice G — ghost portal mesh → ADT terrain (2026-12-10, DONE at file-proof level).**
+  New `GhostPortalAdtWriter` stages a minimal Museum byte-template base and calls the shipped
+  `MuseumPm4MapMerger.Merge` unchanged (no writer fork), then extracts 44 rebuilt ghost ADTs +
+  authored neighbour anchors into `output/exports/ghost_portal_adt/` (269 ADTs, WDT, WDL,
+  `ghost-portal-coverage.json`, logs). Museum is a byte template only, never a height source;
+  terrain comes from PM4 MSLK→MSPI→MSPV portal samples + neighbour edges. Stitch 23,616 edges;
+  verifier 44/44 pass, failMax|dZ|=0.000061; `adt validate` 269/269; non-mesh identity 44/44;
+  two runs 272/272 files byte-identical; focused tests 4/4. Receipt
+  `specs/311-epic-donor-map-corpus-regeneration/evidence/ghost-portal-adt-2026-12-10.md`.
+  **Open:** operator live-viewer confirmation of the 44 rebuilt tiles; 22 authored-corner
+  discontinuities warned, not failed; one tile's computed terrain matched its template so the
+  shipped merger's internal counter reports 43 writes (all 44 ADTs present and validated).
 - **Epic 311 Slice H — generated-ADT chunk joins + Museum MCCV + texture/alpha (2026-12-09/10, DONE).**
   Fixed `SnapChunkEdges` grouped→interleaved MCVT indexing (`row*9+col` → `row*17+col`); regenerated
   stale `a2-output`. Added byte-faithful Museum MCCV copy (`--museum-mccv`, `Copy` mode) and dropped
