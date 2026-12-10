@@ -98,6 +98,9 @@ switch (area)
 	case "verify-g3":
 		WowViewer.Tool.Inspect.G3VerificationSupport.Run(tail);
 		break;
+	case "verify-g4":
+		WowViewer.Tool.Inspect.G4VerificationSupport.Run(tail);
+		break;
 	case "export-unified-map":
 		WowViewer.Tool.Inspect.CohesiveFolderExportSupport.Run(tail);
 		break;
