@@ -17,6 +17,20 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
    `specs/311-epic-donor-map-corpus-regeneration/evidence/unified-merge-service-2026-12-10.md`.
    **Open:** MCLY/MCAL/MCSH per-MCNK rewrite deferred to the texture lane; no grounded PM4 liquid on the
    sampled tiles (MH2O kept from base); T025–T027 and all US3 tasks remain open; operator live-viewer proof owed.
+- **Epic 311 T028–T029 — cohesive folder + per-field lineage, US3 first half (2026-12-10, DONE at source/evidence level).**
+   New `export-unified-map` CLI (`CohesiveFolderExporter.cs` + `CohesiveFolderExportSupport.cs`): byte-copies the
+   FULL base map (466 root ADTs; split `_obj0`/`_tex0` excluded per plan), overlays the merged ADTs, auto-copies
+   WDL byte-identical, writes/gates WDT to the ADT count. Real run `output/exports/cohesive-311-t028/`:
+   466 ADTs + `development.wdt` + `development.wdl`, `adt validate` 466/466, WDT 466 == ADT 466, 0 warnings;
+   overlay verified (cohesive `0_0`/`13_28` == merged ≠ base). New `write-lineage` CLI
+   (`PerFieldLineageWriter.cs` + `LineageWriterSupport.cs`): consumes US1 terrain+field manifests, US2 accepted
+   reviews, merged/base ADTs; emits per-tile/per-field lineage extending `donor-provenance.json` + atlas rows.
+   Real run `output/exports/lineage-311-t029/lineage.json`: 466 tiles × 28 fields = 13,048 rows, real per-field
+   before/after SHA-256, 0 warnings; `lineage.json.atlas.json` 2 rows. Build 0 errors; focused tests 9/9
+   (full suite 20 pre-existing unrelated failures unchanged). Receipt
+   `specs/311-epic-donor-map-corpus-regeneration/evidence/cohesive-folder-and-lineage-2026-12-10.md`.
+   **Open:** T030–T034 report set; T035 G4/G4r in gates.md; T036 operator live-viewer proof; full-corpus merge
+   (all review files accepted) is operator-owned review.
 - **Epic 311 T015 — terrain harvest lane (2026-12-10, DONE at source/evidence level).**
    New `TerrainHarvestLane.cs` + `harvest-terrain` CLI emit a development-frame 257×257 lattice,
    256×448 MCNR bytes and per-tile provenance (source, SSD, `wdlDeltaYd`, transform, window, hashes)

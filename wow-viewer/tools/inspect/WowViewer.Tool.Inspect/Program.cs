@@ -98,6 +98,12 @@ switch (area)
 	case "verify-g3":
 		WowViewer.Tool.Inspect.G3VerificationSupport.Run(tail);
 		break;
+	case "export-unified-map":
+		WowViewer.Tool.Inspect.CohesiveFolderExportSupport.Run(tail);
+		break;
+	case "write-lineage":
+		WowViewer.Tool.Inspect.LineageWriterSupport.Run(tail);
+		break;
 	case "restore-unauthored":
 		WowViewer.Tool.Inspect.Pm4RestoreUnauthoredSupport.Run(tail);
 		break;
