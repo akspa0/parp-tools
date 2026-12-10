@@ -152,9 +152,14 @@ missing objects too." This amendment binds the remaining work as **Slice I** and
 3. **Object placements.** MDDF/MODF from the original corpus and the operator-approved Museum tiles
    must be carried into the proof map. Generated PM4-only tiles are terrain-only today; that is a
    known gap, not an accepted end state.
-4. **Complete map folder.** The deliverable is a viewer-openable folder: `development.wdt` +
-   `development.wdl` + all ADTs + textures + objects. The WDL copy defect (Slice F wrote WDT only)
-   must not recur — the exporter must emit WDL automatically.
+4. **Liquids (MH2O + WL\*).** Bring MH2O from the original corpus and approved Museum tiles where
+   present; bring `WL*` liquid bodies for tiles that have them (70 `WL*` files cover 118 tiles, 4
+   ghost tiles). Generated PM4-only tiles with MPRR liquid leaves but no MH2O get the grounded MPRR
+   liquid height (98.7% within 0.25 yd of MH2O — measured). Report per-tile liquid source; never
+   fabricate a liquid surface.
+5. **Complete map folder.** The deliverable is a viewer-openable folder: `development.wdt` +
+   `development.wdl` + all ADTs + textures + objects + liquids. The WDL copy defect (Slice F wrote
+   WDT only) must not recur — the exporter must emit WDL automatically.
 
 ### Gates
 

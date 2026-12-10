@@ -48,12 +48,16 @@ height source).
       the proof map; generated PM4-only tiles are terrain-only today — close that gap or report it.
 - [ ] T043 Emit `development.wdl` automatically with the WDT (Slice F wrote WDT only, breaking
       spawn-area selection); final folder must be viewer-openable with WDT + WDL + ADTs + textures.
-- [ ] T044 Gates: `adt validate` 100%; WDT/WDL declared tile counts agree; per-field provenance for
-      terrain/texturing/ghost/objects; two runs SHA-256 identical; operator visual proof.
+- [ ] T044 Bring MH2O from the original corpus and approved Museum tiles where present; bring `WL*`
+      liquid bodies for tiles that have them (70 files / 118 tiles); generated PM4-only tiles with
+      MPRR liquid leaves but no MH2O get the grounded MPRR liquid height. Report per-tile liquid
+      source; never fabricate a surface.
+- [ ] T045 Gates: `adt validate` 100%; WDT/WDL declared tile counts agree; per-field provenance for
+      terrain/texturing/ghost/objects/liquids; two runs SHA-256 identical; operator visual proof.
 
 ## Deferred (not in this phase)
 
-- Liquid transfer.
+- Donor liquid transfer beyond the original corpus / Museum / WL* sources above.
 - Viewer data-source switch and regeneration buttons.
 - Donor texture transfer onto base tiles (Slice G) and approved-client ADT height adapter (D2) —
   queued after Slice I.
