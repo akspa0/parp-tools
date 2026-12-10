@@ -172,7 +172,13 @@ public static class UnifiedMergeSupport
                               + $"after={winner.AfterSha256 ?? "n/a"}");
         }
         PrintWarnings(result.Warnings);
-        return true;
+
+        IReadOnlyList<string> violations = result.StructuralViolations ?? [];
+        foreach (string violation in violations)
+            Console.Error.WriteLine($"G3s FAIL: {violation}");
+        Console.WriteLine($"G3s VERDICT: {(violations.Count == 0 ? "PASS" : "FAIL")} "
+                          + $"tilesChecked={result.TilesApplied} violations={violations.Count}");
+        return violations.Count == 0;
     }
 
     /// <summary>

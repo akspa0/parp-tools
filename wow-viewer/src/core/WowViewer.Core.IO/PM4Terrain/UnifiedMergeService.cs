@@ -129,12 +129,14 @@ public sealed record UnifiedFieldWinner(
 public sealed record UnifiedApplyOptions(
     string ProposalsDirectory, string BaseDirectory, string OutputDirectory, string Map,
     string TerrainManifestPath, string FieldManifestPath, string CandidateRoot,
-    string? Pm4Directory = null, string? MinimapDirectory = null);
+    string? Pm4Directory = null, string? MinimapDirectory = null,
+    bool EnforceStructuralValidity = true);
 
 /// <summary>Counts and provenance from one unified apply run.</summary>
 public sealed record UnifiedApplyResult(
     int AdtFilesWritten, int TilesApplied, int ProposalsAccepted, int ProposalsSkipped,
-    IReadOnlyList<UnifiedFieldWinner> Winners, IReadOnlyList<string> Warnings);
+    IReadOnlyList<UnifiedFieldWinner> Winners, IReadOnlyList<string> Warnings,
+    IReadOnlyList<string>? StructuralViolations = null);
 
 /// <summary>
 /// Epic 311 T021/T024: manifest-driven field precedence and byte-level, review-gated ADT writes.
@@ -431,6 +433,7 @@ public static class UnifiedMergeService
         ArgumentNullException.ThrowIfNull(options);
         var warnings = new List<string>();
         var winners = new List<UnifiedFieldWinner>();
+        var structuralViolations = new List<string>();
         int accepted = 0, skipped = 0, written = 0, tilesApplied = 0;
 
         if (!Directory.Exists(options.ProposalsDirectory))
@@ -502,19 +505,36 @@ public static class UnifiedMergeService
             string workDirectory = Path.Combine(options.OutputDirectory, ".unified-work", tile);
             Directory.CreateDirectory(workDirectory);
 
-            try
+    try
+    {
+        string current = Path.Combine(workDirectory, "stage0.adt");
+        File.Copy(baseAdt, current, overwrite: true);
+        current = ApplyTerrainStage(tile, items, current, workDirectory, options, warnings, winners);
+        current = ApplyLiquidStage(tile, items, current, workDirectory, options, warnings, winners);
+        current = ApplyTextureStage(tile, items, current, workDirectory, options, warnings, winners);
+        current = ApplyObjectsStage(tile, items, current, workDirectory, options, warnings, winners);
+        current = ApplyMccvStage(tile, items, current, workDirectory, options, warnings, winners);
+
+        // G3s: fail closed. A tile that lost a structural field, defaulted one, or dropped a
+        // skybox-bearing placement is never written to the output root.
+        if (options.EnforceStructuralValidity)
+        {
+            StructuralValidationResult structural = AdtStructuralValidator.Validate(
+                File.ReadAllBytes(baseAdt), File.ReadAllBytes(current), tile);
+            if (!structural.Valid)
             {
-                string current = Path.Combine(workDirectory, "stage0.adt");
-                File.Copy(baseAdt, current, overwrite: true);
-                current = ApplyTerrainStage(tile, items, current, workDirectory, options, warnings, winners);
-                current = ApplyLiquidStage(tile, items, current, workDirectory, options, warnings, winners);
-                current = ApplyTextureStage(tile, items, current, workDirectory, options, warnings, winners);
-                current = ApplyObjectsStage(tile, items, current, workDirectory, options, warnings, winners);
-                current = ApplyMccvStage(tile, items, current, workDirectory, options, warnings, winners);
-                File.Copy(current, outputAdt, overwrite: true);
-                written++;
-                tilesApplied++;
+                string summary = string.Join("; ", structural.Violations.Take(4));
+                structuralViolations.Add($"{tile}: {structural.Violations.Count} G3s violation(s): {summary}");
+                warnings.Add($"{tile}: G3s structural gate FAILED; no ADT written");
+                skipped += items.Count;
+                continue;
             }
+        }
+
+        File.Copy(current, outputAdt, overwrite: true);
+        written++;
+        tilesApplied++;
+    }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
                 warnings.Add($"{tile}: apply failed ({ex.GetType().Name}: {ex.Message}); no ADT written");
@@ -527,7 +547,7 @@ public static class UnifiedMergeService
             }
         }
 
-        return new UnifiedApplyResult(written, tilesApplied, accepted, skipped, winners, warnings);
+        return new UnifiedApplyResult(written, tilesApplied, accepted, skipped, winners, warnings, structuralViolations);
     }
 
     private static string ApplyTerrainStage(string tile, IReadOnlyList<ThreeWayProposalItem> items, string current, string workDirectory, UnifiedApplyOptions options, List<string> warnings, List<UnifiedFieldWinner> winners)
@@ -572,6 +592,29 @@ public static class UnifiedMergeService
         if (!Wants(items, UnifiedFields.Mh2o, UnifiedFields.Mclq))
             return StageCopy(current, next);
 
+        // T026: the harvested LQ19 candidate carries the donor's native liquid format. Preserve it
+        // unless the target ADT requires the other format; only then convert via LiquidConverter.
+        byte[] adt = File.ReadAllBytes(current);
+        string candidatePath = Path.Combine(options.CandidateRoot, CandidateSubdirectory, $"{tile}.liquid.bin");
+        if (File.Exists(candidatePath))
+        {
+            LiquidCandidate candidate = EraLiquidResolver.Parse(File.ReadAllBytes(candidatePath), warnings);
+            if (candidate.HasSignal)
+            {
+                string target = EraLiquidResolver.DetectTargetFormat(adt);
+                LiquidResolution resolution = EraLiquidResolver.Resolve(candidate, target, warnings);
+                byte[] patched = EraLiquidResolver.ApplyToAdt(adt, resolution, warnings);
+                File.WriteAllBytes(next, patched);
+                winners.Add(new UnifiedFieldWinner(
+                    tile,
+                    candidate.Era == EraLiquidResolver.EraMclq ? UnifiedFields.Mclq : UnifiedFields.Mh2o,
+                    "donor", resolution.Converted ? "replaced" : "filled-missing",
+                    $"liquid stage: {resolution.Reason}", null, HashFile(candidatePath)));
+                return next;
+            }
+        }
+
+        // No harvested liquid signal: fall back to the proven PM4 leaf fill. No surface fabricated.
         string? pm4 = FindTilePm4(options.Pm4Directory, tile);
         if (pm4 is null)
         {

@@ -95,6 +95,9 @@ switch (area)
 	case "merge-unified":
 		WowViewer.Tool.Inspect.UnifiedMergeSupport.Run(tail);
 		break;
+	case "verify-g3":
+		WowViewer.Tool.Inspect.G3VerificationSupport.Run(tail);
+		break;
 	case "restore-unauthored":
 		WowViewer.Tool.Inspect.Pm4RestoreUnauthoredSupport.Run(tail);
 		break;

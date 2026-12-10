@@ -263,8 +263,11 @@ public sealed class UnifiedMergeServiceTests : IDisposable
         File.WriteAllText(Path.Combine(proposals, "0_0.json"), ProposalJson("0_0", "accept", "reject"));
         File.WriteAllBytes(Path.Combine(candidates, "candidates", "0_0.texture.bin"), TexturePayload("accepted.blp"));
 
+        // This fixture is a two-chunk byte-preservation probe, not a 256-MCNK tile; the G3s gate is
+        // exercised separately in AdtStructuralValidatorTests with a full structural fixture.
         UnifiedApplyResult result = UnifiedMergeService.Apply(new UnifiedApplyOptions(
-            proposals, baseDirectory, output, "development", "terrain.json", "fields.json", candidates));
+            proposals, baseDirectory, output, "development", "terrain.json", "fields.json", candidates,
+            EnforceStructuralValidity: false));
 
         Assert.Equal(1, result.AdtFilesWritten);
         Assert.Equal(1, result.TilesApplied);
