@@ -60,10 +60,10 @@ description: "Task list for Epic 311 unified donor-map regeneration"
 **Independent Test**: For each lane, non-target fields are byte-identical to the source (G2).
 
 - [x] T015 [P] [US1] Terrain lane: sample donor MCVT/MCNR including ghost low-res terrain via `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/DonorHeight257Sampler.cs` — new `TerrainHarvestLane` + `harvest-terrain` CLI emit a development-frame 257×257 lattice, MCNR bytes and per-tile provenance as candidate data only (no merged ADT); receipt: [`terrain-harvest-lane-2026-12-10.md`](evidence/terrain-harvest-lane-2026-12-10.md)
-- [ ] T016 [P] [US1] Texture/alpha lane: harvest MTEX/MCLY/MCAL/MCSH from `original_development` first, donor second, via `wow-viewer/src/core/WowViewer.Core.IO/Maps/AdtTextureReader.cs`
-- [ ] T017 [P] [US1] MCCV lane: minimap bake via `wow-viewer/src/core/WowViewer.Core.IO/Maps/MccvMinimapBaker.cs`, Museum byte copy as guide only
-- [ ] T018 [P] [US1] Object lane: harvest MMDX/MMID/MWMO/MWID/MDDF/MODF via `wow-viewer/src/core/WowViewer.Core.IO/Maps/AdtPlacementEditor.cs`
-- [ ] T019 [P] [US1] Liquid lane: era-aware MH2O/MCLQ harvest; 3.0.1 donors may carry MCLQ where 3.3.5 carries MH2O; convert only when required via `wow-viewer/src/core/WowViewer.Core.IO/Liquids/LiquidConverter.cs`
+- [x] T016 [P] [US1] Texture/alpha lane: harvest MTEX/MCLY/MCAL/MCSH from `original_development` first, donor second, via `wow-viewer/src/core/WowViewer.Core.IO/Maps/AdtTextureReader.cs` — new `TextureHarvestLane` + `harvest-fields` CLI emit a framed `TX16` candidate and per-field provenance (no merged ADT); receipt: [`field-harvest-lanes-2026-12-10.md`](evidence/field-harvest-lanes-2026-12-10.md)
+- [x] T017 [P] [US1] MCCV lane: minimap bake via `wow-viewer/src/core/WowViewer.Core.IO/Maps/MccvMinimapBaker.cs`, Museum byte copy as guide only — new `MccvHarvestLane` emits a framed `MC17` candidate; Museum hash recorded as guide, never promoted; same receipt (§5: 2 original, 10 minimap bake)
+- [x] T018 [P] [US1] Object lane: harvest MMDX/MMID/MWMO/MWID/MDDF/MODF via `wow-viewer/src/core/WowViewer.Core.IO/Maps/AdtPlacementEditor.cs` — new `ObjectHarvestLane` emits a framed `OB18` candidate from root + `_obj0` read-only inputs; same receipt (§5: 5 original, 7 none)
+- [x] T019 [P] [US1] Liquid lane: era-aware MH2O/MCLQ harvest; 3.0.1 donors may carry MCLQ where 3.3.5 carries MH2O; convert only when required via `wow-viewer/src/core/WowViewer.Core.IO/Liquids/LiquidConverter.cs` — new `LiquidHarvestLane` emits a framed `LQ19` native-format candidate; no surface fabricated; same receipt (§5–§6: 12 no-signal, conversion path unit-tested)
 - [ ] T020 [US1] Verify G2: per-lane non-target fields byte-identical to source; record hashes in `wow-viewer/specs/311-epic-donor-map-corpus-regeneration/evidence/`
 
 **Checkpoint**: All five harvest lanes produce independently verifiable candidate data.
