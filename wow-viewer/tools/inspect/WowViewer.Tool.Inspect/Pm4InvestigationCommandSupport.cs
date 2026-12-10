@@ -133,6 +133,12 @@ public static class Pm4InvestigationCommandSupport
             return;
         }
 
+        if (args[0] == "verify-harvest")
+        {
+            HarvestVerificationSupport.Run(args);
+            return;
+        }
+
         if (args[0] != "source-topology")
         {
             ShowUsage();
@@ -941,6 +947,7 @@ public static class Pm4InvestigationCommandSupport
         Console.Error.WriteLine("       inspect pm4-investigation donor-adt-transfer --ledger <json> --client-root <root> --base <dir> --out <dir> [--tolerance <yd>=133] [--map development] [--tile <x_y>] [--accept]");
         Console.Error.WriteLine("       inspect pm4-investigation harvest-terrain --ledger <json> --client-root <root> --base <dir> --out <dir> [--ghost-dir <dir>] [--generated-dir <dir>] [--tolerance <yd>=133] [--map development] [--tile <x_y>]");
         Console.Error.WriteLine("       inspect pm4-investigation harvest-fields --ledger <json> --client-root <root> --base <dir> --out <dir> [--minimap-dir <dir>] [--museum-dir <dir>] [--guide-dir <dir>] [--tolerance <yd>=133] [--map development] [--tile <x_y>]");
+        Console.Error.WriteLine("       inspect pm4-investigation verify-harvest --root <dir> [--root <dir> ...] [--source-root <dir>] [--client-root <root>]");
         Environment.ExitCode = 1;
     }
 
