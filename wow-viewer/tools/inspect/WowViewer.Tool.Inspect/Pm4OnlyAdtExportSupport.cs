@@ -13,7 +13,7 @@ internal static class Pm4OnlyAdtExportSupport
         string? pm4Src = null, baseDir = null, output = null, minimapDir = null, wdl = null;
         string? museumDir = null;
         string map = "development";
-        bool writeWdt = false, mccvSharpen = false;
+        bool writeWdt = false, mccvSharpen = false, museumMccv = false;
         var bakeTiles = new List<string>();
 
         // args[0] is the subcommand name ("export-pm4-only-adts"); options start at 1.
@@ -26,6 +26,7 @@ internal static class Pm4OnlyAdtExportSupport
                 case "--out": output = Next(args, ref i); break;
                 case "--bake-minimap": minimapDir = Next(args, ref i); break;
                 case "--museum-textures": museumDir = Next(args, ref i); break;
+                case "--museum-mccv": museumMccv = true; break;
                 case "--mccv-sharpen": mccvSharpen = true; break;
                 case "--wdl": wdl = Next(args, ref i); break;
                 case "--map": map = Next(args, ref i) ?? map; break;
@@ -50,7 +51,7 @@ internal static class Pm4OnlyAdtExportSupport
             Console.Error.WriteLine("export-pm4-only-adts: --pm4-src, --base and --out are required.");
             Console.Error.WriteLine("  usage: export-pm4-only-adts --pm4-src <dir> --base <dir> --out <dir> [--map development]");
             Console.Error.WriteLine("         [--bake-minimap <dir>] [--bake-tiles x_y ...] [--wdl <file>] [--wdt]");
-            Console.Error.WriteLine("         [--museum-textures <dir>] [--mccv-sharpen]");
+            Console.Error.WriteLine("         [--museum-textures <dir>] [--museum-mccv] [--mccv-sharpen]");
             Environment.ExitCode = 1;
             return;
         }
@@ -65,7 +66,8 @@ internal static class Pm4OnlyAdtExportSupport
                 wdlPath: wdl,
                 writeWdt: writeWdt,
                 museumAdtDirectory: museumDir,
-                mccvFilter: mccvSharpen ? MccvBakeFilters.MuseumStyle : null);
+                mccvFilter: mccvSharpen ? MccvBakeFilters.MuseumStyle : null,
+                copyMuseumMccv: museumMccv);
 
             Console.WriteLine($"pm4 tiles: {r.Pm4Tiles}  base-covered: {r.BaseCoveredTiles}  generated: {r.GeneratedTiles}");
             Console.WriteLine($"baked: {r.BakedTiles}  texture-overlay: {r.TextureOverlayTiles}  missing minimap PNGs: {r.MissingMinimapTileIds.Count}");

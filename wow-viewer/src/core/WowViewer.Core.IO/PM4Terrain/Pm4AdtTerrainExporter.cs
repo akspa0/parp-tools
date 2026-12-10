@@ -35,12 +35,16 @@ public sealed class Pm4AdtTerrainExporter
             -(ChunkSize * cx) - (TileSize * tileX) + (TileSize * 32f));
 
     /// <summary>
-    /// Forces shared chunk edges to one absolute Z. MCVT outer grid is 9x9: index = row*9 + col.
-    /// cx-adjacent chunks share the column edge (col 8 vs col 0); cy-adjacent share the row edge
-    /// (row 8 vs row 0). Both sides are set to the mean so no chunk owns a discontinuous seam.
+    /// Forces shared chunk edges to one absolute Z. LK MCVT is INTERLEAVED: outer vertex
+    /// (row R, col C) lives at flat index R*17 + C (9 outer vertices on even rows, 8 inner on
+    /// odd rows). The old grouped row*9+col indexing hit wrong entries for row >= 1, corrupting
+    /// generated-tile edges and producing the reported "[_/" seam. cx-adjacent chunks share the
+    /// column edge (col 8 vs col 0); cy-adjacent share the row edge (row 8 vs row 0). Both sides
+    /// are set to the mean so no chunk owns a discontinuous seam.
     /// </summary>
     private static void SnapChunkEdges(LkMcnkData[] chunks)
     {
+        const int stride = 17; // interleaved MCVT row stride (9 outer + 8 inner)
         static float Absolute(LkMcnkData c, int index) => c.BaseHeight + c.Heights[index];
         static void SetAbsolute(LkMcnkData c, int index, float z) => c.Heights[index] = z - c.BaseHeight;
 
@@ -52,9 +56,11 @@ public sealed class Pm4AdtTerrainExporter
                 LkMcnkData right = chunks[(cy * 16) + cx + 1];
                 for (int row = 0; row < 9; row++)
                 {
-                    float z = (Absolute(left, (row * 9) + 8) + Absolute(right, row * 9)) * 0.5f;
-                    SetAbsolute(left, (row * 9) + 8, z);
-                    SetAbsolute(right, row * 9, z);
+                    int leftIndex = (row * stride) + 8;
+                    int rightIndex = row * stride;
+                    float z = (Absolute(left, leftIndex) + Absolute(right, rightIndex)) * 0.5f;
+                    SetAbsolute(left, leftIndex, z);
+                    SetAbsolute(right, rightIndex, z);
                 }
             }
         }
@@ -67,9 +73,11 @@ public sealed class Pm4AdtTerrainExporter
                 LkMcnkData bottom = chunks[((cy + 1) * 16) + cx];
                 for (int col = 0; col < 9; col++)
                 {
-                    float z = (Absolute(top, (8 * 9) + col) + Absolute(bottom, col)) * 0.5f;
-                    SetAbsolute(top, (8 * 9) + col, z);
-                    SetAbsolute(bottom, col, z);
+                    int topIndex = (8 * stride) + col;
+                    int bottomIndex = col;
+                    float z = (Absolute(top, topIndex) + Absolute(bottom, bottomIndex)) * 0.5f;
+                    SetAbsolute(top, topIndex, z);
+                    SetAbsolute(bottom, bottomIndex, z);
                 }
             }
         }

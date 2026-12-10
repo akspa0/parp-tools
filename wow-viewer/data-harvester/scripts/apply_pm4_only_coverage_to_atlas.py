@@ -60,10 +60,16 @@ def main() -> None:
         "bakedTiles": coverage["tiles"] and [t["Tile"] for t in coverage["tiles"] if t["Baked"]],
         "textureOverlayTiles": coverage.get("textureOverlayTiles", 0),
         "mccvFilter": coverage.get("mccvFilter"),
+        # Slice H: byte-faithful Museum MCCV copy replaced the muddy sharpen bake.
+        "museumMccvTiles": coverage.get("museumMccvTiles", 0),
+        "minimapMccvTiles": coverage.get("minimapMccvTiles", 0),
+        "museumMccvTilesList": [t["Tile"] for t in coverage["tiles"] if t.get("MccvSource") == "museum"],
+        "minimapMccvTilesList": [t["Tile"] for t in coverage["tiles"] if t.get("MccvSource") == "minimap"],
         "missingMinimapTiles": coverage["missingMinimapTileIds"],
         "manifest": str(args.coverage_manifest),
-        "statement": "pm4-only tiles now have a generated terrain ADT "
-                     "(terrain-only, no placements; see the Slice F receipt)",
+        "statement": "pm4-only tiles have a generated terrain ADT (terrain-only, no placements); "
+                     "MCCV is byte-copied from Museum ADTs where available, else a deterministic "
+                     "minimap bake (no sharpen) — see the Slice H receipt",
     }
 
     args.atlas.write_text(json.dumps(atlas, indent=2) + "\n", encoding="utf-8")

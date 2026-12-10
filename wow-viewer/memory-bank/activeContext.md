@@ -5,6 +5,29 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **Epic 311 Slice H — generated-ADT chunk joins + Museum MCCV + texture/alpha (2026-12-09/10, DONE).**
+  Fixed `SnapChunkEdges` grouped→interleaved MCVT indexing (`row*9+col` → `row*17+col`); regenerated
+  stale `a2-output`. Added byte-faithful Museum MCCV copy (`--museum-mccv`, `Copy` mode) and dropped
+  the muddy sharpen default. Regenerated `mccv_minimap_proof_full`: 222 generated, 195 Museum MCCV,
+  26 minimap-fallback, 1 (`49_60`) none, 190 texture overlays. **Follow-up 2026-12-10:** added
+  `Pm4AdtEdgeContinuityVerifier` + `verify-adt-edge-continuity` CLI and wired/corrected
+  `Pm4TileBoundaryStitcher` via `stitch-tile-boundaries` (dry-run default). Across-tile seams were
+  failing on 171/222 generated tiles; byte-level MCVT stitch now passes 222/222 with
+  `failMax|dZ|=0.000061` (BEFORE max 821.0). A non-idempotence defect (71 files changed on re-apply,
+  caused by float round-trip through `BaseHeight`) was fixed by 1e-4 yd height-grid snapping; the
+  proof folder is now a fixed point (second apply changes 0 bytes). Seam tests 5/5 (Y axis + verifier
+  + idempotence); `adt validate` 688/688; two stitched copies SHA-256 identical 688/688. Proof folder
+  patched in place. Receipt
+  `specs/311-epic-donor-map-corpus-regeneration/evidence/generated-adt-fixes-2026-12-09.md`
+  (follow-up section). **Open:** operator live-viewer confirmation of coherent mesh + Museum MCCV
+  appearance; 11 authored-corner disagreements and 10 neighbour-less tiles warned, not failed;
+  manifest `Sha256` fields stale for the 222 stitched ADTs (no current consumer). Terrain BLPs are
+  resolved from the client archive/loose-overlay root, not copied into the export (0 loose BLPs is
+  correct; no approved loose terrain BLP source exists).
+- **Spec Kit 312 — mesh-library-harvest (2026-12-09, spec only).** Branch `312-mesh-library-harvest`;
+  spec + requirements checklist created. Operator directive: minimap-identification model is
+  **deferred** (recorded in spec's Deferred section); current work remains Epic 311 regeneration.
+  Next: `speckit-plan` only on operator go-ahead.
 - **Epic 311 Slice F — PM4-only ADT coverage + MCCV bake + Museum texture transfer (2026-12-09).**
   All 616 PM4 tiles now exist as ADTs: generated the 222 pm4-only tiles via `Pm4AdtTerrainExporter`
   (reused, not forked) in a new CLI `inspect pm4-investigation export-pm4-only-adts`. Proof set

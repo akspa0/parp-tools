@@ -37,6 +37,18 @@ public static class Pm4InvestigationCommandSupport
             return;
         }
 
+        if (args[0] == "verify-adt-edge-continuity")
+        {
+            Pm4AdtEdgeContinuitySupport.Run(args);
+            return;
+        }
+
+        if (args[0] == "stitch-tile-boundaries")
+        {
+            Pm4TileBoundaryStitchSupport.Run(args);
+            return;
+        }
+
         if (args[0] == "merge-museum-pm4")
         {
             RunMergeMuseumPm4(args);
@@ -892,6 +904,8 @@ public static class Pm4InvestigationCommandSupport
         Console.Error.WriteLine("       inspect pm4-investigation ghost-portal-wdl --pm4-src <dir> --wdl <file>");
         Console.Error.WriteLine("       inspect pm4-investigation steep-shadow --root <dir> [--map development] --tile <y_x> [--out <dir>]");
         Console.Error.WriteLine("       inspect pm4-investigation export-folder --pm4-dir <dir> --out <dir> [--map development] [--donor-dir <dir>] [--wdl <file>]");
+        Console.Error.WriteLine("       inspect pm4-investigation verify-adt-edge-continuity --dir <adt-dir> --map <name> --manifest <json> [--tolerance <yd>]");
+        Console.Error.WriteLine("       inspect pm4-investigation stitch-tile-boundaries --dir <adt-dir> --map <name> --manifest <json> [--apply]");
         Console.Error.WriteLine("       inspect pm4-investigation merge-museum-pm4 --museum <dir> --pm4-src <dir> --out <dir> [--wdl <file>] [--map development]");
         Console.Error.WriteLine("       inspect pm4-investigation merge-three-way --propose --base <dir> --pm4-src <dir> --cell-ledger <json> --donor-adt <dir> --out <dir> [--map development] [--tile <x_y>] [--donor-build <s>] [--donor-map <s>] [--donor-archive <s>] [--donor-wdl <s>] [--tolerance <yd>=133]");
         Console.Error.WriteLine("       inspect pm4-investigation merge-three-way --apply --proposals <dir> --base <dir> --out <dir> [--map development] [--donor-adt <dir>] [--pm4-src <dir>]");

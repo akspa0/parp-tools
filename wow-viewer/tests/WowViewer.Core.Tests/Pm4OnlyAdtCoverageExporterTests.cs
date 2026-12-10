@@ -167,6 +167,52 @@ public sealed class Pm4OnlyAdtCoverageExporterTests
     }
 
     [Fact]
+    public void MuseumMccvCopy_IsByteFaithfulAndDeterministic()
+    {
+        (string pm4A, string pm4B, _, string? museumB) = Fixtures(TileA, TileAY, TileB, TileBY);
+        if (pm4A is null || pm4B is null || museumB is null)
+            return;
+
+        using var root = new TempDir("pm4-only-museum-mccv");
+        string pm4Dir = root.Path("pm4");
+        string baseDir = root.Path("base");
+        string museumDir = root.Path("museum");
+        string out1 = root.Path("out1");
+        string out2 = root.Path("out2");
+        Directory.CreateDirectory(pm4Dir);
+        Directory.CreateDirectory(baseDir);
+        Directory.CreateDirectory(museumDir);
+        File.Copy(pm4A, Path.Combine(pm4Dir, Path.GetFileName(pm4A)));
+        File.Copy(pm4B, Path.Combine(pm4Dir, Path.GetFileName(pm4B)));
+        File.Copy(museumB, Path.Combine(museumDir, $"development_{TileB}_{TileBY}.adt"));
+        File.WriteAllText(Path.Combine(baseDir, $"development_{TileA}_{TileAY}.adt"), "base");
+
+        var exporter = new Pm4OnlyAdtCoverageExporter();
+        Pm4OnlyCoverageResult a = exporter.Export(
+            pm4Dir, baseDir, out1, "development",
+            museumAdtDirectory: museumDir, copyMuseumMccv: true, writeWdt: false);
+        Pm4OnlyCoverageResult b = exporter.Export(
+            pm4Dir, baseDir, out2, "development",
+            museumAdtDirectory: museumDir, copyMuseumMccv: true, writeWdt: false);
+
+        Assert.Equal(1, a.MuseumMccvTiles);
+        Assert.Equal(1, b.MuseumMccvTiles);
+        Assert.Contains($"{TileB}_{TileBY}", a.BakedTileIds);
+        // Deterministic across two runs.
+        Assert.Equal(File.ReadAllBytes(Path.Combine(out1, $"development_{TileB}_{TileBY}.adt")),
+                     File.ReadAllBytes(Path.Combine(out2, $"development_{TileB}_{TileBY}.adt")));
+
+        // The copied MCCV payloads must equal the Museum ADT's payloads byte-for-byte.
+        var museumChunks = MccvMinimapBaker.ExtractMccvChunks(File.ReadAllBytes(museumB), new List<string>());
+        var outChunks = MccvMinimapBaker.ExtractMccvChunks(
+            File.ReadAllBytes(Path.Combine(out1, $"development_{TileB}_{TileBY}.adt")), new List<string>());
+        Assert.True(museumChunks.Count > 0, "Museum fixture has no MCCV payloads");
+        Assert.Equal(museumChunks.Count, outChunks.Count);
+        foreach (int key in museumChunks.Keys)
+            Assert.Equal(museumChunks[key], outChunks[key]);
+    }
+
+    [Fact]
     public void MccvSharpenFilter_IsDeterministicAndChangesTheBake()
     {
         (_, _, string pngB, _) = Fixtures(TileA, TileAY, TileB, TileBY);

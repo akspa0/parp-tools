@@ -20,7 +20,14 @@ public enum MccvBrightnessMode
     Halved,
 
     /// <summary>Stored channel = png channel unchanged. Diagnostic only: renders ~2x brighter.</summary>
-    Raw
+    Raw,
+
+    /// <summary>
+    /// Copy all four BGRA bytes verbatim, including alpha. Used for byte-faithful Museum MCCV
+    /// transfer (Epic 311 Slice H): the Museum payload is already in stored MCCV space, so no
+    /// brightness mapping or alpha forcing may be applied.
+    /// </summary>
+    Copy
 }
 
 /// <summary>Result of baking one ADT tile.</summary>
@@ -281,6 +288,87 @@ public static class MccvMinimapBaker
         return result;
     }
 
+    // ---------------------------------------------------------------------
+    // Byte-faithful Museum MCCV copy (Epic 311 Slice H)
+    // ---------------------------------------------------------------------
+
+    /// <summary>
+    /// Reads every MCCV payload from a source ADT into a chunk-index → 580-byte map. Read-only;
+    /// returns an empty map (with a warning) when the strict chunk walk fails. Used to lift the
+    /// Museum-authored vertex colours onto a generated tile without re-sampling a minimap.
+    /// </summary>
+    public static Dictionary<int, byte[]> ExtractMccvChunks(byte[] sourceAdt, List<string> warnings)
+    {
+        ArgumentNullException.ThrowIfNull(sourceAdt);
+        ArgumentNullException.ThrowIfNull(warnings);
+        var result = new Dictionary<int, byte[]>();
+        byte[] adt = TrimTrailingZeros(sourceAdt);
+        if (!WalkTopLevel(adt, out List<(int Hdr, int Size)>? chunks, out string? walkError) || chunks is null)
+        {
+            warnings.Add($"extract-mccv: strict chunk walk failed ({walkError})");
+            return result;
+        }
+
+        foreach ((int hdr, int size) in chunks)
+        {
+            if (!IsMcnk(adt, hdr) || size < McnkHeaderSize) continue;
+            int data = hdr + ChunkHeaderSize;
+            int cx = BinaryPrimitives.ReadInt32LittleEndian(adt.AsSpan(data + 0x04, 4));
+            int cy = BinaryPrimitives.ReadInt32LittleEndian(adt.AsSpan(data + 0x08, 4));
+            if ((uint)cx >= TileChunks || (uint)cy >= TileChunks) continue;
+
+            int mccvOffset = LocateMccvDataOffset(adt.AsSpan(data, size));
+            if (mccvOffset < 0) continue;
+
+            var payload = new byte[BytesPerChunk];
+            adt.AsSpan(data + mccvOffset, BytesPerChunk).CopyTo(payload);
+            result[(cy * TileChunks) + cx] = payload;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Copies the Museum ADT's MCCV payloads onto the generated ADT byte-for-byte (Copy mode:
+    /// BGRA verbatim, including alpha), reusing <see cref="Bake"/> for overwrite/insert and all
+    /// offset fixes. Returns <c>Baked=false</c> when the source has no MCCV or the target cannot
+    /// be patched safely. Never fabricates colours for chunks the Museum ADT lacks.
+    /// </summary>
+    public static MccvBakeTileResult CopyMccvFromFile(
+        string museumAdtPath, string targetAdtPath, string outPath, List<string> warnings)
+    {
+        ArgumentNullException.ThrowIfNull(warnings);
+        string tile = TileIdFromFileName(targetAdtPath);
+        if (!File.Exists(museumAdtPath))
+        {
+            warnings.Add($"{tile}: Museum ADT missing ({museumAdtPath}), MCCV not copied");
+            return new MccvBakeTileResult(tile, false, 0, 0, 0, null, null);
+        }
+
+        Dictionary<int, byte[]> museumChunks = ExtractMccvChunks(File.ReadAllBytes(museumAdtPath), warnings);
+        if (museumChunks.Count == 0)
+        {
+            warnings.Add($"{tile}: Museum ADT has no MCCV payloads, tile left unbaked");
+            return new MccvBakeTileResult(tile, false, 0, 0, 0, null, null);
+        }
+
+        byte[] targetBytes = TrimTrailingZeros(File.ReadAllBytes(targetAdtPath));
+        byte[] patched = Bake(targetBytes, museumChunks, MccvBrightnessMode.Copy,
+            out int overwritten, out int inserted, out int total, warnings);
+        if (patched.Length == 0)
+        {
+            warnings.Add($"{tile}: Museum MCCV copy refused (see warnings), tile left unbaked");
+            return new MccvBakeTileResult(tile, false, 0, 0, total, null, null);
+        }
+
+        string? outDir = Path.GetDirectoryName(outPath);
+        if (!string.IsNullOrWhiteSpace(outDir)) Directory.CreateDirectory(outDir);
+        File.WriteAllBytes(outPath, patched);
+        return new MccvBakeTileResult(
+            tile, true, overwritten, inserted, total, outPath,
+            Convert.ToHexString(SHA256.HashData(patched)).ToLowerInvariant());
+    }
+
     /// <summary>Applies the brightness mapping to a 580-byte BGRA chunk payload.</summary>
     public static void MapColors(byte[] sampledBgra, MccvBrightnessMode mode, Span<byte> destination)
     {
@@ -295,12 +383,13 @@ public static class MccvMinimapBaker
             destination[o + 0] = MapChannel(sampledBgra[o + 0], mode); // B
             destination[o + 1] = MapChannel(sampledBgra[o + 1], mode); // G
             destination[o + 2] = MapChannel(sampledBgra[o + 2], mode); // R
-            destination[o + 3] = 255;                                  // A
+            // Copy mode preserves the source alpha byte verbatim; all other modes force 255.
+            destination[o + 3] = mode == MccvBrightnessMode.Copy ? sampledBgra[o + 3] : (byte)255;
         }
     }
 
     private static byte MapChannel(byte value, MccvBrightnessMode mode)
-        => mode == MccvBrightnessMode.Raw ? value : (byte)(value >> 1);
+        => mode == MccvBrightnessMode.Halved ? (byte)(value >> 1) : value;
 
     // ---------------------------------------------------------------------
     // Masked non-MCCV byte-identity verification

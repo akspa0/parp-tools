@@ -4,6 +4,54 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-10 — Epic 311 Slice H follow-up: across-tile edge continuity
+
+The original Slice H fix (interleaved MCVT snap, Museum MCCV copy, texture overlay) was already
+landed. A delegated slice closed the remaining gap: across-tile ADT boundaries were not continuous.
+
+- Added `Pm4AdtEdgeContinuityVerifier` + `pm4-investigation verify-adt-edge-continuity` (X, Y and
+  across-tile shared edges; dense 17×17 MCVT reconstruction; nonzero exit on failure).
+- Wired and corrected the previously untracked `Pm4TileBoundaryStitcher` via
+  `pm4-investigation stitch-tile-boundaries` (dry-run default, `--apply` writes). Fixed its
+  chunk-aware change key and chunk-walk alignment; byte-level MCVT patch only.
+- BEFORE: 51/222 generated tiles passed, across-tile `exact=13,212/44,784 max|dZ|=821.0`.
+  AFTER: 222/222 passed, `failMax|dZ|=0.000061`; 44,784 edges / 695 corners stitched. 11
+  authored-corner disagreements and 10 neighbour-less tiles are warned, not failed.
+- A non-idempotence defect (71 generated ADTs changed on re-apply) was traced to float round-trip
+  through `BaseHeight`, not the suspected corner cycle. Fixed with 1e-4 yd height-grid snapping and
+  bit-exact change detection; proof folder re-stitched and is now a fixed point (second apply changes
+  0 bytes, `IDENTICAL=688 DIFFERENT=0`).
+- Seam tests 5/5 (Y axis, verifier/stitch, idempotence); `adt validate` 688/688; two stitched
+  copies SHA-256 identical 688/688. Proof folder patched in place.
+- Texture/BLP: 190/222 generated tiles carry Museum MTEX+MCLY+MCAL. 0 loose BLPs in the export is
+  correct — the viewer resolves terrain BLPs from the client archive or a configured loose-overlay
+  root; no approved loose terrain BLP source exists, so none were copied.
+- Receipt follow-up section:
+  `specs/311-epic-donor-map-corpus-regeneration/evidence/generated-adt-fixes-2026-12-09.md`.
+- Operator-owned: live viewer confirmation; manifest `Sha256` fields stale for the 222 stitched
+  ADTs (no current consumer; left unchanged so export→stitch stays reproducible).
+
+## 2026-12-09 — Epic 311 Slice H: generated-ADT chunk joins, Museum MCCV, texture/alpha
+
+Operator reported three defects on the 222 MPRR-generated tiles in `mccv_minimap_proof_full`: chunks
+not joining (`[_/` pattern), missing textures/alpha, and muddy MCCV. Delivered:
+
+- **Root cause of seam**: `Pm4AdtTerrainExporter.SnapChunkEdges` used grouped `row*9+col` on an
+  interleaved MCVT array (outer vertex R,C is at `R*17+C`). Fixed to stride 17; regenerated the stale
+  `specs/305/.../a2-output` folder. Before-fix committed folder failed `seam=28.5` at row 1; after-fix
+  seam tests 3/3 pass. Heights untouched (dense WDL+MPRL field unchanged).
+- **MCCV**: added byte-faithful Museum copy (`MccvMinimapBaker.CopyMccvFromFile`, `Copy` brightness
+  mode preserving BGRA+alpha) behind new `--museum-mccv` CLI flag; default `mccvFilter` now null
+  (muddy sharpen dropped). Regenerated proof folder: 222 generated, **195 Museum-copied MCCV**,
+  26 minimap-fallback (no sharpen), 1 (`49_60`) with neither (no PNG, not fabricated), 190 texture
+  overlays. New byte-fidelity test; focused tests 9/9 pass.
+- **Verification**: two-run determinism `IDENTICAL=222 DIFFERENT=0`; `adt validate` 688/688 passed.
+- Receipt: `specs/311-epic-donor-map-corpus-regeneration/evidence/generated-adt-fixes-2026-12-09.md`.
+- **Spec Kit 312** (`312-mesh-library-harvest`) created this session for the operator's harvested
+  mesh-library idea; per operator directive the minimap-identification model is deferred (recorded in
+  that spec). It does not supersede this Slice H work.
+- Operator-owned: live viewer confirmation of coherent mesh and Museum MCCV appearance.
+
 ## 2026-12-09 — Epic 311 Slice F: PM4-only ADT coverage + MCCV bake + Museum texture transfer
 
 Operator asked "are all PM4-derived tiles in there?" — no: 394/616 base ADTs, 222 pm4-only with no

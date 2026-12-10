@@ -17,7 +17,8 @@ public sealed record Pm4OnlyCoverageTile(
     bool Baked,
     int MccvInsertedChunks,
     int MccvOverwrittenChunks,
-    string? Sha256);
+    string? Sha256,
+    string? MccvSource = null); // "museum" (byte-copied) | "minimap" (baked) | null (none)
 
 /// <summary>Summary of one PM4-only ADT coverage generation run.</summary>
 public sealed record Pm4OnlyCoverageResult(
@@ -28,6 +29,8 @@ public sealed record Pm4OnlyCoverageResult(
     int GeneratedTiles,
     int BakedTiles,
     int TextureOverlayTiles,
+    int MuseumMccvTiles,
+    int MinimapMccvTiles,
     IReadOnlyList<string> GeneratedTileIds,
     IReadOnlyList<string> BakedTileIds,
     IReadOnlyList<string> MissingMinimapTileIds,
@@ -64,7 +67,8 @@ public sealed class Pm4OnlyAdtCoverageExporter
         string? wdlPath = null,
         bool writeWdt = false,
         string? museumAdtDirectory = null,
-        MccvBakeFilter? mccvFilter = null)
+        MccvBakeFilter? mccvFilter = null,
+        bool copyMuseumMccv = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pm4Directory);
         ArgumentException.ThrowIfNullOrWhiteSpace(baseAdtDirectory);
@@ -119,8 +123,25 @@ public sealed class Pm4OnlyAdtCoverageExporter
             bool baked = false;
             int inserted = 0, overwritten = 0;
             string? sha256 = null;
+            string? mccvSource = null;
 
-            if (minimapDirectory is not null)
+            // Slice H amendment (operator 2026-12-09): prefer byte-faithful Museum MCCV over the
+            // minimap bake, which the operator reported as muddy. Only tiles with a Museum ADT
+            // are copied; the rest fall back to the deterministic minimap bake (no sharpen by
+            // default). Never fabricate colours for a tile with neither source.
+            if (copyMuseumMccv && museumOverlay is not null)
+            {
+                MccvBakeTileResult copy = MccvMinimapBaker.CopyMccvFromFile(
+                    museumOverlay, exported.AdtPath, exported.AdtPath, warnings);
+                baked = copy.Baked;
+                inserted = copy.InsertedChunks;
+                overwritten = copy.OverwrittenChunks;
+                sha256 = copy.Sha256;
+                if (baked) mccvSource = "museum";
+                else warnings.Add($"{tileId}: Museum MCCV copy refused; ADT left unbaked");
+            }
+
+            if (!baked && minimapDirectory is not null)
             {
                 bool selected = bakeTileFilter is null || bakeTileFilter.Contains(tileId, StringComparer.Ordinal);
                 string png = Path.Combine(minimapDirectory, $"{mapName}_{tileId}.png");
@@ -141,6 +162,7 @@ public sealed class Pm4OnlyAdtCoverageExporter
                     inserted = bake.InsertedChunks;
                     overwritten = bake.OverwrittenChunks;
                     sha256 = bake.Sha256;
+                    if (baked) mccvSource = "minimap";
                     if (!baked)
                         warnings.Add($"{tileId}: bake refused (see baker warnings); ADT left unbaked");
                 }
@@ -149,7 +171,7 @@ public sealed class Pm4OnlyAdtCoverageExporter
             generated.Add(new Pm4OnlyCoverageTile(
                 tileId, tileX, tileY, Path.GetFileName(exported.AdtPath), Path.GetFileName(pm4),
                 exported.DonorChunks, exported.FallbackChunks, exported.LiquidChunks,
-                baked, inserted, overwritten, sha256));
+                baked, inserted, overwritten, sha256, mccvSource));
             generatedIds.Add(tileId);
         }
 
@@ -183,6 +205,8 @@ public sealed class Pm4OnlyAdtCoverageExporter
             baseCoveredTiles = baseCovered,
             generatedTiles = generated.Count,
             bakedTiles = generated.Count(static t => t.Baked),
+            museumMccvTiles = generated.Count(static t => t.MccvSource == "museum"),
+            minimapMccvTiles = generated.Count(static t => t.MccvSource == "minimap"),
             textureOverlayTiles,
             missingMinimapTileIds = missingMinimap,
             wdt = wdtPath is null ? null : Path.GetFileName(wdtPath),
@@ -195,7 +219,10 @@ public sealed class Pm4OnlyAdtCoverageExporter
 
         return new Pm4OnlyCoverageResult(
             outputDirectory, mapName, pm4Tiles, baseCovered, generated.Count,
-            generated.Count(static t => t.Baked), textureOverlayTiles, generatedIds,
+            generated.Count(static t => t.Baked), textureOverlayTiles,
+            generated.Count(static t => t.MccvSource == "museum"),
+            generated.Count(static t => t.MccvSource == "minimap"),
+            generatedIds,
             generated.Where(static t => t.Baked).Select(static t => t.Tile).ToList(),
             missingMinimap, wdtPath, wdtTileCount, manifestPath, warnings);
     }
