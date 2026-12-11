@@ -156,8 +156,10 @@ public sealed class Pm4OnlyAdtCoverageExporter
                     // BakeTileFile reads the whole base file before writing, so in-place baking of
                     // the freshly generated ADT is safe and byte-deterministic. mccvFilter is the
                     // opt-in Slice F amendment sharpening/contrast pass; null keeps Slice E bytes.
+                    // Operator directive 2026-12-11: output MCCV must be full brightness
+                    // (the viewer renders MCCV without a 2x multiply; Halved baked dark).
                     MccvBakeTileResult bake = MccvMinimapBaker.BakeTileFile(
-                        exported.AdtPath, png, exported.AdtPath, MccvBrightnessMode.Halved, warnings, mccvFilter);
+                        exported.AdtPath, png, exported.AdtPath, MccvBrightnessMode.Full, warnings, mccvFilter);
                     baked = bake.Baked;
                     inserted = bake.InsertedChunks;
                     overwritten = bake.OverwrittenChunks;

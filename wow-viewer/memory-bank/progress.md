@@ -4,6 +4,61 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-11 — Epic 311 T042: Cataclysm split→LK donor conversion (MCAL/MCCV/texture/objects fix)
+
+Operator directive: convert the Cataclysm split donor ADTs to LK **before** harvest reads them. Root
+cause: the harvest lanes read raw split files, decoded alpha with the `Cataclysm400` profile, and
+carried the stale raw MCLY alpha offsets into the rebuilt LK MCAL → interlaced / `\` alpha, missing
+MCCV/texturing/objects.
+
+- New `CataclysmSplitToLkConverter.cs` (262 lines): `Convert` builds a complete `LkAdtData` from
+  root + `_tex0` + `_obj0` reusing `LkAdtReader`/`AdtTextureReader`/`AdtPlacementReader`/
+  `BlankAdtFactory`/`LkAdtWriter`. Alpha rebuilt as row-major 64×64 big-alpha, MCLY flag 0x100 +
+  cumulative offsets, layer 0 appends nothing (mirrors `AlphaToLkConverter.BuildChunkData`).
+  `ResolveLkPath` shim converts split families to `output/tmp/split-to-lk-converted/` and returns the
+  LK path.
+- `FieldHarvestSource.Resolve` routes original + donor paths through the converter (prefixes
+  `orig-`/`donor-` to avoid collisions) and nulls raw split companions on conversion so the lanes
+  cannot pick them over the LK output. `FieldHarvestResolution` shape unchanged.
+- 4 focused tests (`CataclysmSplitToLkConverterTests`): cumulative offsets + flag 0x100, row-major
+  no-diagonal guard, stale-offset regression discriminator, monolithic round-trip. 4/4 pass.
+- Real full-corpus re-harvest + apply: 12 ADTs; texture payload hashes changed on all 3 textured
+  tiles; decoded alpha `encoding=BigAlpha` aligned 0.5750 > shifted 0.5545 (no diagonal); MCCV=256
+  on all 12 incl. the 4 blank-based tiles; MCAL on textured tiles, MDDF on 5 object tiles. Cohesive
+  `cohesive-311-cat2lk/` 470 ADTs + WDT + WDL, `adt validate` 470/470, WDT 470 == ADT 470; lineage
+  13,160 rows; **G3/G3s/G4/G4r PASS**; two-run SHA-256 identical 12/12.
+- Receipt: `specs/311-epic-donor-map-corpus-regeneration/evidence/cataclysm-split-to-lk-donor-fix-2026-12-11.md`
+  (includes the 64×64 decoded-alpha grid dump). Open: T036 operator viewer proof; T014 operator-owned.
+
+## 2026-12-11 — Epic 311 T041: complete per-MCNK sub-chunk set via LkAdtRebuild
+
+The full-corpus output ADTs were structurally incomplete (flat-header base: only MCVT/MCNR/MCSE per
+MCNK; MCLY/MCAL/MCSH/MCLQ/MH2O/MCRF absent; texture stage deferred the per-MCNK rewrite). This slice
+closes that gap with a rebuild path.
+
+- New `LkAdtRebuildService.cs` (422 lines): reads the staged (post-MCCV) ADT via `LkAdtReader`,
+  overlays per-MCNK MCLY/MCAL/MCSH from the TX16 texture payload and MCRF refs derived from the OB18
+  objects payload by placement position per chunk, preserves structural fields + MFBO, and writes via
+  `LkAdtWriter.Build`. Honors the 28-field precedence (`AcceptedFields` gate). Never clears HoleMask.
+- Wired `ApplyRebuildStage` into `UnifiedMergeService.Apply` as the final stage (fixed order terrain →
+  liquid → texture → objects → mccv → rebuild). `AdtStructuralValidator` gained a `rebuildApplied`
+  contract (accepts MCLY/MCAL/MCSH/MCRF + MTXF + matching NLayers while still preserving
+  flags/AreaId/HoleMask/positions/MCSE/MCLV/MFBO/skyboxes). `verify-g3` derives rebuild status from the
+  accepted reviews so the gate applies the rebuild contract only to rebuilt tiles.
+- Fix: MFBO was dropped because `LkAdtReader` reads only the direct `"MFBO"` tag while files store the
+  reversed `"OBFM"`; the rebuild now preserves MFBO from the staged bytes directly (frozen reader
+  untouched).
+- Full-corpus re-apply: 12 ADTs, G3s PASS 12/12, two-run SHA-256 identical 12/12. Per-MCNK inventory
+  on `0_0`: MCLY=256 MCAL=203 MCRF=19 MCSH=174 MCCV=256 MCSE=256 (MCLQ/MH2O=0 — all 12 tiles have no
+  liquid signal, never fabricated). Textured tiles grew from ~455–517 KB to 3.3 MB. Cohesive folder
+  rebuilt (`cohesive-311-rebuild-t038/`, 470 ADTs + WDT + WDL), `adt validate` 470/470, WDT 470 == ADT
+  470; lineage 13,160 rows. Gates **G3 PASS** and **G4/G4r PASS**. Unit tests 11/11 (rebuild +
+  structural validator). Build exit 0.
+- Receipt:
+  `specs/311-epic-donor-map-corpus-regeneration/evidence/lkadt-rebuild-complete-mcnk-2026-12-11.md`.
+- **Open:** T036 operator live-viewer proof (G5); MCLQ/MH2O stay 0 on the 12 sampled tiles (no liquid
+  signal); T014 89-map donor batch is operator-owned.
+
 ## 2026-12-10 — Epic 311 T021–T024: unified merge service (US2 safe crossing)
 
 Three delegated slices (service + schema, propose, CLI), primary-integrated and verified.

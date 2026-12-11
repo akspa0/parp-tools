@@ -153,8 +153,10 @@ internal static class Pm4MccvBakeSupport
             string baseAdt = Path.Combine(baseDir!, $"{map}_{tile}.adt");
             string png = Path.Combine(minimapDir!, $"{map}_{tile}.png");
             string outAdt = Path.Combine(output!, $"{map}_{tile}.adt");
+            // Operator directive 2026-12-11: output MCCV must be full brightness
+            // (the viewer renders MCCV without a 2x multiply; Halved baked dark).
             MccvBakeTileResult r = MccvMinimapBaker.BakeTileFile(
-                baseAdt, png, outAdt, MccvBrightnessMode.Halved, warnings);
+                baseAdt, png, outAdt, MccvBrightnessMode.Full, warnings);
             if (r.Baked)
             {
                 baked++;

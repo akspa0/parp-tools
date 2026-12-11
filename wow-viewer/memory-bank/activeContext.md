@@ -1,10 +1,135 @@
 # Active Context — wow-viewer
 
-**Updated 2026-12-10.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
+**Updated 2026-12-11.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes
 
+- **Epic 311 T047 — Mixed-signal terrain fix (2026-12-11, DONE at source/evidence level; final re-run PAUSED at operator direction).**
+   Operator directive: "mix the signals" — per-tile terrain = original-development real-Z → Museum
+   TERRAIN-ONLY transplant (MCVT+MCNR+BaseHeight, MCIN-indexed, byte-level) → blank; Museum
+   objects/textures/MCCV/liquid never copied; WDL-matched donor terrain substitution REJECTED
+   ("you cannot just replace the written chunks with WDL matches"). New `build-mixed-base` CLI +
+   `TransplantTerrainOnly`; `ApplyTerrainStage` guards with `AdtHasRealZ` first (WDL lattice +
+   Museum 60% paths deleted); terrain proposals resolve to kept-base. MH2O premise disproved
+   (151/151 kept + 30 gained; round-trip test added). MCCV: bake Halved→Full at all output sites;
+   `LkAdtReader` MCAL/MCSH +8 shift fixed; 2,048/2,048 MCCV payloads byte-identical. Transplant
+   defects fixed en route: +16 offset shift (G3s failed 119 tiles), Museum broken IndexX/IndexY
+   (MCIN now the index authority; 4 flat tiles restored, gap count=0), odd-chunk walk desync.
+   Pipeline run: 1,496 written, G3/G3s/G4/G4r PASS, two-run SHA identical (pre-MCIN-fix base);
+   fixed base verified (1,038 tiles >10 yd vs Museum's own 1,042; 1,090 at >0.01 yd = T045 parity).
+   Receipt `specs/311-epic-donor-map-corpus-regeneration/evidence/t047-mixed-signal-terrain-fix-2026-12-11.md`
+   (includes the operator-requested mermaid workflow charts).
+   **Open:** final apply/export/gate re-run on the MCIN-fixed base (PAUSED at operator direction);
+   T036 operator live-viewer re-proof (G5); NEW speckit feature: TensorStore Zarr v3 donor
+   datastore + embeddinggemma-2 search (operator directive, replaces hours-long WDL scans).
+- **Epic 311 T046 — Corrected terrain source rule (2026-12-11, DONE at source/evidence level).**
+   Operator corrected T045: Museum ADTs are a detail REFERENCE only — never a source of
+   objects/placements/textures/MCCV. Reverted the byte-for-byte Museum pass-through that wrongly
+   imported Museum objects. MPRR is a bristled point cloud, not a mesh — excluded as a terrain source
+   (it caused the jagged lines/edge mismatch). Confirmed rule: compare original-development MCVT
+   roughness against Museum MCVT; keep original when >= 60% of Museum detail, else patch from the
+   WDL-matched donor lattice. Base = original-development ADTs only (352 non-empty + 1,144 blanks).
+   Apply: 1,496 written, 267 kept original / 1,229 donor-patched, objects from harvest only,
+   **G3/G3s/G4/G4r PASS**, 44 ghost tiles, atlas regenerated. Receipt
+   `specs/311-epic-donor-map-corpus-regeneration/evidence/g5-visual-defects-and-whole-corpus-2026-12-11.md` §4d.
+   **Open:** T036 operator live-viewer re-proof (G5) of `cohesive-311-fullcorpus/`.
+- **Epic 311 T045 — Museum high-res authority + MCCV revert (2026-12-11, DONE at source/evidence level).**
+   Operator G5 re-proof: MCCV too bright, MCSH grid lines, alpha masks weird, textures dark, MPRR
+   terrain lines, terrain overwritten on tiles with existing high-res data. Reverted MCCV `Full`→
+   `Halved` (viewer applies 2× multiply). Museum 335-dev is now the high-resolution authority:
+   base builder copies 1,090 Museum ADTs (784 ledger tiles have real high-res terrain), and `Apply`
+   passes high-res base ADTs through byte-for-byte — reconstruction applies only to tiles with NO
+   high-res terrain. This preserves Museum MCSH/MCAL/MCNR/MCCV bytes directly, eliminating the
+   reconstruction artefacts. Fixed 14 corrupt Museum ADTs (trailing zero padding trimmed at valid
+   chunk boundaries). Apply 1,496 written, **G3/G3s/G4/G4r PASS**, 44 ghost tiles, atlas regenerated.
+   Receipt `specs/311-epic-donor-map-corpus-regeneration/evidence/g5-visual-defects-and-whole-corpus-2026-12-11.md` §4c.
+   **Open:** T036 operator live-viewer re-proof (G5) of `cohesive-311-fullcorpus/`; the remaining
+   visual defects (MCSH grid lines, alpha, dark textures, MPRR lines) are expected to be resolved by
+   the Museum pass-through but require operator visual confirmation.
+- **Epic 311 T044 — terrain/object transfer fixes (2026-12-11, DONE at source/evidence level).**
+   Operator G5 re-proof: real-Z terrain flattened, `_obj0` objects missing, WMOs with shared uniqueID
+   not rendering. All confirmed and fixed. Base builder now preserves real-Z MPRR reconstruction from
+   `mccv_minimap_proof_full` (208 tiles) instead of flat blanks; `ApplyTerrainStage` guards against
+   flat donor lattices overwriting real-Z base terrain (MPRR held out as a separate refinement source,
+   not blended into the main donor pass). MCRF refs restored via valid base chunk positions
+   (0_0:19, 14_51:47, 16_32:42 chunks with refs); WMO/MDDF uniqueIDs re-keyed deterministically
+   (144→0 duplicates). 382 real-Z tiles preserved. Cohesive `cohesive-311-fullcorpus/` re-exported +
+   44 ghost overlay + lineage 41,888 rows; **G3/G3s/G4/G4r PASS**; atlas regenerated. Receipt
+   `specs/311-epic-donor-map-corpus-regeneration/evidence/g5-visual-defects-and-whole-corpus-2026-12-11.md` §4b.
+   **Open:** T036 operator live-viewer re-proof (G5) of `cohesive-311-fullcorpus/`.
+- **Epic 311 T043 — G5 visual-defect fixes + whole-map corpus + applied atlas (2026-12-11, DONE at source/evidence level).**
+   Operator G5 feedback: MCCV very dark, MCSH corrupted, original texturing missing on most tiles,
+   ghost tiles missing, atlas stale/proposal-level; then escalated that the whole map corpus must be
+   used and asked why 114 output ADTs were 0 bytes. All premises confirmed and fixed. MCCV: added
+   `MccvBrightnessMode.Full` (no halving) and switched all Epic 311 bake paths off `Halved`; byte check
+   shows stored R=66 == minimap R=66 (not 33). MCSH: `AdtTextureChunkReader` expands the 512-byte LK
+   bitmask to 4096 texels, which `LkAdtWriter` wrote verbatim; new `McshShadowCodec.PackToLkBitmask`
+   repacks to canonical 512 bytes in both rebuild paths; byte check shows MCSH sizes all 512. Also
+   added byte-faithful MCSE preservation through the reader/writer round-trip (fixes G3s MCSE
+   violation on `1_1`) and terrain-harvest donor fallback (856→0 failures). Harvested the **whole
+   1,496-tile / 6-donor-map corpus** (80 original-textured tiles), built a zero-byte-free base
+   (352 real + 1,144 valid blanks), applied 1,496 ADTs, overlaid the 44 PM4 ghost-rebuilt tiles
+   (15 no-geometry left anchor-only), regenerated the atlas from the APPLIED output
+   (`provenanceLevel=applied`, 1,452 regenerated / 44 ghost-rebuilt / 80 original-textured). Final
+   `output/exports/cohesive-311-fullcorpus/` = 1,496 ADTs + WDT + WDL, **0 zero-byte ADTs**,
+   `adt validate` 1496/1496; lineage 41,888 rows; **G3/G3s/G4/G4r PASS**; two-run SHA-256 identical.
+   Receipt `specs/311-epic-donor-map-corpus-regeneration/evidence/g5-visual-defects-and-whole-corpus-2026-12-11.md`.
+   **Open:** T036 operator live-viewer re-proof (G5) of `cohesive-311-fullcorpus/`; T014 89-map batch
+   operator-owned; 1 field-harvest tile has no signal (honest, not fabricated).
+- **Epic 311 T042 — Cataclysm split→LK donor conversion (2026-12-11, DONE at source/evidence level).**
+   Operator directive: convert each Cataclysm split ADT family (root + `_tex0` + `_obj0`) to a
+   monolithic LK ADT **before** the harvest lanes read donor data. Root cause confirmed: the lanes
+   read raw split files, `AdtTextureReader` decoded alpha with the `Cataclysm400` profile, and the
+   stale raw MCLY alpha offsets were written into the rebuilt LK MCAL → interlaced / `\` alpha,
+   missing MCCV/texturing/objects. New `CataclysmSplitToLkConverter.cs` (262 lines) reuses
+   `LkAdtReader`/`AdtTextureReader`/`AdtPlacementReader`/`BlankAdtFactory`/`LkAdtWriter`: alpha
+   rebuilt as row-major 64×64 big-alpha with MCLY flag 0x100 + cumulative offsets (layer 0 appends
+   nothing); `FieldHarvestSource.Resolve` routes original + donor paths through the converter and
+   nulls raw split companions on conversion. Real full-corpus re-harvest + apply: 12 ADTs, texture
+   payload hashes changed on all 3 textured tiles; decoded alpha `encoding=BigAlpha` with aligned
+   match 0.5750 > shifted 0.5545 (no diagonal); MCCV=256 on all 12 incl. the 4 blank-based tiles
+   (`14_51`/`15_38`/`16_38`/`21_16`); MCAL on textured tiles, MDDF on 5 object tiles. Cohesive
+   `output/exports/cohesive-311-cat2lk/` = 470 ADTs + WDT + WDL, `adt validate` 470/470, WDT 470 ==
+   ADT 470; lineage 13,160 rows; **G3/G3s/G4/G4r PASS**; two-run SHA-256 identical 12/12; 4/4
+   focused tests. Receipt
+   `specs/311-epic-donor-map-corpus-regeneration/evidence/cataclysm-split-to-lk-donor-fix-2026-12-11.md`.
+   **Open:** T036 operator live-viewer proof (G5); T014 89-map batch operator-owned; MCLQ/MH2O stay 0
+   on the 12 tiles (no liquid signal, never fabricated).
+- **Epic 311 LkAdtRebuild — complete per-MCNK sub-chunk set (2026-12-11, DONE at source/evidence level).**
+   The previous output ADTs were byte-patches of a flat-header base carrying only MCVT/MCNR/MCSE per
+   MCNK; MCLY/MCAL/MCSH/MCLQ/MH2O/MCRF were absent and the texture stage explicitly deferred the
+   per-MCNK rewrite. New `LkAdtRebuildService.cs` constructs a complete `LkAdtData` per tile from the
+   staged ADT (`LkAdtReader`) + harvested TX16 texture / OB18 objects payloads, overlays per-MCNK
+   MCLY/MCAL/MCSH/MCRF (MCRF refs derived by placement position per chunk), preserves structural
+   fields + MFBO, and writes via `LkAdtWriter.Build`. Wired into `UnifiedMergeService.Apply` as the
+   final stage (terrain → liquid → texture → objects → mccv → rebuild), honoring the 28-field
+   precedence. `AdtStructuralValidator` gained a `rebuildApplied` contract (accepts MCLY/MCAL/MCSH/
+   MCRF + MTXF + matching NLayers; still preserves flags/AreaId/HoleMask/positions/MCSE/MCLV/MFBO/
+   skyboxes; never clears HoleMask). `verify-g3` derives per-tile rebuild status from accepted reviews.
+   Full-corpus re-apply: 12 ADTs, G3s PASS 12/12, two-run SHA-256 identical 12/12; per-MCNK inventory
+   on `0_0` shows MCLY=256 MCAL=203 MCRF=19 MCSH=174 MCCV=256 MCSE=256 (MCLQ/MH2O=0: all 12 tiles
+   have no liquid signal, never fabricated); rebuilt sizes 455 KB→3.3 MB on textured tiles.
+   `export-unified-map` → `output/exports/cohesive-311-rebuild-t038/` = **470 ADTs** + WDT + WDL,
+   `adt validate` 470/470, WDT 470 == ADT 470; lineage 470×28 = 13,160 rows. Gates: **G3 PASS**,
+   **G4/G4r PASS**. Unit tests 11/11 (rebuild + structural validator). Receipt
+   `specs/311-epic-donor-map-corpus-regeneration/evidence/lkadt-rebuild-complete-mcnk-2026-12-11.md`.
+   **Open:** T036 operator live-viewer proof (G5); MCLQ/MH2O stay 0 on the 12 sampled tiles (no liquid
+   signal); T014 89-map donor batch is operator-owned.
+- **Epic 311 full-corpus unified merge apply (2026-12-11, DONE at source/evidence level).**
+   Ran the full-corpus `merge-unified --propose → accept → --apply` across all 12 US1 manifest tiles
+   (8 terrain / 12 field). `--propose` → 12 review files / 336 proposals / 0 ADTs; 78 winning (non-base)
+   fields accepted. Operator directive: the 4 tiles without a base ADT (`14_51`, `15_38`, `16_38`,
+   `21_16`) got a **generated valid empty LK ADT** (`map generate-blank` / `BlankAdtFactory`) in a
+   combined base (`output/tmp/fullcorpus-blank-base/`, 470 ADTs) and the merged data was transposed in.
+   `--apply` wrote **12 ADTs**, G3s PASS 12/12, two-run SHA-256 identical 12/12. `export-unified-map`
+   rebuilt `output/exports/cohesive-311-t028/` = **470 ADTs** + WDT + WDL, `adt validate` 470/470,
+   WDT 470 == ADT 470, 0 warnings; **12 tiles regenerated** (8 differ from base + 4 new). Lineage
+   regenerated to 470 × 28 = 13,160 rows. Gates re-run: **G3 PASS**, **G4/G4r PASS** (constants in
+   `G4VerificationSupport.cs` updated 466→470 / 13,048→13,160). Receipt
+   `specs/311-epic-donor-map-corpus-regeneration/evidence/full-corpus-unified-merge-apply-2026-12-11.md`.
+   **Open:** T036 operator live-viewer proof (G5); the 4 generated tiles carry flat-height-0 terrain
+   where no terrain candidate existed (MCCV/objects/liquid transposed in).
 - **Epic 311 T021–T024 — unified merge service / US2 safe crossing (2026-12-10, DONE at source/evidence level).**
    New `UnifiedMergeService.cs` (938 lines) holds the 28-field precedence table, manifest-driven winner
    resolution and fixed byte-level write order (terrain → liquid → texture → objects → MCCV last), reusing

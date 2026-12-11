@@ -74,6 +74,16 @@ public static class ApprovedClientAdtAdapter
 
     /// <summary>Reads the <c>tiles</c> array of a cell ledger. No candidates are read.</summary>
     public static IReadOnlyList<DonorLedgerRow> ReadLedgerRows(string ledgerPath)
+        => ReadLedgerArray(ledgerPath, "tiles");
+
+    /// <summary>
+    /// Reads the full <c>candidates</c> array (all donor rows per tile), used for fallback when the
+    /// single best <c>tiles</c> row cannot be resolved because its anchor ADT is missing or empty.
+    /// </summary>
+    public static IReadOnlyList<DonorLedgerRow> ReadCandidateRows(string ledgerPath)
+        => ReadLedgerArray(ledgerPath, "candidates");
+
+    private static IReadOnlyList<DonorLedgerRow> ReadLedgerArray(string ledgerPath, string arrayName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ledgerPath);
         if (!File.Exists(ledgerPath))
@@ -81,7 +91,7 @@ public static class ApprovedClientAdtAdapter
 
         var rows = new List<DonorLedgerRow>();
         using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(ledgerPath));
-        if (!doc.RootElement.TryGetProperty("tiles", out JsonElement tiles)
+        if (!doc.RootElement.TryGetProperty(arrayName, out JsonElement tiles)
             || tiles.ValueKind != JsonValueKind.Array)
             return rows;
 
@@ -111,12 +121,26 @@ public static class ApprovedClientAdtAdapter
     /// </summary>
     public static DonorLedgerRow? SelectRow(
         string ledgerPath, string tile, double toleranceYd = DefaultToleranceYd)
-        => ReadLedgerRows(ledgerPath)
+        => SelectRowsForTile(ledgerPath, tile, toleranceYd).FirstOrDefault();
+
+    /// <summary>
+    /// All candidate rows for a tile that pass the tolerance gate, in preference order
+    /// (exact first, then lowest SSD). The first row can be a self-donor whose anchor ADT is
+    /// missing or zero-byte in the base corpus; consumers use the full list to fall back to the
+    /// next real donor row instead of failing the tile.
+    /// </summary>
+    public static IReadOnlyList<DonorLedgerRow> SelectRowsForTile(
+        string ledgerPath, string tile, double toleranceYd = DefaultToleranceYd)
+    {
+        IReadOnlyList<DonorLedgerRow> candidates = ReadCandidateRows(ledgerPath);
+        IReadOnlyList<DonorLedgerRow> source = candidates.Count > 0 ? candidates : ReadLedgerRows(ledgerPath);
+        return source
             .Where(r => string.Equals(r.DevelopmentTile, tile, StringComparison.Ordinal)
                         && r.WdlDeltaYd <= toleranceYd)
             .OrderByDescending(static r => r.Exact)
             .ThenBy(static r => r.Ssd)
-            .FirstOrDefault();
+            .ToList();
+    }
 
     /// <summary>One best row per selected tile, ordered by tile id for deterministic output.</summary>
     public static IReadOnlyList<DonorLedgerRow> SelectRows(

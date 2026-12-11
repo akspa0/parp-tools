@@ -68,9 +68,17 @@ public static class AdtStructuralValidator
     private static readonly string[] WritableTopChunks =
         ["MTEX", "MMDX", "MMID", "MWMO", "MWID", "MDDF", "MODF", "MH2O"];
 
-    /// <summary>Compares a merged ADT to its base. Never throws on malformed input: malformed chunks
-    /// become named violations so the caller fails closed.</summary>
-    public static StructuralValidationResult Validate(byte[] baseAdt, byte[] outputAdt, string tile)
+    /// <summary>
+    /// Compares a merged ADT to its base. Never throws on malformed input: malformed chunks become
+    /// named violations so the caller fails closed. <paramref name="rebuildApplied"/> selects the
+    /// rebuild contract: when the final stage re-serialized the ADT via <see cref="LkAdtWriter"/>, the
+    /// per-MCNK texture/object additions (MCLY/MCAL/MCSH/MCRF), the writer's MTXF top-level chunk and a
+    /// matching NLayers change are expected, so they are not violations — but every structural field
+    /// (flags apart from the MCCV bit, AreaId, HoleMask, positions), preserved subchunks (MCSE/MCMS/
+    /// MCRW/MCBB/MCMT/MCLV), MFBO and skybox-bearing placements must still survive byte-identically.
+    /// </summary>
+    public static StructuralValidationResult Validate(
+        byte[] baseAdt, byte[] outputAdt, string tile, bool rebuildApplied = false)
     {
         ArgumentNullException.ThrowIfNull(baseAdt);
         ArgumentNullException.ThrowIfNull(outputAdt);
@@ -87,7 +95,7 @@ public static class AdtStructuralValidator
             return new StructuralValidationResult(false, 0, 0, 0, 0, violations);
         }
 
-        CheckTopLevel(baseTop, outputTop, label, violations);
+        CheckTopLevel(baseTop, outputTop, label, violations, rebuildApplied);
 
         List<byte[]> baseMcnk = baseTop.Where(static c => c.Tag == "MCNK").Select(static c => c.Payload).ToList();
         List<byte[]> outputMcnk = outputTop.Where(static c => c.Tag == "MCNK").Select(static c => c.Payload).ToList();
@@ -117,11 +125,15 @@ public static class AdtStructuralValidator
                     baseValue &= ~MccvFlag;
                     outputValue &= ~MccvFlag;
                 }
+                // Rebuild legitimately updates NLayers to match the overlaid MCLY layer count; the
+                // byte-level contract keeps it verbatim. Reconcile this single field only.
+                if (name == "NLayers" && rebuildApplied)
+                    continue;
                 if (baseValue != outputValue)
                     violations.Add($"{label} MCNK[{i}]: {name} changed 0x{baseValue:X8} -> 0x{outputValue:X8}");
             }
 
-            CheckSubchunks(a, b, i, label, ref subchunksChecked, violations);
+            CheckSubchunks(a, b, i, label, ref subchunksChecked, violations, rebuildApplied);
         }
 
         CheckSkybox(baseTop, outputTop, label, ref skyboxRowsChecked, violations);
@@ -132,7 +144,8 @@ public static class AdtStructuralValidator
     }
 
     private static void CheckTopLevel(
-        List<AdtChunk> baseTop, List<AdtChunk> outputTop, string label, List<string> violations)
+        List<AdtChunk> baseTop, List<AdtChunk> outputTop, string label,
+        List<string> violations, bool rebuildApplied)
     {
         Dictionary<string, List<byte[]>> a = Group(baseTop);
         Dictionary<string, List<byte[]>> b = Group(outputTop);
@@ -159,6 +172,9 @@ public static class AdtStructuralValidator
             if (Array.IndexOf(PreservedTopChunks, tag) >= 0 || Array.IndexOf(OffsetTopChunks, tag) >= 0
                 || Array.IndexOf(WritableTopChunks, tag) >= 0 || tag == "MCNK")
                 continue;
+            // MTXF is the writer's texture-flag table, emitted only when texturing is present.
+            if (rebuildApplied && tag == "MTXF")
+                continue;
             if (!a.ContainsKey(tag))
                 violations.Add($"{label}: unexpected new top-level chunk {tag} (not a writable field)");
         }
@@ -166,13 +182,20 @@ public static class AdtStructuralValidator
 
     private static void CheckSubchunks(
         byte[] baseMcnk, byte[] outputMcnk, int index, string label,
-        ref int subchunksChecked, List<string> violations)
+        ref int subchunksChecked, List<string> violations, bool rebuildApplied)
     {
         Dictionary<string, List<byte[]>> a = Group(WalkChunks(baseMcnk, McnkHeaderSize));
         Dictionary<string, List<byte[]>> b = Group(WalkChunks(outputMcnk, McnkHeaderSize));
 
+        // Rebuild-writable subchunks: the rebuild overlays these per-MCNK texture/object pieces, so
+        // they may appear (and MCLY/MCAL/MCSH may change) when they were absent/partial in base.
+        bool isRebuildWritable(string tag) => rebuildApplied
+            && (tag is "MCLY" or "MCAL" or "MCSH" or "MCRF");
+
         foreach (string tag in PreservedSubchunks)
         {
+            if (isRebuildWritable(tag))
+                continue;
             if (!a.TryGetValue(tag, out List<byte[]>? baseChunks) || baseChunks.Count == 0)
             {
                 if (b.ContainsKey(tag))
@@ -197,6 +220,8 @@ public static class AdtStructuralValidator
         foreach ((string tag, _) in b)
         {
             if (Array.IndexOf(PreservedSubchunks, tag) >= 0 || Array.IndexOf(WritableSubchunks, tag) >= 0)
+                continue;
+            if (isRebuildWritable(tag))
                 continue;
             if (!a.ContainsKey(tag))
                 violations.Add($"{label} MCNK[{index}]: unexpected new subchunk {tag} (Frankenstein field)");

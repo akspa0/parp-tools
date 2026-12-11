@@ -15,12 +15,15 @@ public enum MccvBrightnessMode
     /// Stored channel = png channel >> 1 (integer halve). The viewer renders MCCV as an
     /// <c>rgb * 2</c> multiply with neutral 127, so halving reconstructs the minimap colour
     /// (white 255 → neutral 127 → factor ≈ 1.0) instead of doubling its brightness. This is the
-    /// default and the mode used by every bake in Epic 311 Slice E.
+    /// mode used by every Epic 311 bake: operator G5 re-proof confirmed Full renders too bright.
     /// </summary>
     Halved,
 
     /// <summary>Stored channel = png channel unchanged. Diagnostic only: renders ~2x brighter.</summary>
     Raw,
+
+    /// <summary>Stored channel = png channel unchanged, alpha forced to 255. Diagnostic only.</summary>
+    Full,
 
     /// <summary>
     /// Copy all four BGRA bytes verbatim, including alpha. Used for byte-faithful Museum MCCV

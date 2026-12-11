@@ -73,7 +73,8 @@ public static class G3VerificationSupport
         bool validate = CheckValidate(run1Adts);
         bool determinism = CheckDeterminism(run1Adts, run2Adts, out int determinismTiles, out int determinismMismatches);
         bool review = CheckReviews(reviews, run1Adts, map, out int reviewFiles, out int reviewFieldChecks, out int reviewFailures);
-        bool structural = CheckStructural(run1Adts, baseAdts, map, out int structuralTiles, out int structuralViolations);
+        HashSet<string> rebuildTiles = RebuildAppliedTiles(reviews);
+        bool structural = CheckStructural(run1Adts, baseAdts, map, rebuildTiles, out int structuralTiles, out int structuralViolations);
 
         bool pass = validate && determinism && review && structural;
         Console.WriteLine($"G3 VERDICT: {(pass ? "PASS" : "FAIL")} "
@@ -211,7 +212,7 @@ public static class G3VerificationSupport
     }
 
     private static bool CheckStructural(
-        string adtDirectory, string baseDirectory, string map,
+        string adtDirectory, string baseDirectory, string map, HashSet<string> rebuildTiles,
         out int tiles, out int violations)
     {
         tiles = violations = 0;
@@ -231,8 +232,13 @@ public static class G3VerificationSupport
             int separator = tile.IndexOf('_');
             if (separator >= 0 && tile.StartsWith(map + "_", StringComparison.Ordinal))
                 tile = tile[(separator + 1)..];
+            // A tile that went through the LkAdtRebuild stage legitimately gains per-MCNK
+            // MCLY/MCAL/MCSH/MCRF, a writer-emitted MTXF top-level chunk and a matching NLayers
+            // change, so it is validated under the rebuild contract. Other tiles keep the strict
+            // byte-level contract.
+            bool rebuildApplied = rebuildTiles.Contains(tile);
             StructuralValidationResult result = AdtStructuralValidator.Validate(
-                File.ReadAllBytes(basePath), File.ReadAllBytes(path), tile);
+                File.ReadAllBytes(basePath), File.ReadAllBytes(path), tile, rebuildApplied);
             if (!result.Valid)
             {
                 violations += result.Violations.Count;
@@ -250,6 +256,39 @@ public static class G3VerificationSupport
         bool pass = tiles > 0 && violations == 0;
         Console.WriteLine($"[G3s] {(pass ? "PASS" : "FAIL")}");
         return pass;
+    }
+
+    /// <summary>
+    /// The rebuild stage runs only for tiles whose review accepted a texture or objects field
+    /// (Mtex/Mcly/Mcal/Mcsh or Mddf/Modf/Mmdx/Mmid/Mwmo/Mwid/ObjectAnchor). Those tiles are validated
+    /// under the rebuild structural contract; every other tile under the strict byte-level contract.
+    /// </summary>
+    private static HashSet<string> RebuildAppliedTiles(string reviews)
+    {
+        var rebuildTiles = new HashSet<string>(StringComparer.Ordinal);
+        if (!Directory.Exists(reviews))
+            return rebuildTiles;
+
+        string[] textureFields = [UnifiedFields.Mtex, UnifiedFields.Mcly, UnifiedFields.Mcal, UnifiedFields.Mcsh];
+        string[] objectsFields =
+            [UnifiedFields.Mddf, UnifiedFields.Modf, UnifiedFields.Mmdx,
+             UnifiedFields.Mmid, UnifiedFields.Mwmo, UnifiedFields.Mwid, UnifiedFields.ObjectAnchor];
+
+        foreach (string path in Directory.EnumerateFiles(reviews, "*.json", SearchOption.TopDirectoryOnly))
+        {
+            ThreeWayProposalFile? file;
+            try { file = ThreeWayProposalFile.FromJson(File.ReadAllText(path)); }
+            catch { continue; }
+            if (file is null)
+                continue;
+
+            bool acceptedTextureOrObjects = file.Proposals.Any(item =>
+                string.Equals(item.Decision, ThreeWayProposalFile.DecisionAccept, StringComparison.Ordinal)
+                && (Array.IndexOf(textureFields, item.Field) >= 0 || Array.IndexOf(objectsFields, item.Field) >= 0));
+            if (acceptedTextureOrObjects)
+                rebuildTiles.Add(file.Tile);
+        }
+        return rebuildTiles;
     }
 
     private static Dictionary<string, string> Hashes(string directory)

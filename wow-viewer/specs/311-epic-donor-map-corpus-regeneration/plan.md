@@ -4,7 +4,12 @@
 
 **Input**: Epic 311 spec + operator intent 2026-12-10, including the operator's answers to the five critique questions and the minimap quick-filter direction.
 
-**Status**: DRAFT. Review artifact, not an approved contract. No code has been written. Scope freeze (AGENTS §9) applies until the operator approves the amendment.
+**Status**: SUPERSEDED 2026-12-11. This DRAFT plan's write-path assumption (byte-level patch only,
+no reader→writer round-trip) was abandoned during implementation. The **approved contract is
+[`plan-as-built-2026-12-11.md`](plan-as-built-2026-12-11.md)** — a single mermaid chart of the actual
+current pipeline (rebuild + Cataclysm split→LK conversion + settled source rules), approved by the
+operator 2026-12-11. Refer to that document for the authoritative pipeline, source rules, gates and
+current output state.
 
 ## Summary
 

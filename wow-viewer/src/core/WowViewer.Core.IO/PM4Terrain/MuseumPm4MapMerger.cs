@@ -576,6 +576,174 @@ public sealed class MuseumPm4MapMerger
         return (replaced, kept);
     }
 
+    /// <summary>
+    /// Epic 311 T047 mixed-signal base: transplants TERRAIN ONLY from a donor (Museum) ADT into a
+    /// target frame, per MCNK, byte-level and in place. For every (cx,cy) MCNK the donor carries,
+    /// the target's MCVT floats (145), MCNR bytes (448) and MCNK BaseHeight (header 0x70) are
+    /// overwritten with the donor's values, so the absolute terrain surface becomes the donor's
+    /// exactly. Nothing else changes: objects, textures, MCCV, liquid, MCNK flags, area ids, hole
+    /// masks and every structural byte of the target frame are preserved, and no donor byte outside
+    /// those three per-chunk fields is ever copied (operator rule: Museum is a detail reference,
+    /// never a source of objects/textures/MCCV/liquid). Returns the number of chunks transplanted.
+    /// </summary>
+    public static int TransplantTerrainOnly(
+        string donorAdtPath, string targetPath, string outPath, List<string> warnings)
+    {
+        ArgumentNullException.ThrowIfNull(warnings);
+        byte[] donor = File.ReadAllBytes(donorAdtPath);
+        byte[] target = File.ReadAllBytes(targetPath);
+
+        // Donor terrain per chunk index: 145 relative heights, 448 raw MCNR bytes, base height.
+        // Chunk INDEX comes from MCIN when present, else from file order. NEVER from the MCNK
+        // header's IndexX/IndexY: some Museum 3.3.5-dev tiles declare only 16 distinct (cx,cy)
+        // pairs across 256 MCNKs (IndexY is always 0 there), so header indexing scrambles the
+        // grid and transplants flat or misplaced terrain (observed on 40_42/41_43/42_43/39_40).
+        var terrain = new Dictionary<int, (float[] Heights, byte[] Normals, float BaseHeight)>();
+        IReadOnlyList<int> donorChunks = CollectMcnkPositions(donor);
+        for (int index = 0; index < donorChunks.Count; index++)
+        {
+            // MCNK header fields are read from the header (pos + 8); the header's subchunk
+            // offsets are relative to the MCNK CHUNK START (pos), so a subchunk payload lives
+            // at pos + ofs + 8 (its own 8-byte FourCC/size header included in the offset
+            // target). Verified 2026-12-11: 'TVCM' sits at mcnk+ofsMcvt in both the alpha
+            // originals, the Museum files and LkAdtWriter output.
+            int pos = donorChunks[index];
+            int off = pos + 8;
+            int size = BinaryPrimitives.ReadInt32LittleEndian(donor.AsSpan(pos + 4, 4));
+            int ofsHeight = ReadI32(donor, off + 0x14);
+            int ofsNormal = ReadI32(donor, off + 0x18);
+            float baseHeight = ReadF32(donor, off + 0x70);
+            if (ofsHeight > 0 && ofsNormal > 0
+                && ofsHeight + 8 + (McvtFloatCount * 4) <= size
+                && ofsNormal + 8 + McnrByteCount <= size)
+            {
+                var heights = new float[McvtFloatCount];
+                for (int v = 0; v < McvtFloatCount; v++)
+                    heights[v] = ReadF32(donor, pos + ofsHeight + 8 + (v * 4));
+                var normals = new byte[McnrByteCount];
+                Array.Copy(donor, pos + ofsNormal + 8, normals, 0, McnrByteCount);
+                terrain[index] = (heights, normals, baseHeight);
+            }
+        }
+
+        if (terrain.Count == 0)
+        {
+            warnings.Add($"{Path.GetFileName(donorAdtPath)}: no readable donor MCNK terrain; nothing transplanted");
+            File.WriteAllBytes(outPath, target);
+            return 0;
+        }
+
+        IReadOnlyList<int> targetChunks = CollectMcnkPositions(target);
+        int transplanted = 0;
+        for (int index = 0; index < targetChunks.Count; index++)
+        {
+            if (!terrain.TryGetValue(index, out (float[] Heights, byte[] Normals, float BaseHeight) chunk))
+                continue;
+            int pos = targetChunks[index];
+            int off = pos + 8;
+            int size = BinaryPrimitives.ReadInt32LittleEndian(target.AsSpan(pos + 4, 4));
+            int ofsHeight = ReadI32(target, off + 0x14);
+            int ofsNormal = ReadI32(target, off + 0x18);
+            if (ofsHeight > 0 && ofsNormal > 0
+                && ofsHeight + 8 + (McvtFloatCount * 4) <= size
+                && ofsNormal + 8 + McnrByteCount <= size)
+            {
+                BinaryPrimitives.WriteSingleLittleEndian(target.AsSpan(off + 0x70), chunk.BaseHeight);
+                for (int v = 0; v < McvtFloatCount; v++)
+                    BinaryPrimitives.WriteSingleLittleEndian(
+                        target.AsSpan(pos + ofsHeight + 8 + (v * 4)), chunk.Heights[v]);
+                Array.Copy(chunk.Normals, 0, target, pos + ofsNormal + 8, McnrByteCount);
+                transplanted++;
+            }
+        }
+
+        File.WriteAllBytes(outPath, target);
+        return transplanted;
+    }
+
+    /// <summary>
+    /// MCNK chunk positions keyed by chunk index (row-major cy*16+cx). MCIN is the authority when
+    /// it lists 256 real chunks; otherwise file order is used (LK writer output and the Museum
+    /// files store MCNKs in index order). Header IndexX/IndexY are never trusted for indexing.
+    /// </summary>
+    private static IReadOnlyList<int> CollectMcnkPositions(byte[] data)
+    {
+        var sequential = new List<int>();
+        int? mcinData = null;
+        int pos = 0;
+        while (pos + 8 <= data.Length)
+        {
+            string tag = Encoding.ASCII.GetString(data, pos, 4);
+            int size = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(pos + 4, 4));
+            if (size < 0 || pos + 8 + size > data.Length)
+                break;
+            if (tag is "MCIN" or "NICM" && size >= 256 * 16)
+                mcinData = pos + 8;
+            else if (tag is "MCNK" or "KNCM" && size >= 0x80)
+                sequential.Add(pos);
+            pos = AdvanceChunkPosition(data, pos, size);
+        }
+
+        if (mcinData is int mcin)
+        {
+            var byMcin = new List<int>(256);
+            bool allValid = true;
+            for (int i = 0; i < 256; i++)
+            {
+                int offset = ReadI32(data, mcin + (i * 16));
+                if (offset <= 0 || offset + 8 > data.Length || !sequential.Contains(offset - 8))
+                {
+                    allValid = false;
+                    break;
+                }
+                byMcin.Add(offset - 8);
+            }
+
+            if (allValid)
+                return byMcin;
+        }
+
+        return sequential;
+    }
+
+    /// <summary>
+    /// Next top-level chunk position after a chunk of <paramref name="size"/> bytes. Real ADT
+    /// corpora contain odd-sized top-level chunks (the Museum 3.3.5-dev files and the alpha
+    /// originals both do — e.g. an XDMM of 1,303 bytes), so the walk must recover when the next
+    /// position does not look like a chunk header: try +1..+3 padding bytes before giving up.
+    /// Without this the walk desyncs, later "MCNK" matches are false, and the transplant writes
+    /// garbage terrain (observed: 4 Museum tiles transplanted flat).
+    /// </summary>
+    private static int AdvanceChunkPosition(byte[] data, int chunkStart, int size)
+    {
+        int next = chunkStart + 8 + size;
+        if (next <= chunkStart || next > data.Length)
+            return int.MaxValue; // terminate the walk
+        if (LooksLikeChunkHeader(data, next))
+            return next;
+        for (int pad = 1; pad <= 3; pad++)
+        {
+            if (next + pad <= data.Length && LooksLikeChunkHeader(data, next + pad))
+                return next + pad;
+        }
+        return next; // best effort: keep the strict position
+    }
+
+    private static bool LooksLikeChunkHeader(byte[] data, int offset)
+    {
+        if (offset < 0 || offset + 8 > data.Length)
+            return false;
+        for (int i = 0; i < 4; i++)
+        {
+            byte value = data[offset + i];
+            bool isUppercase = value >= (byte)'A' && value <= (byte)'Z';
+            bool isDigit = value >= (byte)'0' && value <= (byte)'9';
+            if (!isUppercase && !isDigit && value != (byte)'_')
+                return false;
+        }
+        return offset + 8 + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset + 4, 4)) <= data.Length;
+    }
+
     /// <summary>Counts the non-zero MAIN entries in a WDT (the tiles the map declares).</summary>
     private static int CountWdtTiles(string wdtPath)
     {

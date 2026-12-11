@@ -418,8 +418,10 @@ public static class ThreeWayMergeEngine
                     {
                         // Bake last so MCCV lands on the final terrain/liquid state of the tile.
                         string source = File.Exists(outAdt) ? outAdt : baseAdt;
+                        // Operator directive 2026-12-11: output MCCV must be full brightness
+                        // (the viewer renders MCCV without a 2x multiply; Halved baked dark).
                         MccvBakeTileResult bake = MccvMinimapBaker.BakeTileFile(
-                            source, png, outAdt, MccvBrightnessMode.Halved, warnings);
+                            source, png, outAdt, MccvBrightnessMode.Full, warnings);
                         if (bake.Baked)
                         {
                             mccvBakes++;

@@ -2,6 +2,7 @@
   "spec": "304-A1",
   "sourcePm4": "development_13_28.pm4",
   "donorAdt": "development_13_28.adt",
+  "textureOverlay": null,
   "wdl": "development.wdl",
   "tileX": 13,
   "tileY": 28,

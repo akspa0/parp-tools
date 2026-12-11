@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO;
 using System.Security.Cryptography;
 
 namespace WowViewer.Core.IO.PM4Terrain;
@@ -86,11 +87,29 @@ public static class TerrainHarvestLane
         TerrainHarvestEvidence evidence;
         var warnings = new List<string>();
 
-        DonorLedgerRow? row = ApprovedClientAdtAdapter.SelectRow(ledgerPath, tile, toleranceYd);
-        if (row is not null)
+        // Try every ledger row in preference order. The best row is often a self-donor whose anchor
+        // ADT is missing or zero-byte in the base corpus (342 of 1,225 root ADTs are empty); fall
+        // back to the next real donor row from the same ledger rather than failing the tile.
+        DonorLedgerRow? row = null;
+        DonorAdtSample? sample = null;
+        foreach (DonorLedgerRow candidate in ApprovedClientAdtAdapter.SelectRowsForTile(ledgerPath, tile, toleranceYd))
         {
-            DonorAdtSample sample = ApprovedClientAdtAdapter.ResolveAndSample(
-                row, clientRoot, baseDirectory, invertLedgerTransform: true);
+            try
+            {
+                sample = ApprovedClientAdtAdapter.ResolveAndSample(
+                    candidate, clientRoot, baseDirectory, invertLedgerTransform: true);
+                row = candidate;
+                break;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or InvalidOperationException or IOException)
+            {
+                warnings.Add($"tile '{tile}': ledger row donorMap='{candidate.DonorMap}' window=({candidate.WindowX},{candidate.WindowY}) "
+                             + $"unresolvable ({ex.GetType().Name}); trying next row.");
+            }
+        }
+
+        if (row is not null && sample is not null)
+        {
             height257 = sample.Height257;
             source = IsSelfDonor(row)
                 ? TerrainHarvestSource.OriginalDevelopment

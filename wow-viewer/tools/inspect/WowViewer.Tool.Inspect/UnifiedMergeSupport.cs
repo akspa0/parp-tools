@@ -24,6 +24,7 @@ public static class UnifiedMergeSupport
         string Map,
         string? Pm4Directory,
         string? MinimapDirectory,
+        string? MuseumDirectory,
         string? ProposalsDirectory,
         IReadOnlyList<string> Tiles);
 
@@ -70,7 +71,7 @@ public static class UnifiedMergeSupport
 
         bool propose = false, apply = false;
         string? terrain = null, field = null, candidates = null, baseDir = null, output = null, map = null;
-        string? pm4 = null, minimap = null, proposals = null;
+        string? pm4 = null, minimap = null, museum = null, proposals = null;
         var tiles = new List<string>();
 
         int start = args.Length > 0 && !args[0].StartsWith('-') ? 1 : 0;
@@ -88,6 +89,7 @@ public static class UnifiedMergeSupport
                 case "--map": map = Next(args, ref i); break;
                 case "--pm4": pm4 = Next(args, ref i); break;
                 case "--minimap": minimap = Next(args, ref i); break;
+                case "--museum": museum = Next(args, ref i); break;
                 case "--proposals": proposals = Next(args, ref i); break;
                 case "--tile":
                     string? tile = Next(args, ref i);
@@ -116,7 +118,7 @@ public static class UnifiedMergeSupport
 
         parsed = new UnifiedMergeArguments(
             propose, apply, terrain!, field!, candidates!, baseDir!, output!, map!,
-            pm4, minimap, proposals, tiles);
+            pm4, minimap, museum, proposals, tiles);
         return true;
     }
 
@@ -159,7 +161,8 @@ public static class UnifiedMergeSupport
             arguments.FieldManifest,
             arguments.Candidates,
             arguments.Pm4Directory,
-            arguments.MinimapDirectory);
+            arguments.MinimapDirectory,
+            arguments.MuseumDirectory);
 
         UnifiedApplyResult result = UnifiedMergeService.Apply(options);
         Console.WriteLine($"merge-unified apply: accepted={result.ProposalsAccepted} "

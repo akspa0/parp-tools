@@ -19,9 +19,12 @@ namespace WowViewer.Tool.Inspect;
 /// </summary>
 public static class G4VerificationSupport
 {
-    private const int ExpectedAdtFiles = 466;
-    private const int ExpectedTiles = 466;
-    private const int ExpectedRows = 13_048;
+    // Whole-map corpus (2026-12-11): the cohesive folder carries all 1,496 ledger development
+    // tiles (352 real base ADTs + 1,144 valid generated blanks, 44 ghost-rebuilt overlaid) and the
+    // lineage has 1,496 x 28 = 41,888 rows. No zero-byte ADTs remain.
+    private const int ExpectedAdtFiles = 1496;
+    private const int ExpectedTiles = 1496;
+    private const int ExpectedRows = 41_888;
 
     public static void Run(string[] args)
     {

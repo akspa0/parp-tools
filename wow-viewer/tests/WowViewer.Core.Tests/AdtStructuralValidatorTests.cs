@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Text;
+using WowViewer.Core.IO.Maps;
 using WowViewer.Core.IO.PM4Terrain;
+using WowViewer.Core.Maps;
 
 namespace WowViewer.Core.Tests;
 
@@ -162,9 +164,14 @@ public sealed class AdtStructuralValidatorTests : IDisposable
         Directory.CreateDirectory(Path.Combine(baseDirectory, "World", "Maps", "development"));
         Directory.CreateDirectory(Path.Combine(candidates, "candidates"));
 
+        // The rebuild stage (Epic 311) reconstructs a complete LK ADT via LkAdtReader/LkAdtWriter, so
+        // the base must be a valid round-trippable LK ADT. A BlankAdtFactory ADT serialized through
+        // LkAdtWriter is exactly that; the raw byte-probe fixture (MVER=17, zero subchunk offsets) is
+        // used by the validator contract tests below, not by the full Apply pipeline.
+        byte[] baseAdt = LkAdtWriter.Build(BlankAdtFactory.CreateBlank("development", 0, 0));
         File.WriteAllBytes(
             Path.Combine(baseDirectory, "World", "Maps", "development", "development_0_0.adt"),
-            BuildStructuralAdt());
+            baseAdt);
         File.WriteAllText(Path.Combine(proposals, "0_0.json"), ProposalJson());
         File.WriteAllBytes(Path.Combine(candidates, "candidates", "0_0.texture.bin"), TexturePayload());
 

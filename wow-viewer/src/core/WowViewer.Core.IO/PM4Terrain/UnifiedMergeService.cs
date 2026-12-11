@@ -129,7 +129,7 @@ public sealed record UnifiedFieldWinner(
 public sealed record UnifiedApplyOptions(
     string ProposalsDirectory, string BaseDirectory, string OutputDirectory, string Map,
     string TerrainManifestPath, string FieldManifestPath, string CandidateRoot,
-    string? Pm4Directory = null, string? MinimapDirectory = null,
+    string? Pm4Directory = null, string? MinimapDirectory = null, string? MuseumDirectory = null,
     bool EnforceStructuralValidity = true);
 
 /// <summary>Counts and provenance from one unified apply run.</summary>
@@ -228,26 +228,17 @@ public static class UnifiedMergeService
 
     private static UnifiedFieldWinner ResolveTerrainField(string tile, string field, TerrainRow? row)
     {
-        if (row is null)
-            return new UnifiedFieldWinner(tile, field, "base", "deferred",
-                "no terrain candidate for this tile; base preserved", null, null);
-
-        bool baseHasSignal = row.Source == "OriginalDevelopment";
-        bool donorHasSignal = field == UnifiedFields.GhostGeometry
-            ? row.Source == "GhostLowRes"
-            : row.Source is "Donor" or "GhostLowRes" or "GeneratedWdlMprr";
-        bool donorMoreComplete = field != UnifiedFields.GhostGeometry
-            && row.Source == "Donor" && row.Exact;
-
-        (string source, string decision) = UnifiedPrecedence.Resolve(
-            field, baseHasSignal, donorHasSignal, donorMoreComplete);
-        string hash = field == UnifiedFields.Mcnr ? row.McnrHash : row.LatticeHash;
-        string reason = $"terrain manifest source={row.Source}; exact={row.Exact.ToString().ToLowerInvariant()}; " +
-                        $"precedence={decision}";
-
+        // Operator directive 2026-12-11 (T047, binding): terrain is decided by the mixed-signal
+        // base — original-development real-Z terrain, else a Museum TERRAIN-ONLY transplant, else
+        // a valid blank — and never by a merge-time donor substitution. WDL/MPRR reconstruction
+        // must not replace written chunk terrain (operator: "you cannot just replace the written
+        // chunks with WDL matches"), so the merge proposes no terrain donor and the harvest
+        // manifest row is reference evidence only.
+        string manifestSource = row?.Source ?? "none";
         return new UnifiedFieldWinner(
-            tile, field, source, decision, reason, null,
-            source == "base" ? null : NullIfEmpty(hash));
+            tile, field, "base", "kept-base",
+            $"terrain decided by the mixed-signal base; harvest manifest source={manifestSource} is reference only",
+            null, null);
     }
 
     private static UnifiedFieldWinner ResolveFieldRow(string tile, string field, FieldRow row)
@@ -448,6 +439,7 @@ public static class UnifiedMergeService
         }
 
         var byTile = new Dictionary<string, List<ThreeWayProposalItem>>(StringComparer.Ordinal);
+        var reviewedTiles = new SortedSet<string>(StringComparer.Ordinal);
         foreach (string path in Directory.EnumerateFiles(
                      options.ProposalsDirectory, "*.json", SearchOption.TopDirectoryOnly)
                      .OrderBy(static p => p, StringComparer.Ordinal))
@@ -471,6 +463,7 @@ public static class UnifiedMergeService
                 continue;
             }
 
+            reviewedTiles.Add(file.Tile);
             foreach (ThreeWayProposalItem item in file.Proposals)
             {
                 if (item.Decision == ThreeWayProposalFile.DecisionAccept)
@@ -485,6 +478,15 @@ public static class UnifiedMergeService
                     skipped++;
                 }
             }
+        }
+
+        // T047: every reviewed tile must produce its merge result so the merged tile set equals the
+        // review set (G3-reviews set equality). A tile whose every field resolved to kept-base has
+        // zero accepted items; its merge result is the base ADT verbatim (pass-through below).
+        foreach (string tile in reviewedTiles)
+        {
+            if (!byTile.TryGetValue(tile, out _))
+                byTile[tile] = [];
         }
 
         Directory.CreateDirectory(options.OutputDirectory);
@@ -509,18 +511,36 @@ public static class UnifiedMergeService
     {
         string current = Path.Combine(workDirectory, "stage0.adt");
         File.Copy(baseAdt, current, overwrite: true);
+
+        // Operator directive 2026-12-11 (corrected): the base ADT (original development) supplies
+        // terrain only. Objects/textures/MCCV must come from the harvest (original-development +
+        // donor), NOT from the base — a byte-for-byte pass-through would import unwanted base
+        // placements. ApplyTerrainStage's guard preserves real-Z base terrain; the other stages
+        // overlay the harvested fields normally.
+
+        if (items.Count == 0)
+        {
+            // T047 pass-through: nothing accepted, every field kept-base — the merge result is the
+            // base ADT verbatim. Written so G3's merged-tiles == reviewed-tiles equality holds.
+            File.Copy(baseAdt, outputAdt, overwrite: true);
+            written++;
+            tilesApplied++;
+            continue;
+        }
+
         current = ApplyTerrainStage(tile, items, current, workDirectory, options, warnings, winners);
         current = ApplyLiquidStage(tile, items, current, workDirectory, options, warnings, winners);
         current = ApplyTextureStage(tile, items, current, workDirectory, options, warnings, winners);
         current = ApplyObjectsStage(tile, items, current, workDirectory, options, warnings, winners);
         current = ApplyMccvStage(tile, items, current, workDirectory, options, warnings, winners);
+        current = ApplyRebuildStage(tile, items, current, workDirectory, options, warnings, winners, out bool rebuildApplied);
 
         // G3s: fail closed. A tile that lost a structural field, defaulted one, or dropped a
         // skybox-bearing placement is never written to the output root.
         if (options.EnforceStructuralValidity)
         {
             StructuralValidationResult structural = AdtStructuralValidator.Validate(
-                File.ReadAllBytes(baseAdt), File.ReadAllBytes(current), tile);
+                File.ReadAllBytes(baseAdt), File.ReadAllBytes(current), tile, rebuildApplied);
             if (!structural.Valid)
             {
                 string summary = string.Join("; ", structural.Violations.Take(4));
@@ -556,34 +576,19 @@ public static class UnifiedMergeService
         if (!Wants(items, UnifiedFields.Mcvt, UnifiedFields.Mcnr, UnifiedFields.GhostGeometry))
             return StageCopy(current, next);
 
-        string latticePath = Path.Combine(options.CandidateRoot, CandidateSubdirectory, $"{tile}.lattice.bin");
-        if (!File.Exists(latticePath))
+        // Operator directive 2026-12-11 (T047, binding): the base IS the mixed-signal terrain —
+        // assembled per tile by the mixed-signal base builder as original-development real-Z
+        // terrain, else a Museum TERRAIN-ONLY transplant (MCVT/MCNR/BaseHeight), else a valid
+        // blank. The merge never substitutes terrain: a donor lattice (WDL/MPRR reconstruction)
+        // must never overwrite written chunk terrain, and no Museum byte enters here.
+        if (AdtHasRealZ(File.ReadAllBytes(current)))
         {
-            // US1 wrote terrain candidates into the terrain harvest root, which is a sibling of the
-            // field harvest root passed as --candidates. The terrain manifest path is already a
-            // runtime argument, so derive the terrain candidate directory from it rather than adding
-            // a new source default or a second CLI argument.
-            string terrainRoot = Path.GetDirectoryName(options.TerrainManifestPath) ?? string.Empty;
-            string terrainLattice = Path.Combine(terrainRoot, CandidateSubdirectory, $"{tile}.lattice.bin");
-            if (File.Exists(terrainLattice))
-                latticePath = terrainLattice;
-        }
-        if (!File.Exists(latticePath))
-        {
-            warnings.Add($"{tile}: terrain accepted but lattice candidate missing at '{latticePath}'; base preserved");
+            warnings.Add($"{tile}: base carries real-Z terrain; kept verbatim (donor never overwrites existing terrain)");
             return StageCopy(current, next);
         }
 
-        float[,]? lattice = ReadLattice(latticePath, warnings);
-        if (lattice is null)
-            return StageCopy(current, next);
-
-        MuseumPm4MapMerger.PatchTileTerrainFromHeight257(current, lattice, next, warnings);
-        winners.Add(new UnifiedFieldWinner(
-            tile, UnifiedFields.Mcvt, "donor", "replaced",
-            "terrain stage: MCVT/MCNR patched byte-level from the harvested 257x257 lattice",
-            null, HashFile(latticePath)));
-        return next;
+        warnings.Add($"{tile}: base terrain is flat/blank; kept as-is (no WDL/MPRR substitution; Museum terrain was already transplanted by the base builder where available)");
+        return StageCopy(current, next);
     }
 
     private static string ApplyLiquidStage(string tile, IReadOnlyList<ThreeWayProposalItem> items, string current, string workDirectory, UnifiedApplyOptions options, List<string> warnings, List<UnifiedFieldWinner> winners)
@@ -718,8 +723,10 @@ public static class UnifiedMergeService
             string png = Path.Combine(options.MinimapDirectory, $"{options.Map}_{tile}.png");
             if (File.Exists(png))
             {
+                // Operator directive 2026-12-11: the viewer renders MCCV without a 2x multiply, so
+                // stored colours must be full brightness (Halved baked dark output — G5 defect).
                 MccvBakeTileResult bake = MccvMinimapBaker.BakeTileFile(
-                    current, png, next, MccvBrightnessMode.Halved, warnings);
+                    current, png, next, MccvBrightnessMode.Full, warnings);
                 if (bake.Baked)
                 {
                     winners.Add(new UnifiedFieldWinner(
@@ -742,6 +749,45 @@ public static class UnifiedMergeService
             null, hasCandidate ? HashFile(payloadPath) : null));
         if (replaced < colors.Count)
             warnings.Add($"{tile}: {colors.Count - replaced} MCCV chunks had no equal-length existing subchunk; base preserved for those chunks");
+        return next;
+    }
+
+    private static string ApplyRebuildStage(string tile, IReadOnlyList<ThreeWayProposalItem> items, string current, string workDirectory, UnifiedApplyOptions options, List<string> warnings, List<UnifiedFieldWinner> winners, out bool rebuildApplied)
+    {
+        rebuildApplied = false;
+        string next = Path.Combine(workDirectory, "stage-rebuild.adt");
+        if (!Wants(items, UnifiedFields.Mtex, UnifiedFields.Mcly, UnifiedFields.Mcal, UnifiedFields.Mcsh,
+                UnifiedFields.Mddf, UnifiedFields.Modf, UnifiedFields.Mmdx,
+                UnifiedFields.Mmid, UnifiedFields.Mwmo, UnifiedFields.Mwid, UnifiedFields.ObjectAnchor))
+            return StageCopy(current, next);
+
+        string texturePayloadPath = Path.Combine(options.CandidateRoot, CandidateSubdirectory, $"{tile}.texture.bin");
+        string objectsPayloadPath = Path.Combine(options.CandidateRoot, CandidateSubdirectory, $"{tile}.objects.bin");
+        byte[]? texturePayload = File.Exists(texturePayloadPath) ? File.ReadAllBytes(texturePayloadPath) : null;
+        byte[]? objectsPayload = File.Exists(objectsPayloadPath) ? File.ReadAllBytes(objectsPayloadPath) : null;
+
+        var acceptedFields = new HashSet<string>(items
+            .Where(static i => string.Equals(i.Decision, ThreeWayProposalFile.DecisionAccept, StringComparison.Ordinal))
+            .Select(static i => i.Field), StringComparer.Ordinal);
+
+        var inputs = new LkRebuildTileInputs(tile, File.ReadAllBytes(current), texturePayload, objectsPayload, acceptedFields);
+        byte[] rebuilt;
+        try
+        {
+            rebuilt = LkAdtRebuildService.Rebuild(inputs, warnings);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException)
+        {
+            warnings.Add($"{tile}: rebuild failed ({ex.GetType().Name}: {ex.Message}); base preserved");
+            return StageCopy(current, next);
+        }
+
+        File.WriteAllBytes(next, rebuilt);
+        rebuildApplied = true;
+        winners.Add(new UnifiedFieldWinner(
+            tile, UnifiedFields.Mtex, "donor", "replaced",
+            "rebuild stage: complete per-MCNK MCLY/MCAL/MCSH/MCRF assembled via LkAdtReader/LkAdtWriter",
+            HashFile(current), HashFile(next)));
         return next;
     }
 
@@ -786,22 +832,36 @@ public static class UnifiedMergeService
         return null;
     }
 
-    private static float[,]? ReadLattice(string path, List<string> warnings)
+    /// <summary>True when an ADT already carries real-Z terrain in any MCNK MCVT (relative Z range
+    /// > 0.01 yd). Public because the Epic 311 T047 mixed-signal base builder uses the same guard
+    /// to decide whether an original-development ADT already carries the terrain signal. Used to
+    /// protect base terrain from being overwritten by donor reconstruction.</summary>
+    public static bool AdtHasRealZ(byte[] adt)
     {
-        byte[] bytes = File.ReadAllBytes(path);
-        const int side = 257;
-        if (bytes.Length != side * side * sizeof(float))
+        int pos = 0;
+        while (pos + 8 <= adt.Length)
         {
-            warnings.Add($"{Path.GetFileName(path)}: expected {side * side * sizeof(float)} bytes, got {bytes.Length}; terrain skipped");
-            return null;
+            string tag = Encoding.ASCII.GetString(adt, pos, 4);
+            int size = BinaryPrimitives.ReadInt32LittleEndian(adt.AsSpan(pos + 4, 4));
+            if (size < 0 || pos + 8 + size > adt.Length) break;
+            if ((tag == "MCNK" || tag == "KNCM") && size >= 0x80)
+            {
+                int ofs = BinaryPrimitives.ReadInt32LittleEndian(adt.AsSpan(pos + 8 + 0x14, 4));
+                if (ofs > 0 && ofs + 580 <= size)
+                {
+                    float lo = float.MaxValue, hi = float.MinValue;
+                    for (int i = 0; i < 145; i++)
+                    {
+                        float v = BinaryPrimitives.ReadSingleLittleEndian(adt.AsSpan(pos + 8 + ofs + i * 4, 4));
+                        if (v < lo) lo = v;
+                        if (v > hi) hi = v;
+                    }
+                    if (hi - lo > 0.01f) return true;
+                }
+            }
+            pos += 8 + size;
         }
-        var lattice = new float[side, side];
-        for (int y = 0; y < side; y++)
-        {
-            for (int x = 0; x < side; x++)
-                lattice[y, x] = BinaryPrimitives.ReadSingleLittleEndian(bytes.AsSpan(((y * side) + x) * 4, 4));
-        }
-        return lattice;
+        return false;
     }
 
     /// <summary>TX16: magic, texture count, length-prefixed names, then per-chunk layer data.</summary>

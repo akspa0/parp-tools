@@ -276,6 +276,7 @@ public static class LkAdtReader
                     LiquidData = liquidData,
                     MccvColors = chunk.MccvColors,
                     MclvLighting = chunk.MclvLighting,
+                    McseData = chunk.McseData,
                     PosX = chunk.PosX,
                     PosY = chunk.PosY,
                     PosZ = chunk.PosZ
@@ -395,6 +396,8 @@ public static class LkAdtReader
         int nDoodadRefs = BitConverter.ToInt32(header, 0x38);
         int holeMask = BitConverter.ToInt32(header, 0x3C);
         int nMapObjRefs = BitConverter.ToInt32(header, 0x3C + 0x14);
+        int ofsMcse = BitConverter.ToInt32(header, 0x58);
+        int nSndEmitters = BitConverter.ToInt32(header, 0x5C);
         int sizeMclq = BitConverter.ToInt32(header, 0x64);
         int ofsLiquid = BitConverter.ToInt32(header, 0x68);
         float baseHeight = BitConverter.ToSingle(header, 0x70);
@@ -477,15 +480,16 @@ public static class LkAdtReader
         }
 
         const int SubchunkHeaderSize = 8;
+        // MCNK header offsets point at the subchunk FourCC and are relative to the MCNK chunk
+        // start (verified 2026-12-11: 'TVCM' sits at mcnk+ofsMcvt in both the alpha originals and
+        // LkAdtWriter output). mcnkPayloadOffset already skips the MCNK tag+size, so the payload
+        // is at mcnkPayloadOffset + ofs; the header sizes INCLUDE the 8-byte subchunk header
+        // (output-16_33: hdrSize 12296 = 12288 payload + 8). The previous '+ SubchunkHeaderSize'
+        // here double-compensated and read every MCAL/MCSH payload 8 bytes late, corrupting the
+        // preserved alpha/shadow bytes through the rebuild round-trip.
         if (ofsMcal >= headerSize && sizeMcal > 0)
         {
-            // The header offsets land on the subchunk FourCC and the sizes include that
-            // 8-byte header. The payload consumers (LkToAlphaConverter, dataset harvest)
-            // expect raw payload bytes, so strip the header — the MCCV/MCLV scan below
-            // already does this. Keeping it shifted every alpha byte by 8 and prefixed the
-            // first 8 bytes of each chunk with the 'MCAL' FourCC + size (Spec 221 baseline:
-            // 14/16 real 0.5.3 tiles failed texture alpha at max drift 1.000).
-            int srcOffset = mcnkPayloadOffset + ofsMcal + SubchunkHeaderSize;
+            int srcOffset = mcnkPayloadOffset + ofsMcal;
             int payloadLength = sizeMcal - SubchunkHeaderSize;
             if (payloadLength > 0 && srcOffset + payloadLength <= adtBytes.Length)
             {
@@ -497,7 +501,7 @@ public static class LkAdtReader
 
         if (ofsMcsh >= headerSize && sizeMcsh > 0)
         {
-            int srcOffset = mcnkPayloadOffset + ofsMcsh + SubchunkHeaderSize;
+            int srcOffset = mcnkPayloadOffset + ofsMcsh;
             int payloadLength = sizeMcsh - SubchunkHeaderSize;
             if (payloadLength > 0 && srcOffset + payloadLength <= adtBytes.Length)
             {
@@ -508,6 +512,7 @@ public static class LkAdtReader
 
         byte[]? mccvData = null;
         byte[]? mclvData = null;
+        byte[]? mcseData = null;
         int scanStart = mcnkPayloadOffset + headerSize;
         int scanEnd = mcnkPayloadEnd;
         int pos = scanStart;
@@ -540,6 +545,15 @@ public static class LkAdtReader
                             Buffer.BlockCopy(adtBytes, dataOffset, mclvData, 0, 580);
                         }
                     }
+                    else if ((subTag == "MCSE" || subTag == "ESCM") && subSize >= 0)
+                    {
+                        int dataOffset = pos + 8;
+                        if (dataOffset + subSize <= adtBytes.Length)
+                        {
+                            mcseData = new byte[subSize];
+                            Buffer.BlockCopy(adtBytes, dataOffset, mcseData, 0, subSize);
+                        }
+                    }
 
                     int skip = 8 + subSize;
                     pos += (skip + 3) & ~3;
@@ -556,6 +570,22 @@ public static class LkAdtReader
         if (mccvData == null)
             mccvData = TryRecoverMccvData(adtBytes, scanStart, scanEnd);
 
+        // MCSE is located by the MCNK header offset (0x58), not by the sequential subchunk scan:
+        // the scan's 4-byte alignment can skip a short MCSE that follows an odd-sized subchunk.
+        // Read the payload byte-faithfully from the header offset so sound emitters survive the
+        // LkAdtReader/LkAdtWriter round-trip. Standard LK MCSE entries are 0x1C bytes each.
+        if (mcseData is null && ofsMcse >= headerSize && nSndEmitters > 0)
+        {
+            // In this corpus the MCNK header offsets point directly at the subchunk payload
+            // (ofsMcse=1768 is the MCSE payload start, not its FourCC header).
+            int srcOffset = mcnkPayloadOffset + ofsMcse;
+            int payloadLength = nSndEmitters * 0x1C;
+            if (srcOffset + payloadLength <= adtBytes.Length && payloadLength > 0)
+            {
+                mcseData = new byte[payloadLength];
+                Buffer.BlockCopy(adtBytes, srcOffset, mcseData, 0, payloadLength);
+            }
+        }
         br.BaseStream.Position = mcnkStart + 8 + declaredSize;
 
         float[] heights = new float[145];
@@ -581,6 +611,7 @@ public static class LkAdtReader
             WorldModelRefs = worldModelRefs,
             MccvColors = mccvData,
             MclvLighting = mclvData,
+            McseData = mcseData,
             PosX = posX,
             PosY = posY,
             PosZ = baseHeight

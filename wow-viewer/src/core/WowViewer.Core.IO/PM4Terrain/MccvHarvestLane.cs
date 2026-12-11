@@ -109,7 +109,8 @@ public static class MccvHarvestLane
     }
 
     /// <summary>
-    /// Samples a minimap PNG into stored MCCV bytes using the existing baker's Halved mapping.
+    /// Samples a minimap PNG into stored MCCV bytes using the existing baker's Full mapping
+    /// (no halving: the viewer renders MCCV without a 2x multiply).
     /// Returns null when the PNG is missing or unreadable; never invents colours.
     /// </summary>
     public static Dictionary<int, byte[]>? Bake(string? minimapPngPath, List<string> warnings)

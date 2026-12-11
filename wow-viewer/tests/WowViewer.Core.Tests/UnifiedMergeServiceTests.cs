@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
+using WowViewer.Core.IO.Maps;
 using WowViewer.Core.IO.PM4Terrain;
+using WowViewer.Core.Maps;
 
 namespace WowViewer.Core.Tests;
 
@@ -194,7 +196,9 @@ public sealed class UnifiedMergeServiceTests : IDisposable
             Assert.Equal(UnifiedFields.All, winners.Where(w => w.Tile == tile).Select(static w => w.Field).ToArray());
         }
 
-        Assert.Contains(winners, static w => w.Field == UnifiedFields.Mcvt && w.Source == "donor" && w.Decision == "filled-missing");
+        // T047 operator directive: terrain is decided by the mixed-signal base; the merge never
+        // proposes a terrain donor (WDL/MPRR reconstruction must not replace written chunks).
+        Assert.Contains(winners, static w => w.Field == UnifiedFields.Mcvt && w.Source == "base" && w.Decision == "kept-base");
         Assert.Contains(winners, static w => w.Field == UnifiedFields.Mccv && w.Source == "minimap" && w.Decision == "filled-missing");
         Assert.Contains(winners, static w => w.Field == UnifiedFields.Mh2o && w.Source == "base" && w.Decision == "deferred");
         Assert.All(winners.Where(static w => w.Field == UnifiedFields.AreaId), static w => Assert.Equal("kept-base", w.Decision));
@@ -220,8 +224,11 @@ public sealed class UnifiedMergeServiceTests : IDisposable
     // ---------------------------------------------------------------- review-gated apply
 
     [Fact]
-    public void ApplyWritesZeroAdtsWhenNoProposalIsAccepted()
+    public void ApplyWritesBasePassThroughWhenNoProposalIsAccepted()
     {
+        // T047 refined contract: a reviewed tile always produces its merge result. When nothing is
+        // accepted (every field kept-base) the merge result is the base ADT verbatim, so the merged
+        // tile set equals the review set (G3-reviews set equality).
         string proposals = Path.Combine(_root, "proposals");
         string baseDirectory = Path.Combine(_root, "base");
         string output = Path.Combine(_root, "out");
@@ -229,18 +236,21 @@ public sealed class UnifiedMergeServiceTests : IDisposable
         Directory.CreateDirectory(Path.Combine(baseDirectory, "World", "Maps", "development"));
 
         byte[] baseAdt = BuildAdt(Chunk("MVER", [17, 0, 0, 0]), Chunk("MTEX", Encoding.ASCII.GetBytes("base.blp\0")));
-        File.WriteAllBytes(Path.Combine(baseDirectory, "World", "Maps", "development", "development_0_0.adt"), baseAdt);
+        string baseAdtPath = Path.Combine(baseDirectory, "World", "Maps", "development", "development_0_0.adt");
+        File.WriteAllBytes(baseAdtPath, baseAdt);
         File.WriteAllText(Path.Combine(proposals, "0_0.json"), ProposalJson("0_0", "pending", "reject"));
 
         UnifiedApplyResult result = UnifiedMergeService.Apply(new UnifiedApplyOptions(
             proposals, baseDirectory, output, "development", "terrain.json", "fields.json", Path.Combine(_root, "candidates")));
 
-        Assert.Equal(0, result.AdtFilesWritten);
-        Assert.Equal(0, result.TilesApplied);
         Assert.Equal(0, result.ProposalsAccepted);
         Assert.Equal(2, result.ProposalsSkipped);
         Assert.Empty(result.Winners);
-        Assert.False(Directory.Exists(output) && Directory.EnumerateFiles(output, "*.adt", SearchOption.AllDirectories).Any());
+        Assert.Equal(1, result.AdtFilesWritten);
+        Assert.Equal(1, result.TilesApplied);
+        string written = Path.Combine(output, "World", "Maps", "development", "development_0_0.adt");
+        Assert.True(File.Exists(written), "pass-through ADT should be written");
+        Assert.Equal(baseAdt, File.ReadAllBytes(written));
     }
 
     [Fact]
@@ -254,17 +264,14 @@ public sealed class UnifiedMergeServiceTests : IDisposable
         Directory.CreateDirectory(Path.Combine(baseDirectory, "World", "Maps", "development"));
         Directory.CreateDirectory(Path.Combine(candidates, "candidates"));
 
-        byte[] mfboPayload = Enumerable.Range(0, 36).Select(static i => (byte)(200 - i)).ToArray();
-        byte[] baseAdt = BuildAdt(
-            Chunk("MVER", [17, 0, 0, 0]),
-            Chunk("MTEX", Encoding.ASCII.GetBytes("base.blp\0")),
-            Chunk("MFBO", mfboPayload));
+        // The rebuild stage (Epic 311) reconstructs a complete LK ADT via LkAdtReader/LkAdtWriter, so
+        // the base must be a valid round-trippable LK ADT. A BlankAdtFactory ADT serialized through
+        // LkAdtWriter is exactly that. MTEX replacement and the rebuild both record a winner.
+        byte[] baseAdt = LkAdtWriter.Build(BlankAdtFactory.CreateBlank("development", 0, 0));
         File.WriteAllBytes(Path.Combine(baseDirectory, "World", "Maps", "development", "development_0_0.adt"), baseAdt);
         File.WriteAllText(Path.Combine(proposals, "0_0.json"), ProposalJson("0_0", "accept", "reject"));
         File.WriteAllBytes(Path.Combine(candidates, "candidates", "0_0.texture.bin"), TexturePayload("accepted.blp"));
 
-        // This fixture is a two-chunk byte-preservation probe, not a 256-MCNK tile; the G3s gate is
-        // exercised separately in AdtStructuralValidatorTests with a full structural fixture.
         UnifiedApplyResult result = UnifiedMergeService.Apply(new UnifiedApplyOptions(
             proposals, baseDirectory, output, "development", "terrain.json", "fields.json", candidates,
             EnforceStructuralValidity: false));
@@ -273,16 +280,21 @@ public sealed class UnifiedMergeServiceTests : IDisposable
         Assert.Equal(1, result.TilesApplied);
         Assert.Equal(1, result.ProposalsAccepted);
         Assert.Equal(1, result.ProposalsSkipped);
-        Assert.Single(result.Winners);
-        Assert.Equal(UnifiedFields.Mtex, result.Winners[0].Field);
+        // Texture stage replaces MTEX; the rebuild stage adds its own MTEX winner row.
+        Assert.Equal(2, result.Winners.Count);
+        Assert.All(result.Winners, static w => Assert.Equal(UnifiedFields.Mtex, w.Field));
 
         string outputPath = Path.Combine(output, "World", "Maps", "development", "development_0_0.adt");
         Assert.True(File.Exists(outputPath));
         byte[] written = File.ReadAllBytes(outputPath);
+        // The rebuilt output is a complete 256-MCNK LK ADT carrying the accepted MTEX name, no MCCV,
+        // and round-trips through the reader. MVER is the LK v18 version the writer always emits.
         Assert.Equal(Encoding.ASCII.GetBytes("accepted.blp\0"), ChunkPayload(written, "MTEX"));
-        Assert.Equal(mfboPayload, ChunkPayload(written, "MFBO"));
-        Assert.Equal(new byte[] { 17, 0, 0, 0 }, ChunkPayload(written, "MVER"));
+        Assert.Equal(new byte[] { 18, 0, 0, 0 }, ChunkPayload(written, "MVER"));
         Assert.Equal(-1, UnifiedMergeService.FindChunk(written, "MCCV"));
+        LkAdtData parsed = LkAdtReader.Read(written, null, null, 0, 0);
+        Assert.Equal(256, parsed.Chunks.Count);
+        Assert.Equal("accepted.blp", parsed.TextureNames[0]);
     }
 
     // ---------------------------------------------------------------- schema superset

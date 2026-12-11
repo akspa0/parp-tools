@@ -86,6 +86,17 @@ public static class FieldHarvestSourceResolver
         string? tex0 = FindCompanion(baseDirectory, map, tile, "tex0");
         string? obj0 = FindCompanion(baseDirectory, map, tile, "obj0");
 
+        // Epic 311: convert a split original family to a monolithic LK ADT BEFORE harvest. The lanes
+        // then read correct LK alpha/MCCV/objects instead of raw split files whose MCLY alpha offsets
+        // are stale. ResolveLkPath is a no-op for an already-monolithic root. When a conversion
+        // happened, null the raw split companions so the lanes cannot pick them over the LK output.
+        string? originalLk = CataclysmSplitToLkConverter.ResolveLkPath(original, namePrefix: "orig-");
+        if (originalLk is not null && !string.Equals(originalLk, original, StringComparison.Ordinal))
+        {
+            tex0 = null;
+            obj0 = null;
+        }
+
         FieldHarvestEvidence originalEvidence = new(
             original ?? originalPath,
             $"<loose-{SelfDonorBuild}>",
@@ -118,7 +129,7 @@ public static class FieldHarvestSourceResolver
                 0d,
                 false,
                 $"no cell-ledger row for tile '{tile}' with wdlDeltaYd <= {toleranceYd:0.##}");
-            return new FieldHarvestResolution(tile, original, tex0, obj0, null, null, null, originalEvidence, noDonor);
+            return new FieldHarvestResolution(tile, originalLk, tex0, obj0, null, null, null, originalEvidence, noDonor);
         }
 
         DonorAdtSample? sample;
@@ -161,8 +172,13 @@ public static class FieldHarvestSourceResolver
                 $"donor anchor unavailable ({ex.GetType().Name}: {ex.Message}); original-only, no stand-in donor");
         }
 
+        // Epic 311: convert a split donor family to a monolithic LK ADT before harvest. The staged
+        // donor root alone lacks MCLY/MCAL (in _tex0) and objects (in _obj0); ResolveLkPath finds the
+        // siblings in the staged/loose directory and returns the converted LK path. The "donor-"
+        // prefix keeps it distinct from the original conversion when both share tile coordinates.
+        string? donorLk = CataclysmSplitToLkConverter.ResolveLkPath(sample?.StagedAdtPath, namePrefix: "donor-");
         return new FieldHarvestResolution(
-            tile, original, tex0, obj0, sample?.StagedAdtPath, row, sample, originalEvidence, donorEvidence);
+            tile, originalLk, tex0, obj0, donorLk, row, sample, originalEvidence, donorEvidence);
     }
 
     private static string? FindCompanion(string baseDirectory, string map, string tile, string suffix)

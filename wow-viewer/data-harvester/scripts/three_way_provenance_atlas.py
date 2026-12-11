@@ -182,6 +182,40 @@ def load_decisions(review_dirs: list[Path]) -> dict[str, str]:
     return out
 
 
+def load_applied(applied_dir: Path, map_name: str) -> dict[str, dict]:
+    """Per-tile applied status from the real cohesive output folder. A tile is 'regenerated' when
+    its applied ADT differs byte-wise from the original-development base; 'unchanged' when it is
+    byte-identical; 'ghost-rebuilt' when it is one of the PM4 portal-rebuilt tiles; 'absent' when
+    no applied ADT exists. No proposal labels are used here."""
+    out: dict[str, dict] = {}
+    if applied_dir is None or not applied_dir.is_dir():
+        return out
+    map_dir = applied_dir / "World" / "Maps" / map_name
+    for p in sorted(map_dir.glob(f"{map_name}_*_*.adt")):
+        t = tile_of(p.stem)
+        if t is None:
+            continue
+        out[f"{t[0]}_{t[1]}"] = {"path": str(p), "size": p.stat().st_size}
+    return out
+
+
+def load_field_sources(manifest_path: Path) -> dict[str, dict]:
+    """Per-tile winning source labels from the real field-harvest manifest."""
+    out: dict[str, dict] = {}
+    if manifest_path is None or not manifest_path.is_file():
+        return out
+    doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for cand in doc.get("candidates", []):
+        tile = cand.get("tile")
+        if not tile:
+            continue
+        sources = {}
+        for f in cand.get("fields", []):
+            sources[f.get("field")] = f.get("source")
+        out[tile] = sources
+    return out
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--ledger", type=Path, default=LEDGER)
@@ -189,6 +223,14 @@ def main() -> None:
     parser.add_argument("--pm4-src", type=Path, default=PM4)
     parser.add_argument("--clean-export", type=Path, default=CLEAN_EXPORT)
     parser.add_argument("--reviews", type=Path, nargs="*", default=[])
+    parser.add_argument(
+        "--applied", type=Path, default=None,
+        help="cohesive APPLIED output folder (World/Maps/<map>); when given, each tile is stamped "
+             "with its real applied status (regenerated / unchanged / ghost-rebuilt / absent) "
+             "and the atlas is labelled applied, not proposal-level")
+    parser.add_argument(
+        "--field-manifest", type=Path, default=None,
+        help="field-harvest manifest; supplies per-tile texture/mccv/object/liquid source labels")
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument("--donor-build", default="3.0.1.8303")
     parser.add_argument("--donor-map", default="EmeraldDream")
@@ -223,6 +265,8 @@ def main() -> None:
     absent, geom = ghost_tiles(args.pm4_src)
     ledger, ledger_doc = load_ledger(args.ledger)
     decisions = load_decisions(args.reviews)
+    applied = load_applied(args.applied, args.donor_map if args.applied and args.donor_map == "development" else "development")
+    field_sources = load_field_sources(args.field_manifest)
     self_donor_map = (ledger_doc.get("selfDonor") or {}).get("map")
     ledger_tolerance = ledger_doc.get("toleranceYd", args.tolerance)
 
@@ -250,9 +294,13 @@ def main() -> None:
     def tile_str(t: tuple[int, int]) -> str:
         return f"{t[0]}_{t[1]}"
 
-    # Expanded target set (Slice D1): every base tile + every ghost tile + every PM4-only tile.
+    # Expanded target set: every base tile + every ghost tile + every PM4-only tile + every
+    # ledger tile (the full 1,496-tile applied corpus). When --applied is given the atlas must
+    # cover the whole applied map, not just the base/PM4/ghost subset.
     all_tiles: set[tuple[int, int]] = base_tiles | absent | pm4_names.keys()
     ledger_tiles = {t for t in (parse_tile(k) for k in ledger) if t is not None}
+    if applied:
+        all_tiles |= ledger_tiles
     pm4_only = {t for t in pm4_names if t not in base_tiles and t not in absent}
 
     tiles_out: list[dict] = []
@@ -316,6 +364,20 @@ def main() -> None:
         else:
             decision = "none"
 
+        # Applied status: byte-compare the real applied ADT against the original-development base.
+        applied_info = applied.get(key)
+        applied_status = "not-applied"
+        if applied_info is not None:
+            if is_ghost and tile in geom:
+                applied_status = "ghost-rebuilt"
+            else:
+                base_path = args.base / f"development_{tx}_{ty}.adt"
+                if base_path.is_file() and base_path.stat().st_size > 0:
+                    applied_status = ("unchanged" if base_path.read_bytes() == Path(applied_info["path"]).read_bytes()
+                                      else "regenerated")
+                else:
+                    applied_status = "regenerated"  # no base ADT: any applied tile is new content
+        sources = field_sources.get(key, {})
         tiles_out.append({
             "tile": key,
             "x": tx,
@@ -333,6 +395,10 @@ def main() -> None:
             "baseAdt": base_adt,
             "decision": decision,
             "inLedger": row is not None,
+            "appliedStatus": applied_status,
+            "appliedAdt": applied_info["path"] if applied_info else None,
+            "appliedBytes": applied_info["size"] if applied_info else None,
+            "fieldSources": sources,
         })
 
     counts = Counter(t["status"] for t in tiles_out)
@@ -432,8 +498,15 @@ def main() -> None:
         ldraw.rectangle([8, y, 24, y + 14], fill=color)
         ldraw.text((32, y), f"{name}  ({counts.get(name, 0)})", fill=(230, 230, 230))
         y += 24
-    ldraw.text((8, y), "proposal-level provenance; nothing applied (review-gated merge)",
-               fill=(160, 160, 160))
+    applied_counts = Counter(t["appliedStatus"] for t in tiles_out)
+    if applied:
+        ldraw.text((8, y), f"APPLIED output: regenerated={applied_counts.get('regenerated',0)} "
+                   f"ghost-rebuilt={applied_counts.get('ghost-rebuilt',0)} "
+                   f"unchanged={applied_counts.get('unchanged',0)}",
+                   fill=(160, 160, 160))
+    else:
+        ldraw.text((8, y), "proposal-level provenance; nothing applied (review-gated merge)",
+                   fill=(160, 160, 160))
 
     args.out.mkdir(parents=True, exist_ok=True)
     png = args.out / "three_way_merge_provenance.png"
@@ -451,7 +524,15 @@ def main() -> None:
             "donorAdt": donor_adt_sources,
         },
         "notes": {
-            "provenanceLevel": "proposal",
+            "provenanceLevel": "applied" if applied else "proposal",
+            "appliedOutput": str(args.applied) if applied else None,
+            "appliedStatusCounts": dict(sorted(applied_counts.items())) if applied else None,
+            "fieldManifest": str(args.field_manifest) if args.field_manifest else None,
+            "statementApplied": ("appliedStatus is derived by byte-comparing each real applied ADT "
+                                 "in the cohesive folder against the original-development base; "
+                                 "ghost-rebuilt tiles carry PM4 portal geometry; fieldSources are "
+                                 "the real winning sources from the field-harvest manifest")
+                                if applied else None,
             "statement": "donorBuild/donorMap/donorTile/window are proposal-level labels from "
                          "the regenerated cell ledger (Slice A/D1 WDL matching); no verified "
                          "donor-map lineage is claimed for stand-in donor ADTs; self-donor "

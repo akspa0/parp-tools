@@ -42,6 +42,9 @@ public sealed class LkMcnkData
     public AdtLiquidChunk? LiquidData { get; init; }
     public byte[]? MccvColors { get; init; }
     public byte[]? MclvLighting { get; init; }
+    /// <summary>Byte-faithful MCSE sound-emitter payload (may be empty). Preserved verbatim through
+    /// the LkAdtReader/LkAdtWriter round-trip so structural fields survive the rebuild.</summary>
+    public byte[]? McseData { get; init; }
     public float PosX { get; init; }
     public float PosY { get; init; }
     public float PosZ { get; init; }

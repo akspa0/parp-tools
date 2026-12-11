@@ -391,10 +391,14 @@ public static class LkAdtWriter
 
         // MCSE is expected in every MCNK, empty or not: real LK tiles carry ofsSndEmitters pointing at a
         // zero-length MCSE with nSndEmitters = 0. Omitting the chunk entirely leaves the offset at 0, which
-        // readers that walk by offset (the client, Noggit) treat as a malformed chunk.
+        // readers that walk by offset (the client, Noggit) treat as a malformed chunk. When the source ADT
+        // carried a real MCSE payload, write it back byte-for-byte so structural fields survive the rebuild.
+        byte[] mcsePayload = chunk.McseData ?? Array.Empty<byte>();
         int mcseOffset = (int)ms.Position;
         bw.Write(FourCC.FromString("MCSE").ToFileBytes());
-        bw.Write(0);
+        bw.Write(mcsePayload.Length);
+        if (mcsePayload.Length > 0)
+            bw.Write(mcsePayload);
 
         int totalSize = (int)ms.Position - 8;
         ms.Position = sizePosition;
