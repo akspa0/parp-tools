@@ -47,6 +47,12 @@ string[] tail = args.Skip(1).ToArray();
 
 switch (area)
 {
+	case "original-wdl-donors":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DonorCorpusCommand.RunOriginal(tail);
+		break;
+	case "donor-corpus":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DonorCorpusCommand.Run(tail);
+		break;
 	case "archive":
 		RunArchive(tail);
 		break;
@@ -6845,6 +6851,12 @@ static void RunAdt(string[] args)
 		case "validate":
 			RunAdtValidate(tail);
 			break;
+		case "mcvt-dump":
+			AdtMcvtDumpSupport.Run(tail);
+			return;
+		case "wdl":
+			AdtWdlWriterSupport.Run(tail);
+			break;
 		case "terrain-shading":
 			AdtTerrainShadingSupport.Run(tail);
 			return;
@@ -6857,6 +6869,8 @@ static void RunAdt(string[] args)
 			break;
 		default:
 			Console.Error.WriteLine("Usage: adt validate --input <file.adt|directory>");
+			Console.Error.WriteLine("       adt mcvt-dump --input <file.adt|directory> [--first <n>]");
+			Console.Error.WriteLine("       adt wdl --input <map-dir> [--output <map.wdl>]");
 			Console.Error.WriteLine("       adt liquid-formats --client <client-dir> [--map <name>] [--limit <n>]");
 			Console.Error.WriteLine("       adt terrain-shading --client <client-dir> [--map <name>] [--limit <n>] [--build <version>]");
 			Console.Error.WriteLine("       adt liquid-convergence --client <client-dir> [--map <name>] [--tile-x <x>] [--tile-y <y>] [--limit <n>]");

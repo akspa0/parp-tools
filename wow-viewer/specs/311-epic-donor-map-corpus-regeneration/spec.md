@@ -199,3 +199,25 @@ Python probes run from `wow-viewer/data-harvester` inside its `uv` environment.
 - No claim of historical/lineage certainty without a control comparison.
 - No viewer feature work beyond the WS-4 data-source switch.
 - No release tag, GPU job or billed harvest.
+## 2026-12-11 operator correction to T014
+
+Every root terrain ADT on every map in the donor client belongs in the donor pool.
+Neither the 89 WDL names nor the winning maps in a transfer atlas define coverage.
+Keep zero-tile maps visible and account for every unreadable tile before accepting a ledger.
+The 2026-12-11 zero-derived correction requires actual MCVT-derived outer grids for every donor. A native WDL supplies comparison evidence only.
+
+## 2026-12-11 operator correction · original WDL before donor operations
+
+Use original_development/development.wdl from World/Maps/development as the sole
+low-resolution target authority. Materialize the WDL tiles before donor matching.
+Keep the linked ghost cohort outside the main target for separate inspection.
+Resolve source coordinates from the winning donor window, independently of the
+target. Keep review before application.
+
+## 2026-12-11 binding clarification · cell matching
+
+The unit of comparison is a WDL cell, independent of tile boundaries. Search the
+original target against native donor WDL cells globally. Resolve the matched donor
+cell to its ADT and MCNK, then copy the transformed mesh to the detected destination
+cell in a separate preview. Tile identity is only a storage address. Original loose
+ADT evidence supersedes the historical /8 scale assumption for this WDL.

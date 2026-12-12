@@ -155,8 +155,19 @@ public static class DonorAdtTransferSupport
         int rejected = 0;
         bool failed = false;
 
+        int heldOut = 0;
         foreach (DonorLedgerRow row in selected)
         {
+            // Hold out tiles that already carry real full-resolution MCVT: never overwrite real
+            // terrain with a donor reconstruction. This is the same guard the mixed-signal base
+            // builder uses (UnifiedMergeService.AdtHasRealZ).
+            string baseAdtPath = Path.Combine(baseMapDir, $"{map}_{row.DevelopmentTile}.adt");
+            if (File.Exists(baseAdtPath) && UnifiedMergeService.AdtHasRealZ(File.ReadAllBytes(baseAdtPath)))
+            {
+                heldOut++;
+                continue;
+            }
+
             DonorAdtSample sample;
             try
             {
@@ -323,8 +334,8 @@ public static class DonorAdtTransferSupport
         }
 
         Console.WriteLine($"donor-adt-transfer: rows selected={selected.Count} "
-                          + $"real-donor-bytes={realDonorTiles.Count} rejected={rejected} "
-                          + $"tiles written={apply.AdtFilesWritten} warnings={warnings.Count}");
+                          + $"held-out-real-mcvt={heldOut} real-donor-bytes={realDonorTiles.Count} "
+                          + $"rejected={rejected} tiles written={apply.AdtFilesWritten} warnings={warnings.Count}");
         Console.WriteLine($"  output: {output}");
         Console.WriteLine($"  review files: {propose.ReviewFilesWritten} (decision={(accept ? "accept" : "pending")})");
         foreach (string warning in warnings)

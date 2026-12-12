@@ -546,6 +546,10 @@ public sealed class MuseumPm4MapMerger
         DonorSampledTile sampled = DonorHeight257Sampler.SampleTile(
             donorHeight257, existingChunkBaseHeights: baseHeights);
 
+        // Normals come from the continuous dense lattice so adjacent chunks agree at their shared
+        // edge (the per-chunk EncodeNormals one-sided border difference is what drew the grid lines).
+        byte[][] tileNormals = EncodeTileNormals(donorHeight257);
+
         int replaced = 0, kept = 0;
         foreach (var c in chunks)
         {
@@ -563,7 +567,8 @@ public sealed class MuseumPm4MapMerger
 
             if (changed)
             {
-                WriteTerrain(adt, c.Mcnk, c.OfsHeight, c.OfsNormal, chunk.RelativeHeights);
+                WriteTerrain(adt, c.Mcnk, c.OfsHeight, c.OfsNormal, chunk.RelativeHeights,
+                    tileNormals[(c.Cy * 16) + c.Cx]);
                 replaced++;
             }
             else
@@ -1009,7 +1014,7 @@ public sealed class MuseumPm4MapMerger
     /// are copied exactly from the neighbour so the tile is seamless; the interior is a weighted
     /// blend of the available edges. NaN where no neighbour supplies a value.
     /// </summary>
-    private static float[,] BuildNeighbourField(
+    internal static float[,] BuildNeighbourField(
         Dictionary<(int X, int Y), string> museumTiles, int tileX, int tileY)
     {
         var field = new float[DenseSize, DenseSize];
@@ -1053,7 +1058,9 @@ public sealed class MuseumPm4MapMerger
         byte[] adt = File.ReadAllBytes(path);
         int mcin = FindChunkData(adt, "MCIN");
         if (mcin < 0) return null;
-        float[,] coarse = BuildCoarseField(adt, mcin);
+        // NaN-initialised vertex field: unwritten (missing-chunk) cells must be UNKNOWN, never 0.
+        // BuildCoarseField keeps zero-init because the MPRR refinement path treats 0 as a real value.
+        float[,] coarse = BuildCoarseField(adt, mcin, nanUnwritten: true);
         var values = new float[DenseSize];
         for (int i = 0; i < DenseSize; i++)
         {
@@ -1066,7 +1073,30 @@ public sealed class MuseumPm4MapMerger
                 _ => float.NaN,
             };
         }
+
+        // MCVT vertices exist only at even/even (outer) and odd/odd (inner) dense cells, so the
+        // mixed-parity edge samples (odd x on row edges, odd y on column edges) were never written.
+        // Reading them raw yielded the array default and the Coons blend then wrote exact 0 into
+        // every inner-layer MCVT vertex of the ghost tile (the "spike terrain" defect, 2026-12-12).
+        FillMixedParityEdgeSamples(values);
         return values;
+    }
+
+    /// <summary>Fills odd-index edge samples with the average of their even-index neighbours.</summary>
+    private static void FillMixedParityEdgeSamples(float[] values)
+    {
+        for (int i = 1; i < DenseSize - 1; i += 2)
+        {
+            if (!float.IsNaN(values[i])) continue;
+            float a = values[i - 1], b = values[i + 1];
+            values[i] = (a, b) switch
+            {
+                (float.NaN, float.NaN) => float.NaN,
+                (float.NaN, _) => b,
+                (_, float.NaN) => a,
+                _ => (a + b) * 0.5f,
+            };
+        }
     }
 
     /// <summary>Reads each chunk's MH2O liquid surface height (flat heightLevel).</summary>
@@ -1300,7 +1330,8 @@ public sealed class MuseumPm4MapMerger
     }
 
     /// <summary>Overwrites the MCVT floats and MCNR bytes in place; nothing else changes.</summary>
-    private static void WriteTerrain(byte[] adt, int mcnk, int ofsHeight, int ofsNormal, float[] heights)
+    private static void WriteTerrain(
+        byte[] adt, int mcnk, int ofsHeight, int ofsNormal, float[] heights, byte[]? normals = null)
     {
         int mcvt = mcnk + ofsHeight;
         if (mcvt + 8 + (McvtFloatCount * 4) <= adt.Length)
@@ -1314,16 +1345,62 @@ public sealed class MuseumPm4MapMerger
             int mcnr = mcnk + ofsNormal;
             if (mcnr + 8 + McnrByteCount <= adt.Length)
             {
-                byte[] normals = EncodeNormals(heights);
-                Array.Copy(normals, 0, adt, mcnr + 8, McnrByteCount);
+                byte[] encoded = normals ?? EncodeNormals(heights);
+                Array.Copy(encoded, 0, adt, mcnr + 8, McnrByteCount);
             }
         }
     }
 
+    /// <summary>
+    /// Encodes per-chunk MCNR normals from the CONTINUOUS 257x257 lattice, not from each chunk's
+    /// isolated 17x17 grid. The per-chunk <see cref="EncodeNormals"/> uses one-sided differences at
+    /// the chunk border, so two adjacent chunks disagree at their shared edge and the renderer shows
+    /// a dark grid line on every chunk boundary. Sampling the gradient from the shared dense lattice
+    /// makes the normal identical on both sides of every seam.
+    /// </summary>
+    private static byte[][] EncodeTileNormals(float[,] dense)
+    {
+        var result = new byte[256][];
+        for (int cy = 0; cy < 16; cy++)
+        {
+            for (int cx = 0; cx < 16; cx++)
+            {
+                var normals = new byte[McnrByteCount];
+                for (int v = 0; v < McvtFloatCount; v++)
+                {
+                    (int lx, int ly) = McvtToDense(v);
+                    int gx = (cx * 16) + lx;
+                    int gy = (cy * 16) + ly;
+                    int x0 = Math.Max(0, gx - 1), x1 = Math.Min(DenseSize - 1, gx + 1);
+                    int y0 = Math.Max(0, gy - 1), y1 = Math.Min(DenseSize - 1, gy + 1);
+                    float dzdr = (dense[y1, gx] - dense[y0, gx]) / Math.Max(1, y1 - y0);
+                    float dzdc = (dense[gy, x1] - dense[gy, x0]) / Math.Max(1, x1 - x0);
+                    var n = Vector3.Normalize(new Vector3(dzdr, dzdc, 1f));
+                    normals[v * 3] = (byte)(sbyte)Math.Clamp((int)MathF.Round(n.X * 127f), -127, 127);
+                    normals[(v * 3) + 1] = (byte)(sbyte)Math.Clamp((int)MathF.Round(n.Y * 127f), -127, 127);
+                    normals[(v * 3) + 2] = (byte)(sbyte)Math.Clamp((int)MathF.Round(n.Z * 127f), -127, 127);
+                }
+                result[(cy * 16) + cx] = normals;
+            }
+        }
+        return result;
+    }
+
     /// <summary>Builds the 257x257 absolute-Z field from the ADT's own MCVT + base heights.</summary>
-    private static float[,] BuildCoarseField(byte[] adt, int mcin)
+    /// <para>
+    /// MCVT vertices occupy only even/even (outer) and odd/odd (inner) dense cells; mixed-parity
+    /// cells and chunks absent from MCIN are left at the initial value. Callers that must
+    /// distinguish "no vertex here" from a real height of 0 pass <paramref name="nanUnwritten"/>.
+    /// </para>
+    private static float[,] BuildCoarseField(byte[] adt, int mcin, bool nanUnwritten = false)
     {
         var coarse = new float[DenseSize, DenseSize];
+        if (nanUnwritten)
+        {
+            for (int y = 0; y < DenseSize; y++)
+                for (int x = 0; x < DenseSize; x++)
+                    coarse[y, x] = float.NaN;
+        }
         for (int i = 0; i < TileCount; i++)
         {
             int mcnk = ReadI32(adt, mcin + (i * 16));

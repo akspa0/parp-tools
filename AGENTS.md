@@ -23,6 +23,13 @@ harness is responsible for context footprint.
   delta in `wow-viewer/specs/279-decode-pm4-format/evidence/` before relying on it.
 - **Long-horizon implementation and research MUST be delegated to sub-agents** (§2). Never run a
   multi-file feature or broad investigation entirely in one context.
+- **The data tooling is C#. Use it — do not build Python for data operations.** Donor resolution,
+  MPQ reads, ADT/WDL parsing, terrain copy and patching live in the C# tools
+  (`WowViewer.Tool.Inspect`, `WowViewer.Tool.Converter`, `WowViewer.Tool.WdlRead`) and the native
+  `MpqArchiveCatalog` MPQ reader. The donor ADTs are inside the client MPQs; read them with the C#
+  MPQ reader, not by extracting or scripting around them. Python is only for ML training/inference
+  under `data-harvester/` when explicitly required. Any new data operation goes into the C# tooling,
+  never a Python script.
 
 ## Thinking discipline
 

@@ -3,7 +3,7 @@ using WowViewer.Core.IO.Files;
 
 namespace WowViewer.Core.Tests;
 
-public sealed class MpqArchiveCatalogTests
+public sealed partial class MpqArchiveCatalogTests
 {
     [Fact]
     public void LoadArchives_PrefersHigherPriorityPatchData()

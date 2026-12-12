@@ -1,0 +1,17 @@
+{
+  "spec": "304-A1",
+  "sourcePm4": "development_19_55.pm4",
+  "donorAdt": "development_19_55.adt",
+  "textureOverlay": null,
+  "wdl": null,
+  "tileX": 19,
+  "tileY": 55,
+  "zSource": "WdlMprl",
+  "chunksWritten": 256,
+  "donorChunks": 0,
+  "fallbackChunks": 256,
+  "liquidChunks": 0,
+  "mprrLeafCount": 0,
+  "coveredCells": 0,
+  "liquidCells": 0
+}

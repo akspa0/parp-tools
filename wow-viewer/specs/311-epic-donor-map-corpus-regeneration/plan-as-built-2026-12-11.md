@@ -157,10 +157,19 @@ These are the **final** rules. No further reversal.
 
 ---
 
-## 7. Next bounded step
+## 7. G5 feedback — named defect tasks (2026-12-11, evidence-backed)
 
-The pipeline is complete at the source/evidence level. The only remaining gate is **G5**:
-operator opens `wow-viewer/output/exports/cohesive-311-fullcorpus/` in the viewer and confirms
-terrain/textures/objects/liquid/MCCV render correctly on the regenerated tiles (including the 44
-ghost-rebuilt tiles and the 1,144 blank-based tiles). No code change is proposed until G5 feedback
-identifies a specific defect.
+Operator G5 re-proof found these defects. Each is registered as a named task; no ad-hoc patches.
+
+| Task | Defect (measured evidence) | Fix contract |
+|---|---|---|
+| **T048 — manifold terrain** | Tile `62_5`: max shared-edge mismatch **170 yd** across 480 shared MCNK edges (manifold requires ~0). Terrain data per chunk is real (Z-range 320 yd, normals valid, 256 distinct index pairs) but chunks do not join — vertical walls at every boundary render as "bristles/grid". | Transplant must land Museum chunk terrain in the **correct chunk slot** with that chunk's own `PosX/PosY/PosZ` and BaseHeight; donor-lattice tiles must be sampled with shared-edge snapping (reuse `Pm4TileBoundaryStitcher` / `verify-adt-edge-continuity`). Acceptance: `verify-adt-edge-continuity` max mismatch ≤ 0.01 yd on ALL 1,496 output tiles. |
+| **T049 — AreaId fill** | Tile `62_5`: **all 256 chunks AreaId=0** → viewer "Area: Unknown (MissingAreaId)". Generated/museum-terrain tiles carry no area identity. | During transplant/donor-fill, take `areaNumber` from the terrain source chunk (Museum/donor); blank-only tiles may keep 0 but are counted and reported in the manifest. Acceptance: AreaId=0 count reported per tile class; terrain-bearing tiles carry non-zero AreaId where the source has one. |
+| **T050 — objects/holes/donor-texture audit** | Operator reports objects missing "for the most part", holes missing, donor textures missing on regenerated tiles. Not yet measured — audit first, then fix. | Byte-level audit of the output: MDDF/MODF counts per tile vs sources; HoleMask words vs base/donor; MTEX/MCLY/MCAL counts vs donor. Produce a per-tile coverage manifest before any code change. |
+| **T051 — Zarr donor datastore (Spec 313)** | Operator: "where is the zarr backing!?" — Spec 313 is authored but not implemented. The fragile ad-hoc pipeline is the root cause of the defect class above. | Execute `speckit-plan` → `speckit-tasks` for [`specs/313-zarr-donor-datastore/spec.md`](../313-zarr-donor-datastore/spec.md); TensorStore Zarr v3 as the donor-signal backbone (per-tile/chunk/cell MCVT/MCNR/MH2O/WDL with decoded metadata markers + embeddinggemma-2 search). `build-mixed-base` and the merge become datastore consumers. |
+
+## 8. Next bounded step
+
+T048 (manifold terrain) and T049 (AreaId) are fully diagnosed and can be executed immediately.
+T050 requires its audit first. T051 is the operator-directed strategic track.
+Awaiting operator approval of the task set before any code is written (scope freeze).

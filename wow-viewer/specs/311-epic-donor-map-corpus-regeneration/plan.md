@@ -362,3 +362,20 @@ Per AGENTS §2, each lane is a fresh sub-agent with a disjoint write scope. The 
 ## Clarification recorded
 
 **A2 is the full 89-map donor batch** — the operator-owned, resumable long run over all 3.0.1-8303 WDL maps (~10 min/map), not ghost-tile reconstruction. Ghost reconstruction is lane G, moved into Phase 0 as a low-res terrain source per operator direction.
+
+## 2026-12-11 T014 supersedes the WDL-only A2 scope
+
+Inspect uses Map.dbc and internal MPQ listfiles, probes all 64×64 root ADT names per
+directory, reads the bytes and records per-tile hashes. Derive every outer grid from ADT heights and compare it with any native WDL. Match each map independently,
+retain per-map candidates and publish the transfer ledger only on complete coverage.
+Separate the donor inventory from winners, review and operator-owned application.
+
+## Original WDL replay · 2026-12-11
+
+Read the original WDL in native yards. Index the 545 samples per grid, expand
+low-resolution main and ghost frames separately, then search cells globally by
+four corners and center under eight orientations. Resolve unique signatures
+through the hashed MPQ inventory, route all 145 donor vertices to the matched
+destination, and withhold collisions. Write isolated pending previews, rebuild
+their overviews, and verify stored meshes, ADT validity and repeatability.
+See [workflow and measured crossing](evidence/donor-pipelines-2026-12-11.md).

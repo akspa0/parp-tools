@@ -5,6 +5,47 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **311 Ghost spike-terrain fix · 2026-12-12** [Receipt](../specs/311-epic-donor-map-corpus-regeneration/evidence/ghost-mcvt-spike-fix-2026-12-12.md).
+  Operator-reported donor tiles rendering as spikes root-caused: the ghost Coons field read
+  mixed-parity dense cells (never written by `BuildCoarseField`) as 0, so `WriteGhostTile` stored
+  `0 − baseHeight` into all 64 inner MCVT vertices of every chunk. Fixed via NaN-initialised
+  neighbour field + mixed-parity edge interpolation in `MuseumPm4MapMerger`; regression tests
+  `GhostCoonsMixedParityTests` 2/2; fresh producer run `output/exports/ghost_portal_adt_mcvt-fix-check2`
+  shows 0 wild spans on 31_20 (was 250/256). New diagnostic: `inspect adt mcvt-dump`.
+  **Open:** operator re-run of `Build-OriginalWdlDonors.ps1` to regenerate the stale
+  `original-wdl-donors/*` folders + viewer G5 proof; speckit spec 315 (donor brush matcher) drafted.
+
+- **311 T014a · 2026-12-11** [Original WDL cell replay](../specs/311-epic-donor-map-corpus-regeneration/evidence/donor-pipelines-2026-12-11.md) supersedes whole-tile matching and /8. Verified 15,896 main and 935 ghost MCNK meshes. Operator inspection pending in output/exports/original-wdl-donors. No production apply.
+
+- **Spec 314 Phase 7 — WDL↔ADT↔MCNR chain (2026-12-11, DONE at source/evidence level).** Five
+  delegated slices landed the full identify→match→patch chain. (1) Relationship map
+  [`wdl-adt-mcnr-relationship-map-2026-12-11.md`](../specs/314-wdl-heightmap-refiner/evidence/wdl-adt-mcnr-relationship-map-2026-12-11.md)
+  pins the exact WDL↔dense↔MCNK↔MCNR transforms, normal frames and residual equations. (2) T011
+  mesh catalog [`wdl_mesh_catalog.py`](../data-harvester/src/harvester/v60/wdl_mesh_catalog.py):
+  compact per-tile arrays with a chunk axis (16 tiles = 24.35 MB, 1.52 MB/tile; projected 1.76 GB for
+  1,187 tiles), idempotent, byte-identical reads, explicit `normal_frame`. **Correction:** the first
+  per-chunk-array layout wrote 12.2 GB for 5 tiles (per-array OCDBT metadata) and filled the drive;
+  fixed to per-tile arrays (~1,600× smaller). (3) T010 normal refiner
+  [`wdl_normal_refiner.py`](../data-harvester/src/harvester/v60/wdl_normal_refiner.py):
+  Alpha MCNR 0.85 vs fan 2.66 yd MAE, Wrath 1.62 vs 2.33, anchors/perimeter/shared edges exact;
+  **correction: Wrath v16 store is renderer-frame, not grid-frame**. (4) T012 donor transfer
+  [`wdl_mesh_refiner.py`](../data-harvester/src/harvester/v60/wdl_mesh_refiner.py): 3.36 vs raw-copy
+  28.05 yd MAE, `(16,145)` pack, 0 yd added seam. (5) T014 ADT applier
+  [`WdlDonorAdtPatchSupport.cs`](../src/core/WowViewer.Core.IO/PM4Terrain/WdlDonorAdtPatchSupport.cs):
+  terrain-only MCVT/MCNR, non-mesh identity true, `adt validate` 1/1, two-run SHA-256 identical.
+  Chain re-proved on the compact catalog (rank 30_26→30_28 centered MAE 20.85; apply 256 chunks,
+  non-mesh identity true, deterministic). **Open:** full-corpus ingest (16 of 1,187 tiles; ~0.4 s/tile
+  now), Stage 2 pair audit, operator viewer proof, v1 transfer contract ratification. Receipts in
+  [`specs/314-wdl-heightmap-refiner/evidence/`](../specs/314-wdl-heightmap-refiner/evidence/).
+
+- **Spec 314 WDL refiner (2026-12-11).** CPU `fan-v1` produces 257×257 heights with exact WDL
+  anchors and 21 exact shared native edges. TensorStore Zarr v3/OCDBT holds 1,187 native WDL tiles
+  from Alpha Kalidar and Wrath Northrend. Native holdout MAE is 2.66 / 2.33 yd and repeated
+  outputs matched. Three Alpha WDL/ADT disagreement cases are separate evidence. Use the
+  [quickstart](../specs/314-wdl-heightmap-refiner/quickstart.md) to replay. Next Stage 2 action is
+  the [authored minimap/native WDL pair audit](../specs/314-wdl-heightmap-refiner/research.md#stage-2-minimap-to-wdl).
+  The operator owns viewer import review. [Receipt](../specs/314-wdl-heightmap-refiner/evidence/native-wdl-donor-benchmark-2026-12-11.md)
+
 - **Epic 311 T047 — Mixed-signal terrain fix (2026-12-11, DONE at source/evidence level; final re-run PAUSED at operator direction).**
    Operator directive: "mix the signals" — per-tile terrain = original-development real-Z → Museum
    TERRAIN-ONLY transplant (MCVT+MCNR+BaseHeight, MCIN-indexed, byte-level) → blank; Museum

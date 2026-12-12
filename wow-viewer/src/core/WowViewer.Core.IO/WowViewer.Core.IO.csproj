@@ -32,4 +32,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="WowViewer.Core.Tests" />
+  </ItemGroup>
+
 </Project>

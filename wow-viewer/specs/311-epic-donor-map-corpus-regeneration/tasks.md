@@ -47,7 +47,7 @@ description: "Task list for Epic 311 unified donor-map regeneration"
 - [x] T011 [P] Add shuffled and wrong-map controls for the sub-ADT window matcher (G1) — same receipt (§3–§4: self-donor exact 12/10/15/16/21 vs 0/0/0/0/0 for both controls; NPZ mean-SSD ratios 1.83–4.95×)
 - [x] T012 Run ghost-tile reconstruction as a low-res terrain source via `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/GhostPortalAdtWriter.cs` and `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/GhostPortalAdtSupport.cs` — receipt: [`ghost-lowres-terrain-source-2026-12-10.md`](evidence/ghost-lowres-terrain-source-2026-12-10.md)
 - [x] T013 [P] Verify ghost tiles are patched the same way as WDL / original / MPRR terrain in `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/GhostPortalAdtWriter.cs`; record the 15 no-geometry tiles as anchor-only — same receipt (§4: `adt validate` 269/269, MCVT/MCNR 11,264/11,264, non-mesh identity 44/44, shared-path patch test green, 15 anchor-only IDs)
-- [ ] T014 Run the full 89-map donor batch via `wow-viewer/data-harvester/scripts/build_all_maps_donor_ledger.py` (operator-owned, resumable, ~10 min/map); record the exact command and fingerprint in `wow-viewer/specs/311-epic-donor-map-corpus-regeneration/evidence/`
+- [ ] T014 (operator correction 2026-12-11) Harvest every root ADT across all donor-client maps with Inspect donor-corpus, require found = indexed = derived with zero failures, then inspect native WDL cell ambiguity in the separate previews. See [runbook](evidence/all-client-tiles-2026-12-11.md). The five-map ledger and 89-WDL batch do not satisfy this gate.
 
 **Checkpoint**: Foundation ready — user story implementation can now begin in parallel.
 
@@ -179,3 +179,5 @@ description: "Task list for Epic 311 unified donor-map regeneration"
 **Sub-agent strategy**: Per root AGENTS.md §2, each long-horizon slice runs in a fresh sub-agent with a named deliverable, disjoint write scope and file-based verification. The primary agent keeps architecture, spec interpretation, conflict resolution and operator handoff. No slice may edit `WorldScene`, `ViewerApp`, `AlphaWdtWriter`, or another spec's `tasks.md`.
 
 **Deferred**: ML training, GPU jobs, minimap→mesh-shape models and the zarr/tensorstore dataset work are explicitly out of scope (plan's Deferred section).
+
+- [x] T014a (2026-12-11) Original WDL index, isolated main and ghost previews and WDL-cell-to-MCNK mesh transfer verified on disk. [Receipt](evidence/original-wdl-cells-2026-12-11.md). Review, visual acceptance and production application remain open.

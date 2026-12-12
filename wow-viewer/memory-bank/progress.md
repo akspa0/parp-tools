@@ -1,8 +1,101 @@
 # Progress — wow-viewer
 
+- 2026-12-12 · [311 Ghost spike-terrain fix](../specs/311-epic-donor-map-corpus-regeneration/evidence/ghost-mcvt-spike-fix-2026-12-12.md) Operator-reported donor tiles rendering as spikes root-caused and fixed: the ghost Coons neighbour field read never-written mixed-parity dense cells as 0, so `WriteGhostTile` stored `0 − baseHeight` into all 64 inner MCVT vertices of every chunk (250/256 chunks >200 yd span on 31_20). Fix: NaN-initialised `BuildCoarseField(nanUnwritten)` + `FillMixedParityEdgeSamples` in `EdgeOf`; `BuildNeighbourField` internal + `InternalsVisibleTo`; regression tests `GhostCoonsMixedParityTests` 2/2, focused suites 14/14; fresh producer run `ghost_portal_adt_mcvt-fix-check2` 44 rebuilt / 0 problems, 31_20 wild spans 250→0. New `inspect adt mcvt-dump` diagnostic. Operator owns regeneration of the stale `original-wdl-donors/*` folders + viewer proof.
+
+- 2026-12-11 · [311 T014a](../specs/311-epic-donor-map-corpus-regeneration/evidence/original-wdl-cells-2026-12-11.md) Original 1,496-grid WDL replay in yards, 16,831 verified cell meshes in main and separate ghost previews. 43 tests passed, 3,051 reproducible files. Operator review pending.
+
+- 2026-12-11 · [311 T014](../specs/311-epic-donor-map-corpus-regeneration/evidence/all-client-tiles-2026-12-11.md) C# all-map MPQ donor inventory and matching added. First run used native WDL for all 4,745 donors. Corrected to derive every grid from ADT and report native differences and ties. 25 focused tests passed. Operator rerun outstanding.
+
 Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
+
+## 2026-12-12 — Donor terrain copy (first priors) proven via C# tooling
+
+Operator directive: the first set of priors is the **donor terrain copy** (match WDL → donor, copy
+donor terrain → target); WDL refinement is the second set and can only follow. The C# pipeline
+already does this: `inspect pm4-investigation donor-adt-transfer` reads the cell ledger (match),
+resolves donor ADTs from the client MPQs via the native `MpqArchiveCatalog`, and copies terrain
+through `PatchTileTerrainFromHeight257`.
+
+- **Root cause of the first failure:** wrong client root. The ledger's `clientRoot` is
+  `H:/CLIENTS/Wrath/3.X_Pre-Release_Windows_enUS_3.0.1.8303/World of Warcraft` (the `World of
+  Warcraft` subfolder), not its parent. With the correct root the donor ADTs resolve from
+  `Data/expansion.MPQ`.
+- **Real run (8 tiles):** `rows selected=8 real-donor-bytes=8 rejected=0 tiles written=8`. Tiles
+  `0_3,0_62,0_63,1_3,1_62,1_63,2_3,3_2` matched `Expansion01` (`Expansion01_48_15.adt`) with
+  `wdlDeltaYd 0.0`, `exact: true`, `ssd: 0`. Output `wow-viewer/output/donor-restored/World/Maps/
+  development/` (8 ADTs + WDT); `adt validate` passes (266 chunks, 0 odd, 256 MCNK).
+- **AGENTS.md updated:** added the binding rule that the data tooling is C# — use
+  `WowViewer.Tool.Inspect`/`Converter`/`WdlRead` and the native `MpqArchiveCatalog`; do not build
+  Python for data operations.
+- **Full run (whole map):** `rows selected=1495 real-donor-bytes=1495 rejected=0 tiles written=1494`.
+  Output `wow-viewer/output/donor-restored-full/World/Maps/development/` = **1,494 ADTs + WDT**,
+  1,495 provenance rows, `adt validate` passes (266 chunks, 0 odd, 256 MCNK). Two honest gaps:
+  base map has no `development.wdl` (non-fatal), and `49_60` has no base ADT (skipped).
+- **First priors are now complete for the whole map.** Next: the WDL refinement (second priors),
+  which can only be built once these donor-copied priors exist.
+
+## 2026-12-11 — Spec 314 Phase 7 fix: compact mesh catalog + chain re-proof (S6)
+
+The T011 catalog's first layout stored 768 per-chunk Zarr arrays per tile and wrote **12.2 GB for 5
+tiles** (~2.4 GB/tile), filling the I: drive (0 GB free) and making full-corpus ingest impossible
+(~2.8 TB projected). Root cause measured with a probe: per-array OCDBT metadata + copy-on-write node
+rewrites grow with key count (26.5 → 51.8 KB/array from 1 to 2 tiles); the three full arrays add only
+~1.3 MB.
+
+- **Fix:** `wdl_mesh_catalog.py` now stores three per-tile arrays with a chunk axis — `mcvt`
+  f32[256,145], `mcnr` i8[256,145,3], `base_height` f32[256] — instead of 768 per-chunk arrays.
+  `read_tile` slices `[chunk_index]`; `verify` counts per-tile arrays; refiner-facing helpers
+  (`descriptor_key_for_tile`, `full_key`, `index_key`, `read_array`, `read_record`, `centered_mae`,
+  `chunk_vertices`, `descriptor_from_height`) unchanged.
+- **Measured:** 16-tile Alpha catalog = **24.35 MB (1.52 MB/tile)**, ~1,600× smaller; projected
+  1,187-tile corpus = **1.76 GB**. Tests 9 passed in 41 s (was 8 in 506 s). Replay `written: 0`.
+- **Chain re-proved on the compact catalog:** rank `30_26` → donor `30_28` (centered MAE 20.85 yd);
+  transfer anchors/perimeter 0.0, two runs identical; `wdl-donor-patch --propose` wrote 0 ADTs;
+  `--apply --accept` changed 256/256 chunks, non-mesh identity true, `adt validate` 1/1, two-run
+  SHA-256 identical.
+- Receipts updated: `mesh-catalog-2026-12-11.md` (correction section), `mesh-refiner-2026-12-11.md`
+  and `adt-donor-patch-2026-12-11.md` (re-proof notes).
+
+## 2026-12-11 — Spec 314 Phase 7: WDL↔ADT↔MCNR chain (T010–T014)
+
+Five delegated slices, primary-integrated and verified. Delivered the full identify→match→patch chain.
+
+- **S1 relationship map** `evidence/wdl-adt-mcnr-relationship-map-2026-12-11.md`: exact WDL
+  outer/inner → 257×257 → MCNK chunk/sample → MCNR byte transforms with file:line citations;
+  MCVT/MCNR layout facts; Alpha `alpha-xzy` vs standard `standard-xyz` frames; donor-residual
+  equations; proposed datastore layout; implemented-vs-missing table; 5 ranked open questions.
+- **S2 T011 mesh catalog** `data-harvester/src/harvester/v60/wdl_mesh_catalog.py` + CLI + 8 tests:
+  TensorStore Zarr v3/OCDBT catalog of 545-value WDL descriptors and per-chunk `mcvt`/`mcnr`/
+  `base_height` rows. Real ingest 4 Alpha + 1 Wrath tiles (1,280 chunk rows); replay `written: 0`;
+  `rank` centered-MAE; `read` byte-identical to source; explicit `normal_frame` (resolves Q1).
+  Full corpus (1,187 tiles) is capacity work at ~35–52 s/tile.
+- **S3 T010 normal refiner** `data-harvester/src/harvester/v60/wdl_normal_refiner.py` + 16 tests:
+  native-graph least squares with 545 WDL anchors + perimeter hard constraints. Plane 1.26e-6 yd,
+  curvature 0.0125 vs fan 0.2453 yd. Holdout: Alpha MCNR 0.8547 vs fan 2.6614 MAE (slope 0.079 vs
+  0.284); Wrath 1.6182 vs 2.3253 (slope 0.144 vs 0.268). All 12 tiles improve; anchors/perimeter/
+  shared edges exact. **Correction:** Wrath v16 stored `normal_xyz` is renderer-frame `(-ny,-nx,nz)`,
+  not grid-frame; `stored_frame` added.
+- **S4 T012 donor transfer** `data-harvester/src/harvester/v60/wdl_mesh_refiner.py` + CLI + 22 tests:
+  `R_D = H_D − fan(W_D)`, D4 warp, cosine taper, compose, hard-restore 545 anchors, recompute
+  normals, `(16,145)` pack. Real transfer 3.360 vs raw-copy 28.046 yd MAE; anchors/perimeter 0.0;
+  0 yd added seam; recomputed normals 0.961 mean |dot| vs donor 0.794; two-run identical. v1
+  contract (8 D4, integer offsets, 16-cell cosine taper, centered-MAE ≤ 28.0 yd) flagged for
+  ratification.
+- **S5 T014 ADT applier** `src/core/WowViewer.Core.IO/PM4Terrain/WdlDonorAdtPatchSupport.cs` +
+  `tools/converter/.../WdlDonorPatchCommand.cs` + 7 tests: reuses `PatchTileTerrainFromHeight257`,
+  patches only MCVT/MCNR, propose/apply review gate. Real apply on `development_30_26.adt`: 256
+  chunks changed, non-mesh identity true, `adt validate` 1/1, two-run SHA-256 identical.
+- Build 0 errors; focused tests 8/16/22/7 pass. Receipts in `specs/314-wdl-heightmap-refiner/evidence/`.
+  **Open:** full-corpus ingest, Stage 2 pair audit, operator viewer proof, v1 contract ratification.
+
+## 2026-12-11 — Spec 314 native WDL refiner
+
+Landed the CPU four-triangle refiner, exact TileKey lookup and donor comparison in the harvester.
+OCDBT round-tripped 56 Alpha and 1,131 Wrath WDL tiles. Evidence covers 26 native and 26 derived
+comparisons, 208 repeated hashes and 54 tests. Stage 2 design is ready for a pair audit.
+Operator viewer import review is open. [Receipt](../specs/314-wdl-heightmap-refiner/evidence/native-wdl-donor-benchmark-2026-12-11.md)
 
 ## 2026-12-11 — Epic 311 T042: Cataclysm split→LK donor conversion (MCAL/MCCV/texture/objects fix)
 

@@ -94,6 +94,9 @@ string[] tail = args.Skip(1).ToArray();
 	case "terrain-patch-adt":
 		TerrainPatchAdtCommand.Run(tail);
 		break;
+	case "wdl-donor-patch":
+		WdlDonorPatchCommand.Run(tail);
+		break;
 	case "terrain-weak-signal-patch":
 		TerrainWeakSignalPatchCommand.Run(tail);
 		break;
@@ -4573,6 +4576,8 @@ static void ShowUsage()
 	Console.WriteLine("  wowviewer-converter detect --input <file>");
 	Console.WriteLine("  wowviewer-converter export-tex-json --input <file.adt|file_tex0.adt> [--output <report.json>]");
 	Console.WriteLine("  wowviewer-converter terrain-patch-adt --input-adt-dir <dir> --inference-dir <dir> --output-dir <dir> [--no-copy-family] [--no-export-guide-textures] [--no-export-texture-supervision] [--export-glb] [--center-mesh] [--tile-world-size <size>] [--height-offset <value>]");
+	Console.WriteLine("  wowviewer-converter wdl-donor-patch --propose --height <height_257.npy> --adt <target.adt> --out <dir> [--map <name>] [--tile <x_y>] [--match-json <transfer.json>] [--donor-descriptor <s>] [--target-descriptor <s>]");
+	Console.WriteLine("  wowviewer-converter wdl-donor-patch --apply --height <height_257.npy> --adt <target.adt> --out <dir> [--review <review.json>] [--accept]");
 	Console.WriteLine("  wowviewer-converter ml-corpus --config <ml-corpus.json> [--archive-root <path>] [--output-root <path>] [--dry-run]");
 	Console.WriteLine("  wowviewer-converter ml-audit-signals --dataset-root <path> [--output <report.json>] [--limit <count>]");
 	Console.WriteLine("  wowviewer-converter ml-harvest-brushes --dataset-root <path> [--output-dir <dir>] [--limit <count>] [--write-previews]");
