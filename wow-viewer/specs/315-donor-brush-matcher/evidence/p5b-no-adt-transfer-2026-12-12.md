@@ -202,6 +202,58 @@ did not exist before the run.
    exercised it. The no-flag path now skips and reports the tile, matching the operator's stated
    intent.
 
+## Correction — viewer hang report (2026-12-12, after the first run)
+
+The operator reported that the viewer hangs loading these ADTs. Two real defects were found and
+fixed; the output was regenerated.
+
+### Defect 1 — MHDR offsets were 8 bytes too large (real, fixed)
+
+`LkAdtWriter.PatchMhdr` writes every offset relative to the MHDR **data** start (`mhdrStart + 8`),
+but MH2O, MFBO and MTXF were computed as `ms.Position - mhdrPosition` without subtracting the 8-byte
+chunk header. Measured on the first output:
+
+```
+ofsMTXF = 314539   (written)
+MTXF chunk header  = 314551   (actual)
+bytes at 314539    = 00 00 00 00, size = 1,296,257,861
+```
+
+A reader that seeks by `ofsMTXF` lands 8 bytes into the payload and reads a garbage tag/size pair.
+Fixed in `LkAdtWriter.Build` for MH2O, MFBO and MTXF. Regenerated output:
+
+```
+MCIN rel=64     abs=84     tag=NICM
+MTEX rel=4168   abs=4188   tag=XETM
+MTXF rel=314531 abs=314551 tag=FXTM
+```
+
+Regression guard: `LkAdtWriterMhdrOffsetTests` (2 tests) asserts every non-zero MHDR offset points at
+its own chunk tag, and specifically that `ofsMTXF` does not point into the payload.
+
+### Defect 2 — blank-base staging polluted the map folder (real, fixed)
+
+`ResolveBase` staged generated blank ADTs under `<out>/_blank-base/`, i.e. **inside** the map folder.
+That duplicates every tile coordinate in a nested directory with no WDT, which is ambiguous for any
+loader that enumerates the folder. The staging directory is now a **sibling** of the output folder
+(`us2b-no-adt-transfer_blank-base`), and the map folder contains only `development.wdt`,
+`development.wdl`, the 10 ADTs and the report.
+
+### Re-run after the fixes
+
+Identical counts to the first run: 2,196 written, 26 edge-conflict skips, spans 279.278–1188.212 yd,
+`adt validate` 10/10, `newInnerZero=0`, determinism 12/12. Build 0 errors; the broader regression
+filter (`LkAdt|LkToAlpha|UnifiedMerge|AdtStructural|RosettaTileset|TransplantTerrain|GhostCoons|
+Pm4OnlyAdt|DatToLk|ClientDonorCorpus|DonorBrush|DonorFractal`) is **160/160**.
+
+### Not yet explained
+
+The MHDR defect does not affect this viewer's terrain path (it reads MH2O/MFBO/MTXF by chunk scan,
+and this ADT has no MH2O/MFBO), so it is not proven to be the hang cause. The remaining structural
+difference from a real ADT is that these are terrain-only chunks: MCVT, MCNR, one MCLY layer with no
+MCAL, and an empty MCSE. No MCSH, MCCV, MCRF or MH2O. If the hang persists after the fixes, the next
+diagnostic is the viewer's own log for the last tile operation, plus the exact folder and action used.
+
 ## Open
 
 - Operator G5 viewer proof of `us2b-no-adt-transfer/` is owed; no visual claim is made.
@@ -211,3 +263,8 @@ did not exist before the run.
   exact; a non-exact bounded set would exercise the MAE band.
 - MCLY/MCAL texture disambiguation, `--from-datastore` (Spec 313), corpus-level S4 replay and
   full-corpus transfer remain.
+- Known but not fixed: `LkAdtWriter.PatchMcnkHeader` writes `BaseHeight` at `0x70` (the standard
+  `ofsMCCV` field) instead of `0x64` (`position[0]`), and `LkAdtReader` reads it back from `0x70`.
+  The pair is self-consistent, and this output has `BaseHeight = 0`, so nothing is corrupted here —
+  but a non-zero base height would be lost and `ofsMCCV` would hold a float. Fixing it means changing
+  both reader and writer together and re-proving every `LkAdtWriter` consumer.

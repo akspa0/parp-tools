@@ -133,7 +133,11 @@ public static class LkAdtWriter
 
         if (mh2oData.Length > 0)
         {
-            mh2oRelativeOffset = (int)(ms.Position - mhdrPosition);
+            // MHDR offsets are relative to the MHDR *data* start (mhdrPosition + 8), which is what
+            // PatchMhdr assumes. Subtracting only mhdrPosition left every MH2O/MFBO/MTXF offset 8
+            // bytes too large, so a reader that seeks by offset landed inside the chunk payload and
+            // read a garbage tag/size.
+            mh2oRelativeOffset = (int)(ms.Position - mhdrPosition - ChunkHeaderSize);
             WriteDataChunk(bw, "MH2O", mh2oData);
         }
 
@@ -144,7 +148,7 @@ public static class LkAdtWriter
         {
             // MHDR.ofsMFBO was hardcoded to 0, so MFBO was written where nothing could find it, and
             // flag 0x1 (mhdr_MFBO) was never set to announce it.
-            mfboRelativeOffset = (int)(ms.Position - mhdrPosition);
+            mfboRelativeOffset = (int)(ms.Position - mhdrPosition - ChunkHeaderSize);
             WriteDataChunk(bw, "MFBO", mfboData);
             mhdrFlags |= 0x1u;
         }
@@ -155,7 +159,7 @@ public static class LkAdtWriter
         int mtxfRelativeOffset = 0;
         if (adt.TextureNames.Count > 0)
         {
-            mtxfRelativeOffset = (int)(ms.Position - mhdrPosition);
+            mtxfRelativeOffset = (int)(ms.Position - mhdrPosition - ChunkHeaderSize);
             WriteDataChunk(bw, "MTXF", new byte[adt.TextureNames.Count * 4]);
         }
 

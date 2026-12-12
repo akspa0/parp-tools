@@ -362,7 +362,13 @@ internal static class DonorBrushApplySupport
         if (!needsStaging)
             return (options.Base, resolved, blank, skipped);
 
-        string staging = Path.Combine(options.Out, BlankBaseDirName);
+        // Stage the blank bases as a SIBLING of the output folder, never inside it. A map folder must
+        // contain only map files: a nested directory of ADTs with no WDT makes the folder ambiguous
+        // for any loader that enumerates it, and it duplicates every tile coordinate.
+        string outFull = Path.GetFullPath(options.Out);
+        string staging = Path.Combine(
+            Path.GetDirectoryName(outFull) ?? outFull,
+            $"{Path.GetFileName(outFull)}{BlankBaseDirName}");
         if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
         Directory.CreateDirectory(staging);
 

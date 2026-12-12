@@ -18,6 +18,15 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   no grouper fix needed. Build 0 errors; focused tests 68/68. Operator G5 viewer proof owed.
 
 - **315 US2b — non-vacuous transfer proof on no-ADT tiles · 2026-12-12.** [P5b receipt](../specs/315-donor-brush-matcher/evidence/p5b-no-adt-transfer-2026-12-12.md) · [T030 checklist](../specs/315-donor-brush-matcher/evidence/t030-operator-g5-checklist-2026-12-12.md).
+  **Viewer-hang correction (same day):** operator reported the viewer hangs on these ADTs. Two real
+  defects found and fixed: (1) `LkAdtWriter` wrote MH2O/MFBO/MTXF MHDR offsets 8 bytes too large
+  (`ofsMTXF` 314539 vs the real chunk at 314551, so a reader seeking there read size 1,296,257,861) —
+  fixed, with `LkAdtWriterMhdrOffsetTests` 2/2 as the guard; (2) `--blank-missing` staged blank ADTs
+  **inside** the map folder (`<out>/_blank-base/`), duplicating every tile coordinate in a nested
+  directory with no WDT — now a sibling (`us2b-no-adt-transfer_blank-base`). Output regenerated with
+  identical counts; broader regression filter 160/160. The MHDR defect is not proven to be the hang
+  cause (this viewer reads those chunks by scan and the ADT has no MH2O/MFBO); if the hang persists,
+  the next diagnostic is the viewer log plus the exact folder/action.
   Operator correction accepted: US2's 8 tiles **all already had real development ADTs**, so that run
   proved the writer, not the matching. Measured: 466 root ADTs (352 non-zero, 114 zero-byte); the
   1,496-tile ledger has only **352** real-ADT tiles and **1,144 with no ADT at all**, which carry
