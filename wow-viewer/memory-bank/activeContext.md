@@ -17,6 +17,8 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   identical. The 85 null-field rows in the US2 grouped ledger resolve 85/85 through brush identity —
   no grouper fix needed. Build 0 errors; focused tests 68/68. Operator G5 viewer proof owed.
 
+- **Viewer load fixes · 2026-12-12.** Operator: viewer hangs at the loading bar on the no-ADT output, and loading a random folder is a regression. Fixed: `LkAdtWriter` MH2O/MFBO/MTXF MHDR offsets were 8 bytes too large (guarded by `LkAdtWriterMhdrOffsetTests` 2/2); `--blank-missing` staged blanks inside the map folder (now a sibling); `StandardTerrainAdapter.EnumerateIndexedMapTiles` walked the whole data-source root (exports = 60,037 files, 2,004 ms) inside the constructor — now a bounded 64×64 probe; the loose-map-folder action was gated on `MpqDataSource` and `LooseFileDataSource` was never instantiated — it now opens a standalone loose source when no client is loaded. Build 0 errors; core filter 160/160. **Hang not yet proven fixed** — the MHDR defect does not touch this viewer's terrain path and the enumeration stall was ~2 s. Next: `--verbose` and the last `[Terrain]` line.
+
 - **315 US2b — non-vacuous transfer proof on no-ADT tiles · 2026-12-12.** [P5b receipt](../specs/315-donor-brush-matcher/evidence/p5b-no-adt-transfer-2026-12-12.md) · [T030 checklist](../specs/315-donor-brush-matcher/evidence/t030-operator-g5-checklist-2026-12-12.md).
   **Viewer-hang correction (same day):** operator reported the viewer hangs on these ADTs. Two real
   defects found and fixed: (1) `LkAdtWriter` wrote MH2O/MFBO/MTXF MHDR offsets 8 bytes too large
