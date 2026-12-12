@@ -186,6 +186,15 @@ their source bytes; a texture-signature query returns the tiles containing that 
 4. An interrupted harvest resumes without re-reading completed work, and the previous complete
    revision remains fully usable throughout.
 
+## Amendment A1 (2026-12-12, operator directive): texture PNG lane
+
+Tileset images (MTEX → BLP) and object textures (MDDF/MODF model textures) are decoded to PNG
+and stored content-addressed alongside the raw BLP bytes and decoded RGBA arrays, so
+segmentation models can be built for WoW data. PNG is an additional payload — the raw BLP
+remains addressable, so lossless round-trip is unaffected. Alpha fidelity is measured per
+texture (`has_alpha`), never assumed. Plan: research R12, `TextureAsset` entity, `texture_png`
+kind, quickstart §8.
+
 ## Assumptions and scope
 
 - Builds are the operator's client-library copies of 0.5.3, 2.0.1, 3.0.1, 3.3.5 and 4.0.1;

@@ -35,8 +35,11 @@ strokes:
    terrain can be regenerated synthetically.
 6. **Corpus fill-in.** Fill unmatched blanks from the 0.5.3 zarr dataset corpus (Spec 310/313
    datasets) before any synthetic generation.
-7. **C# datastore reads.** All donor-signal reads go through the C# TensorStore donor datastore
-   (Spec 313). No Python for data operations; Python remains ML-only under `data-harvester/`.
+7. **Datastore reads.** All donor-signal reads go through the donor datastore (Spec 313/316).
+   **Superseded 2026-12-12 (Spec 316 FR09, operator directive):** TensorStore and its Zarr v3
+   driver run in **Python** under `data-harvester/` — no C# TensorStore plugin. C# reads the
+   Zarr v3 archive through a plain-file reader; C# frozen readers decode client formats and
+   stream records to the Python store writer.
 
 ## User scenarios
 
