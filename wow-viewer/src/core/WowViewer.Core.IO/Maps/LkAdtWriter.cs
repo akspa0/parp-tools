@@ -419,14 +419,18 @@ public static class LkAdtWriter
         BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x2C), mcshOffset);
         BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x30), mcshSize);
 
-        // Standard LK MCNK header offsets. These were shifted by +4: ofsSndEmitters was written at
-        // 0x58 (the nSndEmitters field) and ofsMCCV at 0x74 (the ofsMCLV field), so a real client
-        // read nSndEmitters = the MCSE offset (e.g. 1792) and tried to load that many emitters from
-        // offset 0, and read ofsMCLV = the MCCV offset. That is the invalid-ADT defect.
-        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x54), mcseOffset); // ofsSndEmitters
-        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x58), 0);          // nSndEmitters
-        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x70), mccvOffset); // ofsMCCV
-        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x74), mclvOffset); // ofsMCLV
+        // MCNK header tail layout, measured 2026-12-12 on Blizzard ground truth: a 3.3.5 retail
+        // ADT (DeadminesInstance_30_30, extracted from H:\CLIENTS\WoW335) and a 3.0.1 beta donor
+        // (Azeroth_26_50) both carry posX at 0x68 (exactly (32-tileY)*533.33), posY at 0x6C
+        // (exactly (32-tileX)*533.33), posZ/base height at 0x70, and size bookkeeping at
+        // 0x58 (declared MCNK size) / 0x60 (payload size). The earlier "standard LK layout"
+        // rewrite (posZ at 0x64, ofsMCCV at 0x70) was a misdiagnosis: it made every reader
+        // interpret the base height as ~0, which collapsed donor meshes and exploded the
+        // brush-transfer edge conflicts (written 18,469 -> 4,145, conflicts 5,584 -> 19,908).
+        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x58), mcseOffset); // ofsSndEmitters
+        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x5C), 0);          // nSndEmitters
+        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x74), mccvOffset); // ofsMCCV
+        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x78), mclvOffset); // ofsMCLV
 
         // MCNK flag 0x40 announces MCCV. Writing the chunk without the flag leaves it ignored.
         if (mccvOffset != 0)
@@ -446,11 +450,11 @@ public static class LkAdtWriter
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(0x08), chunk.IndexY);
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(0x0C), chunk.NLayers);
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(0x10), chunk.DoodadRefs.Count);
-        // Standard LK position block: 0x64 = Z (base height), 0x68 = X, 0x6C = Y. BaseHeight was
-        // written at 0x70 (the ofsMCCV field), which is why the reader and the client disagreed.
-        BinaryPrimitives.WriteSingleLittleEndian(header.Slice(0x64), chunk.BaseHeight);
+        // Measured position block (see the tail-layout comment above): 0x68 = X, 0x6C = Y,
+        // 0x70 = Z (base height). Verified against Blizzard 3.3.5 retail and 3.0.1 beta files.
         BinaryPrimitives.WriteSingleLittleEndian(header.Slice(0x68), chunk.PosX);
         BinaryPrimitives.WriteSingleLittleEndian(header.Slice(0x6C), chunk.PosY);
+        BinaryPrimitives.WriteSingleLittleEndian(header.Slice(0x70), chunk.BaseHeight);
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(0x34), chunk.AreaId);
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(0x38), chunk.WorldModelRefs.Count);
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(0x3C), chunk.HoleMask);

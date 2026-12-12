@@ -589,18 +589,19 @@ namespace WowViewer.Core.IO.Lk
                 h.SizeMcal = BitConverter.ToUInt32(data, 0x28);
                 h.OfsMcsh = BitConverter.ToUInt32(data, 0x2C);
                 h.SizeMcsh = BitConverter.ToUInt32(data, 0x30);
-                // Standard LK MCNK header offsets. These were shifted by +4 (ofsMcse read from
-                // 0x58, nSndEmitters from 0x5C), matching the writer's old defect.
-                h.OfsMcse = BitConverter.ToUInt32(data, 0x54);
-                h.NSndEmitters = BitConverter.ToUInt32(data, 0x58);
-                h.OfsMclq = BitConverter.ToUInt32(data, 0x5C);
-                h.SizeMclq = BitConverter.ToUInt32(data, 0x60);
+                // Measured MCNK header tail (2026-12-12, Blizzard 3.3.5 retail + 3.0.1 beta files):
+                // posX 0x68, posY 0x6C, baseHeight 0x70; 0x58/0x60 hold size bookkeeping. The brief
+                // "standard LK" rewrite (position at 0x64) read bookkeeping integers as ~0 floats.
+                h.OfsMcse = BitConverter.ToUInt32(data, 0x58);
+                h.NSndEmitters = BitConverter.ToUInt32(data, 0x5C);
+                h.OfsMclq = BitConverter.ToUInt32(data, 0x60);
+                h.SizeMclq = BitConverter.ToUInt32(data, 0x64);
             }
 
             if (data.Length >= 0x7C)
             {
                 h.Position = new float[] {
-                    BitConverter.ToSingle(data, 0x64), // Z (base height)
+                    BitConverter.ToSingle(data, 0x70), // Z (base height)
                     BitConverter.ToSingle(data, 0x68), // X
                     BitConverter.ToSingle(data, 0x6C)  // Y
                 };

@@ -396,13 +396,16 @@ public static class LkAdtReader
         int nDoodadRefs = BitConverter.ToInt32(header, 0x38);
         int holeMask = BitConverter.ToInt32(header, 0x3C);
         int nMapObjRefs = BitConverter.ToInt32(header, 0x38);
-        // Standard LK MCNK header offsets. These were shifted by +4 (ofsMcse read from 0x58,
-        // nSndEmitters from 0x5C, baseHeight from 0x70), matching the writer's old defect.
-        int ofsMcse = BitConverter.ToInt32(header, 0x54);
-        int nSndEmitters = BitConverter.ToInt32(header, 0x58);
-        int ofsLiquid = BitConverter.ToInt32(header, 0x5C);
-        int sizeMclq = BitConverter.ToInt32(header, 0x60);
-        float baseHeight = BitConverter.ToSingle(header, 0x64);
+        // MCNK header tail layout, measured 2026-12-12 on Blizzard ground truth (3.3.5 retail
+        // DeadminesInstance and 3.0.1 beta Azeroth donors): posX 0x68, posY 0x6C, baseHeight 0x70,
+        // with size bookkeeping at 0x58/0x60. The brief "standard LK layout" rewrite (baseHeight
+        // from 0x64) read the bookkeeping integer as a ~0 float, collapsed donor meshes and caused
+        // the brush-transfer regression (written 18,469 -> 4,145, conflicts 5,584 -> 19,908).
+        int ofsMcse = BitConverter.ToInt32(header, 0x58);
+        int nSndEmitters = BitConverter.ToInt32(header, 0x5C);
+        int ofsLiquid = BitConverter.ToInt32(header, 0x60);
+        int sizeMclq = BitConverter.ToInt32(header, 0x64);
+        float baseHeight = BitConverter.ToSingle(header, 0x70);
         float posX = BitConverter.ToSingle(header, 0x68);
         float posY = BitConverter.ToSingle(header, 0x6C);
 
@@ -579,10 +582,13 @@ public static class LkAdtReader
         if (mcseData is null && ofsMcse >= headerSize && nSndEmitters > 0)
         {
             // In this corpus the MCNK header offsets point directly at the subchunk payload
-            // (ofsMcse=1768 is the MCSE payload start, not its FourCC header).
+            // (ofsMcse=1768 is the MCSE payload start, not its FourCC header). Guard the sum:
+            // a donor ADT with a non-standard ofsSndEmitters overflows to a negative offset.
             int srcOffset = mcnkPayloadOffset + ofsMcse;
             int payloadLength = nSndEmitters * 0x1C;
-            if (srcOffset + payloadLength <= adtBytes.Length && payloadLength > 0)
+            // Compare without adding: srcOffset + payloadLength can overflow for a donor ADT whose
+            // ofsSndEmitters is not a real offset.
+            if (srcOffset >= 0 && payloadLength > 0 && srcOffset <= adtBytes.Length - payloadLength)
             {
                 mcseData = new byte[payloadLength];
                 Buffer.BlockCopy(adtBytes, srcOffset, mcseData, 0, payloadLength);

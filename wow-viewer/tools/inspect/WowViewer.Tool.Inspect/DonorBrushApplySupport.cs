@@ -115,6 +115,7 @@ internal static class DonorBrushApplySupport
         catch (Exception e)
         {
             Console.Error.WriteLine($"brush-apply: {e.Message}");
+            Console.Error.WriteLine(e.StackTrace);
             return 2;
         }
     }
