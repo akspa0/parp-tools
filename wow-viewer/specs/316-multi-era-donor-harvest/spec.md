@@ -186,6 +186,19 @@ their source bytes; a texture-signature query returns the tiles containing that 
 4. An interrupted harvest resumes without re-reading completed work, and the previous complete
    revision remains fully usable throughout.
 
+## Amendment A3 (2026-12-12, operator directive): synthesized minimaps for hidden tiles + control corpus
+
+- **Synthesized minimaps for every map.** Stored minimaps often omit tiles that exist but are
+  out of bounds or not listed in the WDT at all, despite existing unlinked in the MPQ archives.
+  Those tiles are important — they often hide development-era data, hidden at the last minute
+  via the WDT. The existing minimap-synthesis tooling (measured within ~2% similarity of real
+  minimap tiles) generates minimaps for every such tile. Synthesized minimaps are a **labeled
+  derived layer** (A2): never stored as source data, always marked synthesized with the
+  generator identity and similarity evidence.
+- **Control corpus.** Our own generated ADT/chunk/cell fixtures with their known synthesized
+  minimaps are stored as a labeled control set — a known, controlled basis for all future
+  downstream ML reconstruction models (the ~2% similarity is accepted as good enough).
+
 ## Amendment A2 (2026-12-12, operator directive): verified data only — no interpolation, no nonsense
 
 Directive: "make sure that the actual real data is stored, not interpolated, erroneously decoded

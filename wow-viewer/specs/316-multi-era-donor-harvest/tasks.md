@@ -137,26 +137,33 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
       or `has_alpha=false` recorded.
 - [ ] T032 [US4] Gate: FR07 baseline coverage report — every kind present or recorded-absent
       with a reason; FR03 accounting sums to the exporter inventory. Receipt required.
+- [ ] T033 [US4] Implement the synthesized-minimap lane (A3): for every map, detect tiles that
+      exist in the archives but are unlinked/out-of-bounds/absent from the WDT, synthesize
+      minimaps with the existing tooling, and store them in the **labeled derived layer** with
+      generator identity + similarity evidence (never as source data, per A2).
+- [ ] T034 [US4] Build the control corpus (A3): our own generated ADT/chunk/cell fixtures with
+      their known synthesized minimaps (~2% similarity accepted), stored as a labeled control
+      set for downstream ML reconstruction models.
 
 ## Phase 8 — US5 (P1) · Complete tiles in every terrain-attached field
 
-- [ ] T033 [US5] Extend the whole-tile transfer pipeline to carry MCCV + MCLY/MCAL textures +
+- [ ] T035 [US5] Extend the whole-tile transfer pipeline to carry MCCV + MCLY/MCAL textures +
       MDDF/MODF placements (315 A2) using the Spec 311 T042 donor-conversion path and
       unified-merge 28-field precedence; output tiles pass the A2 gate.
-- [ ] T034 [US5] Wire the PM4/MPRR terrain-recovery lane (315 A3, Spec 306) as the donor source
+- [ ] T036 [US5] Wire the PM4/MPRR terrain-recovery lane (315 A3, Spec 306) as the donor source
       for tiles the ADT corpora cannot supply (e.g. `22_49`); PM4 provenance recorded per tile.
-- [ ] T035 [US5] Gate: a reconstructed complete tile carries terrain, MCCV, texture layers and
+- [ ] T037 [US5] Gate: a reconstructed complete tile carries terrain, MCCV, texture layers and
       placements that byte-match the donor reference; a PM4-sourced tile records provenance and
       passes the same completeness check. Receipt required.
 
 ## Phase 9 — Polish & cross-cutting
 
-- [ ] T036 [P] Update `specs/STATUS.md`, `memory-bank/activeContext.md` and `progress.md` with
+- [ ] T038 [P] Update `specs/STATUS.md`, `memory-bank/activeContext.md` and `progress.md` with
       the landed phases and receipts.
-- [ ] T037 [P] Document the operator runbook (harvest, correlate, embed, replay) in
+- [ ] T039 [P] Document the operator runbook (harvest, correlate, embed, replay) in
       `wow-viewer/docs/` with PowerShell 7 commands and the zero-source-read proof procedure.
-- [ ] T038 Final audit: every `[x]` has a §9.2 receipt; every FR01–FR10 + A1/A2 traceable to a
-      landed task; no C# TensorStore references anywhere.
+- [ ] T040 Final audit: every `[x]` has a §9.2 receipt; every FR01–FR10 + A1/A2/A3 traceable to
+      a landed task; no C# TensorStore references anywhere.
 
 ## Dependencies
 
