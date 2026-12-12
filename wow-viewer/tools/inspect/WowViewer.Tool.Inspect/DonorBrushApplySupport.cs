@@ -28,11 +28,12 @@ internal static class DonorBrushApplySupport
     private const string Usage =
         "inspect brush-apply --ledger <cell-matches-grouped.json> --base <development-adt-dir> " +
         "--out <output-dir> (--accept <review-file.json> | --accept-all) [--z-scale] " +
-        "[--tiles <tx_ty,...>] [--blank-missing] [--inventory <donor-inventory.json>]";
+        "[--tiles <tx_ty,...>] [--blank-missing] [--inventory <donor-inventory.json>] " +
+        "[--provenance <provenance.csv>]";
 
     internal sealed record Options(
         string Ledger, string Base, string Out, string? Accept, bool AcceptAll, bool ZScale, string Inventory,
-        IReadOnlyList<(int X, int Y)>? Tiles, bool BlankMissing);
+        IReadOnlyList<(int X, int Y)>? Tiles, bool BlankMissing, string? Provenance);
 
     internal sealed record LedgerRow(
         string Target, int ChunkX, int ChunkY,
@@ -154,6 +155,9 @@ internal static class DonorBrushApplySupport
         var (written, skipped, conflicts) = DonorBrushTransfer.Apply(
             resolvedBase, resolvedTiles, activeMatches, resolve, options.Out,
             m => writtenMatches.Add(m));
+
+        if (!string.IsNullOrWhiteSpace(options.Provenance))
+            WriteProvenance(options.Provenance!, writtenMatches);
 
         var writtenChunks = writtenMatches
             .GroupBy(m => (m.TargetX / 16, m.TargetY / 16))
@@ -762,11 +766,49 @@ internal static class DonorBrushApplySupport
     private static string Sha256(string path) =>
         Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
+    /// <summary>
+    /// Writes one row per written match: target tile/chunk, donor map/tile/chunk, transform and the
+    /// fitted Z map. This is the "where did this terrain come from" table — every written chunk has
+    /// exactly one row, and the donor coordinates are the global chunk coordinates the matcher chose.
+    /// </summary>
+    private static void WriteProvenance(string path, IReadOnlyList<BrushTransferMatch> written)
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("targetTile,targetChunkX,targetChunkY,donorMap,donorTile,donorChunkX,donorChunkY,transform,zScale,zOffset,heightMaeYd");
+        foreach (var match in written
+                     .OrderBy(m => m.TargetX).ThenBy(m => m.TargetY)
+                     .ThenBy(m => m.Candidate.Map, StringComparer.Ordinal)
+                     .ThenBy(m => m.Candidate.X).ThenBy(m => m.Candidate.Y))
+        {
+            int targetTileX = match.TargetX / 16, targetChunkX = match.TargetX % 16;
+            int targetTileY = match.TargetY / 16, targetChunkY = match.TargetY % 16;
+            int donorTileX = match.Candidate.X / 16, donorChunkX = match.Candidate.X % 16;
+            int donorTileY = match.Candidate.Y / 16, donorChunkY = match.Candidate.Y % 16;
+
+            sb.Append(targetTileX).Append('_').Append(targetTileY).Append(',')
+              .Append(targetChunkX).Append(',').Append(targetChunkY).Append(',')
+              .Append(match.Candidate.Map).Append(',')
+              .Append(donorTileX).Append('_').Append(donorTileY).Append(',')
+              .Append(donorChunkX).Append(',').Append(donorChunkY).Append(',')
+              .Append(match.Candidate.Transform).Append(',')
+              .Append(match.Candidate.ZScale.ToString("0.######", CultureInfo.InvariantCulture)).Append(',')
+              .Append(match.Candidate.ZOffset.ToString("0.######", CultureInfo.InvariantCulture)).Append(',')
+              .Append(match.Candidate.HeightMaeYd.ToString("0.######", CultureInfo.InvariantCulture))
+              .AppendLine();
+        }
+
+        string? dir = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+        File.WriteAllText(path, sb.ToString());
+        Console.WriteLine($"  provenance: {written.Count} rows -> {path}");
+    }
+
     private static bool TryParseArgs(string[] args, out Options? options, out string? error)
     {
         options = null;
         error = null;
-        string? ledger = null, baseRoot = null, outDir = null, accept = null, inventory = null;
+        string? ledger = null, baseRoot = null, outDir = null, accept = null, inventory = null, provenance = null;
         bool acceptAll = false, zScale = false, blankMissing = false;
         IReadOnlyList<(int X, int Y)>? tiles = null;
 
@@ -788,6 +830,9 @@ internal static class DonorBrushApplySupport
                     break;
                 case "--inventory":
                     if (!Next(args, ref i, out inventory)) { error = "--inventory needs a value"; return false; }
+                    break;
+                case "--provenance":
+                    if (!Next(args, ref i, out provenance)) { error = "--provenance needs a value"; return false; }
                     break;
                 case "--tiles":
                     if (!Next(args, ref i, out var tilesValue)) { error = "--tiles needs a value"; return false; }
@@ -828,7 +873,7 @@ internal static class DonorBrushApplySupport
         }
 
         options = new Options(ledger!, baseRoot!, outDir!, accept, acceptAll, zScale,
-            inventory ?? DefaultInventory, tiles, blankMissing);
+            inventory ?? DefaultInventory, tiles, blankMissing, provenance);
         return true;
     }
 
