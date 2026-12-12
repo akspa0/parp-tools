@@ -1249,39 +1249,16 @@ public class StandardTerrainAdapter : ITerrainAdapter
     private HashSet<int> EnumerateIndexedMapTiles()
     {
         var tiles = new HashSet<int>();
-        string mapPrefix = $"{_mapDir}\\";
-        string filePrefix = $"{_mapName}_";
 
-        foreach (string filePath in _dataSource.GetFileList(".adt"))
+        // Probe the 64x64 grid directly instead of enumerating the whole data source root.
+        // GetFileList(".adt") walks every file under the root recursively; on a large loose root
+        // (the exports tree here is 60,037 files / 28,961 ADTs) that stalls the loading screen for
+        // no benefit, because the only tiles that matter are the ones under World\Maps\<map>\.
+        // 4,096 bounded FileExists probes are orders of magnitude cheaper and find the same tiles.
+        for (int tileIndex = 0; tileIndex < 64 * 64; tileIndex++)
         {
-            if (!filePath.StartsWith(mapPrefix, StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            string fileName = Path.GetFileNameWithoutExtension(filePath);
-            if (!fileName.StartsWith(filePrefix, StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            string suffix = fileName[filePrefix.Length..];
-            string[] parts = suffix.Split('_', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 2 || parts.Length > 3)
-                continue;
-
-            if (!int.TryParse(parts[0], out int tileColumn) || !int.TryParse(parts[1], out int tileRow))
-                continue;
-
-            if (tileColumn is < 0 or > 63 || tileRow is < 0 or > 63)
-                continue;
-
-            if (parts.Length == 3 &&
-                !string.Equals(parts[2], "obj0", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(parts[2], "tex0", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(parts[2], "obj1", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(parts[2], "tex1", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            tiles.Add((tileRow * 64) + tileColumn);
+            if (TileHasBackingFiles(tileIndex))
+                tiles.Add(tileIndex);
         }
 
         return tiles;
