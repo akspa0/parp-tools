@@ -1,9 +1,47 @@
 # Active Context — wow-viewer
 
 **Updated 2026-12-12.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
+**Session handoff:** [`handoff-2026-12-12-spec316.md`](handoff-2026-12-12-spec316.md) — MCNK header
+regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directives A1–A3, next
+bounded step (Spec 316 Phase 1+2).
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes
+
+- **PM4 Terrain Weak-Signal Z-Band Amplifier (`±2.778` / `5.333` / `5.4`) · 2026-12-12.**
+  Added opt-in GPU vertex Z amplification & live tile band telemetry on the PM4 terrain overlay
+  (experiment apparatus for the unproven scaled floor-band hypothesis; zero `WorldScene`/`ViewerApp`
+  members added): [`Pm4TerrainWeakSignalAmplifier.cs`](../src/viewer/WoWViewer/Terrain/Pm4/Services/Pm4TerrainWeakSignalAmplifier.cs),
+  [`Pm4TerrainTileMesh.cs`](../src/viewer/WoWViewer/Terrain/Pm4/Services/Pm4TerrainTileMesh.cs),
+  [`Pm4TerrainOverlayService.cs`](../src/viewer/WoWViewer/Terrain/Pm4/Services/Pm4TerrainOverlayService.cs),
+  [`Pm4TerrainOverlayRenderer.cs`](../src/viewer/WoWViewer/Terrain/Pm4/Services/Pm4TerrainOverlayRenderer.cs),
+  [`Pm4OverlayMeshRenderer.cs`](../src/viewer/WoWViewer/Terrain/Pm4/Services/Pm4OverlayMeshRenderer.cs),
+  and [`Pm4TerrainWeakSignalPanel.cs`](../src/viewer/WoWViewer/Terrain/Pm4/UI/Pm4TerrainWeakSignalPanel.cs)
+  (wired into [`Pm4WorkbenchSidebarService.cs`](../src/viewer/WoWViewer/Terrain/Pm4/UI/Pm4WorkbenchSidebarService.cs)).
+  Supports `TileMinZ` (floor anchor), `SeaLevelZero`, `LiquidMedianZ`, and `ManualZ` anchors;
+  centered vs. above-floor band presets (`±2.778` = `5.556` yd, `5.333` yd, `5.400` yd); C0-continuous
+  piecewise / isolated / whole-tile scaling (`1x`–`512x` with `33.334x`/`100x`/`192x`); band
+  footprint highlight/masking; MPRL pin sync; and per-tile in-band vertex/MPRL counts.
+  Verified: `WoWViewer.csproj` & `WowViewer.Core.Tests.csproj` build (`0` errors with
+  `-p:SkipUiReferenceCheck=true`); focused tests `13/13`, full `FullyQualifiedName~Pm4` `86/86` pass.
+  **Operator proof owed:** inspect real PM4/ADT floor tiles in the viewer using **PM4 Tools → PM4 Terrain Weak-Signal Amplifier**.
+
+- **PM4 Object Identity, UI Cleanup, and MPRR/MSUR Leaf-Class Tree · 2026-12-12.**
+  Updated PM4 UI semantics and inspection to align with Titi's PM4 spec and local Spec 279/304
+  receipts: added [`Pm4SemanticLabels.cs`](../src/viewer/WoWViewer/Terrain/Pm4/Pm4SemanticLabels.cs),
+  [`Pm4ObjectIdentityBuilder.cs`](../src/viewer/WoWViewer/Terrain/Pm4/Services/Pm4ObjectIdentityBuilder.cs),
+  and [`Pm4HierarchyTreeService.cs`](../src/viewer/WoWViewer/Terrain/Pm4/UI/Pm4HierarchyTreeService.cs);
+  updated [`InspectorPayloadsService.cs`](../src/viewer/WoWViewer/Workbench/Services/InspectorPayloads/InspectorPayloadsService.cs),
+  [`Pm4WorkbenchService.cs`](../src/viewer/WoWViewer/Workbench/Services/Pm4Workbench/Pm4WorkbenchService.cs),
+  [`Pm4WorkbenchSidebarService.cs`](../src/viewer/WoWViewer/Terrain/Pm4/UI/Pm4WorkbenchSidebarService.cs),
+  and 6-type MPRR terrain overlay rendering (`Pm4TerrainTileMesh.cs`, `Pm4TerrainOverlayRenderer.cs`,
+  `Pm4TerrainOverlayService.cs`). Deleted obsolete `Pm4GeneratedPlacements.cs`, placement Z markers,
+  and PM4 centroid pins (keeping Spec 295 shape-match centroid calibration intact).
+  Verified: `WoWViewer.csproj` and `WowViewer.Core.Tests.csproj` build cleanly (`0` errors with
+  `-p:SkipUiReferenceCheck=true`; sandboxed `VerifyUiReference` hits PowerShell OneDrive config warning);
+  unit tests pass (`Pm4IdentityAndLeafTree|Mprr` 10/10, `FullyQualifiedName~Pm4` 83/83).
+  **Operator proof owed:** open viewer on a PM4/ADT tile (e.g. `00_00`) to visually verify the
+  Context Panel PM4 Identity card, 6-color MPRR terrain overlay + leaf highlighting, and UI layout.
 
 - **315 MCNK header layout revert (fixes the de622cf3 regression) · 2026-12-12.**
   [Ground-truth evidence](../specs/315-donor-brush-matcher/evidence/mcnk-header-layout-ground-truth-2026-12-12.md).
