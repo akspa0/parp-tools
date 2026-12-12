@@ -1,5 +1,7 @@
 # Progress — wow-viewer
 
+- 2026-12-12 · **Spec 315 US2 Step 2 (T018–T021) — PAUSED for security restart.** [Handoff](../output/tmp/handoffs/2026-12-12-spec315-us2-step2-paused.md). Code written, build exit 0, focused tests 12/13; bounded real run not executed; no receipt, no `tasks.md` boxes marked. Landed `OriginalDonorReview.Resolve(CellCandidate)`/`ApplyScale`, `WdlCellTransfer` internal helpers, `DonorBrushTransfer` (selective `PatchTileTerrainFromHeight257`), `AdtMcvtDumpSupport.AnalyzeFile`, `brush-apply` CLI + `Program.cs` wiring, three test files. Open failure: non-target chunk 2 vertex 8 changed 9→1 in `DonorBrushTransferTests`; suspected `ReadDevelopmentAdtHeight257`→`PatchTileTerrainFromHeight257` round-trip is not identity for a non-planar base lattice. Next: probe/fix the round-trip, re-run to 13/13, then the 8-tile `--accept-all --z-scale` run + gates.
+
 - 2026-12-12 · [311 Ghost spike-terrain fix](../specs/311-epic-donor-map-corpus-regeneration/evidence/ghost-mcvt-spike-fix-2026-12-12.md) Operator-reported donor tiles rendering as spikes root-caused and fixed: the ghost Coons neighbour field read never-written mixed-parity dense cells as 0, so `WriteGhostTile` stored `0 − baseHeight` into all 64 inner MCVT vertices of every chunk (250/256 chunks >200 yd span on 31_20). Fix: NaN-initialised `BuildCoarseField(nanUnwritten)` + `FillMixedParityEdgeSamples` in `EdgeOf`; `BuildNeighbourField` internal + `InternalsVisibleTo`; regression tests `GhostCoonsMixedParityTests` 2/2, focused suites 14/14; fresh producer run `ghost_portal_adt_mcvt-fix-check2` 44 rebuilt / 0 problems, 31_20 wild spans 250→0. New `inspect adt mcvt-dump` diagnostic. Operator owns regeneration of the stale `original-wdl-donors/*` folders + viewer proof.
 
 - 2026-12-11 · [311 T014a](../specs/311-epic-donor-map-corpus-regeneration/evidence/original-wdl-cells-2026-12-11.md) Original 1,496-grid WDL replay in yards, 16,831 verified cell meshes in main and separate ghost previews. 43 tests passed, 3,051 reproducible files. Operator review pending.
@@ -9,6 +11,17 @@
 Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
+
+## 2026-12-12 — Spec 315 US1 MVP: transform-aware donor sweep landed
+
+T001–T014 complete. [S1 receipt](../specs/315-donor-brush-matcher/evidence/p0-mirror-pair-2026-12-12.md) · [S2 receipt](../specs/315-donor-brush-matcher/evidence/full-corpus-sweep-2026-12-12.md).
+
+- Three delegated slices (foundations, MVP core, integration) with local verification after each: build exit 0, focused tests 23/23 then 40/40.
+- New C# surface: `DonorSignalResolver` seam, `DonorBrushMatcher.FitZScale`, `DonorSectionMatcher` (half/quarter windows), `DonorTextureSignal` (Jaccard + flag agreement), `brush-match` CLI + `cell-matches.json` / `transform-histogram.json`.
+- Full 1,496-tile sweep: 24,053 unique (1.36× T014a's 17,711; 7,918 non-identity), 235,533 flat, 79,606 ambiguous, 43,784 absent. Two-run SHA-256 identical on both ledger and histogram.
+- S1: flipx MAE 0–0.45 yd (mean 0.0226) vs identity 0–0.44 (mean 0.0017); 158 flipx→Azeroth + 327 flipx→Kalimdor; zScale values 0.5/0.997/1/2/3 observed.
+- Two corrections: 1/8-quantised shape key made the sweep CPU-bound (>6 min, killed) → exact GCD-canonicalised key; extended lane initially regressed exact matches to 13,145 → exact whole-cell matches made authoritative, restoring 18,744 baseline + 5,309 new.
+- Open: US2 transfer/brush library, US3 fill/fractal, MCLY decode, Spec 313 datastore flag, operator G5 proof. No ADT written, no runtime/visual claim.
 
 ## 2026-12-12 — Donor terrain copy (first priors) proven via C# tooling
 

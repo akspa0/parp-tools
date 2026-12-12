@@ -8,14 +8,16 @@ operator-owned (§9.2 receipts).
 
 ## Phase 1 — Setup
 
-- [ ] T001 Create `specs/315-donor-brush-matcher/evidence/` and the output root convention `output/exports/donor-brush-matcher/` documented in `contracts/cli.md`
-- [ ] T002 [P] Add ledger determinism contract test skeleton in `tests/WowViewer.Core.Tests/DonorBrushMatcherTests.cs` (two-run byte-identical JSON, no timestamps — same contract as the T014a ledger)
+- [x] T001 Create `specs/315-donor-brush-matcher/evidence/` and the output root convention `output/exports/donor-brush-matcher/` documented in `contracts/cli.md`
+- [x] T002 [P] Add ledger determinism contract test skeleton in `tests/WowViewer.Core.Tests/DonorBrushMatcherTests.cs` (two-run byte-identical JSON, no timestamps — same contract as the T014a ledger)
 
 ## Phase 2 — Foundational (blocking prerequisites)
 
-- [ ] T003 Implement `DonorSignalResolver` interface + file/MPQ implementation over the T014 inventory in `src/core/WowViewer.Core.IO/Maps/DonorSignalResolver.cs` (per [`data-model.md`](../315-donor-brush-matcher/data-model.md) `DonorSignalRecord`; Spec 313 reader plugs in behind the same interface later)
-- [ ] T004 [P] Unit-test the resolver against the existing donor inventory fixtures in `tests/WowViewer.Core.Tests/DonorSignalResolverTests.cs` (heights, WDL anchors, MCLY ids for converted LK donors)
-- [ ] T005 Extend `WdlCellMatcher` candidate enumeration with pluggable scoring in `src/core/WowViewer.Core.IO/Maps/WdlCellMatcher.cs` without changing T014a behavior (existing `WdlCellMatcherTests` must stay green)
+- [x] T003 Implement `DonorSignalResolver` interface + file/MPQ implementation over the T014 inventory in `src/core/WowViewer.Core.IO/Maps/DonorSignalResolver.cs` (per [`data-model.md`](../315-donor-brush-matcher/data-model.md) `DonorSignalRecord`; Spec 313 reader plugs in behind the same interface later)
+- [x] T004 [P] Unit-test the resolver against the existing donor inventory fixtures in `tests/WowViewer.Core.Tests/DonorSignalResolverTests.cs` (heights, WDL anchors, MCLY ids for converted LK donors)
+- [x] T005 Extend `WdlCellMatcher` candidate enumeration with pluggable scoring in `src/core/WowViewer.Core.IO/Maps/WdlCellMatcher.cs` without changing T014a behavior (existing `WdlCellMatcherTests` must stay green)
+
+**Phase 1–2 receipt (2026-12-12):** `dotnet build WowViewer.slnx -c Debug` exit 0, 0 errors; focused `dotnet test` filter `DonorBrushMatcher|DonorSignalResolver|WdlCellMatcher` → 23 passed / 0 failed. Files: `evidence/README.md`, `contracts/cli.md`, `DonorBrushMatcherTests.cs`, `DonorSignalResolver.cs`, `DonorSignalResolverTests.cs`, `WdlCellMatcher.cs`, `WdlCellMatcherTests.cs`. T004's MCLY-id fixture is deferred with the MCLY lane (T011); the resolver seam and height/WDL-anchor tests landed.
 
 ## Phase 3 — US1: Operator runs a transform-aware corpus match sweep (P0–P2, P4)
 
@@ -26,15 +28,54 @@ granularity, ranked with optional MCLY signals; ledger + histogram emitted.
 `data-model.md` `CellMatch` field rules; two runs byte-identical; Stonetalon harness (S1) reports
 `flipx` dominance with ≤1 yd anchor MAE; unique-match count ≥ T014a's 17,711 baseline (S2).
 
-- [ ] T006 [US1] Implement Z-scale anchor fit (least squares over the 5 anchors, residual ≤0.5 yd, `zScale ∈ [0.25, 4]` per `data-model.md` `CellMatch.zScale`/`CellMatch.zOffset`) in `src/core/WowViewer.Core.IO/Maps/DonorBrushMatcher.cs`
-- [ ] T007 [P] [US1] Unit-test the Z-scale fit (exact scale, scaled+mirrored fixture, rejection cases) in `tests/WowViewer.Core.Tests/DonorBrushMatcherTests.cs`
-- [ ] T008 [US1] Implement the full-corpus sweep CLI `brush-match` per `contracts/cli.md` in `tools/inspect/WowViewer.Tool.Inspect/DonorBrushMatchSupport.cs` (Program.cs wiring; `--sections cell|half|quarter`, `--texture-weight`, `--transform`)
-- [ ] T009 [US1] Implement section windows (half/quarter-cell, same-parity vertices only per the spike-fix invariant in `data-model.md`) in `src/core/WowViewer.Core.IO/Maps/DonorSectionMatcher.cs`
-- [ ] T010 [P] [US1] Unit-test section matching incl. one-source→many-rotated-targets fan-out detection (`CellMatch.section`/`CellMatch.donorSection`) in `tests/WowViewer.Core.Tests/DonorSectionMatcherTests.cs`
-- [ ] T011 [US1] Implement MCLY/MCAL texture-signal scoring (Jaccard over texture ids + alpha-flag agreement, weight `--texture-weight` per `data-model.md` `CellMatch.textureScore`) in `src/core/WowViewer.Core.IO/Maps/DonorTextureSignal.cs`; converted monolithic LK donors only (T042 rule)
-- [ ] T012 [US1] Emit `cell-matches.json` + `transform-histogram.json` with per-transform counts and the T014a-baseline comparator in the sweep output
-- [ ] T013 [US1] P0 acceptance harness: Stonetalon↔Wetlands/Grim Batol region sweep; receipt with transform histogram + anchor MAE under `specs/315-donor-brush-matcher/evidence/p0-mirror-pair-*.md` (S1)
-- [ ] T014 [US1] Full-corpus sweep run + receipt comparing unique counts per transform vs T014a's 17,711 (S2)
+- [x] T006 [US1] Implement Z-scale anchor fit (least squares over the 5 anchors, residual ≤0.5 yd, `zScale ∈ [0.25, 4]` per `data-model.md` `CellMatch.zScale`/`CellMatch.zOffset`) in `src/core/WowViewer.Core.IO/Maps/DonorBrushMatcher.cs`
+- [x] T007 [P] [US1] Unit-test the Z-scale fit (exact scale, scaled+mirrored fixture, rejection cases) in `tests/WowViewer.Core.Tests/DonorBrushMatcherTests.cs`
+- [x] T008 [US1] Implement the full-corpus sweep CLI `brush-match` per `contracts/cli.md` in `tools/inspect/WowViewer.Tool.Inspect/DonorBrushMatchSupport.cs` (Program.cs wiring; `--sections cell|half|quarter`, `--texture-weight`, `--transform`)
+- [x] T009 [US1] Implement section windows (half/quarter-cell, same-parity vertices only per the spike-fix invariant in `data-model.md`) in `src/core/WowViewer.Core.IO/Maps/DonorSectionMatcher.cs`
+- [x] T010 [P] [US1] Unit-test section matching incl. one-source→many-rotated-targets fan-out detection (`CellMatch.section`/`CellMatch.donorSection`) in `tests/WowViewer.Core.Tests/DonorSectionMatcherTests.cs`
+- [x] T011 [US1] Implement MCLY/MCAL texture-signal scoring (Jaccard over texture ids + alpha-flag agreement, weight `--texture-weight` per `data-model.md` `CellMatch.textureScore`) in `src/core/WowViewer.Core.IO/Maps/DonorTextureSignal.cs`; converted monolithic LK donors only (T042 rule)
+- [x] T012 [US1] Emit `cell-matches.json` + `transform-histogram.json` with per-transform counts and the T014a-baseline comparator in the sweep output
+- [x] T013 [US1] P0 acceptance harness: Stonetalon↔Wetlands/Grim Batol region sweep; receipt with transform histogram + anchor MAE under `specs/315-donor-brush-matcher/evidence/p0-mirror-pair-*.md` (S1)
+- [x] T014 [US1] Full-corpus sweep run + receipt comparing unique counts per transform vs T014a's 17,711 (S2)
+
+**Phase 3 / US1 receipt (2026-12-12):** [`p0-mirror-pair-2026-12-12.md`](evidence/p0-mirror-pair-2026-12-12.md) (S1) and [`full-corpus-sweep-2026-12-12.md`](evidence/full-corpus-sweep-2026-12-12.md) (S2). Build exit 0; focused tests 40/40; two-run SHA-256 identical. T011's scoring function is implemented and unit-tested but MCLY/MCAL decoding is not wired, so `textureScore` is `null` on real rows — the T042-converted donor decode is a later slice.
+
+## Next bounded slice — US2 (operator-selected 2026-12-12)
+
+**Goal:** prove the pipeline end to end on a bounded tile set: group matches into brushes, use
+neighbour agreement to disambiguate, transfer through the review-gated writers with Z-scale, and
+pass `adt validate` + `adt mcvt-dump` + two-run SHA-256. This is the first slice that writes real
+ADTs; it attacks the 79,606 ambiguous cells rather than only the 24,053 unique ones.
+
+**Bounded tile set (8 tiles with a base ADT and high unique coverage):**
+`50_14, 26_35, 28_38, 35_21, 2_0, 41_46, 36_21, 27_50` (161/136/123/122/104/98/95/92 unique
+matches respectively). The S1 mirror pair is proven separately in
+[`evidence/p0-mirror-pair-2026-12-12.md`](evidence/p0-mirror-pair-2026-12-12.md); its flipx matches
+are sparse per tile (≤6), so the transfer proof uses the highest-coverage base tiles instead.
+
+**Step 1 — grouping + disambiguation (T015–T017):**
+- Extend `brush-match` with `--tiles <tx_ty,...>` (bounded sweep) and `--emit-candidates <n>`
+  (top-N candidates per ambiguous row, so the grouper can disambiguate).
+- `DonorBrushGrouper`: connected components over rows agreeing on (donorMap, donorTile, transform,
+  zScale within tolerance) with edge continuity ≤0.0001 yd; promote groups spanning ≥2 chunks to
+  `BrushInstance`; disambiguate an ambiguous cell when its candidate set contains the brush's
+  (donor, transform, zScale).
+- `brush-group` CLI emits `brush-library.json` (`proposed`) and stamps `brushId` on ledger rows.
+- Tests: promotion ≥2 chunks, over-grouping rejection on flat cells, disambiguation.
+
+**Step 2 — transfer + gates (T018–T021):**
+- `OriginalDonorReview.Resolve(CellCandidate)` overload: D4 transform + `zScale·donor + zOffset`.
+- `DonorBrushTransfer`: write accepted matches into base ADTs via `AdtTerrainWriter.ApplyHeightmap`,
+  reusing the edge-conflict logic; no writer forks.
+- `brush-apply` CLI with `--accept` review gate; automatic `adt validate`, `adt mcvt-dump`
+  (zero inner-zero/non-finite), two-run SHA-256; exit 1 + named file on failure.
+- Bounded real run on the 8 tiles; receipt under `evidence/p5-transfer-*.md`; provenance rows
+  extended per `data-model.md`.
+
+**Step 2 status (2026-12-12, PAUSED for security restart):** code landed — `OriginalDonorReview.Resolve(CellCandidate)`/`ApplyScale`, `WdlCellTransfer` internal helpers, `DonorBrushTransfer` (selective `PatchTileTerrainFromHeight257`), `AdtMcvtDumpSupport.AnalyzeFile`, `brush-apply` CLI + `Program.cs` wiring, three test files. Build exit 0; focused tests 12/13. Open: `DonorBrushTransferTests` non-target chunk 2 vertex 8 changed 9→1 (suspected `ReadDevelopmentAdtHeight257`→`PatchTileTerrainFromHeight257` round-trip not identity for a non-planar base lattice). Bounded real run + gates NOT executed; no receipt; T018–T021 boxes intentionally unmarked. Handoff: [`output/tmp/handoffs/2026-12-12-spec315-us2-step2-paused.md`](../../output/tmp/handoffs/2026-12-12-spec315-us2-step2-paused.md).
+
+**Deferred:** MCLY/MCAL decode (texture disambiguation), `--from-datastore` (Spec 313), fractal
+lane, full-corpus transfer. See [`adr-315-brush-matching-2026-12-12.md`](../../docs/architecture/adr-315-brush-matching-2026-12-12.md).
 
 ## Phase 4 — US2: Operator reviews and accepts matches; transfer + brush library (P3, P5)
 

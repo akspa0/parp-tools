@@ -54,6 +54,33 @@ public sealed class OriginalDonorReview(MpqArchiveCatalog catalog, IReadOnlyDict
         return Transform(heights[(hit.Y % 16) * 16 + hit.X % 16], hit.Transform);
     }
 
+    /// <summary>
+    /// Resolve a scale/offset-aware candidate: the D4-transformed donor mesh mapped by
+    /// <c>zScale * donor + zOffset</c>. Non-finite results are rejected.
+    /// </summary>
+    public float[] Resolve(CellCandidate candidate)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        var mesh = Resolve(new CellHit(candidate.Map, candidate.X, candidate.Y, candidate.Transform));
+        return ApplyScale(mesh, candidate.ZScale, candidate.ZOffset);
+    }
+
+    /// <summary>Apply the per-match affine Z map and reject non-finite elevations.</summary>
+    public static float[] ApplyScale(float[] mesh, float zScale, float zOffset)
+    {
+        ArgumentNullException.ThrowIfNull(mesh);
+        if (!float.IsFinite(zScale) || !float.IsFinite(zOffset))
+            throw new ArgumentException("Z scale and offset must be finite.", nameof(zScale));
+        var result = new float[mesh.Length];
+        for (int i = 0; i < result.Length; i++)
+        {
+            result[i] = zScale * mesh[i] + zOffset;
+            if (!float.IsFinite(result[i]))
+                throw new InvalidDataException($"Non-finite scaled elevation at vertex {i}.");
+        }
+        return result;
+    }
+
     /// <summary>The cell matcher supplies target-to-source coordinates for both vertex parities.</summary>
     public static float[] Transform(float[] source, DonorDihedralTransform transform)
     {

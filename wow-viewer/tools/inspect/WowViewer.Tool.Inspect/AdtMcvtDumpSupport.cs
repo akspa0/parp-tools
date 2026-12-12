@@ -1,4 +1,5 @@
 using WowViewer.Core.IO.Maps;
+using WowViewer.Core.IO.PM4Terrain;
 using WowViewer.Core.Maps;
 
 /// <summary>
@@ -37,6 +38,55 @@ internal static class AdtMcvtDumpSupport
 
         foreach (string path in files)
             DumpFile(path, firstValues);
+    }
+
+    /// <summary>
+    /// Gate summary for one ADT: non-finite MCVT heights and the "inner-zero" defect signature (all 64
+    /// inner odd/odd relative heights are zero while at least one outer vertex is non-zero). Used by
+    /// <c>brush-apply</c>; the human dump above stays unchanged.
+    /// </summary>
+    internal static McvtGateResult AnalyzeFile(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        byte[] bytes = File.ReadAllBytes(path);
+        string stem = Path.GetFileNameWithoutExtension(path);
+        string[] parts = stem.Split('_');
+        int tx = 0, ty = 0;
+        if (parts.Length >= 3)
+        {
+            _ = int.TryParse(parts[^2], out tx);
+            _ = int.TryParse(parts[^1], out ty);
+        }
+
+        LkAdtData adt = LkAdtReader.Read(bytes, null, null, tx, ty);
+        int nonFinite = 0, innerZero = 0, wildSpans = 0, zeroBase = 0;
+        foreach (LkMcnkData chunk in adt.Chunks)
+        {
+            if (chunk.Heights.Length == 0)
+                continue;
+
+            float min = float.MaxValue, max = float.MinValue;
+            bool anyOuterNonZero = false, allInnerZero = true;
+            for (int i = 0; i < chunk.Heights.Length; i++)
+            {
+                float h = chunk.Heights[i];
+                if (!float.IsFinite(h)) nonFinite++;
+                if (h < min) min = h;
+                if (h > max) max = h;
+                var (x, y) = DonorHeight257Sampler.McvtToLocalDense(i);
+                if ((x & 1) == 1 && (y & 1) == 1)
+                {
+                    if (h != 0f) allInnerZero = false;
+                }
+                else if (h != 0f) anyOuterNonZero = true;
+            }
+
+            if (chunk.BaseHeight == 0f) zeroBase++;
+            if (max - min > 200f) wildSpans++;
+            if (allInnerZero && anyOuterNonZero) innerZero++;
+        }
+
+        return new McvtGateResult(adt.Chunks.Count, nonFinite, innerZero, wildSpans, zeroBase);
     }
 
     private static void DumpFile(string path, int firstValues)
@@ -120,6 +170,8 @@ internal static class AdtMcvtDumpSupport
         Console.WriteLine($"  chunk(0,0) absolute rows (interleaved 9/8):");
         Console.Write(sb.ToString());
     }
+
+    internal sealed record McvtGateResult(int Chunks, int NonFinite, int InnerZero, int WildSpans, int ZeroBase);
 
     private static string? GetOpt(string[] args, string longName, string shortName)
     {

@@ -7,11 +7,11 @@ namespace WowViewer.Core.IO.Maps;
 public static class WdlCellTransfer
 {
     private sealed record Patch(int X, int Y, CellHit Source, float[] Mesh);
-    private static readonly (int X, int Y)[] Local = Enumerable.Range(0, 145)
+    internal static readonly (int X, int Y)[] Local = Enumerable.Range(0, 145)
         .Select(i => DonorHeight257Sampler.McvtToLocalDense(i)).ToArray();
 
     // Coordinates are global half-steps. Duplicate the common edge into both owning ADTs.
-    private static IEnumerable<(int Tile, int Local)> Owners(int value)
+    internal static IEnumerable<(int Tile, int Local)> Owners(int value)
     {
         if (value < 64 * 256) yield return (value / 256, value % 256);
         if (value > 0 && value % 256 == 0) yield return (value / 256 - 1, 256);
@@ -104,24 +104,12 @@ public static class WdlCellTransfer
                 field[i] = z;
             }
             if (changed) modified++;
-            // Mixed parity locations are normal-estimation samples, never MCVT vertices.
-            foreach (var i in edits[key].Keys)
-            {
-                int x = i % 257, y = i / 257;
-                if ((x & 1) != 0) continue;
-                if (x > 0) field[i - 1] = (field[i] + field[i - 2]) / 2;
-                if (x < 256) field[i + 1] = (field[i] + field[i + 2]) / 2;
-                if (y > 0) field[i - 257] = (field[i] + field[i - 514]) / 2;
-                if (y < 256) field[i + 257] = (field[i] + field[i + 514]) / 2;
-            }
+            FillMixedParity(field, edits[key].Keys);
             File.WriteAllBytes(output, AdtTerrainWriter.ApplyHeightmap(File.ReadAllBytes(frame), frame, field));
             var decoded = LkAdtReader.Read(File.ReadAllBytes(output), null, null, tile.TileX, tile.TileY);
             foreach (var p in selected[key])
             {
-                var chunk = decoded.Chunks[(p.Y % 16) * 16 + p.X % 16];
-                for (int i = 0; i < 145; i++)
-                    if (Math.Abs(chunk.BaseHeight + chunk.Heights[i] - p.Mesh[i]) > 0.0001f)
-                        throw new InvalidDataException($"Mesh read-back failed at {file} {p.X},{p.Y} vertex {i}.");
+                VerifyMeshReadBack(decoded, p.X, p.Y, p.Mesh, file);
                 verified++;
             }
             short[] Grid(int side, int offset) => Enumerable.Range(0, side * side).Select(i =>
@@ -136,5 +124,36 @@ public static class WdlCellTransfer
             conflicts = conflicts.Count, verified, modifiedAdts = modified, patches
         }));
         Console.WriteLine($"Preview: verified MCNK meshes={verified} changed ADTs={modified} conflicts={conflicts.Count} accepted=0");
+    }
+
+    /// <summary>
+    /// Mixed-parity lattice locations are normal-estimation samples, never MCVT vertices. After the
+    /// same-parity vertices are written, average each mixed-parity neighbour from its two same-parity
+    /// endpoints so the 257 lattice has no zero holes.
+    /// </summary>
+    internal static void FillMixedParity(float[] field, IEnumerable<int> editedIndices)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        ArgumentNullException.ThrowIfNull(editedIndices);
+        foreach (var i in editedIndices)
+        {
+            int x = i % 257, y = i / 257;
+            if ((x & 1) != 0) continue;
+            if (x > 0) field[i - 1] = (field[i] + field[i - 2]) / 2;
+            if (x < 256) field[i + 1] = (field[i] + field[i + 2]) / 2;
+            if (y > 0) field[i - 257] = (field[i] + field[i - 514]) / 2;
+            if (y < 256) field[i + 257] = (field[i] + field[i + 514]) / 2;
+        }
+    }
+
+    /// <summary>Verify a written chunk's absolute MCVT mesh matches the resolved donor mesh.</summary>
+    internal static void VerifyMeshReadBack(LkAdtData decoded, int globalX, int globalY, float[] mesh, string file)
+    {
+        ArgumentNullException.ThrowIfNull(decoded);
+        ArgumentNullException.ThrowIfNull(mesh);
+        var chunk = decoded.Chunks[(globalY % 16) * 16 + globalX % 16];
+        for (int i = 0; i < 145; i++)
+            if (Math.Abs(chunk.BaseHeight + chunk.Heights[i] - mesh[i]) > 0.0001f)
+                throw new InvalidDataException($"Mesh read-back failed at {file} {globalX},{globalY} vertex {i}.");
     }
 }

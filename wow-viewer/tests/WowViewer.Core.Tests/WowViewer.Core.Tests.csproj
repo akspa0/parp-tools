@@ -75,6 +75,8 @@
     <ProjectReference Include="..\..\src\core\WowViewer.Core.Runtime\WowViewer.Core.Runtime.csproj" />
     <ProjectReference Include="..\..\src\core\WowViewer.Core.Renderer\WowViewer.Core.Renderer.csproj" />
     <ProjectReference Include="..\..\tools\validation-capture\WowViewer.Tool.ValidationCapture\WowViewer.Tool.ValidationCapture.csproj" />
+    <!-- Spec 315 T012: headless sweep-contract tests drive the internal brush-match sweep core. -->
+    <ProjectReference Include="..\..\tools\inspect\WowViewer.Tool.Inspect\WowViewer.Tool.Inspect.csproj" />
   </ItemGroup>
 
 </Project>

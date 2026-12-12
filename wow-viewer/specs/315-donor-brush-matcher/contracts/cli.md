@@ -4,6 +4,14 @@ All commands are subcommands of the existing thin CLI
 (`WowViewer.Tool.Inspect`, PowerShell 7 compatible syntax, write containment per AGENTS §5).
 Exit code 0 = success; 1 = validation/gate failure; 2 = usage error.
 
+## Output root
+
+All generated artifacts default to the project-managed root
+`wow-viewer/output/exports/donor-brush-matcher/` (write containment per AGENTS §5). `--out`
+overrides must stay inside the repository or an operator-supplied project root. Receipt fragments
+are written under `specs/315-donor-brush-matcher/evidence/` using the naming patterns
+`p0-mirror-pair-*.md` and `p5-transfer-*.md`.
+
 ## `brush-match` (P0–P4: matching sweep)
 
 ```

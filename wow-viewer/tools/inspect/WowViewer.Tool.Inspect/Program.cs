@@ -53,6 +53,15 @@ switch (area)
 	case "donor-corpus":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorCorpusCommand.Run(tail);
 		break;
+	case "brush-match":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushMatchSupport.Run(tail);
+		break;
+	case "brush-group":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushGroupSupport.Run(tail);
+		break;
+	case "brush-apply":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushApplySupport.Run(tail);
+		break;
 	case "archive":
 		RunArchive(tail);
 		break;

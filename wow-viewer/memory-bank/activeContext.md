@@ -5,6 +5,29 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **315 US2 Step 2 (T018–T021) — PAUSED for security restart · 2026-12-12.**
+  [Handoff](../output/tmp/handoffs/2026-12-12-spec315-us2-step2-paused.md). Code written, build exit 0,
+  focused tests **12/13**; bounded real run NOT executed; no receipt, no `tasks.md` boxes marked.
+  Landed: `OriginalDonorReview.Resolve(CellCandidate)` + `ApplyScale`; `WdlCellTransfer` internal
+  helpers (`Local`/`Owners`/`FillMixedParity`/`VerifyMeshReadBack`, `Preview` unchanged);
+  `DonorBrushTransfer` (selective `PatchTileTerrainFromHeight257`, edge conflicts, read-back, WDT/WDL);
+  `AdtMcvtDumpSupport.AnalyzeFile` gate; `brush-apply` CLI + `Program.cs` wiring; three test files.
+  **Open failure:** `DonorBrushTransferTests.ApplyWritesMatchedChunkPreservesOthersAndIsDeterministic`
+  — non-target chunk 2 vertex 8 changed 9→1; suspected `ReadDevelopmentAdtHeight257` →
+  `PatchTileTerrainFromHeight257` round-trip is not identity for a non-planar base lattice. Next:
+  probe the round-trip, fix or relax the assertion, re-run to 13/13, then the 8-tile `--accept-all
+  --z-scale` run + gates.
+
+- **315 US1 MVP landed · 2026-12-12** [S1](../specs/315-donor-brush-matcher/evidence/p0-mirror-pair-2026-12-12.md) · [S2](../specs/315-donor-brush-matcher/evidence/full-corpus-sweep-2026-12-12.md).
+  `brush-match` CLI, exact GCD shape prefilter, affine Z fit, section windows and texture-signal
+  scorer implemented; T001–T014 complete. Full 1,496-tile sweep: 24,053 unique (1.36× T014a's
+  17,711; 7,918 non-identity), two-run SHA-256 identical. S1 flipx MAE 0–0.45 yd vs identity
+  0–0.44; 158 flipx→Azeroth + 327 flipx→Kalimdor. Two corrections en route: the 1/8-quantised
+  prefilter made the sweep CPU-bound and was replaced by an exact GCD-canonicalised key; exact
+  whole-cell matches were made authoritative so the extended lane adds rather than regresses
+  baseline coverage. **Open:** US2 transfer/brush library (T015–T021), US3 fill/fractal
+  (T022–T026), MCLY/MCAL decode, `--from-datastore` (Spec 313), operator G5 proof.
+
 - **311 Ghost spike-terrain fix · 2026-12-12** [Receipt](../specs/311-epic-donor-map-corpus-regeneration/evidence/ghost-mcvt-spike-fix-2026-12-12.md).
   Operator-reported donor tiles rendering as spikes root-caused: the ghost Coons field read
   mixed-parity dense cells (never written by `BuildCoarseField`) as 0, so `WriteGhostTile` stored

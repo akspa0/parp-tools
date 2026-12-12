@@ -130,6 +130,44 @@ public sealed class WdlCellMatcherTests
         Assert.Equal(8, count);
     }
 
+    [Fact]
+    public void FindScaledCandidatesFindsScaledMirroredDonor()
+    {
+        var matcher = new WdlCellMatcher();
+        // Donor anchors: NW=10, NE=20, SW=30, SE=40, center=25.
+        matcher.Add("Donor", Cell(3, 5, 1, 11, 10, 20, 30, 40, 25));
+
+        // Target = FlipX(donor) * 2 + 5. FlipX swaps NW<->NE and SW<->SE, giving (20,10,40,30,25);
+        // scale 2 + offset 5 gives (45,25,85,65,55).
+        var target = Cell(36, 20, 8, 0, 45, 25, 85, 65, 55);
+
+        var candidates = matcher.FindScaledCandidates(target, 8, 0, 0.5f, out int candidateCount);
+
+        Assert.Equal(1, candidateCount);
+        var candidate = Assert.Single(candidates);
+        Assert.Equal("Donor", candidate.Map);
+        Assert.Equal(DonorDihedralTransform.FlipX, candidate.Transform);
+        Assert.Equal(2f, candidate.ZScale, 4);
+        Assert.Equal(5f, candidate.ZOffset, 4);
+        Assert.Equal(0f, candidate.HeightMaeYd, 4);
+    }
+
+    [Fact]
+    public void FindScaledCandidatesReturnsEmptyForNonFlatTargetWithNoShapeMatch()
+    {
+        var matcher = new WdlCellMatcher();
+        matcher.Add("Donor", Cell(3, 5, 1, 11, 10, 20, 30, 40, 25));
+
+        // Non-flat, but its shape (2,4,6,8) matches no donor cell (the donor spike only yields
+        // shapes with at most two non-zero deviations, or its own (-8,-3,3,8)).
+        var target = Cell(36, 20, 8, 0, 1, 2, 3, 4, 0);
+
+        var candidates = matcher.FindScaledCandidates(target, 8, 0, 0.5f, out int candidateCount);
+
+        Assert.Empty(candidates);
+        Assert.Equal(0, candidateCount);
+    }
+
     private static WdlTileSummary Cell(int tx, int ty, int x, int y, int nw, int ne, int sw, int se, int center)
     {
         var outer = new short[289];
