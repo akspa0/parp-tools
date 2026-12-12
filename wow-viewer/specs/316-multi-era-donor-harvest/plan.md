@@ -228,6 +228,25 @@ into ≤10-step task groups.
    parity against the direct-from-client reference, and the Spec 315 gates unchanged. Gate: zero
    source reads; byte parity for the pinned revision.
 
+## Verification Gate (spec 316 Amendment A2 — verified data only)
+
+Every ingest path runs the A2 verification gate before a signal is written; a failure records
+the signal **absent with the failing check named** (fail-closed, never zero-filled):
+
+1. **Structural** — chunk sizes/offsets in bounds; declared counts match payloads.
+2. **Round-trip** — decode → re-encode → byte-compare where the format allows.
+3. **Plausibility** — heights within world bounds; positions match the tile math
+   (`posX = (32−tileY)·533.333`, `posY = (32−tileX)·533.333`); no denormal/garbage floats
+   (the 2026-12-12 MCNK header bug class: a wrong offset produced denormal ≈ 0 values that
+   passed a mere finiteness check).
+4. **Cross-signal** — MCVT vs native WDL anchors (exact-match test that proved base@0x70),
+   MCNR unit-length normals, MCLY layer count vs `nLayers`, MCCV = 580 bytes, hole masks vs flags.
+
+Raw source bytes are always retained (raw custody), so any decode can be re-proven. Derived or
+interpolated values live only in explicitly labeled derived layers and never masquerade as
+source data. Each harvest publishes a verification report: per-signal verified / rejected /
+absent-with-reason counts with named evidence.
+
 ## FR Traceability
 
 | FR | Requirement (abbreviated) | Plan / design home | Acceptance |

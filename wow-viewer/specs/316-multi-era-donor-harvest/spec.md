@@ -186,6 +186,32 @@ their source bytes; a texture-signature query returns the tiles containing that 
 4. An interrupted harvest resumes without re-reading completed work, and the previous complete
    revision remains fully usable throughout.
 
+## Amendment A2 (2026-12-12, operator directive): verified data only — no interpolation, no nonsense
+
+Directive: "make sure that the actual real data is stored, not interpolated, erroneously decoded
+or otherwise 'fucked with' data… Only store verifiably correct data — make sure every bit we
+write is verified as correct and not interpreted nonsense."
+
+- **Raw custody is the ground truth.** Every record keeps the raw source bytes; decoded signals
+  are always accompanied by the bytes they came from, so any decode can be re-proven.
+- **Decode verification at ingest, fail-closed.** A signal is written only after it passes:
+  (a) structural checks — chunk sizes/offsets in bounds, declared counts match payloads;
+  (b) round-trip checks where the format allows — decode → re-encode → byte-compare;
+  (c) plausibility checks — heights within world bounds, positions matching the tile math
+  (`posX = (32−tileY)·533.333`, `posY = (32−tileX)·533.333`), no denormal/garbage floats
+  (the exact failure class of the 2026-12-12 MCNK header bug, where a wrong offset produced
+  denormal ≈ 0 values that passed a mere finiteness check);
+  (d) cross-signal checks — MCVT vs native WDL anchors (the exact-match test that proved
+  base@0x70), MCNR unit-length normals, MCLY layer count vs `nLayers`, MCCV = 580 bytes,
+  hole masks vs flags.
+  A signal that fails is recorded **absent with the failing check named** — never written as
+  garbage, never silently zero-filled.
+- **No interpolation in the source layer.** Native samples are stored as-is. Any derived or
+  interpolated value (mixed-parity lattice fills, synthesized minimaps, refined heights) lives
+  in a separate, explicitly labeled derived layer and can never masquerade as source data.
+- **Verification receipts.** Every harvest publishes a verification report: per-signal counts
+  of verified / rejected / absent-with-reason, with named evidence per check.
+
 ## Amendment A1 (2026-12-12, operator directive): texture PNG lane
 
 Tileset images (MTEX → BLP) and object textures (MDDF/MODF model textures) are decoded to PNG
