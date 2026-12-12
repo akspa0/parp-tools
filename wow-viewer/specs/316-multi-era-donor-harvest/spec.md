@@ -11,6 +11,13 @@ from the clients directly.
 one revisioned TensorStore-backed Zarr v3 archive, indexed by Gemma embeddings, so any map from
 any era can be reconstructed — or queried — from a single source of truth.**
 
+The 3.0.1 era means **all three pre-release builds in the operator's client library (8303,
+8334, 8391)** — each harvested as its own revision (operator directive 2026-12-12), because the
+beta builds differ in map content. Minimaps are a first-class harvest payload: whole-tile
+minimap comparison across maps is how large copy-pasted tile blocks are discovered (Spec 315
+Amendment A4 — e.g. Emerald Dream pasted onto Development, Development fragments inside
+Drak'Theron Keep).
+
 The archive is the donor side of the reconstruction pipeline: the brush matcher, the whole-tile
 donor transfer and future refinement lanes all read from it instead of re-opening MPQs. Era
 differences (alpha headerless/reversed-tag ADTs, LK monolithic, Cataclysm split) are normalized
@@ -54,13 +61,17 @@ gates (Spec 315 validate/mcvt/determinism) must pass unchanged.
 archive; all transferred heights match the direct-MPQ path within 0.0001 yd; the alpha-era and
 Cata-split donor paths produce the same normalized lattice the direct readers produce today.
 
-### US4 · P2 · Keep every other useful map bit retrievable
+### US4 · P1 · Reconstruct complete tiles in every terrain-attached field
 
-Beyond terrain: liquid (MH2O/MCLQ), textures (MTEX/MCLY), placements (MDDF/MODF with resolved
-names), area IDs and flags, hole masks, normals, shadows, minimap tiles, WDT tile maps, WDL
-grids, and era-extras where present (0.5.3 PM4/MPR companion data, fog/light references). Each
-bit is addressable by (build, map, tile, chunk, kind) and by embedding, so follow-up lanes
-(MCCV baking, texture transfer, placement synthesis) read from the same archive.
+Reconstruction output is the **complete ADT tile**: terrain plus MCCV vertex colour,
+MCLY/MCAL texture layers and MDDF/MODF placements — never terrain alone (operator directive
+2026-12-12, Spec 315 Amendment A2). Tiles the ADT corpora cannot supply come from the PM4/MPRR
+terrain-recovery lane (Spec 306), which the operator reinstated (Amendment A3). The archive
+makes this possible by keeping every field addressable per (build, map, tile, chunk, kind).
+
+**Test** a reconstructed complete tile carries terrain, MCCV, texture layers and placements
+that byte-match the donor reference; a PM4-sourced tile records its PM4 provenance and passes
+the same completeness check.
 
 **Test** a placement record, a liquid instance and a minimap tile retrieved by address match
 their source bytes; a texture-signature query returns the tiles containing that texture.

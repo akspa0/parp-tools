@@ -21,6 +21,18 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   corpus re-run: **written=18,469 / conflicts=5,584 — exact recovery**, validate 1496/1496,
   spikeTiles=0, determinism 1498/1498; output `full-corpus-transfer-lk2` + `provenance-lk2.csv`
   (18,469 rows). **Operator G5 real-client proof still owed** (now the first G5 priority).
+  **Operator verdict on lk2 (2026-12-12, viewer): rejected — "random fucked up patchwork".**
+  Directives recorded as [Spec 315 Amendments A1–A3](../specs/315-donor-brush-matcher/spec.md):
+  A1 transfer unit = complete ADT tile (per-cell sprinkle is matcher evidence only; accepted
+  map outputs on hand: `donor-restored-full` 1,494 tiles / `donor-restored-v3-cohesive`
+  2,252 tiles, zero tiny, uniform format); A2 complete tiles must carry MCCV + MCLY/MCAL
+  textures + MDDF/MODF placements (terrain-only whole-tile transfer renders white/gray); A3
+  revive the PM4/MPRR terrain-recovery lane (`pm4 terrain-recovery`) as the donor source for
+  tiles the ADT corpora cannot supply. Spec 316 multi-era donor harvest (TensorStore/Zarr v3 +
+  Gemma embeddings, 0.5.3/2.0.1/3.0.1/3.3.5/4.0.1) authored via speckit-specify and registered;
+  supersedes Spec 313's single-build scope and replaces the deleted v50/v60 zarr datasets.
+  **Next:** whole-tile pipeline adopts A2 fields + A3 MPRR source; operator tests the cohesive
+  map folders, not the brush-apply outputs.
 
 - **315 full donor corpus + provenance · 2026-12-12.** [P5c receipt](../specs/315-donor-brush-matcher/evidence/p5c-full-corpus-provenance-2026-12-12.md).
   Whole 1,496-tile map rebuilt from donor terrain on a **uniform LK base** (`--blank-all`), with

@@ -107,3 +107,58 @@ strokes:
 - Spec 313 datastore (C# TensorStore reads) — plan/tasks queued; this spec's R7 blocks on it.
 - Spec 311 writers (post spike-fix) for all terrain transfer.
 - Spec 314 relationship map for WDL↔ADT↔MCNR transforms.
+- Spec 316 multi-era donor harvest — the archive raises whole-tile donor coverage across eras.
+
+## Amendment A1 (2026-12-12, operator directive): the transfer unit is a complete ADT tile
+
+Operator review of `full-corpus-transfer-lk2` in the viewer rejected its output: per-cell brush
+transfers scattered across mostly-blank bases read as "random bits and pieces scattered all over
+the place", not a cohesive map. Directive: **"when you select an appropriate set of data, you
+must generate a complete chunk mesh, a complete ADT tile, not random bits and pieces scattered
+all over the place."**
+
+- The transfer unit for map output is the **whole ADT tile**: all 256 chunks from one coherent
+  donor source, produced by the whole-tile donor transfer (Spec 311 pipeline). Per-cell brush
+  transfers on blank bases are demoted to **matcher evidence**, never a map deliverable.
+- Accepted whole-tile map outputs on hand: `donor-restored-full` (1,494 tiles, avg 504 KB,
+  zero tiny tiles) and `donor-restored-v3-cohesive` (2,252 tiles, avg 464 KB, zero tiny tiles),
+  both uniform-format with WDT+WDL and the measured MCNK header layout.
+- Brush matching (US1–US3) continues as the discovery/quality layer: it identifies which tiles
+  have complete coherent donors and which cells inside an accepted tile need transforms or
+  Z-scale — but tile-level selection gates any map output.
+- `full-corpus-transfer-lk` / `-lk2` remain on disk solely as matcher-evidence fixtures; the
+  MCNK header ground-truth revert (commit `8ca39743`) applies to every future output.
+
+## Amendment A2 (2026-12-12, operator directive): complete tiles carry MCCV, textures and placements
+
+The whole-tile terrain transfer writes MCVT/MCNR/base only, so cohesive tiles render white/gray
+with no vertex colour, no texture layers and no objects. Directive: an accepted complete ADT
+tile must carry **MCCV, MCLY/MCAL texture layers and MDDF/MODF placements** from the donor, not
+terrain alone. The Spec 311 T042 donor-conversion path (row-major MCAL, MCCV/texture/objects
+transfer) and the unified-merge 28-field precedence are the existing proven tooling for this;
+the whole-tile lane must adopt it so a complete tile is complete in every terrain-attached field.
+
+## Amendment A3 (2026-12-12, operator directive): revive the PM4/MPRR terrain-regeneration lane
+
+Directive: "bring back the MPRR terrain regeneration tooling, as that seemed to actually work."
+The `pm4 terrain-recovery` lane (Spec 306: PM4/MPRR signal completeness, terrain where no ADT
+exists) is reinstated as the donor source for tiles the ADT corpora cannot supply — including
+the two tiles the whole-tile transfer left empty (`22_49` and one more). Its output must satisfy
+the same completeness rule as A1/A2 and record PM4 provenance per tile.
+
+## Amendment A4 (2026-12-12, operator directive): tile-block copy-paste discovery, minimap-first
+
+Matching must find **entire sets of tiles that are literally copy-pasted** — contiguous tile
+blocks, not just cells or chunks. Known provenance the current cell matcher under-detects:
+
+- **Emerald Dream → Development**: large parts of the Emerald Dream map were pasted onto the
+  development map as terrain for placeholder test zones (Icecrown placeholders and the nerubian
+  structures later seen in Wrath of the Lich King).
+- **Development → Drak'Theron Keep**: bits and pieces of the development map are hidden inside
+  the DrakTheronKeep dungeon map and must be ported back.
+
+Method: a **minimap-first block sweep** — compare development minimap tiles against every
+donor map's minimaps (per-era clients) to identify large copied swaths, then confirm each block
+against terrain and transfer at block granularity (complete tiles per A1). Minimap comparison
+is the cheap whole-tile signal that finds data the cell matcher misses; it complements, never
+replaces, the terrain-level verification.
