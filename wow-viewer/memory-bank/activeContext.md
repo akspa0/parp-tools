@@ -31,8 +31,19 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   tiles the ADT corpora cannot supply. Spec 316 multi-era donor harvest (TensorStore/Zarr v3 +
   Gemma embeddings, 0.5.3/2.0.1/3.0.1/3.3.5/4.0.1) authored via speckit-specify and registered;
   supersedes Spec 313's single-build scope and replaces the deleted v50/v60 zarr datasets.
-  **Next:** whole-tile pipeline adopts A2 fields + A3 MPRR source; operator tests the cohesive
-  map folders, not the brush-apply outputs.
+  **Spec 316 plan complete 2026-12-12** (commit `5a1eca1e`): [plan](../specs/316-multi-era-donor-harvest/plan.md)
+  (6 delivery phases, FR01–FR10 traceable), [research](../specs/316-multi-era-donor-harvest/research.md)
+  (R1–R16), [data-model](../specs/316-multi-era-donor-harvest/data-model.md) (12 entities; FR07
+  baseline = all 29 v50 catalog signals + v60 additions, 6 recorded gaps), [contracts](../specs/316-multi-era-donor-harvest/contracts/)
+  (ingest `donor-stream-v1`, addressing + single request object, 3-stage correlation with
+  PasteBlock split-on-mismatch enforcing A1), [quickstart](../specs/316-multi-era-donor-harvest/quickstart.md).
+  Key decisions: addressing IS the array index (dense 64×64 tile grid, O(1)); seven revisions in
+  one archive; ragged only where data is ragged; embeddings exact brute-force keyed by
+  model@revision#finetune_run. Amendments: 316 A1 texture-PNG lane; 315 R7 storage wording
+  superseded (Python TensorStore, C# plain-file Zarr v3 reader). **Next:** `speckit-tasks` over
+  the six phases (start: schema + store + stream + address round-trip); whole-tile pipeline
+  adopts A2 fields + A3 MPRR source; operator tests the cohesive map folders, not the
+  brush-apply outputs.
 
 - **315 full donor corpus + provenance · 2026-12-12.** [P5c receipt](../specs/315-donor-brush-matcher/evidence/p5c-full-corpus-provenance-2026-12-12.md).
   Whole 1,496-tile map rebuilt from donor terrain on a **uniform LK base** (`--blank-all`), with
