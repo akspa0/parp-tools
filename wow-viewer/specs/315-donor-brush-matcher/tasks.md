@@ -122,7 +122,9 @@ writes no ADT without review.
 - [ ] T027 Wire `--from-datastore` end-to-end once Spec 313's C# Zarr reader lands; re-run P1 sweep through the datastore and record throughput vs the file/MPQ path (S5) in `specs/315-donor-brush-matcher/evidence/`
 - [ ] T028 [P] Update [`../STATUS.md`](../STATUS.md) and the Epic 311 row with 315 phase receipts as they land
 - [ ] T029 Determinism audit: full two-run SHA-256 over ledger, library and transferred ADTs; receipt
-- [ ] T030 Operator handoff: G5 viewer proof checklist for transferred tiles (operator-owned; never claimed from builds/tests)
+- [x] T030 Operator handoff: G5 viewer proof checklist for transferred tiles (operator-owned; never claimed from builds/tests)
+
+**T030 receipt (2026-12-12):** [`evidence/t030-operator-g5-checklist-2026-12-12.md`](evidence/t030-operator-g5-checklist-2026-12-12.md). The checklist points the G5 proof at `us2b-no-adt-transfer/` (10 tiles that had no base ADT) and explicitly demotes `us2-transfer/` to a writer/gate regression fixture, because all 8 of its tiles already had real development ADTs. It carries the per-tile expected height spans, the three non-identity chunks to inspect, the 26 withheld flat chunks, the falsifiers, and the exact operator-owned full-corpus commands (group the 1,496-tile ledger, then transfer the 1,144 no-ADT tiles with `--blank-missing`). The proof itself remains operator-owned.
 
 ## Dependencies
 

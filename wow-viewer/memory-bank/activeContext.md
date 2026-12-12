@@ -17,6 +17,19 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   identical. The 85 null-field rows in the US2 grouped ledger resolve 85/85 through brush identity —
   no grouper fix needed. Build 0 errors; focused tests 68/68. Operator G5 viewer proof owed.
 
+- **315 US2b — non-vacuous transfer proof on no-ADT tiles · 2026-12-12.** [P5b receipt](../specs/315-donor-brush-matcher/evidence/p5b-no-adt-transfer-2026-12-12.md) · [T030 checklist](../specs/315-donor-brush-matcher/evidence/t030-operator-g5-checklist-2026-12-12.md).
+  Operator correction accepted: US2's 8 tiles **all already had real development ADTs**, so that run
+  proved the writer, not the matching. Measured: 466 root ADTs (352 non-zero, 114 zero-byte); the
+  1,496-tile ledger has only **352** real-ADT tiles and **1,144 with no ADT at all**, which carry
+  **19,187 unique / 5,602 non-identity** matches. `brush-apply` gained `--tiles` and `--blank-missing`
+  (generates `BlankAdtFactory` + `LkAdtWriter` bases, prints `blank-base` per tile, never silent).
+  Bounded run on 10 no-ADT tiles: **2,196 written**, 26 edge-conflict skips, every tile non-flat
+  (span 279.278–1188.212 yd vs a 0.000 yd blank baseline), 3 written non-identity. Gates: validate
+  10/10, mcvt newInnerZero 0, two-run SHA-256 10/10 identical; base ADTs verified ABSENT before the
+  run. Build 0 errors; focused tests 68/68. **Next:** operator G5 proof of `us2b-no-adt-transfer/`
+  (checklist written), then the operator-owned full-corpus run (group 1,496 tiles → transfer 1,144
+  no-ADT tiles). T022/T023 still blocked on Spec 313's C# Zarr reader.
+
 - **315 US3 P7 fractal lane (T024–T026) — COMPLETE · 2026-12-12.** [P7 receipt](../specs/315-donor-brush-matcher/evidence/p7-fractal-2026-12-12.md).
   `DonorFractalFitter` (fbm/ridged/domainwarp-fbm, fixed 13-candidate grid, least-squares
   `a·field + b + c·u + d·v` fit, WDL-anchor MAE + minimap luminance proxy) + `brush-fractal` CLI
@@ -475,15 +488,17 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Next bounded action
 
-**Spec 315 US3 P7 (fractal lane) is complete at the source/evidence level.** T024–T026 landed:
-`DonorFractalFitter` + `brush-fractal` CLI emitting `fractal-candidates.json` only. The honest result
-is that a 13-candidate smooth-noise grid does **not** fit real terrain at 8 yd (best 31.168 yd on
-`62_63`), so the lane stays opt-in and threshold-gated. **Next bounded step:** T022/T023 `brush-fill`
-is blocked on Spec 313's C# Zarr reader (no Zstd decoder in the solution;
-`ZarrTileDatasetLoader.LoadTile` throws `NotImplementedException`), and T027/T029 are blocked behind
-it. The unblocked 315 work is therefore operator-owned: G5 viewer proof of `us2-transfer/`, plus a
-decision on the default `--threshold-mae` and on aligning `brush-library.json` with the existing
-terrain-art prefab family ids (open ADR fork).
+**Spec 315's next step is operator-owned.** The engineering lane is at a clean stopping point:
+US1, US2, US2b and US3-P7 all have receipts, and the non-vacuous transfer proof now exists on 10
+tiles that had no base ADT. **Next bounded step:** operator runs the G5 viewer proof against
+`output/exports/donor-brush-matcher/us2b-no-adt-transfer/` using
+[`t030-operator-g5-checklist-2026-12-12.md`](../specs/315-donor-brush-matcher/evidence/t030-operator-g5-checklist-2026-12-12.md),
+then decides whether to run the full-corpus pass (group the 1,496-tile ledger, then transfer the
+1,144 no-ADT tiles with `--blank-missing`; commands in the same checklist). T022/T023 `brush-fill`
+stays blocked on Spec 313's C# Zarr reader (no Zstd decoder; `ZarrTileDatasetLoader.LoadTile`
+throws), and T027/T029 are blocked behind it. Two open decisions: the default `--threshold-mae` for
+the fractal lane, and aligning `brush-library.json` with the existing terrain-art prefab family ids
+(open ADR fork).
 
 **Epic 311 texture/alpha harvest (operator's earlier request, NOT done yet): harvest texture and alpha-mask layer
 data (MTEX names + per-MCNK MCLY layers + MCAL alpha) from `original_development` and apply it into the
