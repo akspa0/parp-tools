@@ -29,7 +29,8 @@ public static class DonorBrushTransfer
         IReadOnlyList<WdlTileSummary> tiles,
         IReadOnlyList<BrushTransferMatch> matches,
         Func<CellCandidate, float[]> resolve,
-        string outputRoot)
+        string outputRoot,
+        Action<BrushTransferMatch>? onWritten = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(baseRoot);
         ArgumentNullException.ThrowIfNull(tiles);
@@ -91,6 +92,7 @@ public static class DonorBrushTransfer
                         target[ly * 257 + lx] = meshes[i][v];
             }
             applied.Add((m, meshes[i]));
+            onWritten?.Invoke(m);
         }
 
         var appliedByTile = applied.ToLookup(a => (a.Match.TargetX / 16, a.Match.TargetY / 16));

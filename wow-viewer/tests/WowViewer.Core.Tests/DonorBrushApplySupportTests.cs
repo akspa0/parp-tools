@@ -117,6 +117,85 @@ public sealed class DonorBrushApplySupportTests
         }
     }
 
+    [Fact]
+    public void ExecuteBlankMissingCreatesTerrainOnAbsentBase()
+    {
+        string work = DonorBrushTransferTests.NewWorkDirectory();
+        try
+        {
+            string baseDir = Path.Combine(work, "base");
+            Directory.CreateDirectory(baseDir);
+            // No development_0_0.adt: the base is absent, so the tile has no terrain at all.
+            var options = new DonorBrushApplySupport.Options(
+                Path.Combine(work, "cell-matches-grouped.json"), baseDir, Path.Combine(work, "out"),
+                Accept: null, AcceptAll: true, ZScale: false, Inventory: "unused",
+                Tiles: null, BlankMissing: true);
+            var rows = new[] { Row("b1") };
+            var tiles = new[] { DonorBrushTransferTests.BuildTile(0, 0) };
+            float[] mesh = Enumerable.Range(0, 145).Select(i => (float)i).ToArray();
+
+            int exit = DonorBrushApplySupport.Execute(options, rows, AcceptAll(), tiles, _ => mesh);
+
+            Assert.Equal(0, exit);
+            using var report = JsonDocument.Parse(
+                File.ReadAllBytes(Path.Combine(options.Out, "brush-apply-report.json")));
+            var root = report.RootElement;
+            Assert.True(root.GetProperty("ok").GetBoolean());
+            Assert.Equal(1, root.GetProperty("tiles").GetInt32());
+            Assert.Equal(1, root.GetProperty("written").GetInt32());
+            Assert.Equal(new[] { "0_0" },
+                root.GetProperty("blankBaseTiles").EnumerateArray().Select(e => e.GetString()));
+            var stats = root.GetProperty("tileStats")[0];
+            Assert.Equal(1, stats.GetProperty("chunksWritten").GetInt32());
+            Assert.True(stats.GetProperty("spanYd").GetSingle() > 0.01f);
+            Assert.Equal(0f, stats.GetProperty("blankBaselineSpanYd").GetSingle());
+        }
+        finally
+        {
+            DonorBrushTransferTests.DeleteWorkDirectory(work);
+        }
+    }
+
+    [Fact]
+    public void ExecuteSkipsAbsentBaseWithoutBlankMissing()
+    {
+        string work = DonorBrushTransferTests.NewWorkDirectory();
+        try
+        {
+            string baseDir = Path.Combine(work, "base");
+            Directory.CreateDirectory(baseDir);
+            File.WriteAllBytes(Path.Combine(baseDir, "development_0_0.adt"),
+                DonorBrushTransferTests.BuildAdt(static (_, v) => v + 1f));
+            // 1_0 has no base ADT and --blank-missing is not set: it must be skipped and reported.
+            var options = new DonorBrushApplySupport.Options(
+                Path.Combine(work, "cell-matches-grouped.json"), baseDir, Path.Combine(work, "out"),
+                Accept: null, AcceptAll: true, ZScale: false, Inventory: "unused",
+                Tiles: null, BlankMissing: false);
+            var rows = new[] { Row("b1"), RowAt("1_0", "b2") };
+            var tiles = new[]
+            {
+                DonorBrushTransferTests.BuildTile(0, 0),
+                DonorBrushTransferTests.BuildTile(1, 0),
+            };
+            float[] mesh = Enumerable.Range(0, 145).Select(i => (float)i).ToArray();
+
+            int exit = DonorBrushApplySupport.Execute(options, rows, AcceptAll(), tiles, _ => mesh);
+
+            Assert.Equal(0, exit);
+            using var report = JsonDocument.Parse(
+                File.ReadAllBytes(Path.Combine(options.Out, "brush-apply-report.json")));
+            var root = report.RootElement;
+            Assert.Equal(1, root.GetProperty("tiles").GetInt32());
+            Assert.Equal(new[] { "1_0" },
+                root.GetProperty("skippedBaseTiles").EnumerateArray().Select(e => e.GetString()));
+            Assert.Equal(1, root.GetProperty("written").GetInt32());
+        }
+        finally
+        {
+            DonorBrushTransferTests.DeleteWorkDirectory(work);
+        }
+    }
+
     private static (DonorBrushApplySupport.Options Options,
         IReadOnlyList<DonorBrushApplySupport.LedgerRow> Rows,
         IReadOnlyList<WdlTileSummary> Tiles) Setup(string work)
@@ -129,7 +208,8 @@ public sealed class DonorBrushApplySupportTests
 
         var options = new DonorBrushApplySupport.Options(
             Path.Combine(work, "cell-matches-grouped.json"), baseDir, Path.Combine(work, "out"),
-            Accept: null, AcceptAll: true, ZScale: false, Inventory: "unused");
+            Accept: null, AcceptAll: true, ZScale: false, Inventory: "unused",
+            Tiles: null, BlankMissing: false);
         var rows = new[] { Row("b1") };
         var tiles = new[] { DonorBrushTransferTests.BuildTile(0, 0) };
         return (options, rows, tiles);
@@ -140,4 +220,7 @@ public sealed class DonorBrushApplySupportTests
 
     private static DonorBrushApplySupport.LedgerRow Row(string? brushId) =>
         new("0_0", 0, 0, "Donor", "0_0", 0, 0, DonorDihedralTransform.Identity, 1f, 0f, "unique", brushId, null);
+
+    private static DonorBrushApplySupport.LedgerRow RowAt(string target, string? brushId) =>
+        new(target, 0, 0, "Donor", "0_0", 0, 0, DonorDihedralTransform.Identity, 1f, 0f, "unique", brushId, null);
 }

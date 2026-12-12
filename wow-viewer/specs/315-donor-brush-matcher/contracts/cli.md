@@ -41,14 +41,23 @@ Emits `brush-library.json` (`proposed` brushes) and updates ledger rows with `br
 
 ```
 inspect brush-apply --ledger <cell-matches.json> --base <development-adt-dir>
-                    --out <output-dir> --accept <review-file.json>
-                    [--z-scale]   # apply per-match zScale/zOffset during transfer
+                    --out <output-dir> (--accept <review-file.json> | --accept-all)
+                    [--z-scale]            # apply per-match zScale/zOffset during transfer
+                    [--tiles <tx_ty,...>]  # restrict to named tiles (same syntax as brush-match)
+                    [--blank-missing]      # generate a blank LK base for absent/zero-byte tiles
 ```
 
 Only `accept`-marked rows/brushes transfer; writers are the existing review-gated paths
 (`WdlCellTransfer` / `PatchTileTerrainFromHeight257`). Gates run automatically after write:
 `adt validate` (100% pass required), `adt mcvt-dump` (zero inner-zero signatures, zero
 non-finite), two-run SHA-256 determinism. Any gate failure exits 1 and names the file.
+
+`--blank-missing` generates `BlankAdtFactory.CreateBlank(map, tx, ty)` + `LkAdtWriter.Build` for a
+selected tile whose base ADT is absent or zero-byte, stages it under `<out>/_blank-base/`, prints a
+`blank-base` line per tile and records `blankBaseTiles` in `brush-apply-report.json`. Without the
+flag such a tile is skipped, printed as `skipped-base` and recorded in `skippedBaseTiles`. The MCVT
+gate compares against the blank base and, for blank-base tiles, checks the inner-zero signature only
+on chunks that received a match.
 
 ## `brush-fill` (P6: zarr-corpus fill-in)
 

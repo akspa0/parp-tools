@@ -12,19 +12,27 @@ namespace WowViewer.Tool.Inspect;
 /// <c>inspect brush-apply</c>: review-gated transfer of accepted brush/cell matches into the base
 /// development ADTs, followed by the automatic gates (<c>adt validate</c>, <c>adt mcvt-dump</c>
 /// inner-zero/non-finite, two-run SHA-256 determinism). Any gate failure exits 1 and names the file.
+///
+/// <para><c>--tiles</c> restricts the run to named tiles. <c>--blank-missing</c> lets a selected tile
+/// whose base ADT is absent or zero-byte start from a generated blank LK ADT
+/// (<see cref="BlankAdtFactory.CreateBlank"/> + <see cref="LkAdtWriter.Build"/>); every such tile is
+/// printed as a <c>blank-base</c> line and recorded in the report. Without the flag a missing or
+/// zero-byte base is skipped and reported, never silently written.</para>
 /// </summary>
 internal static class DonorBrushApplySupport
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const string DefaultInventory = "wow-viewer/output/donor-corpus-301-8303-adt/inventory.json";
     private const string ReportName = "brush-apply-report.json";
+    private const string BlankBaseDirName = "_blank-base";
     private const string Usage =
         "inspect brush-apply --ledger <cell-matches-grouped.json> --base <development-adt-dir> " +
         "--out <output-dir> (--accept <review-file.json> | --accept-all) [--z-scale] " +
-        "[--inventory <donor-inventory.json>]";
+        "[--tiles <tx_ty,...>] [--blank-missing] [--inventory <donor-inventory.json>]";
 
     internal sealed record Options(
-        string Ledger, string Base, string Out, string? Accept, bool AcceptAll, bool ZScale, string Inventory);
+        string Ledger, string Base, string Out, string? Accept, bool AcceptAll, bool ZScale, string Inventory,
+        IReadOnlyList<(int X, int Y)>? Tiles, bool BlankMissing);
 
     internal sealed record LedgerRow(
         string Target, int ChunkX, int ChunkY,
@@ -42,6 +50,23 @@ internal static class DonorBrushApplySupport
 
     internal sealed record DeterminismGate(bool Ok, int Files, int Identical, string? FailingFile);
 
+    /// <summary>Per-tile base resolution: real base, generated blank base, or skipped.</summary>
+    internal sealed record TileBase(int X, int Y, bool Blank, bool Skipped, string BasePath);
+
+    /// <summary>Measured output geometry for one tile.</summary>
+    internal sealed record TileStats(
+        string Tile, int ChunksWritten, int ChunksBlank, float MinYd, float MaxYd, float SpanYd,
+        int NonFlatChunks, float? BlankBaselineSpanYd);
+
+    /// <summary>One written non-identity match, for the D4 evidence trail.</summary>
+    internal sealed record WrittenNonIdentity(string Tile, int ChunkX, int ChunkY, string Transform);
+
+    /// <summary>Distribution of the written matches' fitted height MAE and transform mix.</summary>
+    internal sealed record MatchStats(
+        int Written, int NonIdentity, IReadOnlyDictionary<string, int> NonIdentityTransforms,
+        IReadOnlyList<WrittenNonIdentity> NonIdentityMatches,
+        float MaeMin, float MaeMax, float MaeMean, float MaeMedian, float MaeP90);
+
     public static int Run(string[] args)
     {
         if (!TryParseArgs(args, out var options, out string? error))
@@ -54,6 +79,16 @@ internal static class DonorBrushApplySupport
         try
         {
             var rows = LoadLedger(options!.Ledger);
+            if (options.Tiles is not null)
+            {
+                rows = FilterRows(rows, options.Tiles, out string? tileError);
+                if (tileError is not null)
+                {
+                    Console.Error.WriteLine(tileError);
+                    return 2;
+                }
+            }
+
             var selection = options.AcceptAll
                 ? new AcceptSelection(true, new HashSet<string>(StringComparer.Ordinal), new HashSet<int>())
                 : ParseAcceptFile(options.Accept!);
@@ -83,8 +118,9 @@ internal static class DonorBrushApplySupport
     }
 
     /// <summary>
-    /// Testable core: builds the accepted matches, writes them, runs the gates and emits the report.
-    /// Returns 0 when every gate passes, 1 on a gate failure.
+    /// Testable core: builds the accepted matches, resolves each tile's base (real, generated blank or
+    /// skipped), writes them through <see cref="DonorBrushTransfer.Apply"/>, runs the gates, measures
+    /// the created terrain and emits the report. Returns 0 when every gate passes, 1 on a gate failure.
     /// </summary>
     internal static int Execute(
         Options options,
@@ -100,19 +136,55 @@ internal static class DonorBrushApplySupport
         ArgumentNullException.ThrowIfNull(resolve);
 
         var matches = BuildMatches(rows, selection, options.ZScale, out int unresolved);
+
+        var (resolvedBase, resolvedTiles, blankTiles, skippedTiles) = ResolveBase(options, tiles);
+        if (resolvedTiles.Count == 0)
+        {
+            Console.Error.WriteLine(
+                "brush-apply: no selected tile has a usable base ADT; pass --blank-missing to generate blanks");
+            return 2;
+        }
+
+        var skippedSet = new HashSet<(int X, int Y)>(skippedTiles.Select(t => (t.X, t.Y)));
+        var activeMatches = matches
+            .Where(m => !skippedSet.Contains((m.TargetX / 16, m.TargetY / 16)))
+            .ToArray();
+
+        var writtenMatches = new List<BrushTransferMatch>(activeMatches.Length);
         var (written, skipped, conflicts) = DonorBrushTransfer.Apply(
-            options.Base, tiles, matches, resolve, options.Out);
+            resolvedBase, resolvedTiles, activeMatches, resolve, options.Out,
+            m => writtenMatches.Add(m));
+
+        var writtenChunks = writtenMatches
+            .GroupBy(m => (m.TargetX / 16, m.TargetY / 16))
+            .ToDictionary(g => g.Key,
+                g => new HashSet<int>(g.Select(m => (m.TargetY % 16) * 16 + (m.TargetX % 16))));
+        var blankSet = new HashSet<(int X, int Y)>(blankTiles.Select(t => (t.X, t.Y)));
 
         var validate = RunValidateGate(options.Out);
-        var mcvt = RunMcvtGate(options.Out, options.Base);
-        var determinism = RunDeterminismGate(options, tiles, matches, resolve);
+        var mcvt = RunMcvtGate(options.Out, resolvedBase, writtenChunks, blankSet);
+        var determinism = RunDeterminismGate(options, resolvedBase, resolvedTiles, activeMatches, resolve);
         bool ok = validate.Ok && mcvt.Ok && determinism.Ok;
 
-        WriteReport(options, rows, selection, tiles, matches.Count, unresolved, written, skipped, conflicts,
-            validate, mcvt, determinism, ok);
+        var tileStats = MeasureTiles(options.Out, resolvedTiles, writtenMatches, blankTiles);
+        var matchStats = MeasureMatches(writtenMatches);
 
-        Console.WriteLine($"brush-apply: tiles={tiles.Count} matches={matches.Count} written={written} " +
+        WriteReport(options, rows, selection, resolvedTiles, matches.Count, unresolved, written, skipped,
+            conflicts, blankTiles, skippedTiles, tileStats, matchStats, validate, mcvt, determinism, ok);
+
+        Console.WriteLine($"brush-apply: tiles={resolvedTiles.Count} matches={matches.Count} written={written} " +
             $"skipped={skipped} conflicts={conflicts} unresolved={unresolved}");
+        foreach (var tile in blankTiles)
+            Console.WriteLine($"  blank-base: {tile.X}_{tile.Y} (base absent/zero-byte; generated blank LK ADT)");
+        foreach (var tile in skippedTiles)
+            Console.WriteLine($"  skipped-base: {tile.X}_{tile.Y} (base absent/zero-byte; --blank-missing not set)");
+        foreach (var s in tileStats)
+            Console.WriteLine($"  tile {s.Tile}: written={s.ChunksWritten} blank={s.ChunksBlank} " +
+                $"span={s.SpanYd:F3}yd nonFlat={s.NonFlatChunks} " +
+                $"blankBaselineSpan={(s.BlankBaselineSpanYd is null ? "n/a" : $"{s.BlankBaselineSpanYd.Value:F3}yd")}");
+        Console.WriteLine($"  matches: written={matchStats.Written} nonIdentity={matchStats.NonIdentity} " +
+            $"mae[min={matchStats.MaeMin:F3} max={matchStats.MaeMax:F3} mean={matchStats.MaeMean:F3} " +
+            $"median={matchStats.MaeMedian:F3} p90={matchStats.MaeP90:F3}]yd");
         Console.WriteLine($"  validate: files={validate.Files} passed={validate.Passed} " +
             $"failed={validate.Failed} ok={validate.Ok}");
         Console.WriteLine($"  mcvt: files={mcvt.Files} nonFinite={mcvt.NonFinite} " +
@@ -127,6 +199,29 @@ internal static class DonorBrushApplySupport
         }
 
         return ok ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Restricts ledger rows to the named tiles. A named tile with no rows is a usage error: the
+    /// operator asked for a tile the ledger does not contain.
+    /// </summary>
+    internal static IReadOnlyList<LedgerRow> FilterRows(
+        IReadOnlyList<LedgerRow> rows, IReadOnlyList<(int X, int Y)> tiles, out string? error)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(tiles);
+        error = null;
+        var wanted = new HashSet<(int X, int Y)>(tiles);
+        var present = new HashSet<(int X, int Y)>();
+        foreach (var row in rows)
+            if (TryParseTile(row.Target, out int tx, out int ty)) present.Add((tx, ty));
+        var missing = tiles.Where(t => !present.Contains(t)).ToArray();
+        if (missing.Length > 0)
+        {
+            error = $"ledger has no rows for tile(s): {string.Join(",", missing.Select(t => $"{t.X}_{t.Y}"))}";
+            return Array.Empty<LedgerRow>();
+        }
+        return rows.Where(r => TryParseTile(r.Target, out int tx, out int ty) && wanted.Contains((tx, ty))).ToArray();
     }
 
     internal static IReadOnlyList<BrushTransferMatch> BuildMatches(
@@ -224,6 +319,72 @@ internal static class DonorBrushApplySupport
         return tiles;
     }
 
+    /// <summary>
+    /// Resolves the base ADT for every selected tile. A real, non-zero base is used as-is. A missing or
+    /// zero-byte base is either replaced by a generated blank LK ADT (<c>--blank-missing</c>) or the
+    /// tile is skipped and reported. When any blank is generated, a staging base directory is built
+    /// inside the output root so <see cref="DonorBrushTransfer.Apply"/> still sees one base per tile
+    /// and the MCVT gate compares against the blank baseline.
+    /// </summary>
+    private static (string BaseRoot, IReadOnlyList<WdlTileSummary> Tiles,
+        IReadOnlyList<TileBase> Blank, IReadOnlyList<TileBase> Skipped) ResolveBase(
+        Options options, IReadOnlyList<WdlTileSummary> tiles)
+    {
+        var blank = new List<TileBase>();
+        var skipped = new List<TileBase>();
+        var resolved = new List<WdlTileSummary>(tiles.Count);
+        bool needsStaging = false;
+
+        foreach (var tile in tiles)
+        {
+            string file = $"development_{tile.TileX}_{tile.TileY}.adt";
+            string path = Path.Combine(options.Base, file);
+            bool usable = File.Exists(path) && new FileInfo(path).Length > 0;
+            if (usable)
+            {
+                resolved.Add(tile);
+                continue;
+            }
+
+            if (!options.BlankMissing)
+            {
+                skipped.Add(new TileBase(tile.TileX, tile.TileY, Blank: false, Skipped: true, path));
+                continue;
+            }
+
+            blank.Add(new TileBase(tile.TileX, tile.TileY, Blank: true, Skipped: false, path));
+            // Zero the WDL summary so an unedited blank tile's WDL matches its flat ADT.
+            resolved.Add(new WdlTileSummary(tile.TileX, tile.TileY,
+                new short[WdlTileSummary.OuterHeightCount], new short[WdlTileSummary.InnerHeightCount], 0, 0));
+            needsStaging = true;
+        }
+
+        if (!needsStaging)
+            return (options.Base, resolved, blank, skipped);
+
+        string staging = Path.Combine(options.Out, BlankBaseDirName);
+        if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        Directory.CreateDirectory(staging);
+
+        foreach (var tile in resolved)
+        {
+            string file = $"development_{tile.TileX}_{tile.TileY}.adt";
+            string source = Path.Combine(options.Base, file);
+            string target = Path.Combine(staging, file);
+            if (File.Exists(source) && new FileInfo(source).Length > 0)
+            {
+                File.Copy(source, target, overwrite: true);
+            }
+            else
+            {
+                var blankAdt = BlankAdtFactory.CreateBlank("development", tile.TileX, tile.TileY);
+                File.WriteAllBytes(target, LkAdtWriter.Build(blankAdt));
+            }
+        }
+
+        return (staging, resolved, blank, skipped);
+    }
+
     private static CellCandidate? ResolveCandidate(
         LedgerRow row,
         IReadOnlyDictionary<string, (string Map, string DonorTile, DonorDihedralTransform Transform, float ZScale)> brushIdentity)
@@ -261,7 +422,10 @@ internal static class DonorBrushApplySupport
         return new ValidateGate(ok, report.Files, report.Passed, report.Failed, failing);
     }
 
-    private static McvtGate RunMcvtGate(string outDir, string baseDir)
+    private static McvtGate RunMcvtGate(
+        string outDir, string baseDir,
+        IReadOnlyDictionary<(int X, int Y), HashSet<int>>? writtenChunks = null,
+        IReadOnlySet<(int X, int Y)>? blankTiles = null)
     {
         var files = Directory.EnumerateFiles(outDir, "*.adt", SearchOption.TopDirectoryOnly)
             .OrderBy(static f => f, StringComparer.Ordinal).ToArray();
@@ -277,11 +441,24 @@ internal static class DonorBrushApplySupport
             // relative heights zero). Only chunks that were NOT inner-zero in the base and became
             // inner-zero in the output are the spike-fix defect signature. Comparing against the
             // base keeps the gate strict without flagging pre-existing terrain.
+            //
+            // Blank-base extension: a generated blank ADT is all-zero, so no chunk is an inner-zero
+            // signature (no outer vertex is non-zero) and the base set is empty. Writing one chunk
+            // into a blank tile legitimately duplicates its edge vertices into the 4-neighbour
+            // chunks, whose inner vertices stay zero; those neighbours are not defects. For a
+            // blank-base tile the gate therefore checks the inner-zero signature only on chunks that
+            // actually received a match. A written chunk with inner-zero is still a defect.
             string baseFile = Path.Combine(baseDir, Path.GetFileName(file));
             var baseSet = File.Exists(baseFile)
                 ? new HashSet<int>(AdtMcvtDumpSupport.AnalyzeFile(baseFile).InnerZeroChunks)
                 : new HashSet<int>();
-            int added = result.InnerZeroChunks.Count(i => !baseSet.Contains(i));
+            var (tx, ty) = ParseTileFromFile(file);
+            HashSet<int>? written = blankTiles?.Contains((tx, ty)) == true &&
+                writtenChunks is not null && writtenChunks.TryGetValue((tx, ty), out var set)
+                ? set
+                : null;
+            int added = result.InnerZeroChunks.Count(i =>
+                !baseSet.Contains(i) && (written is null || written.Contains(i)));
             newInnerZero += added;
 
             if ((result.NonFinite > 0 || added > 0) && failing is null)
@@ -291,15 +468,28 @@ internal static class DonorBrushApplySupport
         return new McvtGate(ok, files.Length, nonFinite, innerZero, newInnerZero, failing);
     }
 
+    private static (int X, int Y) ParseTileFromFile(string file)
+    {
+        string stem = Path.GetFileNameWithoutExtension(file);
+        string[] parts = stem.Split('_');
+        int tx = 0, ty = 0;
+        if (parts.Length >= 3)
+        {
+            _ = int.TryParse(parts[^2], NumberStyles.Integer, CultureInfo.InvariantCulture, out tx);
+            _ = int.TryParse(parts[^1], NumberStyles.Integer, CultureInfo.InvariantCulture, out ty);
+        }
+        return (tx, ty);
+    }
+
     private static DeterminismGate RunDeterminismGate(
-        Options options, IReadOnlyList<WdlTileSummary> tiles,
+        Options options, string baseRoot, IReadOnlyList<WdlTileSummary> tiles,
         IReadOnlyList<BrushTransferMatch> matches, Func<CellCandidate, float[]> resolve)
     {
         string temp = Path.Combine(options.Out, "_determinism");
         try
         {
             if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
-            DonorBrushTransfer.Apply(options.Base, tiles, matches, resolve, temp);
+            DonorBrushTransfer.Apply(baseRoot, tiles, matches, resolve, temp);
 
             var expected = Directory.EnumerateFiles(options.Out, "*", SearchOption.TopDirectoryOnly)
                 .Where(f => !string.Equals(Path.GetFileName(f), ReportName, StringComparison.OrdinalIgnoreCase))
@@ -327,10 +517,99 @@ internal static class DonorBrushApplySupport
         }
     }
 
+    /// <summary>
+    /// Measures the terrain that actually exists in each output ADT: chunks that received a match,
+    /// chunks still all-zero, absolute height min/max/span, and non-flat chunks (span > 0.01 yd).
+    /// A blank-base tile's baseline span is 0, so any non-zero span is created terrain.
+    /// </summary>
+    private static IReadOnlyList<TileStats> MeasureTiles(
+        string outDir, IReadOnlyList<WdlTileSummary> tiles,
+        IReadOnlyList<BrushTransferMatch> writtenMatches, IReadOnlyList<TileBase> blankTiles)
+    {
+        var blankSet = new HashSet<(int X, int Y)>(blankTiles.Select(t => (t.X, t.Y)));
+        var writtenByTile = writtenMatches
+            .GroupBy(m => (m.TargetX / 16, m.TargetY / 16))
+            .ToDictionary(g => g.Key, g => g.Select(m => (m.TargetX % 16, m.TargetY % 16)).Distinct().Count());
+
+        var stats = new List<TileStats>(tiles.Count);
+        foreach (var tile in tiles.OrderBy(t => t.TileY).ThenBy(t => t.TileX))
+        {
+            string file = Path.Combine(outDir, $"development_{tile.TileX}_{tile.TileY}.adt");
+            var adt = LkAdtReader.Read(File.ReadAllBytes(file), null, null, tile.TileX, tile.TileY);
+            float min = float.MaxValue, max = float.MinValue;
+            int nonFlat = 0, blank = 0;
+            foreach (var chunk in adt.Chunks)
+            {
+                if (chunk.Heights.Length == 0) continue;
+                float cmin = float.MaxValue, cmax = float.MinValue;
+                foreach (float h in chunk.Heights)
+                {
+                    float abs = chunk.BaseHeight + h;
+                    if (abs < min) min = abs;
+                    if (abs > max) max = abs;
+                    if (abs < cmin) cmin = abs;
+                    if (abs > cmax) cmax = abs;
+                }
+                if (cmax - cmin > 0.01f) nonFlat++;
+                if (Math.Abs(cmin) <= 0.01f && Math.Abs(cmax) <= 0.01f) blank++;
+            }
+
+            int written = writtenByTile.TryGetValue((tile.TileX, tile.TileY), out int w) ? w : 0;
+            bool isBlankBase = blankSet.Contains((tile.TileX, tile.TileY));
+            stats.Add(new TileStats(
+                $"{tile.TileX}_{tile.TileY}", written, blank,
+                min == float.MaxValue ? 0f : min,
+                max == float.MinValue ? 0f : max,
+                max == float.MinValue ? 0f : max - min,
+                nonFlat,
+                isBlankBase ? 0f : null));
+        }
+        return stats;
+    }
+
+    private static MatchStats MeasureMatches(IReadOnlyList<BrushTransferMatch> written)
+    {
+        var maes = written.Select(m => m.Candidate.HeightMaeYd).OrderBy(v => v).ToArray();
+        var nonIdentity = written
+            .Where(m => m.Candidate.Transform != DonorDihedralTransform.Identity)
+            .ToArray();
+        var transforms = nonIdentity
+            .GroupBy(m => m.Candidate.Transform.ToString().ToLowerInvariant())
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var nonIdentityMatches = nonIdentity
+            .Select(m => new WrittenNonIdentity(
+                $"{m.TargetX / 16}_{m.TargetY / 16}", m.TargetX % 16, m.TargetY % 16,
+                m.Candidate.Transform.ToString().ToLowerInvariant()))
+            .OrderBy(m => m.Tile, StringComparer.Ordinal)
+            .ThenBy(m => m.ChunkY).ThenBy(m => m.ChunkX)
+            .ToArray();
+
+        return new MatchStats(
+            written.Count,
+            nonIdentity.Length,
+            transforms,
+            nonIdentityMatches,
+            maes.Length == 0 ? 0f : maes[0],
+            maes.Length == 0 ? 0f : maes[^1],
+            maes.Length == 0 ? 0f : (float)maes.Average(v => (double)v),
+            Percentile(maes, 0.5),
+            Percentile(maes, 0.9));
+    }
+
+    private static float Percentile(float[] sorted, double p)
+    {
+        if (sorted.Length == 0) return 0f;
+        int index = (int)Math.Round((sorted.Length - 1) * p, MidpointRounding.AwayFromZero);
+        return sorted[Math.Clamp(index, 0, sorted.Length - 1)];
+    }
+
     private static void WriteReport(
         Options options, IReadOnlyList<LedgerRow> rows, AcceptSelection selection,
         IReadOnlyList<WdlTileSummary> tiles, int matches, int unresolved, int written, int skipped,
-        int conflicts, ValidateGate validate, McvtGate mcvt, DeterminismGate determinism, bool ok)
+        int conflicts, IReadOnlyList<TileBase> blankTiles, IReadOnlyList<TileBase> skippedTiles,
+        IReadOnlyList<TileStats> tileStats, MatchStats matchStats,
+        ValidateGate validate, McvtGate mcvt, DeterminismGate determinism, bool ok)
     {
         var payload = new
         {
@@ -351,6 +630,37 @@ internal static class DonorBrushApplySupport
             written,
             skipped,
             conflicts,
+            blankBaseTiles = blankTiles.Select(t => $"{t.X}_{t.Y}").ToArray(),
+            skippedBaseTiles = skippedTiles.Select(t => $"{t.X}_{t.Y}").ToArray(),
+            tileStats = tileStats.Select(s => new
+            {
+                tile = s.Tile,
+                chunksWritten = s.ChunksWritten,
+                chunksBlank = s.ChunksBlank,
+                minYd = s.MinYd,
+                maxYd = s.MaxYd,
+                spanYd = s.SpanYd,
+                nonFlatChunks = s.NonFlatChunks,
+                blankBaselineSpanYd = s.BlankBaselineSpanYd,
+            }).ToArray(),
+            matchStats = new
+            {
+                written = matchStats.Written,
+                nonIdentity = matchStats.NonIdentity,
+                nonIdentityTransforms = matchStats.NonIdentityTransforms,
+                nonIdentityMatches = matchStats.NonIdentityMatches.Select(m => new
+                {
+                    tile = m.Tile, chunkX = m.ChunkX, chunkY = m.ChunkY, transform = m.Transform,
+                }).ToArray(),
+                heightMaeYd = new
+                {
+                    min = matchStats.MaeMin,
+                    max = matchStats.MaeMax,
+                    mean = matchStats.MaeMean,
+                    median = matchStats.MaeMedian,
+                    p90 = matchStats.MaeP90,
+                },
+            },
             gates = new
             {
                 validate = new
@@ -451,7 +761,8 @@ internal static class DonorBrushApplySupport
         options = null;
         error = null;
         string? ledger = null, baseRoot = null, outDir = null, accept = null, inventory = null;
-        bool acceptAll = false, zScale = false;
+        bool acceptAll = false, zScale = false, blankMissing = false;
+        IReadOnlyList<(int X, int Y)>? tiles = null;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -472,11 +783,20 @@ internal static class DonorBrushApplySupport
                 case "--inventory":
                     if (!Next(args, ref i, out inventory)) { error = "--inventory needs a value"; return false; }
                     break;
+                case "--tiles":
+                    if (!Next(args, ref i, out var tilesValue)) { error = "--tiles needs a value"; return false; }
+                    if (!DonorBrushMatchSupport.TryParseTiles(tilesValue, out var parsedTiles, out var tilesError))
+                    { error = tilesError; return false; }
+                    tiles = parsedTiles;
+                    break;
                 case "--accept-all":
                     acceptAll = true;
                     break;
                 case "--z-scale":
                     zScale = true;
+                    break;
+                case "--blank-missing":
+                    blankMissing = true;
                     break;
                 default:
                     error = $"Unknown option '{args[i]}'";
@@ -502,7 +822,7 @@ internal static class DonorBrushApplySupport
         }
 
         options = new Options(ledger!, baseRoot!, outDir!, accept, acceptAll, zScale,
-            inventory ?? DefaultInventory);
+            inventory ?? DefaultInventory, tiles, blankMissing);
         return true;
     }
 

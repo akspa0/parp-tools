@@ -5,6 +5,18 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **315 US2 P5b no-ADT transfer proof — COMPLETE · 2026-12-12.** [P5b receipt](../specs/315-donor-brush-matcher/evidence/p5b-no-adt-transfer-2026-12-12.md).
+  The US2 8-tile run used tiles that all already had real ADTs; this is the first transfer where the
+  donor supplies terrain that did not exist. `brush-apply` gained `--tiles` and `--blank-missing`
+  (blank LK base via `BlankAdtFactory.CreateBlank` + `LkAdtWriter.Build`, never silent). 10 tiles with
+  **no base ADT at all** (`36_20, 38_42, 15_38, 22_20, 35_20, 41_41, 26_36, 27_36, 35_43, 36_19`;
+  2,169 unique / 16 non-identity matches): 25 brushes / 2,206 members / 59 disambiguated; **2,196
+  matches written**, 26 edge-conflict skips; every tile non-flat (span 279.278–1188.212 yd, blank
+  baseline 0.000 yd); 3 written non-identity (`flipx` 2, `rot90` 1); `adt validate` 10/10; mcvt
+  newInnerZero=0 (gate extended to check only written chunks on a blank base); two-run SHA-256 10/10
+  identical. The 85 null-field rows in the US2 grouped ledger resolve 85/85 through brush identity —
+  no grouper fix needed. Build 0 errors; focused tests 68/68. Operator G5 viewer proof owed.
+
 - **315 US3 P7 fractal lane (T024–T026) — COMPLETE · 2026-12-12.** [P7 receipt](../specs/315-donor-brush-matcher/evidence/p7-fractal-2026-12-12.md).
   `DonorFractalFitter` (fbm/ridged/domainwarp-fbm, fixed 13-candidate grid, least-squares
   `a·field + b + c·u + d·v` fit, WDL-anchor MAE + minimap luminance proxy) + `brush-fractal` CLI
