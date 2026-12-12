@@ -79,7 +79,32 @@ gates (Spec 315 validate/mcvt/determinism) must pass unchanged.
 archive; all transferred heights match the direct-MPQ path within 0.0001 yd; the alpha-era and
 Cata-split donor paths produce the same normalized lattice the direct readers produce today.
 
-### US4 · P1 · Reconstruct complete tiles in every terrain-attached field
+### US4 · P1 · The complete signal corpus — every mask, every loss, every name
+
+The store gathers **all the signals from the ADTs and minimaps that can be gathered**, so any
+future effort — ML models, minimap decompilation/segmentation, reconstruction — pulls from one
+complete corpus. Beyond terrain this includes, guided by the old v50.1/v60 dataset plans:
+
+- **Object masks at two levels**: individual objects (one mask per placed object) and whole
+  ADT tiles with objects (composite object masks), plus the object-visibility/occlusion chain
+  from the prior stores.
+- **WL\* liquid masks** and every liquid signal (MCLQ/MH2O instances, heights, types).
+- **All the loss/mask data from the previous v50/v60 stores** — the training-weight masks
+  (terrain shadow, normal validity, liquid, object coverage) stored as data so nothing has to
+  be rendered after the fact to rebuild a training loss.
+- **DBC-enriched metadata everywhere possible**: texture IDs resolved through TileSet/Layer
+  DBCs, alpha mask layer semantics, area IDs through AreaTable, liquid types through
+  LiquidType.dbc, map/fog/light references — rich, identifiable metadata, not bare integers.
+- Minimap tile bytes at every era, preparing the minimap decompiler/segmentation tooling.
+
+All of it is addressable from a **single request object** into Zarr + embeddings: state what
+'object' you want and it resolves down to the terrain cell it sits on.
+
+**Test** every signal in the old v50.1/v60 signal catalogs has an addressed equivalent or a
+recorded absence reason; an object request resolves to its mask, its placement row and the
+terrain cell it covers; texture IDs resolve to DBC-identified names.
+
+### US5 · P1 · Reconstruct complete tiles in every terrain-attached field
 
 Reconstruction output is the **complete ADT tile**: terrain plus MCCV vertex colour,
 MCLY/MCAL texture layers and MDDF/MODF placements — never terrain alone (operator directive
@@ -127,9 +152,27 @@ their source bytes; a texture-signature query returns the tiles containing that 
 - **FR06** The archive is additive across revisions: a new client or re-harvest adds a revision;
   consumers pin a revision and old revisions stay readable. Operator owns harvest runs, model
   work and long jobs; the harvester must be resumable and bounded per era.
-- **FR07** Existing readers/writers stay frozen; the archive is a new layer above them
-  (library-first: ingest/serve in `WowViewer.Core.IO`, harvest CLIs in `tools/`, embedding
-  inference under `data-harvester/` with its uv environment).
+- **FR07** Signal completeness: the store contains every signal the old v50.1/v60 dataset plans
+  defined — terrain heights (`height_257`, `ground_intent_height_257`), normals + validity,
+  `wdl_outer_17`/`wdl_inner_16`, `minimap_rgb`, `terrain_shadow_256`, `mcly_texture_ids` /
+  `mcly_layer_mask` / `alpha_256`, MCCV, `mcnk_flags_16` / `hole_mask_16`, `signal_class`,
+  liquid instances and masks (WL\* lanes), MDDF/MODF placements with resolved names, object
+  masks at object and tile level (occlusion chain: `object_filtered_mask` →
+  `object_precise_mask` → `object_mask`), object-capture library rows, and the training loss /
+  weight masks — each present or recorded-absent per row. This is the complete corpus future ML
+  models and the minimap decompiler/segmentation lane pull from.
+- **FR08** DBC-enriched metadata: texture IDs, alpha mask layers, area IDs, liquid types and
+  map/light references resolved through the clients' own DBC data into named, identifiable
+  metadata, not bare integers.
+- **FR09** TensorStore and its Zarr v3 driver run in **Python** (the data-harvester uv
+  environment). No C# TensorStore plugin (operator directive 2026-12-12 — this overrides the
+  workspace's C# data-tooling default for this spec). C# frozen readers decode client data and
+  hand records to the Python store writer over the established stream protocol; embedding-Gemma
+  fine-tuning follows the unsloth training guide against the operator's on-disk model library
+  (operator-owned runs).
+- **FR10** Existing readers/writers stay frozen; the archive is a new layer above them. Embedding
+  inference and training live under `data-harvester/`; harvest CLIs that decode client formats
+  stay in `tools/` and stream to the store.
 
 ## Success criteria
 
@@ -151,7 +194,15 @@ their source bytes; a texture-signature query returns the tiles containing that 
   areas/flags, holes, normals, shadows, minimaps, WDT/WDL, era-extras such as 0.5.3 PM4/MPR
   companions) — not the entire MPQ contents (audio, models, UI art stay out of scope).
 - Embeddings use the embedding-Gemma model family (as already assumed by Spec 313's US3);
-  inference runs in the Python harvester environment, storage/serve in C#.
-- The old v50/v60 zarr datasets are not migrated; the archive is built fresh from clients.
+  TensorStore and its Zarr v3 driver run in Python under `data-harvester/` (operator directive
+  2026-12-12 — no C# TensorStore plugin). Fine-tuning follows the unsloth guide against the
+  operator's on-disk model library; training runs are operator-owned.
+- The old v50/v60 zarr datasets are not migrated; the archive is built fresh from clients,
+  with their signal catalogs (including loss masks) as the completeness baseline (FR07).
+- Minimap decompiler/segmentation tooling is a follow-up lane the corpus must support; building
+  it is not in this spec's scope.
+- Old v50.1/v60 dataset plans (Spec 109 clean-room, v50 signal catalog, v60 unified stores,
+  object-sieve library, clean-signal loss lanes) are the guidance references for signal naming
+  and completeness.
 - Material/texture *transfer quality*, learned refinement (Spec 314) and live acceptance remain
   outside this spec; this spec delivers the source archive and its retrieval.
