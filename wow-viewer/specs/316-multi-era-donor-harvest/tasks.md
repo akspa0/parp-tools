@@ -1,0 +1,181 @@
+# Tasks — Spec 316 Multi-Era Donor Harvest
+
+**Generated 2026-12-12** from [plan.md](plan.md), [research.md](research.md),
+[data-model.md](data-model.md), [contracts/](contracts/) and [quickstart.md](quickstart.md).
+Binding amendments: **A1** texture-PNG lane, **A2** verified data only (fail-closed ingest
+verification gate). `[x]` requires a §9.2 receipt (files, commands + exit status,
+criterion→evidence with real output). Operator owns harvest runs, GPU training and long jobs.
+
+## Phase 1 — Setup
+
+- [ ] T001 Create the `data-harvester/src/harvester/v316/` package skeleton (`__init__.py`,
+      `contracts.py`, `store.py`, `stream.py`, `addressing.py`, `verify.py`, `correlate.py`,
+      `embed.py`) and `data-harvester/tests/v316/` with a fixture builder for synthetic
+      era-format ADTs (alpha headerless, LK monolithic, Cata split).
+- [ ] T002 [P] Define the archive layout constants and revision registry in
+      `data-harvester/src/harvester/v316/contracts.py` per [data-model.md](data-model.md) §1
+      (`ArchiveRevision.build_id`, `ArchiveRevision.revision`, `ArchiveRevision.source_fingerprint`).
+- [ ] T003 [P] Add the CLI entry points `data-harvester/scripts/v316_dataset.py`
+      (`build`, `finalize`, `verify`, `fetch`, `correlate`, `embed`, `query`) with dry-run
+      defaults and PowerShell-7-compatible help per [quickstart.md](quickstart.md).
+- [ ] T004 [P] Add the C# `DonorArchiveAddress` mirror (build/map/tile/chunk/kind parsing) in
+      `wow-viewer/src/core/WowViewer.Core.IO/Maps/DonorArchiveAddress.cs` with unit tests; the
+      C# side reads the archive through the plain-file Zarr v3 reader only (FR09 — no
+      TensorStore binding).
+
+## Phase 2 — Foundational (blocks every user story)
+
+- [ ] T005 Implement the `D316` frame reader/writer in
+      `data-harvester/src/harvester/v316/stream.py` per [contracts/ingest.md](contracts/ingest.md)
+      (length-prefixed frames, source path + sha256 + address + payload), with round-trip tests.
+- [ ] T006 Implement the TensorStore Zarr v3 store writer in
+      `data-harvester/src/harvester/v316/store.py`: dense `[64,64]` tile grid, `[1,1,…]` chunk
+      dims, per-chunk kinds add a `256` dim; staging + atomic publication per
+      [research.md](research.md) R2/R3; `catalog.parquet` index rows per
+      [data-model.md](data-model.md) §2 (`CatalogRow.build_id`, `CatalogRow.map`,
+      `CatalogRow.tile`, `CatalogRow.chunk`, `CatalogRow.kind`, `CatalogRow.sha256`).
+- [ ] T007 Implement the **A2 verification gate** in `data-harvester/src/harvester/v316/verify.py`:
+      structural (sizes/offsets in bounds, declared counts match payloads), round-trip
+      (decode→re-encode→byte-compare where the format allows), plausibility (heights in world
+      bounds; `posX = (32−tileY)·533.333`, `posY = (32−tileX)·533.333`; reject denormal/garbage
+      floats — the 2026-12-12 MCNK header bug class), cross-signal (MCVT vs native WDL anchors,
+      MCNR unit normals, MCLY count vs `nLayers`, MCCV = 580 bytes, hole masks vs flags).
+      Fail-closed: a failing signal is recorded absent with the failing check named
+      ([data-model.md](data-model.md) §3 `SignalObject.verification_state`).
+- [ ] T008 Implement the addressing resolver in `data-harvester/src/harvester/v316/addressing.py`
+      per [contracts/addressing.md](contracts/addressing.md): address grammar, O(1) array-index
+      resolution, `fetch` returning payloads + metadata + raw custody bytes.
+- [ ] T009 [P] Implement the plain-file Zarr v3 reader (Python) used by `verify --no-source-reads`
+      and by the C# mirror's test oracle; prove byte-identical reads against TensorStore.
+- [ ] T010 Gate: synthetic round-trip writes and reads one address through TensorStore and the
+      plain-file reader with identical bytes; A2 gate rejects a deliberately corrupted fixture
+      (wrong-offset base height → denormal) with the failing check named. Receipt required.
+
+## Phase 3 — US1 (P1) · Harvest every era once, completely, resumably
+
+- [ ] T011 [US1] Implement the exporter inventory in
+      `data-harvester/src/harvester/v316/inventory.py`: enumerate every map, WDT, root/split ADT,
+      WDL and map-attached asset per client root; emit the accounting ledger
+      ([data-model.md](data-model.md) §4 `HarvestManifest` rows) with absent-with-reason entries.
+- [ ] T012 [US1] Wire the C# frozen readers to the `D316` stream for the three era families
+      (alpha 0.5.3, LK 2.0.1/3.0.1/3.3.5, Cata split 4.0.1) in
+      `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DonorArchiveExportSupport.cs`; the
+      measured MCNK header layout (posX 0x68, posY 0x6C, posZ 0x70) governs every era.
+- [ ] T013 [US1] Implement resume/publication in `store.py`: content-addressed skip, staging
+      directory, atomic replace, interrupted-run recovery per [contracts/ingest.md](contracts/ingest.md)
+      §resume; a killed run must resume with `objects_written ≈ 0` for completed tiles.
+- [ ] T014 [US1] Implement the per-harvest verification report (A2): per-signal
+      verified/rejected/absent-with-reason counts with named evidence, written beside the
+      manifest.
+- [ ] T015 [US1] Bounded real run: 0.5.3 (hardest era) on a bounded tile set end to end
+      (exporter → stream → ingest → finalize → `fetch`); direct address returns exact source
+      bytes; killed-run resume proven. Operator-run command prepared, not executed.
+- [ ] T016 [US1] Full harvest of all seven revisions (0.5.3, 2.0.1, 8303, 8334, 8391, 3.3.5,
+      4.0.1) — **operator-owned run**; receipt records per-build accounting sums and the
+      verification report.
+
+## Phase 4 — US2 (P1) · Address any chunk/tile/signal; correlate every map pair
+
+- [ ] T017 [US2] Implement the single request object in `addressing.py` per
+      [contracts/addressing.md](contracts/addressing.md) §request-object: exact address,
+      object selector (resolves placement row + texture PNGs + mask rows + terrain cell),
+      embedding selector; response always names the resolved terrain address.
+- [ ] T018 [US2] Implement correlation stage 1 (candidate generation) in
+      `data-harvester/src/harvester/v316/correlate.py`: WDL hash + minimap hash candidates per
+      map pair, persisted per [contracts/correlation.md](contracts/correlation.md) `pairs`.
+- [ ] T019 [US2] Implement correlation stage 2 (chunk verification): per-chunk MCVT comparison
+      under all 8 D4 transforms with fitted Z scale, joined with AreaID + MCNK flag evidence;
+      persisted `chunk-matches` rows ([data-model.md](data-model.md) §6 `ChunkMatch`).
+- [ ] T020 [US2] Implement correlation stage 3 (PasteBlock aggregation): contiguous block
+      growth that **splits on transform/scale mismatch** — a block never mixes fitted and
+      unfitted chunks (315 A1 as a validation rule); persisted `blocks`
+      ([data-model.md](data-model.md) §7 `PasteBlock`).
+- [ ] T021 [US2] Implement `correlate-query` (blocks by map pair, by target tile, by donor
+      tile) and prove the known Emerald Dream → Development paste pairs are returned with
+      transform and Z scale; no block mixes transforms. Receipt required.
+
+## Phase 5 — US2b (P1) · Find donor terrain by meaning
+
+- [ ] T022 [US2b] Implement the embedding index in `data-harvester/src/harvester/v316/embed.py`:
+      L2-normalized vectors keyed by `model_key = model@revision#finetune_run`, exact
+      brute-force search, explicit units per [research.md](research.md) R14; entries per
+      [data-model.md](data-model.md) §8 `EmbeddingEntry`.
+- [ ] T023 [US2b] Implement the embedding query path in `addressing.py` (top-k with scores,
+      never authorizing writes, never suppressing exact matches) and the cold-restart identity
+      test.
+- [ ] T024 [US2b] Prepare the unsloth fine-tune lane for the on-disk embedding model
+      (`J:\fresh\models\LLM\`): dataset export from the archive, training script under
+      `data-harvester/scripts/`, new `model_key` on completion — **operator-owned GPU run**;
+      the base embedding space is never mutated.
+- [ ] T025 [US2b] Gate: warm query p95 < 1 s over the full archive; identical results after a
+      cold restart; exact-match authority preserved. Receipt required.
+
+## Phase 6 — US3 (P1) · Reconstruct any era's map from the archive alone
+
+- [ ] T026 [US3] Implement archive-only reconstruction in
+      `data-harvester/src/harvester/v316/replay.py`: terrain + requested map-attached bits from
+      archive reads only; zero donor MPQ/loose/raw reads (enforced by `verify --no-source-reads`).
+- [ ] T027 [US3] Prove byte parity against the direct-from-client reference for the pinned
+      revision and pass the Spec 315 gates (validate/mcvt/determinism) unchanged. Receipt
+      required.
+
+## Phase 7 — US4 (P1) · The complete signal corpus
+
+- [ ] T028 [US4] Implement the FR07 kind set in the exporter + store: all 29 v50 catalog
+      signals + v60 additions (loss/weight masks, object occlusion chain, `signal_class`,
+      placements) per [data-model.md](data-model.md) §13; every kind present or
+      recorded-absent with a reason (the six recorded gaps stay recorded, never zero-filled).
+- [ ] T029 [US4] Implement object masks at both levels (per-object and per-tile composite) and
+      the WL* liquid mask lanes; each mask passes the A2 gate before write.
+- [ ] T030 [US4] Implement DBC-enriched metadata (FR08): texture IDs, alpha layer semantics,
+      area IDs, liquid types, map/light references resolved through the clients' DBC data into
+      `dbc/<build_id>/<table>.parquet` name tables ([data-model.md](data-model.md) §9
+      `DbcNameTable`).
+- [ ] T031 [US4] Implement the texture-PNG lane (A1): tileset + object textures decoded to PNG,
+      content-addressed, raw BLP retained, `has_alpha` measured per texture
+      ([data-model.md](data-model.md) §7 `TextureAsset`); alpha-preserving decode path measured
+      or `has_alpha=false` recorded.
+- [ ] T032 [US4] Gate: FR07 baseline coverage report — every kind present or recorded-absent
+      with a reason; FR03 accounting sums to the exporter inventory. Receipt required.
+
+## Phase 8 — US5 (P1) · Complete tiles in every terrain-attached field
+
+- [ ] T033 [US5] Extend the whole-tile transfer pipeline to carry MCCV + MCLY/MCAL textures +
+      MDDF/MODF placements (315 A2) using the Spec 311 T042 donor-conversion path and
+      unified-merge 28-field precedence; output tiles pass the A2 gate.
+- [ ] T034 [US5] Wire the PM4/MPRR terrain-recovery lane (315 A3, Spec 306) as the donor source
+      for tiles the ADT corpora cannot supply (e.g. `22_49`); PM4 provenance recorded per tile.
+- [ ] T035 [US5] Gate: a reconstructed complete tile carries terrain, MCCV, texture layers and
+      placements that byte-match the donor reference; a PM4-sourced tile records provenance and
+      passes the same completeness check. Receipt required.
+
+## Phase 9 — Polish & cross-cutting
+
+- [ ] T036 [P] Update `specs/STATUS.md`, `memory-bank/activeContext.md` and `progress.md` with
+      the landed phases and receipts.
+- [ ] T037 [P] Document the operator runbook (harvest, correlate, embed, replay) in
+      `wow-viewer/docs/` with PowerShell 7 commands and the zero-source-read proof procedure.
+- [ ] T038 Final audit: every `[x]` has a §9.2 receipt; every FR01–FR10 + A1/A2 traceable to a
+      landed task; no C# TensorStore references anywhere.
+
+## Dependencies
+
+- Phase 2 blocks all user stories (store + stream + A2 gate + addressing).
+- US1 (harvest) blocks US2/US2b/US3/US4/US5 (they read the archive).
+- US2 (correlations) blocks the A4 minimap block sweep and US5's paste-region selection.
+- US2b (embeddings) is independent of US2 but needs US1's data.
+- US3 (replay) needs US1 + US2; US4 needs US1; US5 needs US1 + US4 (fields) + US2 (regions).
+
+## Parallel opportunities
+
+- T002/T003/T004 (setup) in parallel.
+- T009 (plain-file reader) parallel with T006/T007.
+- T018/T019/T020 are sequential (pipeline stages); T022 (embedding index) parallel with them.
+- T028/T029/T030/T031 (corpus lanes) parallel once T006/T007 land.
+- T036/T037 parallel at the end.
+
+## MVP scope
+
+Phase 1 + Phase 2 + US1 bounded run (T015): a verified, resumable, directly addressable
+single-era archive slice — the first slice that can be built and proven without any
+operator-owned long run.
