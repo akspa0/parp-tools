@@ -268,7 +268,10 @@ internal static class DonorBrushApplySupport
     {
         ArgumentNullException.ThrowIfNull(row);
         ArgumentNullException.ThrowIfNull(selection);
-        if (selection.AcceptAll) return row.BrushId is not null;
+        // --accept-all is proof-only: accept every row that carries a transfer payload, not just
+        // brush members. The unique (single-chunk) matches are the bulk of the corpus and were
+        // silently skipped before, which made a "full corpus" run write only the grouped subset.
+        if (selection.AcceptAll) return row.BrushId is not null || row.DonorMap is not null;
         if (selection.AcceptedRows.Contains(index)) return true;
         return row.BrushId is not null && selection.AcceptedBrushes.Contains(row.BrushId);
     }
