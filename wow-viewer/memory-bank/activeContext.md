@@ -1,22 +1,27 @@
 # Active Context — wow-viewer
 
-**Updated 2026-12-11.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
+**Updated 2026-12-12.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes
 
-- **315 US2 Step 2 (T018–T021) — PAUSED for security restart · 2026-12-12.**
-  [Handoff](../output/tmp/handoffs/2026-12-12-spec315-us2-step2-paused.md). Code written, build exit 0,
-  focused tests **12/13**; bounded real run NOT executed; no receipt, no `tasks.md` boxes marked.
-  Landed: `OriginalDonorReview.Resolve(CellCandidate)` + `ApplyScale`; `WdlCellTransfer` internal
-  helpers (`Local`/`Owners`/`FillMixedParity`/`VerifyMeshReadBack`, `Preview` unchanged);
-  `DonorBrushTransfer` (selective `PatchTileTerrainFromHeight257`, edge conflicts, read-back, WDT/WDL);
-  `AdtMcvtDumpSupport.AnalyzeFile` gate; `brush-apply` CLI + `Program.cs` wiring; three test files.
-  **Open failure:** `DonorBrushTransferTests.ApplyWritesMatchedChunkPreservesOthersAndIsDeterministic`
-  — non-target chunk 2 vertex 8 changed 9→1; suspected `ReadDevelopmentAdtHeight257` →
-  `PatchTileTerrainFromHeight257` round-trip is not identity for a non-planar base lattice. Next:
-  probe the round-trip, fix or relax the assertion, re-run to 13/13, then the 8-tile `--accept-all
-  --z-scale` run + gates.
+- **315 US3 P7 fractal lane (T024–T026) — COMPLETE · 2026-12-12.** [P7 receipt](../specs/315-donor-brush-matcher/evidence/p7-fractal-2026-12-12.md).
+  `DonorFractalFitter` (fbm/ridged/domainwarp-fbm, fixed 13-candidate grid, least-squares
+  `a·field + b + c·u + d·v` fit, WDL-anchor MAE + minimap luminance proxy) + `brush-fractal` CLI
+  emitting `fractal-candidates.json` only. Bounded run on `32_24, 41_23, 62_63, 36_22` (highest
+  `absent` tiles with a base ADT): 52 candidates, **0 accepted / 52 rejected at 8 yd** (best 31.168 yd
+  on `62_63`), 13/39 at 40 yd; two-run SHA-256 identical; zero `.adt` written. Build 0 errors;
+  `DonorFractal` tests 8/8; US2 filter 58/58. **Next:** T022/T023 `brush-fill` still blocked on Spec
+  313's C# Zarr reader (no Zstd decoder; `ZarrTileDatasetLoader.LoadTile` throws). Operator G5 viewer
+  proof of `us2-transfer/` still owed.
+
+- **315 US2 Step 2 (T018–T021) — COMPLETE · 2026-12-12.** [P5 receipt](../specs/315-donor-brush-matcher/evidence/p5-transfer-2026-12-12.md).
+  The paused handoff's open failure was a bad test fixture (per-chunk lattices whose shared edges
+  disagreed), not a production defect; the fixture was rebuilt from one consistent global lattice.
+  Bounded 8-tile run: 32 brushes / 949 members / 85 disambiguated; **945 matches written**, 4
+  edge-conflict skips; `adt validate` 8/8; mcvt nonFinite 0 / newInnerZero 0 (62 pre-existing base
+  inner-zero chunks preserved); determinism 10/10 identical; 5/8 tiles changed. Build 0 errors;
+  focused tests **58/58** (re-verified 2026-12-12).
 
 - **315 US1 + US2 landed · 2026-12-12** [S1](../specs/315-donor-brush-matcher/evidence/p0-mirror-pair-2026-12-12.md) · [S2](../specs/315-donor-brush-matcher/evidence/full-corpus-sweep-2026-12-12.md) · [P5](../specs/315-donor-brush-matcher/evidence/p5-transfer-2026-12-12.md).
   US1 (T001–T014): `brush-match` CLI, exact GCD shape prefilter, affine Z fit, section windows and
@@ -458,7 +463,17 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Next bounded action
 
-**Correct next step (operator's actual request, NOT done yet): harvest texture and alpha-mask layer
+**Spec 315 US3 P7 (fractal lane) is complete at the source/evidence level.** T024–T026 landed:
+`DonorFractalFitter` + `brush-fractal` CLI emitting `fractal-candidates.json` only. The honest result
+is that a 13-candidate smooth-noise grid does **not** fit real terrain at 8 yd (best 31.168 yd on
+`62_63`), so the lane stays opt-in and threshold-gated. **Next bounded step:** T022/T023 `brush-fill`
+is blocked on Spec 313's C# Zarr reader (no Zstd decoder in the solution;
+`ZarrTileDatasetLoader.LoadTile` throws `NotImplementedException`), and T027/T029 are blocked behind
+it. The unblocked 315 work is therefore operator-owned: G5 viewer proof of `us2-transfer/`, plus a
+decision on the default `--threshold-mae` and on aligning `brush-library.json` with the existing
+terrain-art prefab family ids (open ADR fork).
+
+**Epic 311 texture/alpha harvest (operator's earlier request, NOT done yet): harvest texture and alpha-mask layer
 data (MTEX names + per-MCNK MCLY layers + MCAL alpha) from `original_development` and apply it into the
 single merged LK ADT set.** The output stays a single LK root ADT; do NOT write split `_tex0`/`_obj0`/`_obj1`
 or Cataclysm files. Start from `original_development` root ADTs (per-tile `development_<x>_<y>.adt`), read

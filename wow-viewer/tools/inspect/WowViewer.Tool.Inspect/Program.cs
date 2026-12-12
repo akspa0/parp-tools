@@ -62,6 +62,9 @@ switch (area)
 	case "brush-apply":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushApplySupport.Run(tail);
 		break;
+	case "brush-fractal":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushFractalSupport.Run(tail);
+		break;
 	case "archive":
 		RunArchive(tail);
 		break;
@@ -10573,6 +10576,7 @@ static void ShowUsage()
 	Console.WriteLine("  wowviewer-inspect rosetta-pm4-match <pm4Path> --library <libraryJsonPath> [--legacy-adt <adtPath>] [--output <report.json>] [--tolerance <float>] [--top-k <int>]");
 	Console.WriteLine("  wowviewer-inspect rosetta-synthesize-companions <pm4Dir> --output <adtDir> [--map <mapName>] [--texture <tex>] [--report <provenance.json>] [--split-obj0] [--overwrite]");
 	Console.WriteLine("  wowviewer-inspect terrain-generate-templated --output <dir> [--map-name <name>] [--theme garden|elwynn|cobblestone|dunmorogh|barrens|ashenvale] [--rows <n>] [--cols <n>] [--start-x <n>] [--start-y <n>] [--plaza-spacing <n>] [--overwrite]");
+	Console.WriteLine("  wowviewer-inspect brush-fractal --region <tx_ty[,tx_ty...]> --original-root <dir> [--out <dir>] [--threshold-mae <yd>] [--generators fbm,ridged,domainwarp-fbm] [--seed <n>]");
 }
 
 static Pm4SegmentExportFile AssertSinglePm4ExportFile(Pm4SegmentExportRun exportRun, string input)

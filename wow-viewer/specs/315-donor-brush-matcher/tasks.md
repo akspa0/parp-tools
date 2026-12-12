@@ -72,10 +72,11 @@ are sparse per tile (≤6), so the transfer proof uses the highest-coverage base
 - Bounded real run on the 8 tiles; receipt under `evidence/p5-transfer-*.md`; provenance rows
   extended per `data-model.md`.
 
-**Step 2 status (2026-12-12, PAUSED for security restart):** code landed — `OriginalDonorReview.Resolve(CellCandidate)`/`ApplyScale`, `WdlCellTransfer` internal helpers, `DonorBrushTransfer` (selective `PatchTileTerrainFromHeight257`), `AdtMcvtDumpSupport.AnalyzeFile`, `brush-apply` CLI + `Program.cs` wiring, three test files. Build exit 0; focused tests 12/13. Open: `DonorBrushTransferTests` non-target chunk 2 vertex 8 changed 9→1 (suspected `ReadDevelopmentAdtHeight257`→`PatchTileTerrainFromHeight257` round-trip not identity for a non-planar base lattice). Bounded real run + gates NOT executed; no receipt; T018–T021 boxes intentionally unmarked. Handoff: [`output/tmp/handoffs/2026-12-12-spec315-us2-step2-paused.md`](../../output/tmp/handoffs/2026-12-12-spec315-us2-step2-paused.md).
+**Step 2 status (2026-12-12, COMPLETE):** the paused handoff's single failing test was a fixture defect — each chunk's 145 vertices were built independently, so shared chunk edges disagreed and re-sampling rewrote a non-target chunk. Rebuilt from one consistent global lattice; the production path was correct. Bounded 8-tile run + gates passed; receipt [`evidence/p5-transfer-2026-12-12.md`](evidence/p5-transfer-2026-12-12.md). Focused tests 58/58. Handoff retained as history: [`output/tmp/handoffs/2026-12-12-spec315-us2-step2-paused.md`](../../output/tmp/handoffs/2026-12-12-spec315-us2-step2-paused.md).
 
-**Deferred:** MCLY/MCAL decode (texture disambiguation), `--from-datastore` (Spec 313), fractal
-lane, full-corpus transfer. See [`adr-315-brush-matching-2026-12-12.md`](../../docs/architecture/adr-315-brush-matching-2026-12-12.md).
+**Deferred:** MCLY/MCAL decode (texture disambiguation), `--from-datastore` (Spec 313),
+full-corpus transfer. The fractal lane landed in Phase 5 (T024–T026). See
+[`adr-315-brush-matching-2026-12-12.md`](../../docs/architecture/adr-315-brush-matching-2026-12-12.md).
 
 ## Phase 4 — US2: Operator reviews and accepts matches; transfer + brush library (P3, P5)
 
@@ -108,9 +109,11 @@ writes no ADT without review.
 
 - [ ] T022 [US3] Implement `brush-fill` CLI resolving `absent` cells from the zarr corpus behind `--from-datastore` (Spec 313 reader; file fallback only for tests) per `contracts/cli.md` in `tools/inspect/WowViewer.Tool.Inspect/DonorBrushFillSupport.cs`
 - [ ] T023 [P] [US3] Unit-test fill provenance labelling (`corpus-fill`) and gate integration in `tests/WowViewer.Core.Tests/DonorBrushFillTests.cs`
-- [ ] T024 [US3] Implement `brush-fractal` candidate fitting (fBm/ridged/domain-warp family, seed + params, reconstruction MAE vs WDL anchors + minimap luminance proxy per `data-model.md` `FractalCandidate`) in `src/core/WowViewer.Core.IO/Maps/DonorFractalFitter.cs`; heights-only, no liquid/objects/textures
-- [ ] T025 [P] [US3] Unit-test the fitter (analytic plane/curvature reconstruction, threshold rejection) in `tests/WowViewer.Core.Tests/DonorFractalFitterTests.cs`
-- [ ] T026 [US3] Bounded no-donor region run + receipt; candidates above threshold rejected, never fabricated
+- [x] T024 [US3] Implement `brush-fractal` candidate fitting (fBm/ridged/domain-warp family, seed + params, reconstruction MAE vs WDL anchors + minimap luminance proxy per `data-model.md` `FractalCandidate`) in `src/core/WowViewer.Core.IO/Maps/DonorFractalFitter.cs`; heights-only, no liquid/objects/textures
+- [x] T025 [P] [US3] Unit-test the fitter (analytic plane/curvature reconstruction, threshold rejection) in `tests/WowViewer.Core.Tests/DonorFractalFitterTests.cs`
+- [x] T026 [US3] Bounded no-donor region run + receipt; candidates above threshold rejected, never fabricated
+
+**Phase 5 / US3 receipt (2026-12-12):** [`p7-fractal-2026-12-12.md`](evidence/p7-fractal-2026-12-12.md). T024–T026 landed: `DonorFractalFitter` (fbm/ridged/domainwarp-fbm, 13-candidate fixed grid, least-squares `a·field + b + c·u + d·v` fit, WDL-anchor MAE + minimap luminance proxy), 8/8 `DonorFractal` tests, `brush-fractal` CLI emitting `fractal-candidates.json` only. Bounded run on `32_24, 41_23, 62_63, 36_22` (highest-`absent` tiles with a base ADT): 52 candidates, 0 accepted / 52 rejected at the default 8 yd threshold (best 31.168 yd on `62_63`); 13 accepted / 39 rejected at 40 yd. Two-run SHA-256 identical (`6D74FA05…DAE8F7`); zero `.adt` written; base ADT hashes unchanged. Build 0 errors; US2 filter 58/58. **T022/T023 remain blocked** on Spec 313's C# Zarr reader — `ZarrTileDatasetLoader.LoadTile` throws `NotImplementedException` and the solution has no Zstd decoder, so corpus fill cannot precede fractal on real regions yet. Operator G5 viewer proof owed.
 
 ## Phase 6 — Polish & cross-cutting
 
