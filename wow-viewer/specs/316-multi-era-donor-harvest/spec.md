@@ -38,7 +38,25 @@ partial revision as complete.
 (Cataclysm) and an alpha-format tile (0.5.3). Each discrepancy must be traceable to the source
 digest. A killed harvest must resume without re-reading completed tiles.
 
-### US2 · P1 · Find donor terrain by meaning, not by scanning MPQs
+### US2 · P1 · Address any chunk, tile or signal directly — and correlate every map pair
+
+The archive is the consolidation layer: **entire ADTs, chunks and terrain cells stored as
+separately identifiable, searchable, copyable data**, with all the data signals from the
+original files. The operator can ask for MCNK (3,5) from `Expansion01_34_35` on the 2.0.1
+build and get just that chunk's WDL data, or just that tile, or just that chunk, plus every
+signal recorded from the source files. Beyond direct addressing, the store **pre-correlates
+every map against every other map**: MCVT + WDL data pairs are matched across all maps and
+builds (all 8 D4 transforms and Z-scale fits), so paste relationships are queryable without
+re-running a sweep. Harvesting is multi-threaded and Zarr-first: MPQ reading is doggedly slow,
+so everything lands in the store once, and every later pass (cell matching, minimap block
+discovery, reconstruction) reads the store, not the archives.
+
+**Test** direct chunk addressing returns the exact source bytes/signals for a known
+(build, map, ADT, chunk); a cross-map MCVT+WDL correlation query returns the known Emerald
+Dream → Development paste pairs with transform and Z-scale; every correlation result carries
+provenance.
+
+### US2b · P1 · Find donor terrain by meaning, not by scanning MPQs
 
 An operator queries the archive for cells/tiles resembling a target shape (WDL anchors, a height
 profile, a texture or minimap signature) with no client MPQ mounted. Gemma-embedding similarity
@@ -78,9 +96,18 @@ their source bytes; a texture-signature query returns the tiles containing that 
 
 ## Requirements
 
-- **FR01** Publish one revisioned archive per harvest covering all five builds; TensorStore's
-  Zarr v3 driver is the read/write path for every consumer. Every record carries source build,
-  map, tile/chunk address, virtual path and SHA-256; nothing is stored without provenance.
+- **FR01** Publish one revisioned archive per harvest covering all builds (3.0.1 = three
+  separate revisions: 8303, 8334, 8391); TensorStore's Zarr v3 driver is the read/write path
+  for every consumer. Every record carries source build, map, tile/chunk address, virtual path
+  and SHA-256; nothing is stored without provenance.
+- **FR01a** Direct addressing is a first-class contract: any single chunk (MCNK by ADT + chunk
+  index), tile (ADT), cell, cell-signal set (MCVT/MCNR/MCSH/MCAL/MCCV/MH2O), placement
+  (MDDF/MODF), minimap tile or WDL grid is retrievable by (build, map, tile, chunk, kind)
+  alone, with its raw source bytes and decoded fields. Harvesting is multi-threaded.
+- **FR01b** The store pre-computes cross-map correlations: for every map pair, matched
+  MCVT + WDL data pairs under all 8 D4 transforms with fitted Z scale, joined with AreaID and
+  MCNK flag evidence and minimap-similarity scores, so macro-paste discovery (Spec 315 A4)
+  queries the store instead of re-scanning archives.
 - **FR02** Normalize era formats at ingest: alpha (0.5.3, reversed tags, headerless MCNK),
   LK monolithic (2.0.1/3.0.1/3.3.5) and Cataclysm split (4.0.1) all land as the same normalized
   cell/tile records, with the raw source bytes retained alongside for lossless round-trips.

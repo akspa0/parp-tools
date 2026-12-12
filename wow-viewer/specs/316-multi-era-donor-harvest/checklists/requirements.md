@@ -15,7 +15,9 @@
 ## Requirement Completeness
 
 - [x] No [NEEDS CLARIFICATION] markers remain (all gaps resolved with documented defaults)
-- [x] Requirements are testable and unambiguous (each FR has a concrete test or gate)
+- [x] Requirements are testable and unambiguous (each FR has a concrete test or gate; FR01a
+      direct chunk addressing and FR01b cross-map MCVT+WDL correlation added 2026-12-12 per
+      operator directive)
 - [x] Success criteria are measurable (100% accounting, <1 s p95 warm query, byte parity,
       resumable harvest)
 - [x] Success criteria are technology-agnostic (no framework names in the criteria)

@@ -109,23 +109,23 @@ strokes:
 - Spec 314 relationship map for WDL↔ADT↔MCNR transforms.
 - Spec 316 multi-era donor harvest — the archive raises whole-tile donor coverage across eras.
 
-## Amendment A1 (2026-12-12, operator directive): the transfer unit is a complete ADT tile
+## Amendment A1 (2026-12-12, operator directive): outputs must reproduce the artists' macro pastes
 
-Operator review of `full-corpus-transfer-lk2` in the viewer rejected its output: per-cell brush
-transfers scattered across mostly-blank bases read as "random bits and pieces scattered all over
-the place", not a cohesive map. Directive: **"when you select an appropriate set of data, you
-must generate a complete chunk mesh, a complete ADT tile, not random bits and pieces scattered
-all over the place."**
+Operator review of `full-corpus-transfer-lk2` in the viewer rejected its output: splotches of
+chunks that fit and chunks that do not fit is not the deliverable. The pipeline must **'see'
+the macro pastes the artists made**, from the collected chunk/terrain-cell data:
 
-- The transfer unit for map output is the **whole ADT tile**: all 256 chunks from one coherent
-  donor source, produced by the whole-tile donor transfer (Spec 311 pipeline). Per-cell brush
-  transfers on blank bases are demoted to **matcher evidence**, never a map deliverable.
-- Accepted whole-tile map outputs on hand: `donor-restored-full` (1,494 tiles, avg 504 KB,
-  zero tiny tiles) and `donor-restored-v3-cohesive` (2,252 tiles, avg 464 KB, zero tiny tiles),
-  both uniform-format with WDT+WDL and the measured MCNK header layout.
-- Brush matching (US1–US3) continues as the discovery/quality layer: it identifies which tiles
-  have complete coherent donors and which cells inside an accepted tile need transforms or
-  Z-scale — but tile-level selection gates any map output.
+- **Signal-guided paste detection.** Use AreaIDs and MCNK chunk flags to determine whatever
+  they can determine; use the minimap as a guide for where things may or may not be copy/pastes
+  from other maps — potentially full ADT tiles pasted with rotation or mirroring.
+- **Coherent region output.** A written region corresponds to a detected macro paste:
+  contiguous tiles/chunks from one paste event (one transform), never a mixture of fitted and
+  unfitted chunks inside the same region. Cell-level matches (US1–US3) compose into paste
+  regions; they are the evidence, not the output unit.
+- Whole-tile pastes are a special case of a macro paste (a full ADT tile, possibly
+  transformed). The whole-tile maps on hand — `donor-restored-full` (1,494 tiles) and
+  `donor-restored-v3-cohesive` (2,252 tiles) — are whole-tile special cases, not the general
+  shape of the deliverable.
 - `full-corpus-transfer-lk` / `-lk2` remain on disk solely as matcher-evidence fixtures; the
   MCNK header ground-truth revert (commit `8ca39743`) applies to every future output.
 
@@ -141,10 +141,12 @@ the whole-tile lane must adopt it so a complete tile is complete in every terrai
 ## Amendment A3 (2026-12-12, operator directive): revive the PM4/MPRR terrain-regeneration lane
 
 Directive: "bring back the MPRR terrain regeneration tooling, as that seemed to actually work."
-The `pm4 terrain-recovery` lane (Spec 306: PM4/MPRR signal completeness, terrain where no ADT
-exists) is reinstated as the donor source for tiles the ADT corpora cannot supply — including
-the two tiles the whole-tile transfer left empty (`22_49` and one more). Its output must satisfy
-the same completeness rule as A1/A2 and record PM4 provenance per tile.
+MPRR data was thought to be problematic, but the problem was **entirely our ADT writer**, which
+is now fixed (MCNK header ground-truth revert, commit `8ca39743`). The `pm4 terrain-recovery`
+lane (Spec 306: PM4/MPRR signal completeness, terrain where no ADT exists) is therefore trusted
+again and reinstated as a donor source — including for tiles the ADT corpora cannot supply
+(`22_49` and one more). Its output must satisfy the same completeness rule as A1/A2 and record
+PM4 provenance per tile.
 
 ## Amendment A4 (2026-12-12, operator directive): tile-block copy-paste discovery, minimap-first
 
@@ -159,6 +161,9 @@ blocks, not just cells or chunks. Known provenance the current cell matcher unde
 
 Method: a **minimap-first block sweep** — compare development minimap tiles against every
 donor map's minimaps (per-era clients) to identify large copied swaths, then confirm each block
-against terrain and transfer at block granularity (complete tiles per A1). Minimap comparison
-is the cheap whole-tile signal that finds data the cell matcher misses; it complements, never
-replaces, the terrain-level verification.
+against terrain and transfer at block granularity (A1 coherent regions). AreaID and MCNK flag
+correlation strengthen the block evidence (matching area assignments and flag bands are the
+fingerprint of a paste). Minimap comparison is the cheap whole-tile signal that finds data the
+cell matcher misses; it complements, never replaces, terrain-level verification. All of this
+runs over the Spec 316 Zarr store — MPQ reading is doggedly slow, so the data is harvested
+multi-threaded into Zarr first and every discovery pass reads the store, not the archives.
