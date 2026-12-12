@@ -419,12 +419,14 @@ public static class LkAdtWriter
         BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x2C), mcshOffset);
         BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x30), mcshSize);
 
-        // These were computed and thrown away: MCCV/MCLV were written into the file with their header
-        // offsets left at 0, so nothing could find them, and MCSE was never written at all.
-        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x58), mcseOffset);
-        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x5C), 0);
-        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x74), mccvOffset);
-        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x78), mclvOffset);
+        // Standard LK MCNK header offsets. These were shifted by +4: ofsSndEmitters was written at
+        // 0x58 (the nSndEmitters field) and ofsMCCV at 0x74 (the ofsMCLV field), so a real client
+        // read nSndEmitters = the MCSE offset (e.g. 1792) and tried to load that many emitters from
+        // offset 0, and read ofsMCLV = the MCCV offset. That is the invalid-ADT defect.
+        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x54), mcseOffset); // ofsSndEmitters
+        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x58), 0);          // nSndEmitters
+        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x70), mccvOffset); // ofsMCCV
+        BinaryPrimitives.WriteInt32LittleEndian(ms.GetBuffer().AsSpan((int)ChunkHeaderSize + 0x74), mclvOffset); // ofsMCLV
 
         // MCNK flag 0x40 announces MCCV. Writing the chunk without the flag leaves it ignored.
         if (mccvOffset != 0)
@@ -444,9 +446,11 @@ public static class LkAdtWriter
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(0x08), chunk.IndexY);
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(0x0C), chunk.NLayers);
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(0x10), chunk.DoodadRefs.Count);
+        // Standard LK position block: 0x64 = Z (base height), 0x68 = X, 0x6C = Y. BaseHeight was
+        // written at 0x70 (the ofsMCCV field), which is why the reader and the client disagreed.
+        BinaryPrimitives.WriteSingleLittleEndian(header.Slice(0x64), chunk.BaseHeight);
         BinaryPrimitives.WriteSingleLittleEndian(header.Slice(0x68), chunk.PosX);
         BinaryPrimitives.WriteSingleLittleEndian(header.Slice(0x6C), chunk.PosY);
-        BinaryPrimitives.WriteSingleLittleEndian(header.Slice(0x70), chunk.BaseHeight);
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(0x34), chunk.AreaId);
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(0x38), chunk.WorldModelRefs.Count);
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(0x3C), chunk.HoleMask);

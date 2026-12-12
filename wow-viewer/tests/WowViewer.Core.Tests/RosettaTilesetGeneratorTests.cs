@@ -264,7 +264,7 @@ public class RosettaTilesetGeneratorTests
         // font-pixel centres, so a lit pixel drives exactly one vertex to full ink. 'I' in the 5x7
         // font lights 15 pixels. OUTER vertices sit at pixel corners and must come back as partial
         // coverage - that is the antialiasing, and if it is missing the glyph is a stencil again.
-        LkAdtData blank = BlankAdtFactory.CreateBlank("Development", 10, 10);
+        LkAdtData blank = BlankAdtFactory.CreateBlank("Development", 10, 10, includeNeutralMccv: false);
         float pixel = RosettaTextPainter.SubCellFor(ChunkSize);
 
         IReadOnlyList<LkMcnkData> painted = RosettaTextPainter.PaintTile(
@@ -286,7 +286,7 @@ public class RosettaTilesetGeneratorTests
     {
         // Partial coverage must blend toward the label's own background, not toward neutral, or the
         // text haloes against its plate.
-        LkAdtData blank = BlankAdtFactory.CreateBlank("Development", 10, 10);
+        LkAdtData blank = BlankAdtFactory.CreateBlank("Development", 10, 10, includeNeutralMccv: false);
         float pixel = RosettaTextPainter.SubCellFor(ChunkSize);
         const byte plate = 28;
 
@@ -309,7 +309,7 @@ public class RosettaTilesetGeneratorTests
     [Fact]
     public void PaintTile_LeavesUntouchedChunksWithoutMccv()
     {
-        LkAdtData blank = BlankAdtFactory.CreateBlank("Development", 10, 10);
+        LkAdtData blank = BlankAdtFactory.CreateBlank("Development", 10, 10, includeNeutralMccv: false);
         float pixel = RosettaTextPainter.SubCellFor(ChunkSize);
 
         IReadOnlyList<LkMcnkData> painted = RosettaTextPainter.PaintTile(

@@ -13,7 +13,7 @@ public static class BlankAdtFactory
     private const int ChunksPerSide = 16;
     private const int TotalChunks = ChunksPerSide * ChunksPerSide;
 
-    public static LkAdtData CreateBlank(string mapName, int tileX, int tileY, string l0Texture = "tileset\\ocean\\westfallseafloor.blp", IReadOnlyDictionary<int, byte[]>? mccvColors = null)
+    public static LkAdtData CreateBlank(string mapName, int tileX, int tileY, string l0Texture = "tileset\\ocean\\westfallseafloor.blp", IReadOnlyDictionary<int, byte[]>? mccvColors = null, bool includeNeutralMccv = true)
     {
         ArgumentNullException.ThrowIfNull(mapName);
         ArgumentOutOfRangeException.ThrowIfNegative(tileX);
@@ -35,11 +35,13 @@ public static class BlankAdtFactory
                 // Every LK MCNK carries MCCV (145 vertices x 4 bytes). Omitting it produced a
                 // 307 KB ADT where a real one is ~445 KB, and the viewer's terrain path expects the
                 // vertex-colour chunk. Neutral is 127 (the viewer applies a 2x multiply, so 127
-                // reconstructs white); alpha stays 255.
-                byte[] chunkMccv = mccvColors != null && mccvColors.TryGetValue(i, out byte[]? cBytes) && cBytes.Length >= 580
+                // reconstructs white); alpha stays 255. Callers that paint MCCV themselves (the
+                // Rosetta tileset generator) pass includeNeutralMccv: false so untouched chunks stay
+                // MCCV-free.
+                byte[]? chunkMccv = mccvColors != null && mccvColors.TryGetValue(i, out byte[]? cBytes) && cBytes.Length >= 580
                     ? cBytes
-                    : CreateNeutralMccv();
-                int flags = chunkMccv.Length >= 580 ? 0x40 : 0;
+                    : includeNeutralMccv ? CreateNeutralMccv() : null;
+                int flags = chunkMccv is { Length: >= 580 } ? 0x40 : 0;
 
                 chunks[i] = new LkMcnkData
                 {

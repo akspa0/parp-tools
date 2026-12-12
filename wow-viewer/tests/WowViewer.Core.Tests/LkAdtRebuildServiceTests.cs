@@ -12,7 +12,7 @@ public sealed class LkAdtRebuildServiceTests
     public void Rebuild_AssemblesFullPerMcnkSubchunkSet_AndRoundTrips()
     {
         // Base bytes: a BlankAdtFactory ADT is a valid LK ADT that the staged path can read.
-        LkAdtData blank = BlankAdtFactory.CreateBlank("Synthetic", 0, 0);
+        LkAdtData blank = BlankAdtFactory.CreateBlank("Synthetic", 0, 0, includeNeutralMccv: false);
         byte[] baseBytes = LkAdtWriter.Build(blank);
 
         // Tiny TX16 texture payload: one texture name, one chunk (chunk 0) with two layers and a

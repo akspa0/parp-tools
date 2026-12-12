@@ -395,12 +395,14 @@ public static class LkAdtReader
         int areaId = BitConverter.ToInt32(header, 0x34);
         int nDoodadRefs = BitConverter.ToInt32(header, 0x38);
         int holeMask = BitConverter.ToInt32(header, 0x3C);
-        int nMapObjRefs = BitConverter.ToInt32(header, 0x3C + 0x14);
-        int ofsMcse = BitConverter.ToInt32(header, 0x58);
-        int nSndEmitters = BitConverter.ToInt32(header, 0x5C);
-        int sizeMclq = BitConverter.ToInt32(header, 0x64);
-        int ofsLiquid = BitConverter.ToInt32(header, 0x68);
-        float baseHeight = BitConverter.ToSingle(header, 0x70);
+        int nMapObjRefs = BitConverter.ToInt32(header, 0x38);
+        // Standard LK MCNK header offsets. These were shifted by +4 (ofsMcse read from 0x58,
+        // nSndEmitters from 0x5C, baseHeight from 0x70), matching the writer's old defect.
+        int ofsMcse = BitConverter.ToInt32(header, 0x54);
+        int nSndEmitters = BitConverter.ToInt32(header, 0x58);
+        int ofsLiquid = BitConverter.ToInt32(header, 0x5C);
+        int sizeMclq = BitConverter.ToInt32(header, 0x60);
+        float baseHeight = BitConverter.ToSingle(header, 0x64);
         float posX = BitConverter.ToSingle(header, 0x68);
         float posY = BitConverter.ToSingle(header, 0x6C);
 

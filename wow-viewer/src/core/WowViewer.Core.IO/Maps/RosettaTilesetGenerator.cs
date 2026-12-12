@@ -860,7 +860,7 @@ public static class RosettaTilesetGenerator
             ? RosettaGeneratorOptions.DefaultCheckersTexture
             : checkersTexture;
 
-        LkAdtData blank = BlankAdtFactory.CreateBlank(mapName, tileX, tileY, effectiveGround);
+        LkAdtData blank = BlankAdtFactory.CreateBlank(mapName, tileX, tileY, effectiveGround, includeNeutralMccv: false);
         IReadOnlyList<LkMcnkData> paintedChunks = RosettaTextPainter.PaintTile(
             blank.Chunks, rects, labels, RosettaGeneratorOptions.ChunkSize);
 

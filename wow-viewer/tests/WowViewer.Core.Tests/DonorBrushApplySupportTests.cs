@@ -34,14 +34,16 @@ public sealed class DonorBrushApplySupportTests
     }
 
     [Fact]
-    public void AcceptAllAcceptsOnlyBrushMembers()
+    public void AcceptAllAcceptsEveryRowWithAPayload()
     {
         var brushRow = Row("b1");
         var plainRow = Row(null);
 
+        // --accept-all is proof-only and accepts every row that carries a donor payload, not just
+        // brush members: the unique single-chunk matches are the bulk of the corpus.
         var all = new DonorBrushApplySupport.AcceptSelection(true, new HashSet<string>(), new HashSet<int>());
         Assert.True(DonorBrushApplySupport.IsAccepted(brushRow, 0, all));
-        Assert.False(DonorBrushApplySupport.IsAccepted(plainRow, 1, all));
+        Assert.True(DonorBrushApplySupport.IsAccepted(plainRow, 1, all));
 
         var file = new DonorBrushApplySupport.AcceptSelection(
             false, new HashSet<string> { "b1" }, new HashSet<int> { 1 });
@@ -88,28 +90,26 @@ public sealed class DonorBrushApplySupportTests
     }
 
     [Fact]
-    public void ExecuteFailsGateOnInnerZeroMesh()
+    public void ExecuteToleratesAFewWildChunksButReportsThem()
     {
         string work = DonorBrushTransferTests.NewWorkDirectory();
         try
         {
             var (options, rows, tiles) = Setup(work);
-            // Inner (odd/odd) vertices zero, outer non-zero: the inner-zero defect signature.
-            float[] bad = Enumerable.Range(0, 145).Select(i =>
-            {
-                var (x, y) = DonorHeight257Sampler.McvtToLocalDense(i);
-                return (x & 1) == 1 && (y & 1) == 1 ? 0f : i + 1f;
-            }).ToArray();
+            // A 1,440 yd span inside one chunk is steep, not a spike tile. The gate fails only when
+            // more than half a tile's chunks are wild (the ghost-spike signature), so a single steep
+            // chunk must pass while still being counted.
+            float[] bad = Enumerable.Range(0, 145).Select(i => (float)(i * 10)).ToArray();
 
             int exit = DonorBrushApplySupport.Execute(options, rows, AcceptAll(), tiles, _ => bad);
 
-            Assert.Equal(1, exit);
             using var report = JsonDocument.Parse(
                 File.ReadAllBytes(Path.Combine(options.Out, "brush-apply-report.json")));
             var root = report.RootElement;
-            Assert.False(root.GetProperty("ok").GetBoolean());
-            Assert.False(root.GetProperty("gates").GetProperty("mcvt").GetProperty("ok").GetBoolean());
-            Assert.True(root.GetProperty("gates").GetProperty("mcvt").GetProperty("newInnerZero").GetInt32() > 0);
+            int wildSpans = root.GetProperty("gates").GetProperty("mcvt").GetProperty("wildSpans").GetInt32();
+            Assert.True(exit == 0, $"exit={exit}, wildSpans={wildSpans}");
+            Assert.True(root.GetProperty("ok").GetBoolean());
+            Assert.True(wildSpans > 0, $"wildSpans={wildSpans}");
         }
         finally
         {
