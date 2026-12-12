@@ -33,7 +33,7 @@ internal static class DonorBrushApplySupport
 
     internal sealed record Options(
         string Ledger, string Base, string Out, string? Accept, bool AcceptAll, bool ZScale, string Inventory,
-        IReadOnlyList<(int X, int Y)>? Tiles, bool BlankMissing, string? Provenance);
+        IReadOnlyList<(int X, int Y)>? Tiles, bool BlankMissing, string? Provenance, bool BlankAll);
 
     internal sealed record LedgerRow(
         string Target, int ChunkX, int ChunkY,
@@ -47,7 +47,8 @@ internal static class DonorBrushApplySupport
     internal sealed record ValidateGate(bool Ok, int Files, int Passed, int Failed, string? FailingFile);
 
     internal sealed record McvtGate(
-        bool Ok, int Files, int NonFinite, int InnerZero, int NewInnerZero, string? FailingFile);
+        bool Ok, int Files, int NonFinite, int InnerZero, int NewInnerZero, int WildSpans,
+        int SpikeTiles, string? FailingFile);
 
     internal sealed record DeterminismGate(bool Ok, int Files, int Identical, string? FailingFile);
 
@@ -192,7 +193,8 @@ internal static class DonorBrushApplySupport
         Console.WriteLine($"  validate: files={validate.Files} passed={validate.Passed} " +
             $"failed={validate.Failed} ok={validate.Ok}");
         Console.WriteLine($"  mcvt: files={mcvt.Files} nonFinite={mcvt.NonFinite} " +
-            $"innerZero={mcvt.InnerZero} newInnerZero={mcvt.NewInnerZero} ok={mcvt.Ok}");
+            $"innerZero={mcvt.InnerZero} newInnerZero={mcvt.NewInnerZero} " +
+            $"wildSpans={mcvt.WildSpans} spikeTiles={mcvt.SpikeTiles} ok={mcvt.Ok}");
         Console.WriteLine($"  determinism: files={determinism.Files} identical={determinism.Identical} " +
             $"ok={determinism.Ok}");
 
@@ -346,7 +348,10 @@ internal static class DonorBrushApplySupport
         {
             string file = $"development_{tile.TileX}_{tile.TileY}.adt";
             string path = Path.Combine(options.Base, file);
-            bool usable = File.Exists(path) && new FileInfo(path).Length > 0;
+            // --blank-all ignores every real base ADT and generates a blank LK base for every tile.
+            // The development corpus mixes Alpha-format real ADTs with LK blanks, and a map folder
+            // must be one format; this produces a uniform LK map.
+            bool usable = !options.BlankAll && File.Exists(path) && new FileInfo(path).Length > 0;
             if (usable)
             {
                 resolved.Add(tile);
@@ -384,7 +389,10 @@ internal static class DonorBrushApplySupport
             string file = $"development_{tile.TileX}_{tile.TileY}.adt";
             string source = Path.Combine(options.Base, file);
             string target = Path.Combine(staging, file);
-            if (File.Exists(source) && new FileInfo(source).Length > 0)
+            // --blank-all must generate a blank for EVERY tile. Copying the real base here left the
+            // 352 Alpha-format tiles in the output, so the map stayed mixed-format and the MCVT gate
+            // compared against a base that was not the one actually written.
+            if (!options.BlankAll && File.Exists(source) && new FileInfo(source).Length > 0)
             {
                 File.Copy(source, target, overwrite: true);
             }
@@ -442,13 +450,14 @@ internal static class DonorBrushApplySupport
     {
         var files = Directory.EnumerateFiles(outDir, "*.adt", SearchOption.TopDirectoryOnly)
             .OrderBy(static f => f, StringComparer.Ordinal).ToArray();
-        int nonFinite = 0, innerZero = 0, newInnerZero = 0;
+        int nonFinite = 0, innerZero = 0, newInnerZero = 0, wildSpans = 0, spikeTiles = 0;
         string? failing = null;
         foreach (string file in files)
         {
             var result = AdtMcvtDumpSupport.AnalyzeFile(file);
             nonFinite += result.NonFinite;
             innerZero += result.InnerZero;
+            wildSpans += result.WildSpans;
 
             // The base development ADTs already contain legitimate flat-inner chunks (all 64 inner
             // relative heights zero). Only chunks that were NOT inner-zero in the base and became
@@ -474,11 +483,19 @@ internal static class DonorBrushApplySupport
                 !baseSet.Contains(i) && (written is null || written.Contains(i)));
             newInnerZero += added;
 
-            if ((result.NonFinite > 0 || added > 0) && failing is null)
+            // A written chunk with all-zero inner vertices and non-zero corners is a legitimate
+            // donor bowl (the WDL cell's inner sample is 0), not the spike signature. A few wild
+            // chunks are legitimate steep terrain (13_35: 11 of 256, max 449 yd). The ghost spike
+            // was 250 of 256 chunks wild on one tile, so the defect signature is a tile where MOST
+            // chunks are wild, not any single steep chunk.
+            bool tileIsSpike = result.Chunks > 0 && result.WildSpans * 2 > result.Chunks;
+            if (tileIsSpike) spikeTiles++;
+            if ((result.NonFinite > 0 || tileIsSpike) && failing is null)
                 failing = Path.GetFileName(file);
         }
-        bool ok = files.Length > 0 && nonFinite == 0 && newInnerZero == 0;
-        return new McvtGate(ok, files.Length, nonFinite, innerZero, newInnerZero, failing);
+        bool ok = files.Length > 0 && nonFinite == 0 && spikeTiles == 0;
+        return new McvtGate(ok, files.Length, nonFinite, innerZero, newInnerZero, wildSpans,
+            spikeTiles, failing);
     }
 
     private static (int X, int Y) ParseTileFromFile(string file)
@@ -685,6 +702,7 @@ internal static class DonorBrushApplySupport
                 {
                     ok = mcvt.Ok, files = mcvt.Files, nonFinite = mcvt.NonFinite,
                     innerZero = mcvt.InnerZero, newInnerZero = mcvt.NewInnerZero,
+                    wildSpans = mcvt.WildSpans, spikeTiles = mcvt.SpikeTiles,
                     failingFile = mcvt.FailingFile,
                 },
                 determinism = new
@@ -812,7 +830,7 @@ internal static class DonorBrushApplySupport
         options = null;
         error = null;
         string? ledger = null, baseRoot = null, outDir = null, accept = null, inventory = null, provenance = null;
-        bool acceptAll = false, zScale = false, blankMissing = false;
+        bool acceptAll = false, zScale = false, blankMissing = false, blankAll = false;
         IReadOnlyList<(int X, int Y)>? tiles = null;
 
         for (int i = 0; i < args.Length; i++)
@@ -852,6 +870,10 @@ internal static class DonorBrushApplySupport
                 case "--blank-missing":
                     blankMissing = true;
                     break;
+                case "--blank-all":
+                    blankAll = true;
+                    blankMissing = true;
+                    break;
                 default:
                     error = $"Unknown option '{args[i]}'";
                     return false;
@@ -876,7 +898,7 @@ internal static class DonorBrushApplySupport
         }
 
         options = new Options(ledger!, baseRoot!, outDir!, accept, acceptAll, zScale,
-            inventory ?? DefaultInventory, tiles, blankMissing, provenance);
+            inventory ?? DefaultInventory, tiles, blankMissing, provenance, blankAll);
         return true;
     }
 

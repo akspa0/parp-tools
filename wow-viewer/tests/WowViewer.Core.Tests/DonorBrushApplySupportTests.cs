@@ -129,7 +129,7 @@ public sealed class DonorBrushApplySupportTests
             var options = new DonorBrushApplySupport.Options(
                 Path.Combine(work, "cell-matches-grouped.json"), baseDir, Path.Combine(work, "out"),
                 Accept: null, AcceptAll: true, ZScale: false, Inventory: "unused",
-                Tiles: null, BlankMissing: true, Provenance: null);
+                Tiles: null, BlankMissing: true, Provenance: null, BlankAll: false);
             var rows = new[] { Row("b1") };
             var tiles = new[] { DonorBrushTransferTests.BuildTile(0, 0) };
             float[] mesh = Enumerable.Range(0, 145).Select(i => (float)i).ToArray();
@@ -170,7 +170,7 @@ public sealed class DonorBrushApplySupportTests
             var options = new DonorBrushApplySupport.Options(
                 Path.Combine(work, "cell-matches-grouped.json"), baseDir, Path.Combine(work, "out"),
                 Accept: null, AcceptAll: true, ZScale: false, Inventory: "unused",
-                Tiles: null, BlankMissing: false, Provenance: null);
+                Tiles: null, BlankMissing: false, Provenance: null, BlankAll: false);
             var rows = new[] { Row("b1"), RowAt("1_0", "b2") };
             var tiles = new[]
             {
@@ -209,7 +209,7 @@ public sealed class DonorBrushApplySupportTests
         var options = new DonorBrushApplySupport.Options(
             Path.Combine(work, "cell-matches-grouped.json"), baseDir, Path.Combine(work, "out"),
             Accept: null, AcceptAll: true, ZScale: false, Inventory: "unused",
-            Tiles: null, BlankMissing: false, Provenance: null);
+            Tiles: null, BlankMissing: false, Provenance: null, BlankAll: false);
         var rows = new[] { Row("b1") };
         var tiles = new[] { DonorBrushTransferTests.BuildTile(0, 0) };
         return (options, rows, tiles);
