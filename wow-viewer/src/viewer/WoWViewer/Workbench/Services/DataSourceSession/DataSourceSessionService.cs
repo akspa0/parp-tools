@@ -591,17 +591,31 @@ internal sealed class DataSourceSessionService
 
     internal void AttachLooseMapOverlay(string selectedPath)
     {
-        if (_dataSource is not MpqDataSource mpqDataSource)
-        {
-            _statusMessage = "Load a base MPQ game path first, then attach a loose map overlay.";
-            return;
-        }
-
         string selectedFullPath = Path.GetFullPath(selectedPath);
         string? overlayRoot = ResolveLooseMapOverlayRoot(selectedFullPath);
         if (string.IsNullOrWhiteSpace(overlayRoot))
         {
             _statusMessage = $"Selected folder must contain World\\Maps or be a map directory under World\\Maps. Selected: {selectedFullPath}";
+            return;
+        }
+
+        if (_dataSource is not MpqDataSource mpqDataSource)
+        {
+            // No base client loaded. Open the folder as a standalone loose data source so a random
+            // map folder can be viewed without first loading a game client. This is the path that
+            // regressed: the action used to be gated on an MPQ base, so the picker silently did
+            // nothing when no client was open.
+            _dataSource?.Dispose();
+            _dataSource = new LooseFileDataSource(overlayRoot);
+            _lastLooseOverlayPath = selectedFullPath;
+            _standaloneSkinPathCache.Clear();
+            _loggedStandaloneMissingSkinPaths.Clear();
+            _wdlPreview.ResetWdlPreviewSupport();
+            _wdlPreview.InitializeWdlPreviewSupport();
+            InitializeMinimapSupport();
+            RefreshDiscoveredMaps();
+            RefreshFileList();
+            _statusMessage = $"Loaded loose map folder: {overlayRoot}";
             return;
         }
 

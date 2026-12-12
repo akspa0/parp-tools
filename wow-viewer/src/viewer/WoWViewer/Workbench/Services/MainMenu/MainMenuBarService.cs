@@ -306,18 +306,18 @@ internal sealed partial class MainMenuBarService
         {
             _wantAttachLooseMapFolder = false;
 
-            if (_dataSource is MpqDataSource)
-            {
-                ImGuiPathPicker.Instance.Open(
-                    "Select loose map overlay folder (contains World\\Maps or a map directory under World\\Maps)",
-                    pickFolder: true,
-                    initialPath: string.IsNullOrWhiteSpace(_lastLooseOverlayPath) ? null : _lastLooseOverlayPath,
-                    filterExtension: null,
-                    overlayPath =>
-                    {
-                        RunFolderAction(overlayPath, () => _dataSourceSession.AttachLooseMapOverlay(overlayPath));
-                    });
-            }
+            // No MPQ gate: with no client loaded the folder is opened as a standalone loose data
+            // source. Gating this on MpqDataSource made the action silently do nothing, which is
+            // the "cannot load a random folder" regression.
+            ImGuiPathPicker.Instance.Open(
+                "Select loose map folder (contains World\\Maps or a map directory under World\\Maps)",
+                pickFolder: true,
+                initialPath: string.IsNullOrWhiteSpace(_lastLooseOverlayPath) ? null : _lastLooseOverlayPath,
+                filterExtension: null,
+                overlayPath =>
+                {
+                    RunFolderAction(overlayPath, () => _dataSourceSession.AttachLooseMapOverlay(overlayPath));
+                });
         }
 
         if (!string.IsNullOrWhiteSpace(_pendingKnownGoodClientPath))
