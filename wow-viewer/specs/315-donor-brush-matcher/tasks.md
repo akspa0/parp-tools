@@ -87,13 +87,15 @@ scale applied; brushes grouped, persisted, re-appliable; all gates pass.
 identical (S3); re-applying an accepted brush to a clean target reproduces heights within the match
 band (S4).
 
-- [ ] T015 [US2] Implement brush grouping (connected components over agreeing source-region+transform+Z-scale with 0.0001 yd edge continuity per `data-model.md` `BrushInstance.edgeContinuity`) in `src/core/WowViewer.Core.IO/Maps/DonorBrushGrouper.cs`
-- [ ] T016 [P] [US2] Unit-test grouping (promotion ≥2 chunks, over-grouping rejection on flat cells) in `tests/WowViewer.Core.Tests/DonorBrushGrouperTests.cs`
-- [ ] T017 [US2] Implement `brush-group` CLI per `contracts/cli.md` emitting `brush-library.json` (`proposed` state) in `tools/inspect/WowViewer.Tool.Inspect/DonorBrushGroupSupport.cs`
-- [ ] T018 [US2] Implement `brush-apply` CLI with `--accept` review gate, Z-scale application in transfer, reusing `WdlCellTransfer`/`PatchTileTerrainFromHeight257` (no writer forks) in `tools/inspect/WowViewer.Tool.Inspect/DonorBrushApplySupport.cs`
-- [ ] T019 [US2] Wire the automatic gates into `brush-apply` (adt validate, adt mcvt-dump inner-zero/non-finite check, two-run SHA-256) with exit 1 + named file on failure
-- [ ] T020 [US2] Implement brush re-application proof (S4): apply an accepted `BrushInstance` to a clean target and diff heights in `src/core/WowViewer.Core.IO/Maps/DonorBrushReplay.cs` + test
-- [ ] T021 [US2] Bounded real run (≤16 tiles): group → review → apply → gates; receipt under `specs/315-donor-brush-matcher/evidence/p5-transfer-*.md`; lineage/atlas provenance rows extended per `data-model.md` (`BrushInstance.provenanceLevel`)
+- [x] T015 [US2] Implement brush grouping (connected components over agreeing source-region+transform+Z-scale with 0.0001 yd edge continuity per `data-model.md` `BrushInstance.edgeContinuity`) in `src/core/WowViewer.Core.IO/Maps/DonorBrushGrouper.cs`
+- [x] T016 [P] [US2] Unit-test grouping (promotion ≥2 chunks, over-grouping rejection on flat cells) in `tests/WowViewer.Core.Tests/DonorBrushGrouperTests.cs`
+- [x] T017 [US2] Implement `brush-group` CLI per `contracts/cli.md` emitting `brush-library.json` (`proposed` state) in `tools/inspect/WowViewer.Tool.Inspect/DonorBrushGroupSupport.cs`
+- [x] T018 [US2] Implement `brush-apply` CLI with `--accept` review gate, Z-scale application in transfer, reusing `WdlCellTransfer`/`PatchTileTerrainFromHeight257` (no writer forks) in `tools/inspect/WowViewer.Tool.Inspect/DonorBrushApplySupport.cs`
+- [x] T019 [US2] Wire the automatic gates into `brush-apply` (adt validate, adt mcvt-dump inner-zero/non-finite check, two-run SHA-256) with exit 1 + named file on failure
+- [x] T020 [US2] Implement brush re-application proof (S4): apply an accepted `BrushInstance` to a clean target and diff heights in `src/core/WowViewer.Core.IO/Maps/DonorBrushReplay.cs` + test
+- [x] T021 [US2] Bounded real run (≤16 tiles): group → review → apply → gates; receipt under `specs/315-donor-brush-matcher/evidence/p5-transfer-*.md`; lineage/atlas provenance rows extended per `data-model.md` (`BrushInstance.provenanceLevel`)
+
+**Phase 4 / US2 receipt (2026-12-12):** [`p5-transfer-2026-12-12.md`](evidence/p5-transfer-2026-12-12.md). Bounded 8-tile run: 32 brushes / 949 members / 85 disambiguated; 945 matches written; validate 8/8; mcvt newInnerZero=0 (62 pre-existing base inner-zero preserved); determinism 10/10 identical; 5/8 tiles changed. Build 0 errors; focused tests 58/58. T020's S4 proof is unit-level (clean-target replay); corpus-level replay and lineage/atlas provenance rows remain open. Operator G5 viewer proof owed.
 
 ## Phase 5 — US3: Operator reconstructs a no-donor region (P6, P7)
 

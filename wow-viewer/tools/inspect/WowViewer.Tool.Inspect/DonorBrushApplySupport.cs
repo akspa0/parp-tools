@@ -37,7 +37,8 @@ internal static class DonorBrushApplySupport
 
     internal sealed record ValidateGate(bool Ok, int Files, int Passed, int Failed, string? FailingFile);
 
-    internal sealed record McvtGate(bool Ok, int Files, int NonFinite, int InnerZero, string? FailingFile);
+    internal sealed record McvtGate(
+        bool Ok, int Files, int NonFinite, int InnerZero, int NewInnerZero, string? FailingFile);
 
     internal sealed record DeterminismGate(bool Ok, int Files, int Identical, string? FailingFile);
 
@@ -103,7 +104,7 @@ internal static class DonorBrushApplySupport
             options.Base, tiles, matches, resolve, options.Out);
 
         var validate = RunValidateGate(options.Out);
-        var mcvt = RunMcvtGate(options.Out);
+        var mcvt = RunMcvtGate(options.Out, options.Base);
         var determinism = RunDeterminismGate(options, tiles, matches, resolve);
         bool ok = validate.Ok && mcvt.Ok && determinism.Ok;
 
@@ -115,7 +116,7 @@ internal static class DonorBrushApplySupport
         Console.WriteLine($"  validate: files={validate.Files} passed={validate.Passed} " +
             $"failed={validate.Failed} ok={validate.Ok}");
         Console.WriteLine($"  mcvt: files={mcvt.Files} nonFinite={mcvt.NonFinite} " +
-            $"innerZero={mcvt.InnerZero} ok={mcvt.Ok}");
+            $"innerZero={mcvt.InnerZero} newInnerZero={mcvt.NewInnerZero} ok={mcvt.Ok}");
         Console.WriteLine($"  determinism: files={determinism.Files} identical={determinism.Identical} " +
             $"ok={determinism.Ok}");
 
@@ -260,22 +261,34 @@ internal static class DonorBrushApplySupport
         return new ValidateGate(ok, report.Files, report.Passed, report.Failed, failing);
     }
 
-    private static McvtGate RunMcvtGate(string outDir)
+    private static McvtGate RunMcvtGate(string outDir, string baseDir)
     {
         var files = Directory.EnumerateFiles(outDir, "*.adt", SearchOption.TopDirectoryOnly)
             .OrderBy(static f => f, StringComparer.Ordinal).ToArray();
-        int nonFinite = 0, innerZero = 0;
+        int nonFinite = 0, innerZero = 0, newInnerZero = 0;
         string? failing = null;
         foreach (string file in files)
         {
             var result = AdtMcvtDumpSupport.AnalyzeFile(file);
             nonFinite += result.NonFinite;
             innerZero += result.InnerZero;
-            if ((result.NonFinite > 0 || result.InnerZero > 0) && failing is null)
+
+            // The base development ADTs already contain legitimate flat-inner chunks (all 64 inner
+            // relative heights zero). Only chunks that were NOT inner-zero in the base and became
+            // inner-zero in the output are the spike-fix defect signature. Comparing against the
+            // base keeps the gate strict without flagging pre-existing terrain.
+            string baseFile = Path.Combine(baseDir, Path.GetFileName(file));
+            var baseSet = File.Exists(baseFile)
+                ? new HashSet<int>(AdtMcvtDumpSupport.AnalyzeFile(baseFile).InnerZeroChunks)
+                : new HashSet<int>();
+            int added = result.InnerZeroChunks.Count(i => !baseSet.Contains(i));
+            newInnerZero += added;
+
+            if ((result.NonFinite > 0 || added > 0) && failing is null)
                 failing = Path.GetFileName(file);
         }
-        bool ok = files.Length > 0 && nonFinite == 0 && innerZero == 0;
-        return new McvtGate(ok, files.Length, nonFinite, innerZero, failing);
+        bool ok = files.Length > 0 && nonFinite == 0 && newInnerZero == 0;
+        return new McvtGate(ok, files.Length, nonFinite, innerZero, newInnerZero, failing);
     }
 
     private static DeterminismGate RunDeterminismGate(
@@ -348,7 +361,8 @@ internal static class DonorBrushApplySupport
                 mcvt = new
                 {
                     ok = mcvt.Ok, files = mcvt.Files, nonFinite = mcvt.NonFinite,
-                    innerZero = mcvt.InnerZero, failingFile = mcvt.FailingFile,
+                    innerZero = mcvt.InnerZero, newInnerZero = mcvt.NewInnerZero,
+                    failingFile = mcvt.FailingFile,
                 },
                 determinism = new
                 {

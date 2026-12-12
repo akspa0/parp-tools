@@ -20,8 +20,11 @@ public sealed class DonorBrushTransferTests
         {
             string baseDir = Path.Combine(work, "base");
             Directory.CreateDirectory(baseDir);
-            // Non-flat base so partially-edited neighbour chunks do not read as inner-zero.
-            byte[] baseAdt = BuildAdt(static (_, v) => v + 1f);
+            // Non-flat base built from ONE consistent global lattice so shared chunk edges agree.
+            // (A per-chunk fixture makes ReadDevelopmentAdtHeight257 reconstruct an inconsistent
+            // lattice and re-sampling then rewrites non-target chunks — a fixture bug, not a writer
+            // bug: real ADTs share edge vertices between adjacent chunks.)
+            byte[] baseAdt = BuildAdt(static (gx, gy) => gx + gy + 1f);
             File.WriteAllBytes(Path.Combine(baseDir, "development_0_0.adt"), baseAdt);
 
             var tile = BuildTile(0, 0);
@@ -93,17 +96,27 @@ public sealed class DonorBrushTransferTests
     /// Synthetic development root ADT: MVER + MHDR + 256 MCNK chunks (no MCIN, matching the real
     /// development root layout). Each chunk carries a 145-float MCVT and a 448-byte MCNR.
     /// </summary>
-    internal static byte[] BuildAdt(Func<int, int, float> heightAt)
+    internal static byte[] BuildAdt(Func<int, int, float> heightAtGlobalDense) =>
+        BuildAdtCore((chunkIndex, v) =>
+        {
+            var (lx, ly) = DonorHeight257Sampler.McvtToLocalDense(v);
+            return heightAtGlobalDense(((chunkIndex % 16) * 16) + lx, ((chunkIndex / 16) * 16) + ly);
+        });
+
+    /// <summary>Builds an ADT whose MCVT vertex <c>v</c> of chunk <c>chunkIndex</c> is <c>heightAtMcvt(chunkIndex, v)</c>.</summary>
+    internal static byte[] BuildAdtFromMcvt(Func<int, int, float> heightAtMcvt) => BuildAdtCore(heightAtMcvt);
+
+    private static byte[] BuildAdtCore(Func<int, int, float> heightAtMcvt)
     {
         var result = new List<byte>();
         result.AddRange(Chunk("REVM", new byte[4]));
         result.AddRange(Chunk("RDHM", new byte[64]));
         for (int i = 0; i < 256; i++)
-            result.AddRange(BuildMcnk(i % 16, i / 16, i, heightAt));
+            result.AddRange(BuildMcnk(i % 16, i / 16, i, heightAtMcvt));
         return result.ToArray();
     }
 
-    private static byte[] BuildMcnk(int cx, int cy, int chunkIndex, Func<int, int, float> heightAt)
+    private static byte[] BuildMcnk(int cx, int cy, int chunkIndex, Func<int, int, float> heightAtMcvt)
     {
         const int headerSize = 128;
         const int mcvtFloats = 145;
@@ -123,7 +136,7 @@ public sealed class DonorBrushTransferTests
         Encoding.ASCII.GetBytes("TVCM").CopyTo(payload, mcvtHeader);
         BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(mcvtHeader + 4, 4), mcvtFloats * 4);
         for (int v = 0; v < mcvtFloats; v++)
-            BinaryPrimitives.WriteSingleLittleEndian(payload.AsSpan(mcvtData + (v * 4), 4), heightAt(chunkIndex, v));
+            BinaryPrimitives.WriteSingleLittleEndian(payload.AsSpan(mcvtData + (v * 4), 4), heightAtMcvt(chunkIndex, v));
 
         Encoding.ASCII.GetBytes("RNCM").CopyTo(payload, mcnrHeader);
         BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(mcnrHeader + 4, 4), mcnrBytes);

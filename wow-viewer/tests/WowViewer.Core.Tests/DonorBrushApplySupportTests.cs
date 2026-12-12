@@ -75,7 +75,7 @@ public sealed class DonorBrushApplySupportTests
             Assert.Equal(0, gates.GetProperty("validate").GetProperty("failed").GetInt32());
             Assert.True(gates.GetProperty("mcvt").GetProperty("ok").GetBoolean());
             Assert.Equal(0, gates.GetProperty("mcvt").GetProperty("nonFinite").GetInt32());
-            Assert.Equal(0, gates.GetProperty("mcvt").GetProperty("innerZero").GetInt32());
+            Assert.Equal(0, gates.GetProperty("mcvt").GetProperty("newInnerZero").GetInt32());
             Assert.True(gates.GetProperty("determinism").GetProperty("ok").GetBoolean());
             Assert.Equal(
                 gates.GetProperty("determinism").GetProperty("files").GetInt32(),
@@ -109,7 +109,7 @@ public sealed class DonorBrushApplySupportTests
             var root = report.RootElement;
             Assert.False(root.GetProperty("ok").GetBoolean());
             Assert.False(root.GetProperty("gates").GetProperty("mcvt").GetProperty("ok").GetBoolean());
-            Assert.True(root.GetProperty("gates").GetProperty("mcvt").GetProperty("innerZero").GetInt32() > 0);
+            Assert.True(root.GetProperty("gates").GetProperty("mcvt").GetProperty("newInnerZero").GetInt32() > 0);
         }
         finally
         {

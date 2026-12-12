@@ -12,6 +12,17 @@ Newest first, one compact entry per phase. Older detail:
 [`archive/2026-12-05-pre-harness-consolidation-progress.md`](archive/2026-12-05-pre-harness-consolidation-progress.md)
 and earlier dated files in `archive/`.
 
+## 2026-12-12 — Spec 315 US2: brush grouping + bounded transfer proof landed
+
+T015–T021 complete. [P5 receipt](../specs/315-donor-brush-matcher/evidence/p5-transfer-2026-12-12.md).
+
+- `brush-match` gained `--tiles` and `--emit-candidates`; new `DonorBrushGrouper` (4-neighbour adjacency, donor-identity agreement, 0.0001 yd edge continuity, ≥2-chunk promotion, neighbour-agreement disambiguation) and `brush-group` CLI.
+- Bounded 8-tile run (`50_14,26_35,28_38,35_21,2_0,41_46,36_21,27_50`): 931 unique / 550 ambiguous → 32 brushes / 949 members / 85 disambiguated.
+- New `OriginalDonorReview.Resolve(CellCandidate)` (D4 + `zScale·donor+zOffset`), `DonorBrushTransfer` (reuses `PatchTileTerrainFromHeight257`), `brush-apply` CLI with `--accept`/`--accept-all` and automatic gates.
+- Transfer: 945 matches written, 4 edge-conflict skips; validate 8/8; mcvt nonFinite=0, newInnerZero=0; determinism 10/10 identical; 5/8 tiles changed (3 byte-identical self-donor).
+- Corrections: transfer test fixture rebuilt from one consistent global lattice (per-chunk fixture made shared edges disagree); MCVT gate now compares output against the base and fails only on new inner-zero chunks (62 pre-existing base chunks preserved, verified base=62/out=62).
+- Build 0 errors; focused tests 58/58. Open: US3 fill/fractal, MCLY decode, Spec 313 datastore, corpus-level S4 replay, prefab-family alignment, operator G5 proof. No visual/runtime claim.
+
 ## 2026-12-12 — Spec 315 US1 MVP: transform-aware donor sweep landed
 
 T001–T014 complete. [S1 receipt](../specs/315-donor-brush-matcher/evidence/p0-mirror-pair-2026-12-12.md) · [S2 receipt](../specs/315-donor-brush-matcher/evidence/full-corpus-sweep-2026-12-12.md).

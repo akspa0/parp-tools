@@ -18,15 +18,17 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   probe the round-trip, fix or relax the assertion, re-run to 13/13, then the 8-tile `--accept-all
   --z-scale` run + gates.
 
-- **315 US1 MVP landed · 2026-12-12** [S1](../specs/315-donor-brush-matcher/evidence/p0-mirror-pair-2026-12-12.md) · [S2](../specs/315-donor-brush-matcher/evidence/full-corpus-sweep-2026-12-12.md).
-  `brush-match` CLI, exact GCD shape prefilter, affine Z fit, section windows and texture-signal
-  scorer implemented; T001–T014 complete. Full 1,496-tile sweep: 24,053 unique (1.36× T014a's
-  17,711; 7,918 non-identity), two-run SHA-256 identical. S1 flipx MAE 0–0.45 yd vs identity
-  0–0.44; 158 flipx→Azeroth + 327 flipx→Kalimdor. Two corrections en route: the 1/8-quantised
-  prefilter made the sweep CPU-bound and was replaced by an exact GCD-canonicalised key; exact
-  whole-cell matches were made authoritative so the extended lane adds rather than regresses
-  baseline coverage. **Open:** US2 transfer/brush library (T015–T021), US3 fill/fractal
-  (T022–T026), MCLY/MCAL decode, `--from-datastore` (Spec 313), operator G5 proof.
+- **315 US1 + US2 landed · 2026-12-12** [S1](../specs/315-donor-brush-matcher/evidence/p0-mirror-pair-2026-12-12.md) · [S2](../specs/315-donor-brush-matcher/evidence/full-corpus-sweep-2026-12-12.md) · [P5](../specs/315-donor-brush-matcher/evidence/p5-transfer-2026-12-12.md).
+  US1 (T001–T014): `brush-match` CLI, exact GCD shape prefilter, affine Z fit, section windows and
+  texture-signal scorer; full 1,496-tile sweep 24,053 unique (1.36× T014a's 17,711; 7,918
+  non-identity), two-run SHA-256 identical; S1 flipx MAE 0–0.45 yd vs identity 0–0.44. US2
+  (T015–T021): `brush-group` (32 brushes / 949 members / 85 disambiguated on 8 tiles) and
+  `brush-apply` review-gated transfer with Z-scale; 945 matches written, validate 8/8,
+  newInnerZero=0, determinism 10/10, 5/8 tiles changed. Corrections en route: 1/8-quantised
+  prefilter → exact GCD key; exact matches made authoritative; transfer test fixture rebuilt from a
+  consistent lattice; MCVT gate now compares against the base (62 pre-existing inner-zero chunks
+  preserved, 0 new). **Open:** US3 fill/fractal (T022–T026), MCLY/MCAL decode, `--from-datastore`
+  (Spec 313), corpus-level S4 replay, prefab-family alignment, operator G5 proof.
 
 - **311 Ghost spike-terrain fix · 2026-12-12** [Receipt](../specs/311-epic-donor-map-corpus-regeneration/evidence/ghost-mcvt-spike-fix-2026-12-12.md).
   Operator-reported donor tiles rendering as spikes root-caused: the ghost Coons field read

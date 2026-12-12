@@ -20,7 +20,7 @@ public sealed class OriginalDonorReviewTests
         try
         {
             const string virtualPath = @"World\Maps\Donor\Donor_0_0.adt";
-            byte[] donor = DonorBrushTransferTests.BuildAdt(static (_, v) => v);
+            byte[] donor = DonorBrushTransferTests.BuildAdtFromMcvt(static (_, v) => v);
             CreateMpqArchive(Path.Combine(work, "donor.mpq"), new MpqEntry(virtualPath, donor));
 
             string sha = Convert.ToHexString(SHA256.HashData(donor));

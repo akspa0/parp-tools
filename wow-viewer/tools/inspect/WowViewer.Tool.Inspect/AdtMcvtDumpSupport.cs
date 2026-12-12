@@ -60,6 +60,7 @@ internal static class AdtMcvtDumpSupport
 
         LkAdtData adt = LkAdtReader.Read(bytes, null, null, tx, ty);
         int nonFinite = 0, innerZero = 0, wildSpans = 0, zeroBase = 0;
+        var innerZeroChunks = new List<int>();
         foreach (LkMcnkData chunk in adt.Chunks)
         {
             if (chunk.Heights.Length == 0)
@@ -83,10 +84,14 @@ internal static class AdtMcvtDumpSupport
 
             if (chunk.BaseHeight == 0f) zeroBase++;
             if (max - min > 200f) wildSpans++;
-            if (allInnerZero && anyOuterNonZero) innerZero++;
+            if (allInnerZero && anyOuterNonZero)
+            {
+                innerZero++;
+                innerZeroChunks.Add((chunk.IndexY * 16) + chunk.IndexX);
+            }
         }
 
-        return new McvtGateResult(adt.Chunks.Count, nonFinite, innerZero, wildSpans, zeroBase);
+        return new McvtGateResult(adt.Chunks.Count, nonFinite, innerZero, wildSpans, zeroBase, innerZeroChunks);
     }
 
     private static void DumpFile(string path, int firstValues)
@@ -171,7 +176,9 @@ internal static class AdtMcvtDumpSupport
         Console.Write(sb.ToString());
     }
 
-    internal sealed record McvtGateResult(int Chunks, int NonFinite, int InnerZero, int WildSpans, int ZeroBase);
+    internal sealed record McvtGateResult(
+        int Chunks, int NonFinite, int InnerZero, int WildSpans, int ZeroBase,
+        IReadOnlyList<int> InnerZeroChunks);
 
     private static string? GetOpt(string[] args, string longName, string shortName)
     {
