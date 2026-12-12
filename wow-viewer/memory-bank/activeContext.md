@@ -5,6 +5,23 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **315 MCNK header layout revert (fixes the de622cf3 regression) · 2026-12-12.**
+  [Ground-truth evidence](../specs/315-donor-brush-matcher/evidence/mcnk-header-layout-ground-truth-2026-12-12.md).
+  `de622cf3`'s "standard LK layout" rewrite (posZ 0x64) was a misdiagnosis: byte dumps of a real
+  3.3.5 retail ADT (DeadminesInstance_30_30, H:\CLIENTS\WoW335) and a 3.0.1 beta donor
+  (Azeroth_26_50) prove posX@0x68 = exactly (32−tileY)·533.33, posY@0x6C = exactly
+  (32−tileX)·533.33, **posZ/base height@0x70**, size bookkeeping@0x58/0x60; the corpus inventory
+  already proved base@0x70 (ADT-derived heights match native WDLs exactly, nativeMaxDeltaYd=0).
+  The `original_development` corpus is Cataclysm split ADTs with the same tail. The wrong layout
+  collapsed donor meshes (full-corpus written 18,469 → 4,145, conflicts 5,584 → 19,908) and put
+  the MCCV offset integer into the writer's posZ slot. Reverted writer/reader/viewer parser to the
+  measured layout (viewer position block also corrected: X/Y were read from 0x74/0x78 pre-fix).
+  Kept: MHDR fix, neutral MCCV, MCSE overflow guard, stack-trace output. Commit `8ca39743`.
+  Focused tests 241/241 (`MeshPreviewCopiesTwoSourceAdts` fails on de622cf3, passes here). Full
+  corpus re-run: **written=18,469 / conflicts=5,584 — exact recovery**, validate 1496/1496,
+  spikeTiles=0, determinism 1498/1498; output `full-corpus-transfer-lk2` + `provenance-lk2.csv`
+  (18,469 rows). **Operator G5 real-client proof still owed** (now the first G5 priority).
+
 - **315 full donor corpus + provenance · 2026-12-12.** [P5c receipt](../specs/315-donor-brush-matcher/evidence/p5c-full-corpus-provenance-2026-12-12.md).
   Whole 1,496-tile map rebuilt from donor terrain on a **uniform LK base** (`--blank-all`), with
   `--provenance` emitting one row per written chunk (target tile/chunk → donor map/tile/chunk,
