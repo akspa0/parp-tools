@@ -5,6 +5,17 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **315 full donor corpus + provenance · 2026-12-12.** [P5c receipt](../specs/315-donor-brush-matcher/evidence/p5c-full-corpus-provenance-2026-12-12.md).
+  Whole 1,496-tile map rebuilt from donor terrain on a **uniform LK base** (`--blank-all`), with
+  `--provenance` emitting one row per written chunk (target tile/chunk → donor map/tile/chunk,
+  transform, zScale, zOffset, MAE). 18,469 written, 3,392 non-identity across all 8 D4 transforms;
+  `adt validate` 1496/1496; `spikeTiles=0`; determinism 1498/1498; 1,496 LK / 0 Alpha. Donors:
+  Northrend 4,599, Azeroth 2,435, PVPZone03 2,140, PVPZone04 1,999, PVPZone01 1,609, EmeraldDream
+  1,577, NorthrendBG 1,389, Kalimdor 1,158, Expansion01 1,022. Corrections: `--accept-all` skipped
+  unique matches (14,568 → 18,469); staging copied the real Alpha base so the map was mixed-format
+  (now uniform LK); the MCVT gate flagged legitimate donor bowls and steep chunks (now fails on
+  spike tiles, >half the chunks wild). Operator G5 proof owed.
+
 - **315 US2 P5b no-ADT transfer proof — COMPLETE · 2026-12-12.** [P5b receipt](../specs/315-donor-brush-matcher/evidence/p5b-no-adt-transfer-2026-12-12.md).
   The US2 8-tile run used tiles that all already had real ADTs; this is the first transfer where the
   donor supplies terrain that did not exist. `brush-apply` gained `--tiles` and `--blank-missing`
