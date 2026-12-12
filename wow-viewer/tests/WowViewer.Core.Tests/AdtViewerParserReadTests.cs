@@ -23,6 +23,29 @@ public sealed class AdtViewerParserReadTests
     }
 
     [Fact]
+    public void BlankAdtCarriesTheFullTerrainChunkSetAndIsNotUndersized()
+    {
+        LkAdtData blank = BlankAdtFactory.CreateBlank("development", 36, 20);
+        byte[] bytes = LkAdtWriter.Build(blank);
+
+        // A real development ADT is ~445 KB. A blank that omits MCCV came out at 307 KB, which is
+        // the undersized ADT the viewer refused to load.
+        Assert.True(bytes.Length > 400_000, $"blank ADT is {bytes.Length} bytes; a valid LK ADT is ~420-445 KB");
+
+        int mcnk = FindChunk(bytes, FileTag("MCNK"));
+        Assert.True(mcnk >= 0, "MCNK not found");
+        int size = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(mcnk + 4));
+        byte[] payload = bytes.AsSpan(mcnk + 8, size).ToArray();
+        var parsed = new Mcnk(payload);
+
+        Assert.NotNull(parsed.Heightmap);
+        Assert.NotNull(parsed.McnrData);
+        Assert.NotNull(parsed.MccvData);
+        Assert.Equal(580, parsed.MccvData!.Length);
+        Assert.Single(parsed.TextureLayers);
+    }
+
+    [Fact]
     public void TransferredNoAdtOutputParsesWithTheViewerMcnkParser()
     {
         string path = Path.Combine(
@@ -65,6 +88,24 @@ public sealed class AdtViewerParserReadTests
         }
 
         Assert.Equal(expectedChunks, parsed);
+    }
+
+    private static string FileTag(string tag) => new(tag.Reverse().ToArray());
+
+    private static int FindChunk(byte[] bytes, string fileTag)
+    {
+        for (int i = 0; i + 8 <= bytes.Length;)
+        {
+            string current = Encoding.ASCII.GetString(bytes, i, 4);
+            int size = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(i + 4));
+            if (current == fileTag)
+                return i;
+            if (size < 0 || i + 8 + size > bytes.Length)
+                return -1;
+            i += 8 + size;
+        }
+
+        return -1;
     }
 
     private static string FindRepositoryRoot()

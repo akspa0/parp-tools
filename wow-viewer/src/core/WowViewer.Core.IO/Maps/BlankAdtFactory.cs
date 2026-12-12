@@ -32,8 +32,14 @@ public static class BlankAdtFactory
                 float chunkPosX = posX + cx * ChunkSize;
                 float chunkPosY = posY - cy * ChunkSize;
 
-                byte[]? chunkMccv = mccvColors != null && mccvColors.TryGetValue(i, out byte[]? cBytes) ? cBytes : null;
-                int flags = chunkMccv != null && chunkMccv.Length >= 580 ? 0x40 : 0;
+                // Every LK MCNK carries MCCV (145 vertices x 4 bytes). Omitting it produced a
+                // 307 KB ADT where a real one is ~445 KB, and the viewer's terrain path expects the
+                // vertex-colour chunk. Neutral is 127 (the viewer applies a 2x multiply, so 127
+                // reconstructs white); alpha stays 255.
+                byte[] chunkMccv = mccvColors != null && mccvColors.TryGetValue(i, out byte[]? cBytes) && cBytes.Length >= 580
+                    ? cBytes
+                    : CreateNeutralMccv();
+                int flags = chunkMccv.Length >= 580 ? 0x40 : 0;
 
                 chunks[i] = new LkMcnkData
                 {
@@ -76,6 +82,20 @@ public static class BlankAdtFactory
             MhdrFlags = 0,
             MfboFlightBounds = null,
         };
+    }
+
+    /// <summary>Neutral vertex colours: 145 vertices of (127,127,127,255) in BGRA order.</summary>
+    private static byte[] CreateNeutralMccv()
+    {
+        var mccv = new byte[145 * 4];
+        for (int i = 0; i < 145; i++)
+        {
+            mccv[i * 4 + 0] = 127;
+            mccv[i * 4 + 1] = 127;
+            mccv[i * 4 + 2] = 127;
+            mccv[i * 4 + 3] = 255;
+        }
+        return mccv;
     }
 
     private const int SyntheticUniqueIdBase = 12_000_000;
