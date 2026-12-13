@@ -11,10 +11,21 @@ regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directive
 **Spec 316 Phase 7 US4 (T028–T034) landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase7-us4-receipt-2026-12-13.md).
 **Spec 316 Phase 8 T037 + Phase 9 landed 2026-12-13** — [T037 receipt](../specs/316-multi-era-donor-harvest/evidence/phase8-us5-partial-receipt-2026-12-13.md) ·
 [final audit](../specs/316-multi-era-donor-harvest/evidence/phase9-final-audit-2026-12-13.md).
-**Next bounded step:** T035/T036 (C# plain-file Zarr v3 reader + transfer/PM4 wiring); T015/T016/T024 and real-client proof remain operator-owned.
+**Spec 316 T035 MCAL alpha landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase8-us5-mcal-alpha-2026-12-13.md).
+**Next bounded step:** T035 ragged lanes (`mddf`/`modf`/`mtex_texture_paths`) + T036 PM4/MPRR archive wiring; T015/T016/T024 and real-client proof remain operator-owned.
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes
+
+- **Spec 316 T035 MCAL alpha — COMPLETE at source/evidence level · 2026-12-13.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase8-us5-mcal-alpha-2026-12-13.md).
+  New [`LkAdtAlphaEncoder.cs`](../src/core/WowViewer.Core.IO/Maps/LkAdtAlphaEncoder.cs) slices
+  the tile `alpha_256` grid into 64×64 big-alpha blocks with MCLY `0x100` + cumulative offsets;
+  the LK exporter now emits `alpha_256` (decoded via `AdtMcalDecoder`), and
+  `donor-archive-transfer` writes MCAL. Verified: solution build 0 errors; focused tests 7/7
+  (`LkAdtAlphaEncoder` 4 + `DonorArchiveReader` 3). **Open:** T035 ragged lanes
+  (`mddf`/`modf`/`mtex_texture_paths`) and T036 PM4/MPRR archive wiring; real-archive CLI
+  parity is operator-owned.
 
 - **Spec 316 Phase 8 T037 + Phase 9 — COMPLETE · 2026-12-13.**
   [T037 receipt](../specs/316-multi-era-donor-harvest/evidence/phase8-us5-partial-receipt-2026-12-13.md) ·

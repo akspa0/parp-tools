@@ -177,8 +177,13 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
       unified-merge 28-field precedence; output tiles pass the A2 gate.
       **Partial 2026-12-13:** `DonorArchiveReader` (3/3 tests) + `donor-archive-transfer`
       build a structurally valid ADT carrying terrain + MCCV + MCLY (465,044 bytes, 256
-      chunks, `validation.valid=true`). MCAL alpha encoding and MDDF/MODF placements remain
-      open (ragged lanes not stored).
+      chunks, `validation.valid=true`). **MCAL alpha landed 2026-12-13:**
+      [`LkAdtAlphaEncoder`](../../src/core/WowViewer.Core.IO/Maps/LkAdtAlphaEncoder.cs) slices
+      the tile `alpha_256` grid into 64×64 big-alpha blocks with MCLY `0x100` + cumulative
+      offsets; the LK exporter now emits `alpha_256` (decoded via `AdtMcalDecoder`), and
+      `donor-archive-transfer` writes MCAL. 4 encoder tests + 3 reader tests pass; build 0
+      errors. [Receipt](evidence/phase8-us5-mcal-alpha-2026-12-13.md). **MDDF/MODF placements
+      and MTEX names remain open** (ragged lanes not stored).
 - [ ] T036 [US5] Wire the PM4/MPRR terrain-recovery lane (315 A3, Spec 306) as the donor source
       for tiles the ADT corpora cannot supply (e.g. `22_49`); PM4 provenance recorded per tile.
       **Partial 2026-12-13:** the provenance table landed (`provenance.py`, `pm4-provenance`

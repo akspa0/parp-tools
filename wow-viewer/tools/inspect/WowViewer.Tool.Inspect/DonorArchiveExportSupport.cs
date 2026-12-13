@@ -20,7 +20,7 @@ internal static class DonorArchiveExportSupport
     private static readonly string[] LkDefaultKinds =
     [
         "mcvt", "mcnr", "mcsh", "mcnk_flags_16", "hole_mask_16",
-        "mcly_texture_ids", "wdl_outer_17", "wdl_inner_16",
+        "mcly_texture_ids", "alpha_256", "wdl_outer_17", "wdl_inner_16",
     ];
 
     private static readonly string[] AlphaDefaultKinds =
@@ -254,8 +254,70 @@ internal static class DonorArchiveExportSupport
         if (kinds.Contains("mcly_texture_ids"))
             writer.WriteGrid(map, tileX, tileY, "mcly_texture_ids", "int32", [16, 16, 4],
                 Ints(LayerIds(chunks)), sourcePath, sourceSha);
+        if (kinds.Contains("alpha_256"))
+        {
+            float[]? alpha = BuildAlpha256(chunks);
+            if (alpha is not null)
+                writer.WriteGrid(map, tileX, tileY, "alpha_256", "float32", [256, 256, 4],
+                    Floats(alpha), sourcePath, sourceSha);
+            else
+                writer.WriteAbsent(map, tileX, tileY, -1, -1, "alpha_256", "float32",
+                    [256, 256, 4], sourcePath, sourceSha, "mcal_missing");
+        }
 
         WriteWdl(writer, map, tileX, tileY, sourcePath, sourceSha, kinds, wdl);
+    }
+
+    /// <summary>
+    /// Decode every chunk's MCAL into the tile-wide 256x256x4 alpha grid. Layer 0 is the
+    /// opaque base and is left at 1.0; overlay layers are decoded with the LK profile.
+    /// Returns null when no chunk carries MCAL.
+    /// </summary>
+    private static float[]? BuildAlpha256(Dictionary<int, LkMcnkData> chunks)
+    {
+        var grid = new float[256 * 256 * 4];
+        bool any = false;
+        for (int index = 0; index < 256; index++)
+        {
+            if (!chunks.TryGetValue(index, out LkMcnkData? chunk) ||
+                chunk.AlphaMapData is not { Length: > 0 } ||
+                chunk.Layers.Count <= 1)
+                continue;
+
+            int row = index / 16, col = index % 16;
+            var descriptors = new List<AdtTextureLayerDescriptor>(chunk.Layers.Count);
+            for (int layer = 0; layer < chunk.Layers.Count; layer++)
+            {
+                LkMclyEntry entry = chunk.Layers[layer];
+                descriptors.Add(new AdtTextureLayerDescriptor(
+                    layer, entry.TextureId, entry.Flags, entry.AlphaOffset, entry.EffectId));
+            }
+
+            for (int layer = 1; layer < descriptors.Count; layer++)
+            {
+                AdtMcalDecodedLayer? decoded = AdtMcalDecoder.DecodeLayer(
+                    chunk.AlphaMapData,
+                    descriptors[layer],
+                    layer + 1 < descriptors.Count ? descriptors[layer + 1] : null,
+                    useBigAlpha: true,
+                    doNotFixAlphaMap: false,
+                    AdtMcalDecodeProfile.LichKingStrict);
+                if (decoded is null)
+                    continue;
+                any = true;
+                for (int y = 0; y < 64; y++)
+                {
+                    int rowBase = ((row * 64) + y) * 256;
+                    for (int x = 0; x < 64; x++)
+                    {
+                        int target = ((rowBase + (col * 64) + x) * 4) + layer;
+                        grid[target] = decoded.AlphaMap[(y * 64) + x] / 255f;
+                    }
+                }
+            }
+        }
+
+        return any ? grid : null;
     }
 
     private static void ExportAlpha(

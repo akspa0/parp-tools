@@ -60,24 +60,33 @@ internal static class DonorArchiveTransferSupport
             ushort[]? holes = DonorArchiveReader.ReadSignal(archive, revId, map, "hole_mask_16", tileX, tileY) as ushort[];
             int[]? layers = DonorArchiveReader.ReadSignal(archive, revId, map, "mcly_texture_ids", tileX, tileY) as int[];
             byte[]? mccv = DonorArchiveReader.ReadSignal(archive, revId, map, "mccv_rgb", tileX, tileY) as byte[];
+            float[]? alpha = DonorArchiveReader.ReadSignal(archive, revId, map, "alpha_256", tileX, tileY) as float[];
 
             var chunks = new List<LkMcnkData>(256);
+            bool anyAlpha = false;
             for (int index = 0; index < 256; index++)
             {
                 int row = index / 16, col = index % 16;
                 float[] heights = ReadChunk<float>(archive, revId, map, "mcvt", tileX, tileY, index) ?? new float[145];
                 byte[] normals = ReadChunk<byte>(archive, revId, map, "mcnr", tileX, tileY, index) ?? [];
                 byte[] shadow = ReadChunk<byte>(archive, revId, map, "mcsh", tileX, tileY, index) ?? [];
-                var chunkLayers = new List<LkMclyEntry>();
+                var textureIds = new List<uint>();
+                var layerSlots = new List<int>();
                 if (layers is { Length: >= 1024 })
                 {
                     for (int layer = 0; layer < 4; layer++)
                     {
                         int textureId = layers[(index * 4) + layer];
                         if (textureId != 0)
-                            chunkLayers.Add(new LkMclyEntry((uint)textureId, 0, 0, 0));
+                        {
+                            textureIds.Add(unchecked((uint)textureId));
+                            layerSlots.Add(layer);
+                        }
                     }
                 }
+                (IReadOnlyList<LkMclyEntry> chunkLayers, byte[]? chunkAlpha) =
+                    LkAdtAlphaEncoder.BuildLayers(textureIds, layerSlots, alpha, row, col);
+                anyAlpha |= chunkAlpha is { Length: > 0 };
                 chunks.Add(new LkMcnkData
                 {
                     IndexX = col,
@@ -90,6 +99,8 @@ internal static class DonorArchiveTransferSupport
                     Heights = heights,
                     Normals = normals,
                     ShadowMap = shadow.Length == 512 ? shadow : null,
+                    AlphaMapData = chunkAlpha,
+                    AlphaMapSize = chunkAlpha?.Length ?? 0,
                     Layers = chunkLayers,
                     MccvColors = mccv is not null ? SliceMccv(mccv, row, col) : null,
                     PosX = (32 - tileY) * TileWorldSize,
@@ -121,6 +132,7 @@ internal static class DonorArchiveTransferSupport
                 chunks = chunks.Count,
                 mccv = mccv is not null,
                 mcly_layers = layers is not null,
+                mcal = anyAlpha,
                 placements = false,
                 texture_names = false,
                 validation = new
