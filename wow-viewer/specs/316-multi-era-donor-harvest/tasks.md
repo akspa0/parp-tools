@@ -82,6 +82,11 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
 - [ ] T015 [US1] Bounded real run: 0.5.3 (hardest era) on a bounded tile set end to end
       (exporter → stream → ingest → finalize → `fetch`); direct address returns exact source
       bytes; killed-run resume proven. Operator-run command prepared, not executed.
+      **Partial 2026-12-13 (operator-authorized):** a bounded **3.3.5 Kalimdor** slice
+      (`0_0`, `1_0`) ran end to end: 3614 frames → 3096 written / 0 failed / 518
+      absent-with-reason, `verify --no-source-reads` 3096/3096, transfer + A2 gate
+      1546/1546. [Receipt](evidence/phase10-real-slice-3_3_5-kalimdor-2026-12-13.md).
+      The 0.5.3 run and the killed-run resume proof remain open.
 - [ ] T016 [US1] Full harvest of all seven revisions (0.5.3, 2.0.1, 8303, 8334, 8391, 3.3.5,
       4.0.1) — **operator-owned run**; receipt records per-build accounting sums and the
       verification report.

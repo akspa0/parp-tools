@@ -173,8 +173,11 @@ internal static class DonorArchiveTransferSupport
                     Layers = chunkLayers,
                     LiquidData = liquid,
                     MccvColors = mccv is not null ? SliceMccv(mccv, row, col) : null,
-                    PosX = (32 - tileY) * TileWorldSize,
-                    PosY = (32 - tileX) * TileWorldSize,
+                    // MCNK posX/posY are the chunk's own world position: the tile
+                    // origin minus the chunk's row/column offset (measured on a real
+                    // 3.3.5 Kalimdor ADT).
+                    PosX = ((32 - tileY) * TileWorldSize) - (row * (TileWorldSize / 16f)),
+                    PosY = ((32 - tileX) * TileWorldSize) - (col * (TileWorldSize / 16f)),
                     PosZ = baseHeight,
                 });
             }

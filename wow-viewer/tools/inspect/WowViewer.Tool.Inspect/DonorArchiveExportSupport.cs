@@ -41,6 +41,7 @@ internal static class DonorArchiveExportSupport
     {
         string? clientRoot = null, buildId = null, mapsValue = "all", tilesValue = null;
         string? kindsValue = null, outFrames = "-", outSummary = null;
+        string sourceMode = "auto";
         int workers = Math.Min(8, Environment.ProcessorCount);
         for (int i = 0; i < args.Length; i++)
         {
@@ -51,6 +52,7 @@ internal static class DonorArchiveExportSupport
                 case "--maps": mapsValue = Next(args, ref i) ?? "all"; break;
                 case "--tiles": tilesValue = Next(args, ref i); break;
                 case "--kinds": kindsValue = Next(args, ref i); break;
+                case "--source": sourceMode = Next(args, ref i) ?? "auto"; break;
                 case "--workers":
                     if (!int.TryParse(Next(args, ref i), out workers) || workers < 1)
                     {
@@ -71,7 +73,13 @@ internal static class DonorArchiveExportSupport
             Console.Error.WriteLine(
                 "donor-archive-export --client-root <root> --build-id <build> " +
                 "[--maps all|<csv>] [--tiles x_y,...] [--kinds all|<csv>] " +
-                "[--workers N] [--out-frames -|<file>] [--out-summary <file>]");
+                "[--source auto|loose|mpq] [--workers N] " +
+                "[--out-frames -|<file>] [--out-summary <file>]");
+            return 2;
+        }
+        if (sourceMode is not ("auto" or "loose" or "mpq"))
+        {
+            Console.Error.WriteLine("donor-archive-export: --source must be auto, loose or mpq");
             return 2;
         }
 
@@ -79,7 +87,7 @@ internal static class DonorArchiveExportSupport
         {
             var started = DateTime.UtcNow;
             var summary = Export(clientRoot, buildId, mapsValue, tilesValue, kindsValue,
-                workers, outFrames);
+                sourceMode, workers, outFrames);
             summary["wall_clock_s"] = Math.Round((DateTime.UtcNow - started).TotalSeconds, 3);
             string json = JsonSerializer.Serialize(summary, JsonOptions);
             if (!string.IsNullOrWhiteSpace(outSummary))
@@ -99,7 +107,7 @@ internal static class DonorArchiveExportSupport
 
     private static Dictionary<string, object?> Export(
         string clientRoot, string buildId, string mapsValue, string? tilesValue,
-        string? kindsValue, int workers, string outFrames)
+        string? kindsValue, string sourceMode, int workers, string outFrames)
     {
         string era = EraProfile(buildId);
         string[] defaultKinds = era == "alpha-0.5.3" ? AlphaDefaultKinds : LkDefaultKinds;
@@ -110,7 +118,7 @@ internal static class DonorArchiveExportSupport
                 StringComparer.OrdinalIgnoreCase);
         HashSet<(int X, int Y)>? tiles = ParseTiles(tilesValue);
 
-        using var reader = new ClientSourceReader(clientRoot);
+        using var reader = new ClientSourceReader(clientRoot, sourceMode);
         using Stream stream = outFrames == "-"
             ? Console.OpenStandardOutput()
             : File.Create(outFrames);
@@ -725,10 +733,16 @@ internal static class DonorArchiveExportSupport
         private readonly MpqArchiveCatalog? _catalog;
         private readonly bool _loose;
 
-        public ClientSourceReader(string root)
+        public ClientSourceReader(string root, string sourceMode = "auto")
         {
             _root = Path.GetFullPath(root);
-            _loose = Directory.Exists(Path.Combine(_root, "World", "Maps"));
+            bool hasLoose = Directory.Exists(Path.Combine(_root, "World", "Maps"));
+            _loose = sourceMode switch
+            {
+                "loose" => true,
+                "mpq" => false,
+                _ => hasLoose,
+            };
             if (!_loose)
             {
                 _catalog = new MpqArchiveCatalog();

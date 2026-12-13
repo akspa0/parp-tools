@@ -98,3 +98,26 @@ def test_writer_helpers() -> None:
     data = stream.getvalue()
     assert data.startswith(MAGIC)
     assert data.endswith(SENTINEL)
+
+
+def test_map_level_raw_frame_allows_minus_one_tiles() -> None:
+    """raw_wdt/raw_wdl are map-level blobs with tile_x = tile_y = -1."""
+    payload = b"MPHD"
+    header = make_header(
+        build_id="3_3_5",
+        map_name="Kalimdor",
+        tile_x=-1,
+        tile_y=-1,
+        kind="raw_wdt",
+        dtype="bytes",
+        shape=(4,),
+        payload=payload,
+        source_path="world/maps/kalimdor/kalimdor.wdt",
+        source_sha256=FIXED_SHA,
+        era_profile="lk-monolithic",
+        raw=True,
+    )
+    frames = list(frames_from_bytes(encode_frame(header, payload) + SENTINEL))
+    assert len(frames) == 1
+    assert frames[0].tile_x == -1 and frames[0].tile_y == -1
+    assert frames[0].kind == "raw_wdt"

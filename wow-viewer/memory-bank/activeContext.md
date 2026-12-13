@@ -16,7 +16,8 @@ regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directive
 **Spec 316 A8 ragged lanes landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a8-ragged-2026-12-13.md).
 **Spec 316 A9 liquid lane landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a9-liquid-2026-12-13.md).
 **Spec 316 T036 PM4/MPRR wiring landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-t036-pm4-wiring-2026-12-13.md).
-**Next bounded step:** T035's remaining A2 gate on the transfer output; operator runs the self-donor harvest, paste atlas and minimap atlas; T015/T016/T024 and real-client proof remain operator-owned.
+**Spec 316 bounded real 3.3.5 Kalimdor slice landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-real-slice-3_3_5-kalimdor-2026-12-13.md).
+**Next bounded step:** the 0.5.3 bounded run (T015) and the full seven-revision harvest (T016); operator runs the self-donor harvest, paste atlas and minimap atlas; T024 and real-client proof remain operator-owned.
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes

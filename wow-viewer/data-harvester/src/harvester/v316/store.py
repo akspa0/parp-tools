@@ -463,14 +463,19 @@ class DonorArchiveStore:
             self._record_absent(rev, header, reason)
             return WriteResult(status="absent", reason=reason)
 
+        spec = get_signal_spec(frame.kind)
+        if not spec.supported:
+            # Registered but not yet written (e.g. raw_* custody blobs). Record it
+            # absent with a named reason instead of failing the whole ingest.
+            self._record_absent(rev, header, "unsupported_kind")
+            return WriteResult(status="absent", reason="unsupported_kind")
+
         verification = verify_frame(header, frame.payload)
         if not verification.verified:
             self._record_absent(rev, header, verification.reason)
             return WriteResult(
                 status="absent", reason=verification.reason, verification=verification
             )
-
-        spec = get_signal_spec(frame.kind)
         key = (frame.map, frame.tile_x, frame.tile_y, frame.chunk, frame.kind)
         digest = frame.payload_sha256
         if rev.existing.get(key) == digest:

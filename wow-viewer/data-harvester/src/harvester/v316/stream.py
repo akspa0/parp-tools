@@ -134,9 +134,16 @@ def validate_header(header: dict[str, Any], payload: bytes) -> None:
         raise StreamProtocolError(
             f"unsupported stream_version {header['stream_version']!r}; expected {STREAM_VERSION!r}"
         )
+    # Map-level raw blobs (raw_wdt/raw_wdl) carry tile_x = tile_y = -1.
+    map_level = bool(header.get("raw")) and header["kind"] in ("raw_wdt", "raw_wdl")
     for name in ("tile_x", "tile_y"):
         value = header[name]
-        if not isinstance(value, int) or not 0 <= value < 64:
+        if map_level:
+            if value != -1:
+                raise StreamProtocolError(
+                    f"{name} must be -1 for map-level {header['kind']}, got {value!r}"
+                )
+        elif not isinstance(value, int) or not 0 <= value < 64:
             raise StreamProtocolError(f"{name} must be an int in 0..63, got {value!r}")
     for name in ("chunk_row", "chunk_col"):
         value = header[name]

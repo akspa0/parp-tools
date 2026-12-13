@@ -41,6 +41,8 @@ from .contracts import (
     get_signal_spec,
 )
 
+#: One MCNK chunk's world size (a tile is 16 chunks across).
+CHUNK_WORLD_SIZE_YD = TILE_WORLD_SIZE_YD / 16.0
 #: Tolerance for the measured MCNK position math, in yards.
 POSITION_TOLERANCE_YD = 0.05
 #: Tolerance for MCNR unit-normal magnitude.
@@ -253,8 +255,15 @@ def _check_plausibility(
                     f"[{WORLD_HEIGHT_MIN_YD:g}, {WORLD_HEIGHT_MAX_YD:g}] yd",
                 )
     if "pos_x" in header and "pos_y" in header:
-        expected_x = (32 - int(header["tile_y"])) * TILE_WORLD_SIZE_YD
-        expected_y = (32 - int(header["tile_x"])) * TILE_WORLD_SIZE_YD
+        # MCNK posX/posY are the chunk's own world position: the tile origin
+        # minus the chunk's row/column offset. Measured on a real 3.3.5 Kalimdor
+        # ADT: chunk (ix=1, iy=0) has posY = origin - 33.333.
+        chunk_row = int(header.get("chunk_row", -1))
+        chunk_col = int(header.get("chunk_col", -1))
+        row_offset = max(chunk_row, 0) * CHUNK_WORLD_SIZE_YD
+        col_offset = max(chunk_col, 0) * CHUNK_WORLD_SIZE_YD
+        expected_x = (32 - int(header["tile_y"])) * TILE_WORLD_SIZE_YD - row_offset
+        expected_y = (32 - int(header["tile_x"])) * TILE_WORLD_SIZE_YD - col_offset
         pos_x, pos_y = float(header["pos_x"]), float(header["pos_y"])
         if not (math.isfinite(pos_x) and math.isfinite(pos_y)):
             return _fail(checks, "plausibility.position", "pos_x/pos_y are not finite")

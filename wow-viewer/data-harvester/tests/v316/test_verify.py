@@ -67,6 +67,23 @@ def test_wrong_position_rejected() -> None:
 
 def test_correct_position_passes() -> None:
     payload = synthetic_mcvt(0, 3, 5, 0.0).tobytes()
+    chunk = 533.3333333333334 / 16.0
+    header, payload = frame_for(
+        "mcvt",
+        payload,
+        chunk_row=3,
+        chunk_col=5,
+        pos_x=((32 - 28) * 533.3333333333334) - (3 * chunk),
+        pos_y=((32 - 12) * 533.3333333333334) - (5 * chunk),
+        pos_z=0.0,
+    )
+    result = verify_frame(header, payload)
+    assert result.verified, result.reason
+
+
+def test_tile_origin_position_rejected_for_offset_chunk() -> None:
+    """A chunk's posX/posY are offset from the tile origin by its row/column."""
+    payload = synthetic_mcvt(0, 3, 5, 0.0).tobytes()
     header, payload = frame_for(
         "mcvt",
         payload,
@@ -77,7 +94,7 @@ def test_correct_position_passes() -> None:
         pos_z=0.0,
     )
     result = verify_frame(header, payload)
-    assert result.verified, result.reason
+    assert result.failing_check == "plausibility.position"
 
 
 def test_height_257_passes() -> None:
