@@ -182,12 +182,21 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
       the tile `alpha_256` grid into 64×64 big-alpha blocks with MCLY `0x100` + cumulative
       offsets; the LK exporter now emits `alpha_256` (decoded via `AdtMcalDecoder`), and
       `donor-archive-transfer` writes MCAL. 4 encoder tests + 3 reader tests pass; build 0
-      errors. [Receipt](evidence/phase8-us5-mcal-alpha-2026-12-13.md). **MDDF/MODF placements
-      and MTEX names remain open** (ragged lanes not stored).
-- [ ] T036 [US5] Wire the PM4/MPRR terrain-recovery lane (315 A3, Spec 306) as the donor source
+      errors. [Receipt](evidence/phase8-us5-mcal-alpha-2026-12-13.md). **A8 landed the
+      MDDF/MODF/MTEX ragged lanes and the transfer carries them** (T045). **Remaining:** the
+      output is structurally validated, not yet run through the full A2 verification gate.
+- [x] T036 [US5] Wire the PM4/MPRR terrain-recovery lane (315 A3, Spec 306) as the donor source
       for tiles the ADT corpora cannot supply (e.g. `22_49`); PM4 provenance recorded per tile.
-      **Partial 2026-12-13:** the provenance table landed (`provenance.py`, `pm4-provenance`
-      CLI, 2 tests); wiring `Pm4TerrainRecoverySupport` to the archive remains.
+      **Landed 2026-12-13:** `donor-archive-transfer --pm4 <dir>` falls back to
+      `Pm4AdtTerrainExporter` when the archive has no `mcvt`, overlays the archive's
+      non-terrain signals, and emits a `pm4` provenance block + sidecar;
+      `pm4-provenance --from-transfer` records it in `pm4/<build>/provenance.parquet`.
+      Two transfer defects fixed en route: the `base_height` signal (MCNK `+0x70`) is now
+      carried, and `DonorArchiveReader.ReadChunkSignal` slices one chunk out of the
+      whole-tile Zarr chunk. Verified: `pytest tests/v316` 110/110, solution build 0 errors,
+      focused C# 62/62; PM4-sourced tile `0_0` valid (308,372 bytes, 256 chunks) with
+      provenance row; archive tile `0_1` preserves base heights `0/3/6` and distinct chunk
+      heights. [Receipt](evidence/phase10-t036-pm4-wiring-2026-12-13.md).
 - [x] T037 [US5] Gate: a reconstructed complete tile carries terrain, MCCV, texture layers and
       placements that byte-match the donor reference; a PM4-sourced tile records provenance and
       passes the same completeness check. Receipt required.

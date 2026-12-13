@@ -183,6 +183,40 @@ public static class DonorArchiveReader
         return array.ReadPrefix(prefix);
     }
 
+    /// <summary>
+    /// Read one chunk's payload from a chunkgrid signal. A Zarr chunk holds the whole
+    /// tile (256 chunks), so <see cref="ReadSignal"/> with a chunk index returns the
+    /// entire tile; this slices the requested chunk out of it. Returns null when the
+    /// kind is absent or the chunk index is out of range.
+    /// </summary>
+    public static Array? ReadChunkSignal(
+        string archiveRoot, string revId, string map, string kind,
+        int tileX, int tileY, int chunk)
+    {
+        string path = Path.Combine(archiveRoot, "revisions", revId, "signals", map, kind);
+        if (!Directory.Exists(path))
+            return null;
+        DonorZarrArray array = DonorZarrArray.Open(path);
+        if (array.Shape.Length < 4)
+            return null;
+
+        Array tile = array.ReadPrefix([tileY, tileX]);
+        int perChunk = 1;
+        for (int axis = 3; axis < array.Shape.Length; axis++)
+            perChunk *= (int)array.Shape[axis];
+        if (perChunk <= 0)
+            return null;
+
+        int chunks = tile.Length / perChunk;
+        if (chunk < 0 || chunk >= chunks)
+            return null;
+
+        Type element = tile.GetType().GetElementType()!;
+        Array slice = Array.CreateInstance(element, perChunk);
+        Array.Copy(tile, chunk * perChunk, slice, 0, perChunk);
+        return slice;
+    }
+
     public static bool HasSignal(
         string archiveRoot, string revId, string map, string kind,
         int tileX, int tileY, int chunk = -1)

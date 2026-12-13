@@ -98,6 +98,64 @@ public sealed class DonorArchiveReaderTests
     }
 
     [Fact]
+    public void ReadSignal_ReadsBaseHeightChunk()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"donor-base-{Guid.NewGuid():N}");
+        try
+        {
+            string path = Path.Combine(
+                root, "revisions", "rev", "signals", "Map", "base_height");
+            Directory.CreateDirectory(path);
+            var metadata = new
+            {
+                zarr_format = 3,
+                node_type = "array",
+                shape = new long[] { 64, 64, 256, 1 },
+                chunk_grid = new
+                {
+                    name = "regular",
+                    configuration = new { chunk_shape = new[] { 1, 1, 256, 1 } },
+                },
+                data_type = "float32",
+                chunk_key_encoding = new
+                {
+                    name = "default",
+                    configuration = new { separator = "/" },
+                },
+                codecs = new[] { new { name = "bytes", configuration = new { endian = "little" } } },
+            };
+            File.WriteAllText(Path.Combine(path, "zarr.json"), JsonSerializer.Serialize(metadata));
+
+            string chunkPath = Path.Combine(path, "c", "28", "12", "0", "0");
+            Directory.CreateDirectory(Path.GetDirectoryName(chunkPath)!);
+            var bytes = new byte[256 * 4];
+            for (int i = 0; i < 256; i++)
+                BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * 4, 4), i * 3f);
+            File.WriteAllBytes(chunkPath, bytes);
+
+            // The Zarr chunk holds the whole tile; ReadSignal returns all 256 chunks.
+            float[]? tile = DonorArchiveReader.ReadSignal(
+                root, "rev", "Map", "base_height", 12, 28) as float[];
+            Assert.NotNull(tile);
+            Assert.Equal(256, tile!.Length);
+
+            // ReadChunkSignal slices the requested chunk out of the tile chunk.
+            float[]? values = DonorArchiveReader.ReadChunkSignal(
+                root, "rev", "Map", "base_height", 12, 28, 53) as float[];
+            Assert.NotNull(values);
+            Assert.Single(values!);
+            Assert.Equal(159f, values![0]);
+            Assert.Null(DonorArchiveReader.ReadChunkSignal(
+                root, "rev", "Map", "base_height", 12, 28, 256));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void ReadRagged_ParsesHeaderAndRows()
     {
         string root = Path.Combine(Path.GetTempPath(), $"donor-ragged-{Guid.NewGuid():N}");

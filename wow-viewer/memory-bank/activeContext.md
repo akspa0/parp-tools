@@ -15,10 +15,25 @@ regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directive
 **Spec 316 A4–A7 landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a4-a7-2026-12-13.md).
 **Spec 316 A8 ragged lanes landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a8-ragged-2026-12-13.md).
 **Spec 316 A9 liquid lane landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a9-liquid-2026-12-13.md).
-**Next bounded step:** T036 PM4/MPRR archive wiring; operator runs the self-donor harvest, paste atlas and minimap atlas; T015/T016/T024 and real-client proof remain operator-owned.
+**Spec 316 T036 PM4/MPRR wiring landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-t036-pm4-wiring-2026-12-13.md).
+**Next bounded step:** T035's remaining A2 gate on the transfer output; operator runs the self-donor harvest, paste atlas and minimap atlas; T015/T016/T024 and real-client proof remain operator-owned.
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes
+
+- **Spec 316 T036 PM4/MPRR wiring — COMPLETE at source/evidence level · 2026-12-13.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-t036-pm4-wiring-2026-12-13.md).
+  `donor-archive-transfer --pm4 <dir>` falls back to `Pm4AdtTerrainExporter` when the archive
+  has no `mcvt`, overlays the archive's non-terrain signals, and emits a `pm4` provenance
+  block + sidecar; `pm4-provenance --from-transfer` records it in
+  `pm4/<build>/provenance.parquet`. Two transfer defects fixed en route: the `base_height`
+  signal (MCNK `+0x70`) is now carried, and
+  [`DonorArchiveReader.ReadChunkSignal`](../src/core/WowViewer.Core.IO/Maps/DonorArchiveReader.cs)
+  slices one chunk out of the whole-tile Zarr chunk. Verified: `pytest tests/v316` 110/110,
+  solution build 0 errors, focused C# 62/62; PM4-sourced tile `0_0` valid (308,372 bytes,
+  256 chunks) with a provenance row; archive tile `0_1` preserves base heights `0/3/6` and
+  distinct chunk heights. **Open:** real-archive CLI parity and live viewer proof
+  operator-owned; T035's full A2 gate on the transfer output remains.
 
 - **Spec 316 A9 liquid lane — COMPLETE at source/evidence level · 2026-12-13.**
   [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a9-liquid-2026-12-13.md).

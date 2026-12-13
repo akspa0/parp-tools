@@ -21,7 +21,7 @@ internal static class DonorArchiveExportSupport
 
     private static readonly string[] LkDefaultKinds =
     [
-        "mcvt", "mcnr", "mcsh", "mcnk_flags_16", "hole_mask_16",
+        "mcvt", "base_height", "mcnr", "mcsh", "mcnk_flags_16", "hole_mask_16",
         "area_id_16", "wdt_flags", "mcly_texture_ids", "alpha_256",
         "mtex_texture_paths", "mmdx", "mwmo", "mddf", "modf",
         "liquid_present", "liquid_height", "liquid_type_256",
@@ -226,6 +226,11 @@ internal static class DonorArchiveExportSupport
                     writer.WriteAbsent(map, tileX, tileY, row, col, "mcvt", "float32",
                         [145], sourcePath, sourceSha, $"mcvt_size_{chunk.Heights.Length}");
             }
+            if (kinds.Contains("base_height"))
+                writer.WriteChunk(map, tileX, tileY, row, col, "base_height", "float32",
+                    [1], Floats([chunk.BaseHeight]), sourcePath, sourceSha,
+                    chunk.AreaId, chunk.Flags, chunk.PosX, chunk.PosY, chunk.PosZ,
+                    chunk.NLayers);
             if (kinds.Contains("mcnr"))
             {
                 if (chunk.Normals.Length == 448)

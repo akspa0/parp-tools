@@ -386,7 +386,26 @@ def _cmd_completeness(args: argparse.Namespace) -> int:
 
 
 def _cmd_pm4_provenance(args: argparse.Namespace) -> int:
-    from harvester.v316.provenance import record_pm4_provenance
+    from harvester.v316.provenance import (
+        record_pm4_provenance,
+        record_pm4_provenance_from_transfer,
+    )
+
+    if args.from_transfer:
+        row = record_pm4_provenance_from_transfer(
+            args.archive, args.build_id, args.from_transfer
+        )
+        _emit(row)
+        return EXIT_OK
+
+    if not args.tile or not args.map or not args.source_path or not args.source_sha:
+        _emit(
+            {
+                "error": "pm4-provenance needs --tile/--map/--source-path/--source-sha "
+                "or --from-transfer <summary.json>"
+            }
+        )
+        return EXIT_USAGE
 
     tile_x, tile_y = (int(v) for v in args.tile.split("_"))
     row = record_pm4_provenance(
@@ -578,14 +597,19 @@ def build_parser() -> argparse.ArgumentParser:
     pm4 = sub.add_parser("pm4-provenance", help="record PM4/MPRR provenance")
     pm4.add_argument("--archive", required=True)
     pm4.add_argument("--build-id", required=True)
-    pm4.add_argument("--map", required=True)
-    pm4.add_argument("--tile", required=True, help="x_y")
-    pm4.add_argument("--source-path", required=True)
-    pm4.add_argument("--source-sha", required=True)
+    pm4.add_argument("--map", default=None)
+    pm4.add_argument("--tile", default=None, help="x_y")
+    pm4.add_argument("--source-path", default=None)
+    pm4.add_argument("--source-sha", default=None)
     pm4.add_argument("--decode-status", default="decoded")
     pm4.add_argument("--mprr-rows", type=int, default=0)
     pm4.add_argument("--mprl-rows", type=int, default=0)
     pm4.add_argument("--notes", default="")
+    pm4.add_argument(
+        "--from-transfer",
+        default=None,
+        help="donor-archive-transfer summary JSON (PM4-sourced tile)",
+    )
     pm4.set_defaults(func=_cmd_pm4_provenance)
 
     return parser

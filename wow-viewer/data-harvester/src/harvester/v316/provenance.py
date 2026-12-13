@@ -7,6 +7,7 @@ the C# `Pm4TerrainRecoverySupport`; this table is the provenance half.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -83,3 +84,41 @@ def load_pm4_provenance(archive: Path | str, build_id: str) -> list[dict[str, An
     if not path.exists():
         return []
     return pq.read_table(path).to_pylist()
+
+
+def record_pm4_provenance_from_transfer(
+    archive: Path | str,
+    build_id: str,
+    summary_path: Path | str,
+) -> dict[str, Any]:
+    """Record the PM4 provenance block emitted by ``donor-archive-transfer``.
+
+    The C# transfer writes a summary JSON with a ``pm4`` block when the tile's
+    terrain came from the PM4/MPRR recovery lane (T036). This closes the loop:
+    the tile's provenance lands in the archive's ``pm4/<build>/provenance.parquet``
+    instead of only in a sidecar file.
+    """
+    summary = json.loads(Path(summary_path).read_text(encoding="utf-8"))
+    block = summary.get("pm4")
+    if not block:
+        raise ValueError(f"{summary_path}: no pm4 block (tile was not PM4-sourced)")
+
+    tile = str(summary.get("tile", ""))
+    parts = tile.split("_")
+    if len(parts) != 2:
+        raise ValueError(f"{summary_path}: tile must be x_y, got {tile!r}")
+    tile_x, tile_y = int(parts[0]), int(parts[1])
+
+    return record_pm4_provenance(
+        archive,
+        build_id,
+        str(summary["map"]),
+        tile_x,
+        tile_y,
+        source_path=str(block.get("source_path", "")),
+        source_sha256=str(block.get("source_sha256", "")),
+        decode_status=str(block.get("decode_status", "decoded")),
+        mprr_rows=int(block.get("mprr_rows", 0)),
+        mprl_rows=int(block.get("mprl_rows", 0)),
+        notes=str(block.get("terrain_adt") or ""),
+    )

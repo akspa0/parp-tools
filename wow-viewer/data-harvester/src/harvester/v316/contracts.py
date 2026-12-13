@@ -266,6 +266,9 @@ def _table(kind: str, **kw: Any) -> SignalSpec:
 SIGNAL_SPECS: dict[str, SignalSpec] = {
     # 13.1 Terrain and geometry
     "mcvt": _chunkgrid("mcvt", "float32", (145,)),
+    # MCNK +0x70 base height. MCVT is stored relative to it, so a rebuilt ADT that
+    # drops this field shifts every chunk by its own base (T036 transfer fix).
+    "base_height": _chunkgrid("base_height", "float32", (1,)),
     "mcnr": _chunkgrid("mcnr", "uint8", (MCNR_RAW_BYTES,)),
     "mcsh": _chunkgrid("mcsh", "uint8", (MCSH_RAW_BYTES,)),
     "height_257": _grid("height_257", "float32", (257, 257)),
@@ -359,6 +362,7 @@ SIGNAL_SPECS: dict[str, SignalSpec] = {
 HEIGHT_KINDS: frozenset[str] = frozenset(
     {
         "mcvt",
+        "base_height",
         "height_257",
         "ground_intent_height_257",
         "wdl_outer_17",

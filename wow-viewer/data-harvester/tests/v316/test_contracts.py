@@ -68,6 +68,12 @@ def test_dense_shapes() -> None:
     liquid = get_signal_spec("liquid_present")
     assert liquid.payload_shape == (81,)
 
+    # T036: MCVT is relative to the MCNK base height, so the base is its own signal.
+    base = get_signal_spec("base_height")
+    assert base.form is SignalForm.CHUNKGRID
+    assert base.payload_shape == (1,)
+    assert base.array_shape == (64, 64, CHUNKS_PER_TILE, 1)
+
 
 def test_unknown_kind_rejected() -> None:
     with pytest.raises(KeyError):

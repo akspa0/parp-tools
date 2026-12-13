@@ -1,17 +1,22 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using WowViewer.Core.IO.Maps;
 using WowViewer.Core.IO.PM4Terrain;
 using WowViewer.Core.Maps;
+using WowViewer.Core.PM4.Research;
+using WowViewer.Core.PM4.Services;
 
 namespace WowViewer.Tool.Inspect;
 
 /// <summary>
-/// Spec 316 T035: build a complete LK ADT from archive signals only. Terrain,
-/// MCCV and MCLY are carried; placements/texture names remain open until the
-/// ragged lanes land. The output is validated structurally.
+/// Spec 316 T035/T036: build a complete LK ADT from archive signals. Terrain,
+/// base height, MCCV, MCLY/MCAL, placements, texture names and liquid are
+/// carried. When the archive has no <c>mcvt</c> for the tile, the PM4/MPRR
+/// terrain-recovery lane (315 A3) supplies the terrain and the tile records PM4
+/// provenance. The output is validated structurally.
 /// </summary>
 internal static class DonorArchiveTransferSupport
 {
@@ -20,6 +25,7 @@ internal static class DonorArchiveTransferSupport
     public static int Run(string[] args)
     {
         string? archive = null, revId = null, map = null, tile = null, output = null;
+        string? pm4Directory = null, pm4Map = null, wdlPath = null;
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -29,6 +35,9 @@ internal static class DonorArchiveTransferSupport
                 case "--map": map = Next(args, ref i); break;
                 case "--tile": tile = Next(args, ref i); break;
                 case "--out": output = Next(args, ref i); break;
+                case "--pm4": pm4Directory = Next(args, ref i); break;
+                case "--pm4-map": pm4Map = Next(args, ref i); break;
+                case "--wdl": wdlPath = Next(args, ref i); break;
                 default:
                     Console.Error.WriteLine($"donor-archive-transfer: unknown option {args[i]}");
                     return 2;
@@ -39,7 +48,8 @@ internal static class DonorArchiveTransferSupport
             string.IsNullOrWhiteSpace(output))
         {
             Console.Error.WriteLine(
-                "donor-archive-transfer --archive <root> --rev-id <rev> --map <map> --tile x_y --out <file.adt>");
+                "donor-archive-transfer --archive <root> --rev-id <rev> --map <map> --tile x_y --out <file.adt> " +
+                "[--pm4 <dir>] [--pm4-map <name>] [--wdl <file.wdl>]");
             return 2;
         }
         string[] parts = tile.Split('_');
@@ -52,10 +62,32 @@ internal static class DonorArchiveTransferSupport
         try
         {
             float[]? mcvt = DonorArchiveReader.ReadSignal(archive, revId, map, "mcvt", tileX, tileY, 0) as float[];
+            string terrainSource = "archive";
+            Pm4TerrainSource? pm4Source = null;
+            Pm4AdtExportResult? pm4Export = null;
+            LkAdtData? pm4Terrain = null;
             if (mcvt is null)
             {
-                Console.Error.WriteLine("donor-archive-transfer: mcvt is absent for this tile");
-                return 1;
+                if (string.IsNullOrWhiteSpace(pm4Directory))
+                {
+                    Console.Error.WriteLine(
+                        "donor-archive-transfer: mcvt is absent for this tile and no --pm4 directory was given");
+                    return 1;
+                }
+                pm4Source = ResolvePm4(pm4Directory, pm4Map ?? map, tileX, tileY);
+                if (pm4Source is null)
+                {
+                    Console.Error.WriteLine(
+                        $"donor-archive-transfer: no PM4 file for {map}_{tileX}_{tileY} under {pm4Directory}");
+                    return 1;
+                }
+                string terrainDirectory = Path.Combine(
+                    Path.GetDirectoryName(Path.GetFullPath(output))!, "_pm4-terrain");
+                pm4Export = new Pm4AdtTerrainExporter().Export(
+                    pm4Source.Path, terrainDirectory, map, tileX, tileY, null, wdlPath);
+                pm4Terrain = LkAdtReader.Read(
+                    File.ReadAllBytes(pm4Export.AdtPath), null, null, tileX, tileY);
+                terrainSource = "pm4";
             }
             byte[]? mcnr = DonorArchiveReader.ReadSignal(archive, revId, map, "mcnr", tileX, tileY, 0) as byte[];
             byte[]? mcsh = DonorArchiveReader.ReadSignal(archive, revId, map, "mcsh", tileX, tileY, 0) as byte[];
@@ -76,13 +108,28 @@ internal static class DonorArchiveTransferSupport
             List<LkMddfEntry> modelPlacements = ParseMddf(mddf);
             List<LkModfEntry> worldModelPlacements = ParseModf(modf);
 
+            var pm4Chunks = pm4Terrain?.Chunks.ToDictionary(c => (c.IndexY * 16) + c.IndexX);
             var chunks = new List<LkMcnkData>(256);
             bool anyAlpha = false;
             for (int index = 0; index < 256; index++)
             {
                 int row = index / 16, col = index % 16;
-                float[] heights = ReadChunk<float>(archive, revId, map, "mcvt", tileX, tileY, index) ?? new float[145];
-                byte[] normals = ReadChunk<byte>(archive, revId, map, "mcnr", tileX, tileY, index) ?? [];
+                float[] heights;
+                byte[] normals;
+                float baseHeight;
+                if (pm4Chunks is not null && pm4Chunks.TryGetValue(index, out LkMcnkData? pm4Chunk))
+                {
+                    heights = pm4Chunk.Heights;
+                    normals = pm4Chunk.Normals;
+                    baseHeight = pm4Chunk.BaseHeight;
+                }
+                else
+                {
+                    heights = ReadChunk<float>(archive, revId, map, "mcvt", tileX, tileY, index) ?? new float[145];
+                    normals = ReadChunk<byte>(archive, revId, map, "mcnr", tileX, tileY, index) ?? [];
+                    float[]? baseSignal = ReadChunk<float>(archive, revId, map, "base_height", tileX, tileY, index);
+                    baseHeight = baseSignal is { Length: > 0 } ? baseSignal[0] : 0f;
+                }
                 byte[] shadow = ReadChunk<byte>(archive, revId, map, "mcsh", tileX, tileY, index) ?? [];
                 byte[]? liquidPresent = ReadChunk<byte>(archive, revId, map, "liquid_present", tileX, tileY, index);
                 float[]? liquidHeight = ReadChunk<float>(archive, revId, map, "liquid_height", tileX, tileY, index);
@@ -113,7 +160,7 @@ internal static class DonorArchiveTransferSupport
                     AreaId = -1,
                     NLayers = chunkLayers.Count,
                     HoleMask = holes is { Length: >= 256 } ? holes[index] : 0,
-                    BaseHeight = 0f,
+                    BaseHeight = baseHeight,
                     Heights = heights,
                     Normals = normals,
                     ShadowMap = shadow.Length == 512 ? shadow : null,
@@ -124,7 +171,7 @@ internal static class DonorArchiveTransferSupport
                     MccvColors = mccv is not null ? SliceMccv(mccv, row, col) : null,
                     PosX = (32 - tileY) * TileWorldSize,
                     PosY = (32 - tileX) * TileWorldSize,
-                    PosZ = 0f,
+                    PosZ = baseHeight,
                 });
             }
 
@@ -146,12 +193,24 @@ internal static class DonorArchiveTransferSupport
 
             StructuralValidationResult validation = AdtStructuralValidator.Validate(
                 outputBytes, outputBytes, $"{map}_{tileX}_{tileY}");
+            object? pm4Block = pm4Source is null
+                ? null
+                : new
+                {
+                    source_path = pm4Source.RelativePath,
+                    source_sha256 = pm4Source.Sha256,
+                    decode_status = "decoded",
+                    mprr_rows = pm4Source.MprrRows,
+                    mprl_rows = pm4Source.MprlRows,
+                    terrain_adt = pm4Export is null ? null : Path.GetFileName(pm4Export.AdtPath),
+                };
             var summary = new
             {
                 rev_id = revId,
                 map,
                 tile,
                 output,
+                terrain_source = terrainSource,
                 bytes = outputBytes.Length,
                 chunks = chunks.Count,
                 mccv = mccv is not null,
@@ -164,12 +223,34 @@ internal static class DonorArchiveTransferSupport
                 world_model_names = worldModelNames.Count,
                 mddf = modelPlacements.Count,
                 modf = worldModelPlacements.Count,
+                pm4 = pm4Block,
                 validation = new
                 {
                     valid = validation.Valid,
                     issues = validation.Violations,
                 },
             };
+            if (pm4Source is not null)
+            {
+                var provenance = new
+                {
+                    rev_id = revId,
+                    map,
+                    tile_x = tileX,
+                    tile_y = tileY,
+                    source_path = pm4Source.RelativePath,
+                    source_sha256 = pm4Source.Sha256,
+                    decode_status = "decoded",
+                    mprr_rows = pm4Source.MprrRows,
+                    mprl_rows = pm4Source.MprlRows,
+                    notes = pm4Export is null
+                        ? "terrain_source=pm4"
+                        : $"terrain_source=pm4; adt={Path.GetFileName(pm4Export.AdtPath)}",
+                };
+                File.WriteAllText(
+                    output + ".pm4-provenance.json",
+                    JsonSerializer.Serialize(provenance, new JsonSerializerOptions { WriteIndented = true }));
+            }
             Console.WriteLine(JsonSerializer.Serialize(summary));
             return validation.Valid ? 0 : 1;
         }
@@ -184,8 +265,58 @@ internal static class DonorArchiveTransferSupport
         string archive, string revId, string map, string kind,
         int tileX, int tileY, int chunk) where T : struct
     {
-        return DonorArchiveReader.ReadSignal(archive, revId, map, kind, tileX, tileY, chunk) as T[];
+        return DonorArchiveReader.ReadChunkSignal(archive, revId, map, kind, tileX, tileY, chunk) as T[];
     }
+
+    /// <summary>
+    /// T036: locate the PM4 file for one tile and capture its provenance. The
+    /// directory is scanned by parsed tile coordinates so any map-name prefix works.
+    /// </summary>
+    private static Pm4TerrainSource? ResolvePm4(string directory, string mapName, int tileX, int tileY)
+    {
+        if (!Directory.Exists(directory))
+            return null;
+
+        string? match = null;
+        foreach (string candidate in Directory
+            .EnumerateFiles(directory, "*.pm4", SearchOption.TopDirectoryOnly)
+            .OrderBy(Path.GetFileName, StringComparer.Ordinal))
+        {
+            if (Pm4CoordinateService.TryParseTileCoordinates(candidate, out int x, out int y) &&
+                x == tileX && y == tileY)
+            {
+                match = candidate;
+                break;
+            }
+        }
+        if (match is null)
+        {
+            string direct = Path.Combine(directory, $"{mapName}_{tileX}_{tileY}.pm4");
+            if (File.Exists(direct))
+                match = direct;
+        }
+        if (match is null)
+            return null;
+
+        byte[] bytes = File.ReadAllBytes(match);
+        string sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        int mprrRows = 0, mprlRows = 0;
+        try
+        {
+            var known = Pm4ResearchReader.ReadFile(match).KnownChunks;
+            mprrRows = known.Mprr.Count;
+            mprlRows = known.Mprl.Count;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // A PM4 that cannot be decoded still records provenance with zero rows;
+            // the terrain exporter will fail closed on the same file.
+        }
+        return new Pm4TerrainSource(match, Path.GetFileName(match), sha, mprrRows, mprlRows);
+    }
+
+    private sealed record Pm4TerrainSource(
+        string Path, string RelativePath, string Sha256, int MprrRows, int MprlRows);
 
     private static byte[] SliceMccv(byte[] grid, int chunkRow, int chunkCol)
     {
