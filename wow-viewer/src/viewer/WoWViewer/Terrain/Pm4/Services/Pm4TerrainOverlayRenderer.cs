@@ -8,6 +8,7 @@ namespace WoWViewer.Terrain.Pm4.Services;
 
 internal sealed class Pm4TerrainOverlayRenderer : IDisposable
 {
+    private static readonly Pm4TerrainWeakSignalSettings DefaultWeakSignalSettings = new();
     private readonly Dictionary<Pm4TerrainTileMesh, TileBuffer> _buffers = new();
     private GL? _gl;
     private ShaderProgram? _shader;
@@ -19,7 +20,8 @@ internal sealed class Pm4TerrainOverlayRenderer : IDisposable
         Matrix4x4 viewProjection,
         bool xRay,
         uint visibleClassMask = 0x7Fu,
-        (int TileX, int TileY, Vector4 UvRect)? highlightedLeaf = null)
+        (int TileX, int TileY, Vector4 UvRect)? highlightedLeaf = null,
+        Pm4TerrainWeakSignalSettings? weakSignal = null)
     {
         if (tiles.Count == 0 && _buffers.Count == 0)
             return;
@@ -80,6 +82,15 @@ internal sealed class Pm4TerrainOverlayRenderer : IDisposable
             _shader.SetInt("uClasses", 0);
             _shader.SetFloat("uTileWidth", WoWConstants.ChunkSize);
             _shader.SetInt("uClassMask", unchecked((int)visibleClassMask));
+
+            Pm4TerrainWeakSignalSettings activeWeakSignal = weakSignal ?? DefaultWeakSignalSettings;
+            bool ampEnabled = activeWeakSignal.Enabled;
+            _shader.SetInt("uAmpEnabled", ampEnabled ? 1 : 0);
+            _shader.SetInt("uAmpBoundaryMode", (int)activeWeakSignal.BoundaryMode);
+            _shader.SetFloat("uAmpGain", Math.Clamp(activeWeakSignal.Gain, 1f, 512f));
+            _shader.SetInt("uAmpHighlightBand", activeWeakSignal.HighlightBandFootprint ? 1 : 0);
+            _shader.SetInt("uAmpMaskOutsideBand", activeWeakSignal.MaskOutsideBand ? 1 : 0);
+
             foreach (Pm4TerrainTileMesh mesh in tiles)
             {
                 if (!_buffers.TryGetValue(mesh, out TileBuffer buffer))
@@ -87,6 +98,13 @@ internal sealed class Pm4TerrainOverlayRenderer : IDisposable
                     buffer = Upload(gl, mesh);
                     _buffers.Add(mesh, buffer);
                 }
+
+                Pm4TerrainBandWindow ampWindow = ampEnabled
+                    ? Pm4TerrainWeakSignalAmplifier.ResolveWindow(activeWeakSignal, mesh.HeightStats)
+                    : default;
+                _shader.SetFloat("uAmpAnchorZ", ampWindow.AnchorZ);
+                _shader.SetFloat("uAmpBandMinZ", ampWindow.BandMinZ);
+                _shader.SetFloat("uAmpBandMaxZ", ampWindow.BandMaxZ);
 
                 bool isHighlightTile = highlightedLeaf is { } hl && hl.TileX == mesh.TileX && hl.TileY == mesh.TileY;
                 _shader.SetInt("uHighlightActive", isHighlightTile ? 1 : 0);
@@ -170,10 +188,41 @@ internal sealed class Pm4TerrainOverlayRenderer : IDisposable
         uniform mat4 uVP;
         uniform vec3 uCorner;
         uniform float uTileWidth;
+        uniform int uAmpEnabled;
+        uniform int uAmpBoundaryMode;
+        uniform float uAmpAnchorZ;
+        uniform float uAmpBandMinZ;
+        uniform float uAmpBandMaxZ;
+        uniform float uAmpGain;
         out vec2 vTileUv;
+        out float vRawZ;
         void main() {
             vTileUv = (uCorner.yx - aPosition.yx) / uTileWidth;
-            gl_Position = uVP * vec4(aPosition, 1.0);
+            vRawZ = aPosition.z;
+            vec3 pos = aPosition;
+            if (uAmpEnabled != 0)
+            {
+                float z = aPosition.z;
+                if (uAmpBoundaryMode == 2)
+                {
+                    pos.z = uAmpAnchorZ + (z - uAmpAnchorZ) * uAmpGain;
+                }
+                else if (uAmpBoundaryMode == 1)
+                {
+                    if (z >= uAmpBandMinZ && z <= uAmpBandMaxZ)
+                        pos.z = uAmpAnchorZ + (z - uAmpAnchorZ) * uAmpGain;
+                }
+                else
+                {
+                    if (z < uAmpBandMinZ)
+                        pos.z = uAmpAnchorZ + (uAmpBandMinZ - uAmpAnchorZ) * uAmpGain + (z - uAmpBandMinZ);
+                    else if (z > uAmpBandMaxZ)
+                        pos.z = uAmpAnchorZ + (uAmpBandMaxZ - uAmpAnchorZ) * uAmpGain + (z - uAmpBandMaxZ);
+                    else
+                        pos.z = uAmpAnchorZ + (z - uAmpAnchorZ) * uAmpGain;
+                }
+            }
+            gl_Position = uVP * vec4(pos, 1.0);
         }
         """;
 
@@ -183,13 +232,23 @@ internal sealed class Pm4TerrainOverlayRenderer : IDisposable
         uniform int uClassMask;
         uniform int uHighlightActive;
         uniform vec4 uHighlightUvRect;
+        uniform int uAmpEnabled;
+        uniform int uAmpHighlightBand;
+        uniform int uAmpMaskOutsideBand;
+        uniform float uAmpBandMinZ;
+        uniform float uAmpBandMaxZ;
         in vec2 vTileUv;
+        in float vRawZ;
         out vec4 fragColor;
         void main() {
-            int cellClass = int(round(texture(uClasses, vTileUv).r * 255.0));
+            bool inBand = vRawZ >= uAmpBandMinZ && vRawZ <= uAmpBandMaxZ;
             bool inHighlight = uHighlightActive != 0
                 && vTileUv.x >= uHighlightUvRect.x && vTileUv.x <= uHighlightUvRect.z
                 && vTileUv.y >= uHighlightUvRect.y && vTileUv.y <= uHighlightUvRect.w;
+            if (uAmpEnabled != 0 && uAmpMaskOutsideBand != 0 && !inBand && !inHighlight)
+                discard;
+
+            int cellClass = int(round(texture(uClasses, vTileUv).r * 255.0));
             int bit = 1 << clamp(cellClass, 0, 6);
             if ((uClassMask & bit) == 0 && !inHighlight)
                 discard;
@@ -209,6 +268,19 @@ internal sealed class Pm4TerrainOverlayRenderer : IDisposable
             float grid = max(lines.x, lines.y) * (1.0 - smoothstep(0.20, 0.65, max(derivative.x, derivative.y)));
             vec3 finalColor = mix(color, color * 0.4, grid);
             float finalAlpha = mix(0.28, 0.45, grid);
+
+            if (uAmpEnabled != 0 && uAmpHighlightBand != 0)
+            {
+                if (inBand)
+                {
+                    finalColor = mix(finalColor, vec3(0.95, 1.0, 0.72), 0.18);
+                    finalAlpha = max(finalAlpha, 0.42);
+                }
+                else
+                {
+                    finalAlpha *= 0.45;
+                }
+            }
 
             if (inHighlight)
             {

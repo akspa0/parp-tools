@@ -6,7 +6,14 @@ using WowViewer.Core.Maps;
 namespace WoWViewer.Terrain.Pm4.Services;
 
 internal sealed record Pm4TerrainTileMesh(
-    int TileX, int TileY, Vector3[] Vertices, ushort[] Indices, byte[] Classification, MprrTerrainGrid Grid)
+    int TileX,
+    int TileY,
+    Vector3[] Vertices,
+    ushort[] Indices,
+    byte[] Classification,
+    MprrTerrainGrid Grid,
+    Pm4TerrainHeightStats HeightStats,
+    Vector3[] MprlContacts)
 {
     private const int ChunksPerAxis = TerrainVertexLattice.ChunksPerAxis;
     private const int SamplesPerChunk = TerrainVertexLattice.SamplesPerChunk;
@@ -15,7 +22,8 @@ internal sealed record Pm4TerrainTileMesh(
 
     public Vector3 Corner => GetCorner(TileX, TileY, 0, 0);
 
-    public static Pm4TerrainTileMesh? FromDonor(int tileX, int tileY, MprrTerrainGrid grid, LkAdtData? donor)
+    public static Pm4TerrainTileMesh? FromDonor(
+        int tileX, int tileY, MprrTerrainGrid grid, LkAdtData? donor, IReadOnlyList<Vector3>? contacts = null)
     {
         if (donor is null)
             return null;
@@ -51,7 +59,9 @@ internal sealed record Pm4TerrainTileMesh(
             }
         }
 
-        return new Pm4TerrainTileMesh(tileX, tileY, vertices, indices, BuildClassification(grid), grid);
+        Vector3[] contactArray = contacts as Vector3[] ?? contacts?.ToArray() ?? [];
+        Pm4TerrainHeightStats stats = Pm4TerrainWeakSignalAmplifier.ComputeHeightStats(vertices, grid, contactArray, isDonorBacked: true);
+        return new Pm4TerrainTileMesh(tileX, tileY, vertices, indices, BuildClassification(grid), grid, stats, contactArray);
     }
 
     public static Pm4TerrainTileMesh FromFallback(
@@ -99,7 +109,9 @@ internal sealed record Pm4TerrainTileMesh(
             }
         }
 
-        return new Pm4TerrainTileMesh(tileX, tileY, vertices, indices, BuildClassification(grid), grid);
+        Vector3[] contactArray = contacts as Vector3[] ?? contacts.ToArray();
+        Pm4TerrainHeightStats stats = Pm4TerrainWeakSignalAmplifier.ComputeHeightStats(vertices, grid, contactArray, isDonorBacked: false);
+        return new Pm4TerrainTileMesh(tileX, tileY, vertices, indices, BuildClassification(grid), grid, stats, contactArray);
 
         Vector3 Point(float x, float y, float baseline)
         {

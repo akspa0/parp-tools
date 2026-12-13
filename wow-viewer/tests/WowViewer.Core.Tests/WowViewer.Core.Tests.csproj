@@ -67,6 +67,8 @@
              Link="PM4\Pm4SemanticLabels.cs" />
     <Compile Include="..\..\src\viewer\WoWViewer\Terrain\Pm4\Services\Pm4ObjectIdentityBuilder.cs"
              Link="PM4\Pm4ObjectIdentityBuilder.cs" />
+    <Compile Include="..\..\src\viewer\WoWViewer\Terrain\Pm4\Services\Pm4TerrainWeakSignalAmplifier.cs"
+             Link="PM4\Pm4TerrainWeakSignalAmplifier.cs" />
   </ItemGroup>
 
   <ItemGroup>

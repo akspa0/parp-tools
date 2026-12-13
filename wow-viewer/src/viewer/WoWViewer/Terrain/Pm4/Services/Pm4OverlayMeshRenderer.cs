@@ -136,9 +136,12 @@ internal sealed class Pm4OverlayMeshRenderer : IDisposable
             // MPRL position refs (interactive pins)
             if (overlay._showPm4PositionRefs && overlay._pm4TilePositionRefs.TryGetValue(tileKey, out var positionRefs) && positionRefs.Count > 0)
             {
+                bool ampMprl = overlay.TerrainOverlay.WeakSignal.Enabled && overlay.TerrainOverlay.WeakSignal.AmplifyMprlMarkers;
                 for (int i = 0; i < positionRefs.Count; i++)
                 {
                     Vector3 marker = applyPm4Transform ? Pm4OverlayScene.ApplyPm4OverlayTransform(positionRefs[i], pm4Transform) : positionRefs[i];
+                    if (ampMprl)
+                        marker = marker with { Z = overlay.TerrainOverlay.TransformPointZ(tileKey.tileX, tileKey.tileY, marker.Z) };
                     if (!overlay.IsWithinPm4RenderDistance(cameraPos, marker))
                         continue;
                     bbRenderer.BatchPin(marker, 16f, 3f, Pm4ColorMprl);

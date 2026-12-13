@@ -180,6 +180,11 @@ internal sealed class Pm4WorkbenchSidebarService
             }
         }
 
+        if (SharedUiWidgets.SectionHeader("PM4 Terrain Weak-Signal Amplifier", defaultOpen: false, id: "Pm4TerrainWeakSignal"))
+        {
+            Pm4TerrainWeakSignalPanel.Draw(overlay);
+        }
+
         if (SharedUiWidgets.SectionHeader("Nodes & Wireframe Styling", defaultOpen: false, id: "Pm4NodeStyling"))
         {
             bool showPm4Mscn = overlay.ShowPm4MscnNodes;

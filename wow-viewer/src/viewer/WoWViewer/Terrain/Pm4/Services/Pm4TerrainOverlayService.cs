@@ -29,6 +29,20 @@ internal sealed class Pm4TerrainOverlayService : IDisposable
 
     public (int TileX, int TileY, MprrLeaf Leaf)? HighlightedLeaf { get; set; }
 
+    public Pm4TerrainWeakSignalSettings WeakSignal { get; } = new();
+
+    public float TransformPointZ(int tileX, int tileY, float z)
+    {
+        if (!WeakSignal.Enabled)
+            return z;
+
+        Pm4TerrainHeightStats stats = _loaded.TryGetValue((tileX, tileY), out Pm4TerrainTileMesh? mesh) && mesh is not null
+            ? mesh.HeightStats
+            : new Pm4TerrainHeightStats(0f, 0f, 0f, null, null, null, 0, null, null, false);
+        Pm4TerrainBandWindow window = Pm4TerrainWeakSignalAmplifier.ResolveWindow(WeakSignal, in stats);
+        return Pm4TerrainWeakSignalAmplifier.TransformZ(z, WeakSignal, in window);
+    }
+
     public bool IsLeafClassVisible(int shaderClass)
     {
         int bit = 1 << Math.Clamp(shaderClass, 0, 6);
@@ -68,7 +82,7 @@ internal sealed class Pm4TerrainOverlayService : IDisposable
             highlight = (hl.TileX, hl.TileY, uvRect);
         }
 
-        _renderer.Render(gl, visibleTiles, view * projection, xRay, VisibleLeafClassMask, highlight);
+        _renderer.Render(gl, visibleTiles, view * projection, xRay, VisibleLeafClassMask, highlight, WeakSignal);
     }
 
     // Load and retain the current camera window independently of PM4 object coverage.
@@ -194,18 +208,19 @@ internal sealed class Pm4TerrainOverlayService : IDisposable
             if (grid.LeafCount == 0)
                 return null;
 
+            Vector3[] contacts = document.KnownChunks.Mprl
+                .Select(static point => Pm4CoordinateService.MprlToAdtPlacement(point.Position))
+                .Where(static point => float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z))
+                .ToArray();
+
             LkAdtData? donor = map.ReadDonor(key.tileX, key.tileY, loose ? path : null);
-            var mesh = Pm4TerrainTileMesh.FromDonor(key.tileX, key.tileY, grid, donor);
+            var mesh = Pm4TerrainTileMesh.FromDonor(key.tileX, key.tileY, grid, donor, contacts);
             if (mesh is not null)
                 return mesh;
 
             // WDL's MAOF indices use file order, like ADTs and PM4s.
             WdlTileSummary? wdlTile = null;
             map.Wdl.Value?.TryGetTile(key.tileY, key.tileX, out wdlTile);
-            Vector3[] contacts = document.KnownChunks.Mprl
-                .Select(static point => Pm4CoordinateService.MprlToAdtPlacement(point.Position))
-                .Where(static point => float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z))
-                .ToArray();
             return Pm4TerrainTileMesh.FromFallback(key.tileX, key.tileY, grid, wdlTile, contacts);
         }
         catch (Exception ex)
