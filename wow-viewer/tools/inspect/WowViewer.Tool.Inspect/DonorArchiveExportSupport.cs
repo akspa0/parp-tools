@@ -1,0 +1,632 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text.Json;
+using WowViewer.Core.IO.Files;
+using WowViewer.Core.IO.Maps;
+using WowViewer.Core.Maps;
+
+namespace WowViewer.Tool.Inspect;
+
+/// <summary>
+/// Spec 316 T012: export a client's map data as <c>donor-stream-v1</c> frames.
+/// The C# side only decodes client data; it never opens the Zarr archive (FR09).
+/// </summary>
+internal static class DonorArchiveExportSupport
+{
+    private const string StreamVersion = "donor-stream-v1";
+    private static readonly byte[] Magic = "D316"u8.ToArray();
+    private static readonly byte[] Sentinel = "ENDS"u8.ToArray();
+
+    private static readonly string[] LkDefaultKinds =
+    [
+        "mcvt", "mcnr", "mcsh", "mcnk_flags_16", "hole_mask_16",
+        "mcly_texture_ids", "wdl_outer_17", "wdl_inner_16",
+    ];
+
+    private static readonly string[] AlphaDefaultKinds =
+    [
+        "height_257", "normal_xyz", "shadow_mask", "mcnk_flags_16",
+        "hole_mask_16", "mcly_texture_ids", "alpha_256",
+        "wdl_outer_17", "wdl_inner_16",
+    ];
+
+    private static readonly string[] RawKinds = ["raw_adt", "raw_wdl", "raw_wdt"];
+
+    public static int Run(string[] args)
+    {
+        string? clientRoot = null, buildId = null, mapsValue = "all", tilesValue = null;
+        string? kindsValue = null, outFrames = "-", outSummary = null;
+        int workers = Math.Min(8, Environment.ProcessorCount);
+        for (int i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--client-root": clientRoot = Next(args, ref i); break;
+                case "--build-id": buildId = Next(args, ref i); break;
+                case "--maps": mapsValue = Next(args, ref i) ?? "all"; break;
+                case "--tiles": tilesValue = Next(args, ref i); break;
+                case "--kinds": kindsValue = Next(args, ref i); break;
+                case "--workers":
+                    if (!int.TryParse(Next(args, ref i), out workers) || workers < 1)
+                    {
+                        Console.Error.WriteLine("donor-archive-export: --workers must be a positive integer");
+                        return 2;
+                    }
+                    break;
+                case "--out-frames": outFrames = Next(args, ref i) ?? "-"; break;
+                case "--out-summary": outSummary = Next(args, ref i); break;
+                default:
+                    Console.Error.WriteLine($"donor-archive-export: unknown option {args[i]}");
+                    return 2;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(clientRoot) || string.IsNullOrWhiteSpace(buildId))
+        {
+            Console.Error.WriteLine(
+                "donor-archive-export --client-root <root> --build-id <build> " +
+                "[--maps all|<csv>] [--tiles x_y,...] [--kinds all|<csv>] " +
+                "[--workers N] [--out-frames -|<file>] [--out-summary <file>]");
+            return 2;
+        }
+
+        try
+        {
+            var started = DateTime.UtcNow;
+            var summary = Export(clientRoot, buildId, mapsValue, tilesValue, kindsValue,
+                workers, outFrames);
+            summary["wall_clock_s"] = Math.Round((DateTime.UtcNow - started).TotalSeconds, 3);
+            string json = JsonSerializer.Serialize(summary, JsonOptions);
+            if (!string.IsNullOrWhiteSpace(outSummary))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outSummary))!);
+                File.WriteAllText(outSummary, json);
+            }
+            Console.WriteLine(json);
+            return 0;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            Console.Error.WriteLine($"donor-archive-export: {e.Message}");
+            return 2;
+        }
+    }
+
+    private static Dictionary<string, object?> Export(
+        string clientRoot, string buildId, string mapsValue, string? tilesValue,
+        string? kindsValue, int workers, string outFrames)
+    {
+        string era = EraProfile(buildId);
+        string[] defaultKinds = era == "alpha-0.5.3" ? AlphaDefaultKinds : LkDefaultKinds;
+        HashSet<string> kinds = ParseKinds(kindsValue, defaultKinds);
+        HashSet<string>? maps = mapsValue == "all"
+            ? null
+            : new HashSet<string>(mapsValue.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+                StringComparer.OrdinalIgnoreCase);
+        HashSet<(int X, int Y)>? tiles = ParseTiles(tilesValue);
+
+        using var reader = new ClientSourceReader(clientRoot);
+        using Stream stream = outFrames == "-"
+            ? Console.OpenStandardOutput()
+            : File.Create(outFrames);
+        var writer = new FrameWriter(stream, buildId, era);
+
+        var mapNames = reader.MapNames(maps).ToArray();
+        int tileCount = 0;
+        foreach (string map in mapNames)
+        {
+            byte[]? wdtBytes = reader.Read($@"World\Maps\{map}\{map}.wdt");
+            byte[]? wdlBytes = reader.Read($@"World\Maps\{map}\{map}.wdl");
+            WdlSummary? wdl = null;
+            if (wdlBytes is { Length: > 0 })
+            {
+                try { wdl = WdlSummaryReader.Read(new MemoryStream(wdlBytes), $"{map}.wdl"); }
+                catch (InvalidDataException) { wdl = null; }
+            }
+
+            if (kinds.Contains("raw_wdt") && wdtBytes is { Length: > 0 })
+                writer.WriteBlob(map, -1, -1, "raw_wdt", wdtBytes,
+                    $@"world/maps/{map}/{map}.wdt", Digest(wdtBytes), "wdt");
+            if (kinds.Contains("raw_wdl") && wdlBytes is { Length: > 0 })
+                writer.WriteBlob(map, -1, -1, "raw_wdl", wdlBytes,
+                    $@"world/maps/{map}/{map}.wdl", Digest(wdlBytes), "wdl");
+
+            foreach (var tile in DonorTileInventory.Enumerate([map], reader.Exists))
+            {
+                if (tiles is not null && !tiles.Contains((tile.X, tile.Y)))
+                    continue;
+                tileCount++;
+                string sourcePath = tile.Path.Replace('\\', '/').ToLowerInvariant();
+                byte[]? rootBytes = reader.Read(tile.Path);
+                if (rootBytes is not { Length: > 0 })
+                {
+                    writer.WriteAbsent(map, tile.X, tile.Y, -1, -1, "mcvt", "float32",
+                        [145], sourcePath, "", "adt_missing");
+                    continue;
+                }
+                string sourceSha = Digest(rootBytes);
+                if (kinds.Contains("raw_adt"))
+                    writer.WriteBlob(map, tile.X, tile.Y, "raw_adt", rootBytes,
+                        sourcePath, sourceSha, "adt");
+
+                if (era == "alpha-0.5.3")
+                {
+                    ExportAlpha(writer, map, tile.X, tile.Y, wdtBytes, rootBytes,
+                        sourcePath, sourceSha, kinds, wdl);
+                }
+                else
+                {
+                    byte[]? tex0 = reader.Read($@"World\Maps\{map}\{map}_{tile.X}_{tile.Y}_tex0.adt");
+                    byte[]? obj0 = reader.Read($@"World\Maps\{map}\{map}_{tile.X}_{tile.Y}_obj0.adt");
+                    ExportLk(writer, map, tile.X, tile.Y, rootBytes, tex0, obj0,
+                        sourcePath, sourceSha, kinds, wdl);
+                }
+            }
+        }
+
+        writer.WriteSentinel();
+        return new Dictionary<string, object?>
+        {
+            ["build_id"] = buildId,
+            ["era_profile"] = era,
+            ["maps"] = mapNames.Length,
+            ["tiles"] = tileCount,
+            ["workers"] = workers,
+            ["frames"] = writer.Frames,
+            ["by_kind"] = writer.ByKind,
+            ["absent"] = writer.Absent,
+            ["schema_version"] = "donor-archive-v1",
+        };
+    }
+
+    private static void ExportLk(
+        FrameWriter writer, string map, int tileX, int tileY, byte[] rootBytes,
+        byte[]? tex0, byte[]? obj0, string sourcePath, string sourceSha,
+        HashSet<string> kinds, WdlSummary? wdl)
+    {
+        LkAdtData adt;
+        try
+        {
+            adt = LkAdtReader.Read(rootBytes, tex0, obj0, tileX, tileY);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            writer.WriteAbsent(map, tileX, tileY, -1, -1, "mcvt", "float32", [145],
+                sourcePath, sourceSha, $"decode_failed: {e.Message}");
+            return;
+        }
+
+        var chunks = adt.Chunks.ToDictionary(c => (c.IndexY * 16) + c.IndexX);
+        for (int index = 0; index < 256; index++)
+        {
+            int row = index / 16, col = index % 16;
+            if (!chunks.TryGetValue(index, out LkMcnkData? chunk))
+            {
+                if (kinds.Contains("mcvt"))
+                    writer.WriteAbsent(map, tileX, tileY, row, col, "mcvt", "float32",
+                        [145], sourcePath, sourceSha, "chunk_missing");
+                continue;
+            }
+            if (kinds.Contains("mcvt"))
+            {
+                if (chunk.Heights.Length == 145)
+                    writer.WriteChunk(map, tileX, tileY, row, col, "mcvt", "float32",
+                        [145], Floats(chunk.Heights), sourcePath, sourceSha,
+                        chunk.AreaId, chunk.Flags, chunk.PosX, chunk.PosY, chunk.PosZ,
+                        chunk.NLayers);
+                else
+                    writer.WriteAbsent(map, tileX, tileY, row, col, "mcvt", "float32",
+                        [145], sourcePath, sourceSha, $"mcvt_size_{chunk.Heights.Length}");
+            }
+            if (kinds.Contains("mcnr"))
+            {
+                if (chunk.Normals.Length == 448)
+                    writer.WriteChunk(map, tileX, tileY, row, col, "mcnr", "uint8",
+                        [448], chunk.Normals, sourcePath, sourceSha,
+                        chunk.AreaId, chunk.Flags, chunk.PosX, chunk.PosY, chunk.PosZ,
+                        chunk.NLayers);
+                else
+                    writer.WriteAbsent(map, tileX, tileY, row, col, "mcnr", "uint8",
+                        [448], sourcePath, sourceSha, $"mcnr_size_{chunk.Normals.Length}");
+            }
+            if (kinds.Contains("mcsh"))
+            {
+                if (chunk.ShadowMap is { Length: 512 })
+                    writer.WriteChunk(map, tileX, tileY, row, col, "mcsh", "uint8",
+                        [512], chunk.ShadowMap, sourcePath, sourceSha,
+                        chunk.AreaId, chunk.Flags, chunk.PosX, chunk.PosY, chunk.PosZ,
+                        chunk.NLayers);
+                else
+                    writer.WriteAbsent(map, tileX, tileY, row, col, "mcsh", "uint8",
+                        [512], sourcePath, sourceSha,
+                        chunk.ShadowMap is null ? "mcsh_missing" : $"mcsh_size_{chunk.ShadowMap.Length}");
+            }
+        }
+
+        if (kinds.Contains("mcnk_flags_16"))
+            writer.WriteGrid(map, tileX, tileY, "mcnk_flags_16", "int32", [16, 16],
+                Ints(Enumerable.Range(0, 256).Select(i =>
+                    chunks.TryGetValue(i, out var c) ? c.Flags : 0)), sourcePath, sourceSha);
+        if (kinds.Contains("hole_mask_16"))
+            writer.WriteGrid(map, tileX, tileY, "hole_mask_16", "uint16", [16, 16],
+                UShorts(Enumerable.Range(0, 256).Select(i =>
+                    (ushort)(chunks.TryGetValue(i, out var c) ? c.HoleMask : 0))), sourcePath, sourceSha);
+        if (kinds.Contains("mcly_texture_ids"))
+            writer.WriteGrid(map, tileX, tileY, "mcly_texture_ids", "int32", [16, 16, 4],
+                Ints(LayerIds(chunks)), sourcePath, sourceSha);
+
+        WriteWdl(writer, map, tileX, tileY, sourcePath, sourceSha, kinds, wdl);
+    }
+
+    private static void ExportAlpha(
+        FrameWriter writer, string map, int tileX, int tileY, byte[]? wdtBytes,
+        byte[] rootBytes, string sourcePath, string sourceSha, HashSet<string> kinds,
+        WdlSummary? wdl)
+    {
+        if (wdtBytes is not { Length: > 0 } ||
+            !AlphaWdtReader.TryReadTile(wdtBytes, tileX, tileY, sourcePath, out AlphaTileData? data) ||
+            data is null)
+        {
+            writer.WriteAbsent(map, tileX, tileY, -1, -1, "height_257", "float32",
+                [257, 257], sourcePath, sourceSha, "alpha_tile_missing");
+            return;
+        }
+
+        if (kinds.Contains("height_257"))
+            writer.WriteGrid(map, tileX, tileY, "height_257", "float32", [257, 257],
+                Floats2D(data.Heightmap), sourcePath, sourceSha);
+        if (kinds.Contains("normal_xyz") && data.McnrNormalXyz is not null)
+            writer.WriteGrid(map, tileX, tileY, "normal_xyz", "float32", [257, 257, 3],
+                Floats3D(data.McnrNormalXyz), sourcePath, sourceSha);
+        if (kinds.Contains("shadow_mask") && data.McshShadowMask256 is not null)
+            writer.WriteGrid(map, tileX, tileY, "shadow_mask", "float32", [256, 256],
+                Floats2D(data.McshShadowMask256), sourcePath, sourceSha);
+        if (kinds.Contains("mcnk_flags_16") && data.McnkFlags16 is not null)
+            writer.WriteGrid(map, tileX, tileY, "mcnk_flags_16", "int32", [16, 16],
+                Ints2D(data.McnkFlags16), sourcePath, sourceSha);
+        if (kinds.Contains("hole_mask_16") && data.HoleFullMasks is not null)
+            writer.WriteGrid(map, tileX, tileY, "hole_mask_16", "uint16", [16, 16],
+                UShorts2D(data.HoleFullMasks), sourcePath, sourceSha);
+        if (kinds.Contains("mcly_texture_ids"))
+            writer.WriteGrid(map, tileX, tileY, "mcly_texture_ids", "int32", [16, 16, 4],
+                Ints3D(data.MclyTextureIds), sourcePath, sourceSha);
+        if (kinds.Contains("alpha_256") && data.McalAlphaPack is not null)
+            writer.WriteGrid(map, tileX, tileY, "alpha_256", "float32", [256, 256, 4],
+                Floats3D(data.McalAlphaPack), sourcePath, sourceSha);
+
+        WriteWdl(writer, map, tileX, tileY, sourcePath, sourceSha, kinds, wdl);
+    }
+
+    private static void WriteWdl(
+        FrameWriter writer, string map, int tileX, int tileY, string sourcePath,
+        string sourceSha, HashSet<string> kinds, WdlSummary? wdl)
+    {
+        bool hasTile = wdl is not null && wdl.TryGetTile(tileX, tileY, out WdlTileSummary? tile) && tile is not null;
+        if (kinds.Contains("wdl_outer_17"))
+        {
+            if (hasTile)
+                writer.WriteGrid(map, tileX, tileY, "wdl_outer_17", "float32", [17, 17],
+                    ShortsToFloats(wdl!.TryGetTile(tileX, tileY, out var t) ? t!.OuterHeights : []),
+                    sourcePath, sourceSha);
+            else
+                writer.WriteAbsent(map, tileX, tileY, -1, -1, "wdl_outer_17", "float32",
+                    [17, 17], sourcePath, sourceSha, "wdl_tile_missing");
+        }
+        if (kinds.Contains("wdl_inner_16"))
+        {
+            if (hasTile)
+                writer.WriteGrid(map, tileX, tileY, "wdl_inner_16", "float32", [16, 16],
+                    ShortsToFloats(wdl!.TryGetTile(tileX, tileY, out var t) ? t!.InnerHeights : []),
+                    sourcePath, sourceSha);
+            else
+                writer.WriteAbsent(map, tileX, tileY, -1, -1, "wdl_inner_16", "float32",
+                    [16, 16], sourcePath, sourceSha, "wdl_tile_missing");
+        }
+    }
+
+    private static int[] LayerIds(Dictionary<int, LkMcnkData> chunks)
+    {
+        var ids = new int[16 * 16 * 4];
+        for (int index = 0; index < 256; index++)
+        {
+            if (!chunks.TryGetValue(index, out LkMcnkData? chunk))
+                continue;
+            for (int layer = 0; layer < Math.Min(4, chunk.Layers.Count); layer++)
+                ids[(index * 4) + layer] = unchecked((int)chunk.Layers[layer].TextureId);
+        }
+        return ids;
+    }
+
+    private static HashSet<string> ParseKinds(string? value, string[] defaults)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return new HashSet<string>(defaults, StringComparer.OrdinalIgnoreCase);
+        if (string.Equals(value, "all", StringComparison.OrdinalIgnoreCase))
+            return new HashSet<string>(defaults.Concat(RawKinds), StringComparer.OrdinalIgnoreCase);
+        return new HashSet<string>(
+            value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static HashSet<(int X, int Y)>? ParseTiles(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        var tiles = new HashSet<(int, int)>();
+        foreach (string part in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string[] xy = part.Split('_');
+            if (xy.Length != 2 || !int.TryParse(xy[0], out int x) || !int.TryParse(xy[1], out int y))
+                throw new FormatException($"tile '{part}' must be x_y");
+            tiles.Add((x, y));
+        }
+        return tiles;
+    }
+
+    private static string EraProfile(string buildId)
+    {
+        if (buildId.StartsWith("0_5_3", StringComparison.Ordinal)) return "alpha-0.5.3";
+        if (buildId.StartsWith("4_0_1", StringComparison.Ordinal)) return "cata-split";
+        return "lk-monolithic";
+    }
+
+    private static string Digest(byte[] bytes) =>
+        Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+    private static byte[] Floats(IEnumerable<float> values)
+    {
+        float[] array = values.ToArray();
+        var bytes = new byte[array.Length * 4];
+        for (int i = 0; i < array.Length; i++)
+            BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * 4, 4), array[i]);
+        return bytes;
+    }
+
+    private static byte[] Floats2D(float[,] values)
+    {
+        int rows = values.GetLength(0), cols = values.GetLength(1);
+        var bytes = new byte[rows * cols * 4];
+        int offset = 0;
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++, offset += 4)
+                BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(offset, 4), values[r, c]);
+        return bytes;
+    }
+
+    private static byte[] Floats3D(float[,,] values)
+    {
+        int a = values.GetLength(0), b = values.GetLength(1), c = values.GetLength(2);
+        var bytes = new byte[a * b * c * 4];
+        int offset = 0;
+        for (int i = 0; i < a; i++)
+            for (int j = 0; j < b; j++)
+                for (int k = 0; k < c; k++, offset += 4)
+                    BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(offset, 4), values[i, j, k]);
+        return bytes;
+    }
+
+    private static byte[] Ints(IEnumerable<int> values)
+    {
+        int[] array = values.ToArray();
+        var bytes = new byte[array.Length * 4];
+        for (int i = 0; i < array.Length; i++)
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(i * 4, 4), array[i]);
+        return bytes;
+    }
+
+    private static byte[] Ints2D(int[,] values)
+    {
+        int rows = values.GetLength(0), cols = values.GetLength(1);
+        var bytes = new byte[rows * cols * 4];
+        int offset = 0;
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++, offset += 4)
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset, 4), values[r, c]);
+        return bytes;
+    }
+
+    private static byte[] Ints3D(int[,,] values)
+    {
+        int a = values.GetLength(0), b = values.GetLength(1), c = values.GetLength(2);
+        var bytes = new byte[a * b * c * 4];
+        int offset = 0;
+        for (int i = 0; i < a; i++)
+            for (int j = 0; j < b; j++)
+                for (int k = 0; k < c; k++, offset += 4)
+                    BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset, 4), values[i, j, k]);
+        return bytes;
+    }
+
+    private static byte[] UShorts(IEnumerable<ushort> values)
+    {
+        ushort[] array = values.ToArray();
+        var bytes = new byte[array.Length * 2];
+        for (int i = 0; i < array.Length; i++)
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(i * 2, 2), array[i]);
+        return bytes;
+    }
+
+    private static byte[] UShorts2D(ushort[,] values)
+    {
+        int rows = values.GetLength(0), cols = values.GetLength(1);
+        var bytes = new byte[rows * cols * 2];
+        int offset = 0;
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++, offset += 2)
+                BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset, 2), values[r, c]);
+        return bytes;
+    }
+
+    private static byte[] ShortsToFloats(short[] values) => Floats(values.Select(v => (float)v));
+
+    private static string? Next(string[] args, ref int index) =>
+        index + 1 < args.Length ? args[++index] : null;
+
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private sealed class ClientSourceReader : IDisposable
+    {
+        private readonly string _root;
+        private readonly MpqArchiveCatalog? _catalog;
+        private readonly bool _loose;
+
+        public ClientSourceReader(string root)
+        {
+            _root = Path.GetFullPath(root);
+            _loose = Directory.Exists(Path.Combine(_root, "World", "Maps"));
+            if (!_loose)
+            {
+                _catalog = new MpqArchiveCatalog();
+                _catalog.LoadArchives([_root]);
+            }
+        }
+
+        public bool Exists(string virtualPath) => _loose
+            ? File.Exists(LoosePath(virtualPath))
+            : _catalog!.FileExists(virtualPath);
+
+        public byte[]? Read(string virtualPath) => _loose
+            ? (File.Exists(LoosePath(virtualPath)) ? File.ReadAllBytes(LoosePath(virtualPath)) : null)
+            : _catalog!.ReadFile(virtualPath);
+
+        public IEnumerable<string> MapNames(HashSet<string>? filter)
+        {
+            IEnumerable<string> names;
+            if (_loose)
+            {
+                string mapsDir = Path.Combine(_root, "World", "Maps");
+                names = Directory.EnumerateDirectories(mapsDir)
+                    .Select(path => Path.GetFileName(path))
+                    .Where(name => !string.IsNullOrWhiteSpace(name))
+                    .Select(name => name!);
+            }
+            else
+            {
+                byte[]? dbc = _catalog!.ReadFile(@"DBFilesClient\Map.dbc");
+                IEnumerable<string> fromDbc = dbc is null
+                    ? Enumerable.Empty<string>()
+                    : DonorTileInventory.ReadMapNames(dbc);
+                var fromList = DonorTileInventory.DiscoverMaps(_catalog.ExtractInternalListfiles());
+                names = fromDbc.Union(fromList, StringComparer.OrdinalIgnoreCase);
+            }
+            return names
+                .Where(name => filter is null || filter.Contains(name))
+                .Order(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private string LoosePath(string virtualPath) =>
+            Path.Combine(_root, virtualPath.Replace('\\', Path.DirectorySeparatorChar));
+
+        public void Dispose() => _catalog?.Dispose();
+    }
+
+    private sealed class FrameWriter
+    {
+        private readonly Stream _stream;
+        private readonly string _buildId;
+        private readonly string _era;
+        private readonly Dictionary<string, int> _byKind = new(StringComparer.OrdinalIgnoreCase);
+
+        public FrameWriter(Stream stream, string buildId, string era)
+        {
+            _stream = stream;
+            _buildId = buildId;
+            _era = era;
+        }
+
+        public int Frames { get; private set; }
+        public int Absent { get; private set; }
+        public IReadOnlyDictionary<string, int> ByKind => _byKind;
+
+        public void WriteChunk(
+            string map, int tileX, int tileY, int chunkRow, int chunkCol, string kind,
+            string dtype, int[] shape, byte[] payload, string sourcePath, string sourceSha,
+            int areaId, int mcnkFlags, float posX, float posY, float posZ, int layerCount)
+        {
+            Write(map, tileX, tileY, chunkRow, chunkCol, kind, dtype, shape, payload,
+                sourcePath, sourceSha, raw: false, areaId, mcnkFlags, -1, -1,
+                "harvested", null, posX, posY, posZ, layerCount);
+        }
+
+        public void WriteGrid(
+            string map, int tileX, int tileY, string kind, string dtype, int[] shape,
+            byte[] payload, string sourcePath, string sourceSha)
+        {
+            Write(map, tileX, tileY, -1, -1, kind, dtype, shape, payload,
+                sourcePath, sourceSha, raw: false, -1, -1, -1, -1,
+                "harvested", null, null, null, null, null);
+        }
+
+        public void WriteBlob(
+            string map, int tileX, int tileY, string kind, byte[] payload,
+            string sourcePath, string sourceSha, string chunkKind)
+        {
+            Write(map, tileX, tileY, -1, -1, kind, "bytes", [payload.Length], payload,
+                sourcePath, sourceSha, raw: true, -1, -1, -1, -1,
+                "harvested", null, null, null, null, null, chunkKind);
+        }
+
+        public void WriteAbsent(
+            string map, int tileX, int tileY, int chunkRow, int chunkCol, string kind,
+            string dtype, int[] shape, string sourcePath, string sourceSha, string reason)
+        {
+            Write(map, tileX, tileY, chunkRow, chunkCol, kind, dtype, shape, [],
+                sourcePath, sourceSha, raw: false, -1, -1, -1, -1,
+                "harvested", reason, null, null, null, null);
+            Absent++;
+        }
+
+        private void Write(
+            string map, int tileX, int tileY, int chunkRow, int chunkCol, string kind,
+            string dtype, int[] shape, byte[] payload, string sourcePath, string sourceSha,
+            bool raw, int areaId, int mcnkFlags, int liquidType, int wdlRegionId,
+            string derivation, string? absentReason, float? posX, float? posY, float? posZ,
+            int? layerCount, string? chunkKind = null)
+        {
+            var header = new Dictionary<string, object?>
+            {
+                ["stream_version"] = StreamVersion,
+                ["build_id"] = _buildId,
+                ["map"] = map,
+                ["tile_x"] = tileX,
+                ["tile_y"] = tileY,
+                ["chunk_row"] = chunkRow,
+                ["chunk_col"] = chunkCol,
+                ["kind"] = kind,
+                ["dtype"] = dtype,
+                ["shape"] = shape,
+                ["payload_sha256"] = Digest(payload),
+                ["source_path"] = sourcePath,
+                ["source_sha256"] = sourceSha,
+                ["source_bytes_sha256"] = Digest(payload),
+                ["era_profile"] = _era,
+                ["raw"] = raw,
+                ["area_id"] = areaId,
+                ["mcnk_flags"] = mcnkFlags,
+                ["liquid_type"] = liquidType,
+                ["wdl_region_id"] = wdlRegionId,
+                ["derivation"] = derivation,
+            };
+            if (absentReason is not null) header["absent_reason"] = absentReason;
+            if (posX is not null) header["pos_x"] = posX;
+            if (posY is not null) header["pos_y"] = posY;
+            if (posZ is not null) header["pos_z"] = posZ;
+            if (layerCount is not null) header["layer_count"] = layerCount;
+            if (chunkKind is not null) header["chunk_kind"] = chunkKind;
+
+            byte[] headerBytes = JsonSerializer.SerializeToUtf8Bytes(header, JsonOptions);
+            using var body = new MemoryStream();
+            body.Write(BitConverter.GetBytes((uint)headerBytes.Length));
+            body.Write(headerBytes);
+            body.Write(payload);
+            byte[] bodyBytes = body.ToArray();
+            _stream.Write(Magic);
+            _stream.Write(BitConverter.GetBytes((uint)bodyBytes.Length));
+            _stream.Write(bodyBytes);
+            Frames++;
+            _byKind[kind] = _byKind.GetValueOrDefault(kind) + 1;
+        }
+
+        public void WriteSentinel() => _stream.Write(Sentinel);
+    }
+}

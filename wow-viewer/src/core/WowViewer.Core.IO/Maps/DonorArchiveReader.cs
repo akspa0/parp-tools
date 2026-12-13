@@ -1,0 +1,196 @@
+using System.Buffers.Binary;
+using System.Text.Json;
+
+namespace WowViewer.Core.IO.Maps;
+
+/// <summary>
+/// Read-only plain-file Zarr v3 reader for the Spec 316 donor archive. This is the
+/// C# mirror of the Python <c>plainfile.py</c>; it never imports TensorStore (FR09).
+/// Only the codec set the archive writes is supported: a single little-endian
+/// <c>bytes</c> codec.
+/// </summary>
+public sealed class DonorZarrArray
+{
+    private readonly string _path;
+    private readonly string _separator;
+
+    private DonorZarrArray(string path, long[] shape, int[] chunkShape, string dataType, string separator)
+    {
+        _path = path;
+        Shape = shape;
+        ChunkShape = chunkShape;
+        DataType = dataType;
+        _separator = separator;
+    }
+
+    public long[] Shape { get; }
+
+    public int[] ChunkShape { get; }
+
+    public string DataType { get; }
+
+    public static DonorZarrArray Open(string path)
+    {
+        string metadataPath = Path.Combine(path, "zarr.json");
+        if (!File.Exists(metadataPath))
+            throw new FileNotFoundException($"missing Zarr metadata at {metadataPath}", metadataPath);
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(metadataPath));
+        JsonElement root = document.RootElement;
+        if (root.GetProperty("zarr_format").GetInt32() != 3)
+            throw new InvalidDataException($"{path}: zarr_format != 3");
+        if (root.GetProperty("node_type").GetString() != "array")
+            throw new InvalidDataException($"{path}: node_type != array");
+        long[] shape = root.GetProperty("shape").EnumerateArray().Select(v => v.GetInt64()).ToArray();
+        JsonElement grid = root.GetProperty("chunk_grid");
+        if (grid.GetProperty("name").GetString() != "regular")
+            throw new InvalidDataException($"{path}: chunk_grid is not regular");
+        int[] chunkShape = grid.GetProperty("configuration").GetProperty("chunk_shape")
+            .EnumerateArray().Select(v => v.GetInt32()).ToArray();
+        string dataType = root.GetProperty("data_type").GetString() ?? "";
+        string separator = "/";
+        if (root.TryGetProperty("chunk_key_encoding", out JsonElement encoding) &&
+            encoding.TryGetProperty("configuration", out JsonElement configuration) &&
+            configuration.TryGetProperty("separator", out JsonElement separatorElement))
+            separator = separatorElement.GetString() ?? "/";
+        if (root.TryGetProperty("codecs", out JsonElement codecs))
+        {
+            JsonElement[] list = codecs.EnumerateArray().ToArray();
+            if (list.Length != 1 || list[0].GetProperty("name").GetString() != "bytes")
+                throw new InvalidDataException($"{path}: only a single 'bytes' codec is supported");
+        }
+        return new DonorZarrArray(path, shape, chunkShape, dataType, separator);
+    }
+
+    public Array ReadPrefix(int[] prefix)
+    {
+        if (prefix.Length > Shape.Length)
+            throw new ArgumentException("prefix rank exceeds array rank", nameof(prefix));
+        int rank = Shape.Length;
+        var coords = new int[rank];
+        for (int axis = 0; axis < prefix.Length; axis++)
+        {
+            if (prefix[axis] < 0 || prefix[axis] >= Shape[axis])
+                throw new ArgumentOutOfRangeException(nameof(prefix), $"prefix {prefix[axis]} outside shape {Shape[axis]}");
+            coords[axis] = prefix[axis] / ChunkShape[axis];
+        }
+        return ReadChunk(coords);
+    }
+
+    private Array ReadChunk(int[] coords)
+    {
+        string key = "c" + _separator + string.Join(_separator, coords);
+        string chunkPath = Path.Combine(_path, key.Replace('/', Path.DirectorySeparatorChar));
+        int count = ChunkShape.Aggregate(1, (a, b) => a * b);
+        if (!File.Exists(chunkPath))
+            return CreateFilled(count);
+        byte[] data = File.ReadAllBytes(chunkPath);
+        int itemsize = Itemsize(DataType);
+        if (data.Length != count * itemsize)
+            throw new InvalidDataException(
+                $"{chunkPath}: {data.Length} bytes != {count * itemsize} for {DataType}");
+        return Decode(data, count);
+    }
+
+    private Array CreateFilled(int count) => DataType switch
+    {
+        "float32" => new float[count],
+        "uint8" => new byte[count],
+        "int32" => new int[count],
+        "uint16" => new ushort[count],
+        "int64" => new long[count],
+        "bool" => new bool[count],
+        _ => throw new InvalidDataException($"unsupported data_type {DataType}"),
+    };
+
+    private Array Decode(byte[] data, int count)
+    {
+        switch (DataType)
+        {
+            case "float32":
+            {
+                var values = new float[count];
+                for (int i = 0; i < count; i++)
+                    values[i] = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(i * 4, 4));
+                return values;
+            }
+            case "uint8":
+                return data;
+            case "int32":
+            {
+                var values = new int[count];
+                for (int i = 0; i < count; i++)
+                    values[i] = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(i * 4, 4));
+                return values;
+            }
+            case "uint16":
+            {
+                var values = new ushort[count];
+                for (int i = 0; i < count; i++)
+                    values[i] = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(i * 2, 2));
+                return values;
+            }
+            case "int64":
+            {
+                var values = new long[count];
+                for (int i = 0; i < count; i++)
+                    values[i] = BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(i * 8, 8));
+                return values;
+            }
+            case "bool":
+            {
+                var values = new bool[count];
+                for (int i = 0; i < count; i++)
+                    values[i] = data[i] != 0;
+                return values;
+            }
+            default:
+                throw new InvalidDataException($"unsupported data_type {DataType}");
+        }
+    }
+
+    private static int Itemsize(string dataType) => dataType switch
+    {
+        "float32" or "int32" => 4,
+        "uint8" or "bool" => 1,
+        "uint16" => 2,
+        "int64" => 8,
+        _ => throw new InvalidDataException($"unsupported data_type {dataType}"),
+    };
+}
+
+/// <summary>Address-based reads over one donor-archive revision.</summary>
+public static class DonorArchiveReader
+{
+    public static DonorZarrArray OpenSignal(
+        string archiveRoot, string revId, string map, string kind)
+    {
+        string path = Path.Combine(archiveRoot, "revisions", revId, "signals", map, kind);
+        return DonorZarrArray.Open(path);
+    }
+
+    public static Array? ReadSignal(
+        string archiveRoot, string revId, string map, string kind,
+        int tileX, int tileY, int chunk = -1)
+    {
+        string path = Path.Combine(archiveRoot, "revisions", revId, "signals", map, kind);
+        if (!Directory.Exists(path))
+            return null;
+        DonorZarrArray array = DonorZarrArray.Open(path);
+        int[] prefix = chunk >= 0 ? [tileY, tileX, chunk] : [tileY, tileX];
+        return array.ReadPrefix(prefix);
+    }
+
+    public static bool HasSignal(
+        string archiveRoot, string revId, string map, string kind,
+        int tileX, int tileY, int chunk = -1)
+    {
+        try
+        {
+            return ReadSignal(archiveRoot, revId, map, kind, tileX, tileY, chunk) is not null;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            return false;
+        }
+    }
+}

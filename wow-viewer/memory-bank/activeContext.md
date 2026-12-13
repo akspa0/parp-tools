@@ -1,12 +1,100 @@
 # Active Context — wow-viewer
 
-**Updated 2026-12-12.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
+**Updated 2026-12-13.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
 **Session handoff:** [`handoff-2026-12-12-spec316.md`](handoff-2026-12-12-spec316.md) — MCNK header
-regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directives A1–A3, next
-bounded step (Spec 316 Phase 1+2).
+regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directives A1–A3.
+**Spec 316 Phase 1+2 landed 2026-12-12** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase1-2-receipt-2026-12-12.md).
+**Spec 316 Phase 3 US1 (T011–T014) landed 2026-12-12** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase3-us1-receipt-2026-12-12.md).
+**Spec 316 Phase 4 US2 (T017–T021) landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase4-us2-receipt-2026-12-13.md).
+**Spec 316 Phase 5 US2b (T022–T025) landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase5-us2b-receipt-2026-12-13.md).
+**Spec 316 Phase 6 US3 (T026–T027) landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase6-us3-receipt-2026-12-13.md).
+**Spec 316 Phase 7 US4 (T028–T034) landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase7-us4-receipt-2026-12-13.md).
+**Spec 316 Phase 8 T037 + Phase 9 landed 2026-12-13** — [T037 receipt](../specs/316-multi-era-donor-harvest/evidence/phase8-us5-partial-receipt-2026-12-13.md) ·
+[final audit](../specs/316-multi-era-donor-harvest/evidence/phase9-final-audit-2026-12-13.md).
+**Next bounded step:** T035/T036 (C# plain-file Zarr v3 reader + transfer/PM4 wiring); T015/T016/T024 and real-client proof remain operator-owned.
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes
+
+- **Spec 316 Phase 8 T037 + Phase 9 — COMPLETE · 2026-12-13.**
+  [T037 receipt](../specs/316-multi-era-donor-harvest/evidence/phase8-us5-partial-receipt-2026-12-13.md) ·
+  [final audit](../specs/316-multi-era-donor-harvest/evidence/phase9-final-audit-2026-12-13.md).
+  New [`completeness.py`](../data-harvester/src/harvester/v316/completeness.py) audits terrain/MCCV/
+  textures/placements and names missing groups; CLI `completeness`. Operator runbook at
+  [`docs/donor-archive-runbook.md`](../docs/donor-archive-runbook.md). Final audit: 33 `[x]` tasks
+  with 33 receipt links, 0 C# TensorStore references, FR01–FR10 + A1/A2/A3 traceable. Verified:
+  `pytest tests/v316` 97/97, ruff clean, solution + tool builds succeeded. **Open:** T035/T036
+  (C# archive reader + transfer/PM4 wiring), T015/T016/T024 and real-client proof operator-owned.
+
+- **Spec 316 Phase 7 US4 (T028–T034) — COMPLETE · 2026-12-13.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase7-us4-receipt-2026-12-13.md).
+  New [`coverage.py`](../data-harvester/src/harvester/v316/coverage.py) (FR07 baseline + present/
+  recorded-absent/not-harvested report), [`dbc.py`](../data-harvester/src/harvester/v316/dbc.py)
+  (WDBC → `dbc/<build>/<table>.parquet`), [`textures.py`](../data-harvester/src/harvester/v316/textures.py)
+  (content-addressed PNG + measured `has_alpha`), [`minimaps.py`](../data-harvester/src/harvester/v316/minimaps.py)
+  (hillshade synthesis in the labeled derived layer), [`control.py`](../data-harvester/src/harvester/v316/control.py)
+  (labeled control corpus), [`masks.py`](../data-harvester/src/harvester/v316/masks.py) (object/liquid
+  mask rasterizers); CLI gained `coverage`, `dbc`, `texture`, `minimap`, `control`. Verified:
+  `pytest tests/v316` 95/95, ruff clean; coverage report 58 baseline kinds (3 present, 55
+  not-harvested, 0 silent); control corpus 4 entries. **Next:** Phase 8 US5 (T035–T037).
+
+- **Spec 316 Phase 5 US2b (T022–T025) — COMPLETE · 2026-12-13.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase5-us2b-receipt-2026-12-13.md).
+  [`embed.py`](../data-harvester/src/harvester/v316/embed.py) implements the Zarr v3 vector
+  index + `index.parquet` + `meta.json`, L2-normalized exact brute-force search, and a
+  `benchmark` gate; [`addressing.py`](../data-harvester/src/harvester/v316/addressing.py) runs
+  the embedding stage without suppressing exact matches; the CLI gained `embed` and
+  `query --similar-to`; [`v316_finetune_embedding.py`](../data-harvester/scripts/v316_finetune_embedding.py)
+  prepares the operator-owned unsloth lane. Verified: `pytest tests/v316` 83/83, ruff clean;
+  CLI built a 2-row index and returned suggestions with `authority:"suggestion"` while the
+  exact address stayed first; p95 gate test < 1 s and cold-restart identical. **Next:** Phase 6
+  US3 (T026–T027); T024 remains operator-owned GPU.
+
+- **Spec 316 Phase 4 US2 (T017–T021) — COMPLETE · 2026-12-13.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase4-us2-receipt-2026-12-13.md).
+  [`correlate.py`](../data-harvester/src/harvester/v316/correlate.py) now implements the three
+  stages: D4 transforms + MCVT→17×17 grid + Z-scale fit, WDL/minimap signatures and candidate
+  generation, per-chunk verification with AreaID/flag evidence, and PasteBlock aggregation that
+  splits on transform/scale mismatch (315 A1). [`addressing.py`](../data-harvester/src/harvester/v316/addressing.py)
+  gained the single request object (`query`), and the CLI gained real `correlate`,
+  `correlate-query` and `query` verbs. Verified: `pytest tests/v316` 76/76, ruff clean; CLI run
+  on a two-map synthetic archive: 1 candidate → 256 chunk matches → 1 block (`transform_id=0`,
+  `z_scale=1.0`, `coverage=1.0`, `provenance=exact`); `correlate-query` and `query` returned the
+  expected rows. **Next:** Phase 5 US2b (T022–T025); T024 remains operator-owned GPU.
+
+- **Spec 316 Phase 3 US1 (T011–T014) — COMPLETE · 2026-12-12.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase3-us1-receipt-2026-12-12.md).
+  New [`inventory.py`](../data-harvester/src/harvester/v316/inventory.py) (loose-root map/WDT/ADT/WDL/
+  minimap/PM4 inventory with absent-with-reason rows and Parquet ledger); [`store.py`](../data-harvester/src/harvester/v316/store.py)
+  now writes `manifest/sources.parquet`, `tiles.parquet`, `chunks.parquet` and
+  `verification-report.json/.parquet`, and resume reconstructs rows/counters; [`verify.py`](../data-harvester/src/harvester/v316/verify.py)
+  gained `summarize_verification`. New C# [`DonorArchiveExportSupport.cs`](../tools/inspect/WowViewer.Tool.Inspect/DonorArchiveExportSupport.cs)
+  (`donor-archive-export`, registered in [`Program.cs`](../tools/inspect/WowViewer.Tool.Inspect/Program.cs))
+  decodes LK/Cata via `LkAdtReader`, alpha via `AlphaWdtReader`, WDL via `WdlSummaryReader`, and
+  writes `D316` frames. Verified: `pytest tests/v316` 65/65, ruff clean, tool build succeeded;
+  end-to-end on a synthetic loose root: exporter 771 frames (256 mcvt + 256 mcnr + 256 mcsh + 3
+  tile-level), store wrote 259 / recorded 512 absent with named reasons, `verify --no-source-reads`
+  259/259. **Next:** Phase 4 US2 (T017–T021); T015/T016 remain operator-owned.
+
+- **Spec 316 Phase 1 + Phase 2 (T001–T010) — COMPLETE · 2026-12-12.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase1-2-receipt-2026-12-12.md).
+  New `data-harvester/src/harvester/v316/` package: [`contracts.py`](../data-harvester/src/harvester/v316/contracts.py)
+  (seven-revision registry, FR07 signal registry, dense shapes), [`stream.py`](../data-harvester/src/harvester/v316/stream.py)
+  (`donor-stream-v1`), [`store.py`](../data-harvester/src/harvester/v316/store.py) (TensorStore Zarr v3
+  writer, staging/finalize, `catalog.parquet` + `revisions.parquet`, resume), [`verify.py`](../data-harvester/src/harvester/v316/verify.py)
+  (A2 gate + `verify_archive`), [`addressing.py`](../data-harvester/src/harvester/v316/addressing.py)
+  (grammar, O(1) index, `fetch`), [`plainfile.py`](../data-harvester/src/harvester/v316/plainfile.py)
+  (dependency-free Zarr v3 reader), `correlate.py`/`embed.py` stubs. CLI
+  [`v316_dataset.py`](../data-harvester/scripts/v316_dataset.py) (build/finalize/verify/fetch/
+  correlate/embed/query, dry-run default). C# [`DonorArchiveAddress.cs`](../src/core/WowViewer.Core.IO/Maps/DonorArchiveAddress.cs)
+  + 14 tests. `tensorstore==0.1.87` added to the manifest (v60 already imported it).
+  Verified: `pytest tests/v316` 58/58, ruff clean, `dotnet build WowViewer.slnx` succeeded,
+  `DonorArchiveAddress` 14/14. T010 gate on a synthetic LK tile: 257 objects written/finalized,
+  `fetch` byte-identical, `verify --no-source-reads` 257/257, corrupted denormal fixture rejected
+  with `plausibility.denormal`, resume skipped 10/257. Deviations recorded in the receipt
+  (per-object `catalog.parquet` + `revisions.parquet`; additive `absent_reason`/metadata columns;
+  additive optional header fields; MCVT↔WDL corner rule; later-phase forms fail closed).
+  **Next:** Phase 3 US1 (T011–T016); T015/T016 remain operator-owned.
 
 - **PM4 Terrain Weak-Signal Z-Band Amplifier (`±2.778` / `5.333` / `5.4`) · 2026-12-12.**
   Added opt-in GPU vertex Z amplification & live tile band telemetry on the PM4 terrain overlay

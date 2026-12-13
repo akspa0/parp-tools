@@ -19,6 +19,7 @@ Requires-Dist: scikit-learn>=1.4
 Requires-Dist: pillow>=10.0
 Requires-Dist: spandrel>=0.4.2
 Requires-Dist: lpips>=0.1.4
+Requires-Dist: tensorstore>=0.1.87
 Provides-Extra: dev
 Requires-Dist: pytest>=8.0; extra == "dev"
 Requires-Dist: ruff>=0.8; extra == "dev"

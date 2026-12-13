@@ -1,0 +1,196 @@
+# Donor Archive Runbook (Spec 316)
+
+PowerShell 7 commands for the `donor-archive-v1` pipeline. Run Python from
+`wow-viewer/data-harvester` with its `uv` environment; run the C# tool from the
+repository root. All generated files stay under `wow-viewer/output/` or an
+operator-supplied root.
+
+## 1. Prerequisites
+
+```powershell
+cd I:\parp\parp-tools\wow-viewer\data-harvester
+uv sync
+uv run python -c "import tensorstore, zarr, pyarrow; print('ok')"
+```
+
+The C# exporter is built with:
+
+```powershell
+dotnet build I:\parp\parp-tools\wow-viewer\tools\inspect\WowViewer.Tool.Inspect\WowViewer.Tool.Inspect.csproj -c Debug
+```
+
+## 2. Harvest one build (operator-owned run)
+
+```powershell
+$tool = "I:\parp\parp-tools\wow-viewer\tools\inspect\WowViewer.Tool.Inspect\bin\Debug\net10.0\WowViewer.Tool.Inspect.dll"
+$archive = "I:\parp\parp-tools\wow-viewer\output\zarr\donor-archive"
+$frames = "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\export-3_0_1_8303.d316"
+
+dotnet $tool donor-archive-export `
+  --client-root <configured-client-root> `
+  --build-id 3_0_1_8303 `
+  --maps all `
+  --kinds all `
+  --workers 8 `
+  --out-frames $frames `
+  --out-summary "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\export-3_0_1_8303.json"
+
+cd I:\parp\parp-tools\wow-viewer\data-harvester
+uv run python scripts/v316_dataset.py build `
+  --archive $archive `
+  --build-id 3_0_1_8303 `
+  --frames $frames `
+  --apply `
+  --out-summary "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\ingest-3_0_1_8303.json"
+```
+
+`build` prints the `rev_id`. Publish it:
+
+```powershell
+uv run python scripts/v316_dataset.py finalize `
+  --archive $archive `
+  --build-id 3_0_1_8303 `
+  --rev-id <rev_id> `
+  --apply
+```
+
+A killed run resumes with the same `--rev-id`; completed objects are skipped.
+
+## 3. Verify the archive (zero source reads)
+
+```powershell
+uv run python scripts/v316_dataset.py verify `
+  --archive $archive `
+  --rev-id <rev_id> `
+  --no-source-reads
+```
+
+`source_reads` must be `0` and `failures` empty. The verification report is at
+`revisions/<rev_id>/manifest/verification-report.json`.
+
+## 4. Direct addressing
+
+```powershell
+uv run python scripts/v316_dataset.py fetch `
+  --archive $archive `
+  --build-id 3_0_1_8303 `
+  --map Northrend `
+  --tile 12_28 `
+  --chunk 3,5 `
+  --kinds mcvt,mcnr `
+  --out "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\fetch.json"
+```
+
+## 5. Correlation
+
+```powershell
+uv run python scripts/v316_dataset.py correlate `
+  --archive $archive `
+  --rev-ids <rev_a>,<rev_b> `
+  --maps all `
+  --apply `
+  --out-dir "$archive\correlations\run-1"
+
+uv run python scripts/v316_dataset.py correlate-query `
+  --archive $archive `
+  --corr-run run-1 `
+  --dst-map development `
+  --min-coverage 0.5 `
+  --provenance exact,strong `
+  --out "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\pastes.json"
+```
+
+## 6. Embeddings
+
+```powershell
+uv run python scripts/v316_dataset.py embed `
+  --archive $archive `
+  --unit cell-shape `
+  --apply
+
+uv run python scripts/v316_dataset.py query `
+  --archive $archive `
+  --request "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\request.json" `
+  --similar-to 3_0_1_8303/Northrend/12_28/53/mcvt `
+  --out "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\query.json"
+```
+
+The fine-tune lane is operator-owned:
+
+```powershell
+uv run python scripts/v316_finetune_embedding.py `
+  --archive $archive `
+  --model-key "embedding-gemma@<rev>#" `
+  --unit cell-shape `
+  --out-dataset "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\finetune.parquet" `
+  --model-path "J:\fresh\models\LLM\<model>" `
+  --out-model-dir "I:\parp\parp-tools\wow-viewer\output\models\embedding-gemma-finetune-<run>" `
+  --apply
+```
+
+## 7. Archive-only replay
+
+```powershell
+uv run python scripts/v316_dataset.py replay `
+  --archive $archive `
+  --rev-id <rev_id> `
+  --map Northrend `
+  --out-dir "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\replay" `
+  --apply
+```
+
+## 8. Coverage and completeness
+
+```powershell
+uv run python scripts/v316_dataset.py coverage `
+  --archive $archive `
+  --rev-id <rev_id> `
+  --out "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\coverage.json"
+
+uv run python scripts/v316_dataset.py completeness `
+  --archive $archive `
+  --rev-id <rev_id> `
+  --map Northrend `
+  --out "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\completeness.json"
+```
+
+## 9. DBC, textures, minimaps, control corpus
+
+```powershell
+uv run python scripts/v316_dataset.py dbc `
+  --client-root <configured-client-root> `
+  --build-id 3_0_1_8303 `
+  --archive $archive
+
+uv run python scripts/v316_dataset.py texture `
+  --archive $archive `
+  --build-id 3_0_1_8303 `
+  --png "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\tileset.png" `
+  --texture-id 42 `
+  --scope tileset
+
+uv run python scripts/v316_dataset.py minimap `
+  --archive $archive `
+  --build-id 3_0_1_8303 `
+  --map Northrend `
+  --tile 12_28 `
+  --height "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\height_257.npy"
+
+uv run python scripts/v316_dataset.py control `
+  --out-dir "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\control-corpus" `
+  --count 4
+```
+
+## 10. Zero-source-read proof
+
+`verify --no-source-reads` reports `source_reads: 0`. The Python modules never open a
+client archive; the C# exporter never opens the Zarr store. The only seam is the
+`donor-stream-v1` pipe.
+
+## 11. Operator-owned runs
+
+- Full seven-revision harvest (T016).
+- Bounded real 0.5.3 run (T015).
+- GPU fine-tune (T024).
+- Real-client ADT parity and Spec 315 gates (T027/T037).
+- Every real-client G5 proof.
