@@ -211,6 +211,8 @@ class SignalSpec:
             return (TILE_GRID, TILE_GRID)
         if self.form is SignalForm.CHUNKGRID:
             return (TILE_GRID, TILE_GRID, CHUNKS_PER_TILE)
+        if self.form is SignalForm.RAGGED:
+            return (TILE_GRID, TILE_GRID)
         raise ValueError(f"{self.kind} is {self.form.value}, not a dense array")
 
     @property
@@ -219,6 +221,8 @@ class SignalSpec:
             return (1, 1)
         if self.form is SignalForm.CHUNKGRID:
             return (1, 1, CHUNKS_PER_TILE)
+        if self.form is SignalForm.RAGGED:
+            return (1, 1)
         raise ValueError(f"{self.kind} is {self.form.value}, not a dense array")
 
     @property
@@ -241,6 +245,11 @@ def _chunkgrid(kind: str, dtype: str, shape: tuple[int, ...], **kw: Any) -> Sign
 
 def _ragged(kind: str, dtype: str, **kw: Any) -> SignalSpec:
     return SignalSpec(kind, SignalForm.RAGGED, dtype, supported=False, **kw)
+
+
+def _ragged_supported(kind: str, dtype: str, **kw: Any) -> SignalSpec:
+    """A ragged kind whose per-tile writer has landed (A8)."""
+    return SignalSpec(kind, SignalForm.RAGGED, dtype, supported=True, **kw)
 
 
 def _blob(kind: str, **kw: Any) -> SignalSpec:
@@ -286,7 +295,7 @@ SIGNAL_SPECS: dict[str, SignalSpec] = {
     "mcly_layer_mask": _grid("mcly_layer_mask", "float32", (16, 16, 4)),
     "mcly_tileset_ids": _grid("mcly_tileset_ids", "int32", (16, 16, 4)),
     "alpha_256": _grid("alpha_256", "float32", (256, 256, 4)),
-    "mtex_texture_paths": _ragged("mtex_texture_paths", "bytes"),
+    "mtex_texture_paths": _ragged_supported("mtex_texture_paths", "bytes"),
     "texture_png": _blob("texture_png"),
     # 13.3 Liquid
     "liquid_present": _chunkgrid("liquid_present", "uint8", (CELLS_PER_CHUNK,)),
@@ -312,8 +321,10 @@ SIGNAL_SPECS: dict[str, SignalSpec] = {
     "terrain_valid_mask_257": _grid("terrain_valid_mask_257", "bool", (257, 257)),
     "object_presence_257": _grid("object_presence_257", "float32", (257, 257)),
     # 13.7 Objects and placements
-    "mddf": _ragged("mddf", "bytes"),
-    "modf": _ragged("modf", "bytes"),
+    "mddf": _ragged_supported("mddf", "bytes"),
+    "modf": _ragged_supported("modf", "bytes"),
+    "mmdx": _ragged_supported("mmdx", "bytes"),
+    "mwmo": _ragged_supported("mwmo", "bytes"),
     "mddf_mask": _grid("mddf_mask", "float32", (257, 257)),
     "modf_mask": _grid("modf_mask", "float32", (257, 257)),
     "object_filtered_mask": _grid("object_filtered_mask", "float32", (257, 257)),

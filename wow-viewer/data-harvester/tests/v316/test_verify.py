@@ -115,7 +115,7 @@ def test_mcvt_wdl_anchors() -> None:
 
 
 def test_unsupported_kind_fails_closed() -> None:
-    header, payload = frame_for("mddf", b"\x00" * 8, dtype="bytes", shape=(8,))
+    header, payload = frame_for("liquid_instances", b"\x00" * 8, dtype="bytes", shape=(8,))
     result = verify_frame(header, payload)
     assert not result.verified
     assert result.failing_check == "structural.kind"

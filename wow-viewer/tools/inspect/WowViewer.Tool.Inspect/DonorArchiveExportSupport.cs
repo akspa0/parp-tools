@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -22,6 +23,7 @@ internal static class DonorArchiveExportSupport
     [
         "mcvt", "mcnr", "mcsh", "mcnk_flags_16", "hole_mask_16",
         "area_id_16", "wdt_flags", "mcly_texture_ids", "alpha_256",
+        "mtex_texture_paths", "mmdx", "mwmo", "mddf", "modf",
         "wdl_outer_17", "wdl_inner_16",
     ];
 
@@ -273,8 +275,100 @@ internal static class DonorArchiveExportSupport
                 writer.WriteAbsent(map, tileX, tileY, -1, -1, "alpha_256", "float32",
                     [256, 256, 4], sourcePath, sourceSha, "mcal_missing");
         }
+        if (kinds.Contains("mtex_texture_paths"))
+        {
+            byte[] rows = SerializeMtexRows(adt.TextureNames);
+            writer.WriteRagged(map, tileX, tileY, "mtex_texture_paths",
+                adt.TextureNames.Count, 0, rows, sourcePath, sourceSha);
+        }
+        if (kinds.Contains("mmdx"))
+        {
+            byte[] rows = SerializeMtexRows(adt.ModelNames);
+            writer.WriteRagged(map, tileX, tileY, "mmdx",
+                adt.ModelNames.Count, 0, rows, sourcePath, sourceSha);
+        }
+        if (kinds.Contains("mwmo"))
+        {
+            byte[] rows = SerializeMtexRows(adt.WorldModelNames);
+            writer.WriteRagged(map, tileX, tileY, "mwmo",
+                adt.WorldModelNames.Count, 0, rows, sourcePath, sourceSha);
+        }
+        if (kinds.Contains("mddf"))
+        {
+            byte[] rows = SerializeMddf(adt.ModelPlacements);
+            writer.WriteRagged(map, tileX, tileY, "mddf",
+                adt.ModelPlacements.Count, 36, rows, sourcePath, sourceSha);
+        }
+        if (kinds.Contains("modf"))
+        {
+            byte[] rows = SerializeModf(adt.WorldModelPlacements);
+            writer.WriteRagged(map, tileX, tileY, "modf",
+                adt.WorldModelPlacements.Count, 64, rows, sourcePath, sourceSha);
+        }
 
         WriteWdl(writer, map, tileX, tileY, sourcePath, sourceSha, kinds, wdl);
+    }
+
+    private static byte[] SerializeMtexRows(IReadOnlyList<string> names)
+    {
+        using var ms = new MemoryStream();
+        foreach (string name in names)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(name);
+            ms.Write(BitConverter.GetBytes((uint)bytes.Length));
+            ms.Write(bytes);
+        }
+        return ms.ToArray();
+    }
+
+    private static byte[] SerializeMddf(IReadOnlyList<LkMddfEntry> placements)
+    {
+        byte[] data = new byte[placements.Count * 36];
+        for (int i = 0; i < placements.Count; i++)
+        {
+            LkMddfEntry p = placements[i];
+            int off = i * 36;
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(off), p.NameId);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(off + 4), p.UniqueId);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 8), 17066.666f - p.Position.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 12), p.Position.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 16), 17066.666f - p.Position.X);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 20), p.Rotation.X);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 24), p.Rotation.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 28), p.Rotation.Y);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 32), (ushort)MathF.Round(p.Scale * 1024f));
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 34), 0);
+        }
+        return data;
+    }
+
+    private static byte[] SerializeModf(IReadOnlyList<LkModfEntry> placements)
+    {
+        byte[] data = new byte[placements.Count * 64];
+        for (int i = 0; i < placements.Count; i++)
+        {
+            LkModfEntry p = placements[i];
+            int off = i * 64;
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(off), p.NameId);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(off + 4), p.UniqueId);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 8), 17066.666f - p.Position.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 12), p.Position.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 16), 17066.666f - p.Position.X);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 20), p.Rotation.X);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 24), p.Rotation.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 28), p.Rotation.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 32), 17066.666f - p.BoundsMax.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 36), p.BoundsMin.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 40), 17066.666f - p.BoundsMax.X);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 44), 17066.666f - p.BoundsMin.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 48), p.BoundsMax.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 52), 17066.666f - p.BoundsMin.X);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 56), p.Flags);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 58), p.DoodadSet);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 60), p.NameSet);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 62), (ushort)MathF.Round(p.Scale * 1024f));
+        }
+        return data;
     }
 
     /// <summary>
@@ -659,6 +753,23 @@ internal static class DonorArchiveExportSupport
             Write(map, tileX, tileY, -1, -1, kind, "bytes", [payload.Length], payload,
                 sourcePath, sourceSha, raw: true, -1, -1, -1, -1,
                 "harvested", null, null, null, null, null, chunkKind);
+        }
+
+        /// <summary>
+        /// A8 ragged frame: ``uint32 row_count, uint32 row_bytes`` then the rows.
+        /// ``row_bytes == 0`` means variable-length rows (MTEX strings).
+        /// </summary>
+        public void WriteRagged(
+            string map, int tileX, int tileY, string kind, int rowCount, int rowBytes,
+            byte[] rows, string sourcePath, string sourceSha)
+        {
+            using var body = new MemoryStream();
+            body.Write(BitConverter.GetBytes((uint)rowCount));
+            body.Write(BitConverter.GetBytes((uint)rowBytes));
+            body.Write(rows);
+            Write(map, tileX, tileY, -1, -1, kind, "bytes", [rowCount, rowBytes],
+                body.ToArray(), sourcePath, sourceSha, raw: false, -1, -1, -1, -1,
+                "harvested", null, null, null, null, null);
         }
 
         public void WriteAbsent(

@@ -96,4 +96,37 @@ public sealed class DonorArchiveReaderTests
                 Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public void ReadRagged_ParsesHeaderAndRows()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"donor-ragged-{Guid.NewGuid():N}");
+        try
+        {
+            string path = Path.Combine(
+                root, "revisions", "rev", "signals", "Map", "mddf", "tiles", "28_12.bin");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var data = new byte[8 + 72];
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0, 4), 2);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4, 4), 36);
+            for (int i = 0; i < 72; i++)
+                data[8 + i] = (byte)i;
+            File.WriteAllBytes(path, data);
+
+            DonorRaggedPayload? payload = DonorArchiveReader.ReadRagged(
+                root, "rev", "Map", "mddf", 12, 28);
+            Assert.NotNull(payload);
+            Assert.Equal(2, payload!.RowCount);
+            Assert.Equal(36, payload.RowBytes);
+            Assert.Equal(72, payload.Rows.Length);
+            Assert.Equal(0, payload.Rows[0]);
+            Assert.Equal(71, payload.Rows[71]);
+            Assert.Null(DonorArchiveReader.ReadRagged(root, "rev", "Map", "mddf", 0, 0));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
 }

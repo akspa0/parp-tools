@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Text;
 using System.Text.Json;
 using WowViewer.Core.IO.Maps;
 using WowViewer.Core.IO.PM4Terrain;
@@ -61,6 +64,17 @@ internal static class DonorArchiveTransferSupport
             int[]? layers = DonorArchiveReader.ReadSignal(archive, revId, map, "mcly_texture_ids", tileX, tileY) as int[];
             byte[]? mccv = DonorArchiveReader.ReadSignal(archive, revId, map, "mccv_rgb", tileX, tileY) as byte[];
             float[]? alpha = DonorArchiveReader.ReadSignal(archive, revId, map, "alpha_256", tileX, tileY) as float[];
+            DonorRaggedPayload? mtex = DonorArchiveReader.ReadRagged(archive, revId, map, "mtex_texture_paths", tileX, tileY);
+            DonorRaggedPayload? mmdx = DonorArchiveReader.ReadRagged(archive, revId, map, "mmdx", tileX, tileY);
+            DonorRaggedPayload? mwmo = DonorArchiveReader.ReadRagged(archive, revId, map, "mwmo", tileX, tileY);
+            DonorRaggedPayload? mddf = DonorArchiveReader.ReadRagged(archive, revId, map, "mddf", tileX, tileY);
+            DonorRaggedPayload? modf = DonorArchiveReader.ReadRagged(archive, revId, map, "modf", tileX, tileY);
+
+            List<string> textureNames = ParseStringRows(mtex);
+            List<string> modelNames = ParseStringRows(mmdx);
+            List<string> worldModelNames = ParseStringRows(mwmo);
+            List<LkMddfEntry> modelPlacements = ParseMddf(mddf);
+            List<LkModfEntry> worldModelPlacements = ParseModf(modf);
 
             var chunks = new List<LkMcnkData>(256);
             bool anyAlpha = false;
@@ -114,6 +128,11 @@ internal static class DonorArchiveTransferSupport
                 MapName = map,
                 TileX = tileX,
                 TileY = tileY,
+                TextureNames = textureNames,
+                ModelNames = modelNames,
+                WorldModelNames = worldModelNames,
+                ModelPlacements = modelPlacements,
+                WorldModelPlacements = worldModelPlacements,
                 Chunks = chunks,
             };
             byte[] outputBytes = LkAdtWriter.Build(adt);
@@ -133,8 +152,12 @@ internal static class DonorArchiveTransferSupport
                 mccv = mccv is not null,
                 mcly_layers = layers is not null,
                 mcal = anyAlpha,
-                placements = false,
-                texture_names = false,
+                placements = modelPlacements.Count > 0 || worldModelPlacements.Count > 0,
+                texture_names = textureNames.Count > 0,
+                model_names = modelNames.Count,
+                world_model_names = worldModelNames.Count,
+                mddf = modelPlacements.Count,
+                modf = worldModelPlacements.Count,
                 validation = new
                 {
                     valid = validation.Valid,
@@ -189,6 +212,94 @@ internal static class DonorArchiveTransferSupport
         target[offset + 1] = grid[source + 1];
         target[offset + 2] = grid[source];
         target[offset + 3] = 255;
+    }
+
+    private static List<string> ParseStringRows(DonorRaggedPayload? payload)
+    {
+        var result = new List<string>();
+        if (payload is null || payload.RowBytes != 0)
+            return result;
+        byte[] rows = payload.Rows;
+        int offset = 0;
+        for (int i = 0; i < payload.RowCount; i++)
+        {
+            if (offset + 4 > rows.Length)
+                break;
+            int length = BinaryPrimitives.ReadInt32LittleEndian(rows.AsSpan(offset, 4));
+            offset += 4;
+            if (length < 0 || offset + length > rows.Length)
+                break;
+            result.Add(Encoding.UTF8.GetString(rows, offset, length));
+            offset += length;
+        }
+        return result;
+    }
+
+    private static List<LkMddfEntry> ParseMddf(DonorRaggedPayload? payload)
+    {
+        var result = new List<LkMddfEntry>();
+        if (payload is null || payload.RowBytes != 36)
+            return result;
+        byte[] rows = payload.Rows;
+        for (int i = 0; i < payload.RowCount; i++)
+        {
+            int off = i * 36;
+            if (off + 36 > rows.Length)
+                break;
+            int nameId = BinaryPrimitives.ReadInt32LittleEndian(rows.AsSpan(off, 4));
+            int uniqueId = BinaryPrimitives.ReadInt32LittleEndian(rows.AsSpan(off + 4, 4));
+            float rawX = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 8, 4));
+            float rawZ = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 12, 4));
+            float rawY = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 16, 4));
+            float rotX = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 20, 4));
+            float rotZ = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 24, 4));
+            float rotY = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 28, 4));
+            ushort scale = BinaryPrimitives.ReadUInt16LittleEndian(rows.AsSpan(off + 32, 2));
+            result.Add(new LkMddfEntry(nameId, uniqueId,
+                new Vector3(17066.666f - rawY, 17066.666f - rawX, rawZ),
+                new Vector3(rotX, rotY, rotZ),
+                scale / 1024f));
+        }
+        return result;
+    }
+
+    private static List<LkModfEntry> ParseModf(DonorRaggedPayload? payload)
+    {
+        var result = new List<LkModfEntry>();
+        if (payload is null || payload.RowBytes != 64)
+            return result;
+        byte[] rows = payload.Rows;
+        for (int i = 0; i < payload.RowCount; i++)
+        {
+            int off = i * 64;
+            if (off + 64 > rows.Length)
+                break;
+            int nameId = BinaryPrimitives.ReadInt32LittleEndian(rows.AsSpan(off, 4));
+            int uniqueId = BinaryPrimitives.ReadInt32LittleEndian(rows.AsSpan(off + 4, 4));
+            float rawX = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 8, 4));
+            float rawZ = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 12, 4));
+            float rawY = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 16, 4));
+            float rotX = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 20, 4));
+            float rotZ = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 24, 4));
+            float rotY = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 28, 4));
+            float bbMinX = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 32, 4));
+            float bbMinZ = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 36, 4));
+            float bbMinY = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 40, 4));
+            float bbMaxX = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 44, 4));
+            float bbMaxZ = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 48, 4));
+            float bbMaxY = BinaryPrimitives.ReadSingleLittleEndian(rows.AsSpan(off + 52, 4));
+            ushort flags = BinaryPrimitives.ReadUInt16LittleEndian(rows.AsSpan(off + 56, 2));
+            ushort doodadSet = BinaryPrimitives.ReadUInt16LittleEndian(rows.AsSpan(off + 58, 2));
+            ushort nameSet = BinaryPrimitives.ReadUInt16LittleEndian(rows.AsSpan(off + 60, 2));
+            ushort scale = BinaryPrimitives.ReadUInt16LittleEndian(rows.AsSpan(off + 62, 2));
+            result.Add(new LkModfEntry(nameId, uniqueId,
+                new Vector3(17066.666f - rawY, 17066.666f - rawX, rawZ),
+                new Vector3(rotX, rotY, rotZ),
+                new Vector3(17066.666f - bbMaxY, 17066.666f - bbMaxX, bbMinZ),
+                new Vector3(17066.666f - bbMinY, 17066.666f - bbMinX, bbMaxZ),
+                flags, doodadSet, nameSet, scale / 1024f));
+        }
+        return result;
     }
 
     private static string? Next(string[] args, ref int index) =>

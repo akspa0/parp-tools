@@ -158,6 +158,9 @@ public sealed class DonorZarrArray
     };
 }
 
+/// <summary>A8 ragged payload: fixed-size rows or length-prefixed variable rows.</summary>
+public sealed record DonorRaggedPayload(int RowCount, int RowBytes, byte[] Rows);
+
 /// <summary>Address-based reads over one donor-archive revision.</summary>
 public static class DonorArchiveReader
 {
@@ -192,5 +195,25 @@ public static class DonorArchiveReader
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// A8: read a ragged per-tile payload (``mddf``/``modf``/``mtex_texture_paths``).
+    /// Returns null when the tile has no ragged file.
+    /// </summary>
+    public static DonorRaggedPayload? ReadRagged(
+        string archiveRoot, string revId, string map, string kind, int tileX, int tileY)
+    {
+        string path = Path.Combine(
+            archiveRoot, "revisions", revId, "signals", map, kind, "tiles",
+            $"{tileY}_{tileX}.bin");
+        if (!File.Exists(path))
+            return null;
+        byte[] data = File.ReadAllBytes(path);
+        if (data.Length < 8)
+            return null;
+        int rowCount = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(0, 4));
+        int rowBytes = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4, 4));
+        return new DonorRaggedPayload(rowCount, rowBytes, data.AsSpan(8).ToArray());
     }
 }

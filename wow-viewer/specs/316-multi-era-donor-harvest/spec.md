@@ -186,6 +186,16 @@ their source bytes; a texture-signature query returns the tiles containing that 
 4. An interrupted harvest resumes without re-reading completed work, and the previous complete
    revision remains fully usable throughout.
 
+## Amendment A8 (2026-12-13): ragged lanes — placements, model names, texture names
+
+`mddf`, `modf`, `mmdx`, `mwmo` and `mtex_texture_paths` are now written. The payload is
+`uint32 row_count, uint32 row_bytes` followed by the rows (fixed-size when `row_bytes > 0`,
+length-prefixed strings when `row_bytes == 0`). Storage is a per-tile plain file at
+`signals/<map>/<kind>/tiles/<tile_y>_<tile_x>.bin` plus the `present_<kind>` grid; this keeps
+addressing O(1) and resume safe without a global offset array. The C# reader
+(`DonorArchiveReader.ReadRagged`) and `donor-archive-transfer` consume the lanes, so a rebuilt
+tile now carries MTEX names, MMDX/MWMO model names and MDDF/MODF placements.
+
 ## Amendment A7 (2026-12-13, operator directive): minimap tiles as a 3D art atlas
 
 Treat every map's minimap tiles as a literal 3D art atlas. Each tile carries its dominant

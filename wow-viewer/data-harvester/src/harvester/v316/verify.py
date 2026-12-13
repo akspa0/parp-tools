@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import struct
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -112,6 +113,8 @@ def _check_structural(
             "structural.kind",
             f"kind {kind!r} is declared but its writer lands in a later phase",
         )
+    if spec.form is SignalForm.RAGGED:
+        return _check_ragged_structural(header, payload, checks)
     if spec.form not in (SignalForm.GRID, SignalForm.CHUNKGRID):
         return _fail(checks, "structural.kind", f"kind {kind!r} is not a dense signal")
     if header["dtype"] != spec.dtype:
@@ -155,6 +158,56 @@ def _check_structural(
     return None
 
 
+def _check_ragged_structural(
+    header: dict[str, Any], payload: bytes, checks: list[CheckResult]
+) -> VerificationResult | None:
+    """Validate the A8 ragged payload: ``row_count``, ``row_bytes``, then rows.
+
+    ``row_bytes > 0`` is a fixed-size row table (MDDF 36, MODF 64). ``row_bytes == 0``
+    is a variable-length row table (MTEX strings), each row ``uint32 length + bytes``.
+    """
+    kind = str(header["kind"])
+    if len(payload) < 8:
+        return _fail(checks, "structural.payload_length", f"{kind} payload < 8-byte header")
+    row_count, row_bytes = struct.unpack_from("<II", payload, 0)
+    if row_bytes > 0:
+        expected = 8 + row_count * row_bytes
+        if len(payload) != expected:
+            return _fail(
+                checks,
+                "structural.payload_length",
+                f"{kind} payload {len(payload)} != {expected} for {row_count}x{row_bytes}",
+            )
+    else:
+        offset = 8
+        for row in range(row_count):
+            if offset + 4 > len(payload):
+                return _fail(
+                    checks, "structural.payload_length", f"{kind} row {row} header truncated"
+                )
+            length = struct.unpack_from("<I", payload, offset)[0]
+            offset += 4 + length
+            if offset > len(payload):
+                return _fail(
+                    checks, "structural.payload_length", f"{kind} row {row} body truncated"
+                )
+        if offset != len(payload):
+            return _fail(
+                checks,
+                "structural.payload_length",
+                f"{kind} payload has {len(payload) - offset} trailing bytes",
+            )
+    tile_x, tile_y = int(header["tile_x"]), int(header["tile_y"])
+    if not (0 <= tile_x < 64 and 0 <= tile_y < 64):
+        return _fail(checks, "structural.tile", f"tile ({tile_x},{tile_y}) outside 0..63")
+    if int(header["chunk_row"]) != -1 or int(header["chunk_col"]) != -1:
+        return _fail(
+            checks, "structural.chunk", f"ragged kind {kind} must use chunk_row=chunk_col=-1"
+        )
+    _ok(checks, "structural", f"{kind} rows={row_count} row_bytes={row_bytes}")
+    return None
+
+
 def _check_round_trip(
     header: dict[str, Any], payload: bytes, checks: list[CheckResult]
 ) -> VerificationResult | None:
@@ -175,6 +228,9 @@ def _check_plausibility(
     header: dict[str, Any], payload: bytes, checks: list[CheckResult]
 ) -> VerificationResult | None:
     kind = str(header["kind"])
+    if str(header["dtype"]) == "bytes":
+        _ok(checks, "plausibility", "not_applicable: bytes payload")
+        return None
     dtype = np.dtype(str(header["dtype"]))
     if dtype.kind == "f":
         array = np.frombuffer(payload, dtype=dtype)
@@ -360,6 +416,45 @@ def verify_archive(
     for row in rows:
         spec = get_signal_spec(row["kind"])
         signals = root / "revisions" / rev_id / "signals" / row["map"]
+        if spec.form is SignalForm.RAGGED:
+            ragged_path = (
+                signals / row["kind"] / "tiles"
+                / f"{int(row['tile_y'])}_{int(row['tile_x'])}.bin"
+            )
+            address = (
+                f"{row['map']}/{row['tile_x']}_{row['tile_y']}/-/{row['kind']}"
+            )
+            if not ragged_path.exists():
+                failures.append(
+                    {
+                        "address": address,
+                        "check": "ragged_file",
+                        "expected": "present",
+                        "actual": "missing",
+                    }
+                )
+                continue
+            digest = hashlib.sha256(ragged_path.read_bytes()).hexdigest()
+            if digest != row["payload_sha256"]:
+                failures.append(
+                    {
+                        "address": address,
+                        "check": "payload_sha256",
+                        "expected": row["payload_sha256"],
+                        "actual": digest,
+                    }
+                )
+            presence = PlainZarrArray(signals / f"present_{row['kind']}")
+            if int(presence.read((int(row["tile_y"]), int(row["tile_x"])))) != 1:
+                failures.append(
+                    {
+                        "address": address,
+                        "check": "presence",
+                        "expected": 1,
+                        "actual": 0,
+                    }
+                )
+            continue
         array = PlainZarrArray(signals / row["kind"])
         if spec.is_chunk_level:
             index = (int(row["tile_y"]), int(row["tile_x"]), int(row["chunk"]))

@@ -13,10 +13,21 @@ regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directive
 [final audit](../specs/316-multi-era-donor-harvest/evidence/phase9-final-audit-2026-12-13.md).
 **Spec 316 T035 MCAL alpha landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase8-us5-mcal-alpha-2026-12-13.md).
 **Spec 316 A4–A7 landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a4-a7-2026-12-13.md).
-**Next bounded step:** T035 ragged lanes (`mddf`/`modf`/`mtex_texture_paths`) + T036 PM4/MPRR archive wiring; operator runs the self-donor harvest, paste atlas and minimap atlas; T015/T016/T024 and real-client proof remain operator-owned.
+**Spec 316 A8 ragged lanes landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a8-ragged-2026-12-13.md).
+**Next bounded step:** T036 PM4/MPRR archive wiring; operator runs the self-donor harvest, paste atlas and minimap atlas; T015/T016/T024 and real-client proof remain operator-owned.
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes
+
+- **Spec 316 A8 ragged lanes — COMPLETE at source/evidence level · 2026-12-13.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a8-ragged-2026-12-13.md).
+  `mddf`, `modf`, `mmdx`, `mwmo`, `mtex_texture_paths` are written as per-tile plain files
+  (`row_count`/`row_bytes` header) with a presence grid; `verify_archive` reads them;
+  [`DonorArchiveReader.ReadRagged`](../src/core/WowViewer.Core.IO/Maps/DonorArchiveReader.cs)
+  and `donor-archive-transfer` carry MTEX names, model names and placements into the rebuilt
+  ADT. Verified: `pytest tests/v316` 108/108, ruff clean, solution build 0 errors,
+  `DonorArchiveReader` 4/4. **Open:** real-archive CLI parity (operator), `liquid_instances`
+  and `pm4_*` ragged writers.
 
 - **Spec 316 A4–A7 — COMPLETE at source/evidence level · 2026-12-13.**
   [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a4-a7-2026-12-13.md).

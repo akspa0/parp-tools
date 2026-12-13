@@ -74,10 +74,11 @@ def test_unknown_kind_rejected() -> None:
         get_signal_spec("not_a_kind")
 
 
-def test_supported_kinds_are_dense() -> None:
+def test_supported_kinds_include_ragged_placements() -> None:
     kinds = supported_kinds()
     assert "mcvt" in kinds and "height_257" in kinds
-    assert "mddf" not in kinds  # ragged, later phase
+    assert "mddf" in kinds and "modf" in kinds  # A8 ragged writer landed
+    assert "liquid_instances" not in kinds  # ragged, later phase
     assert "raw_chunk" not in kinds  # blob, later phase
 
 

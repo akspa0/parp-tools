@@ -218,6 +218,10 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
 - [x] T044 [A7] Build the minimap tileset atlas: per-tile dominant tileset id, mean overhead
       colour and signature, grouped into `tileset_id`; CLI `minimap-atlas`.
       [Receipt](evidence/phase10-a4-a7-2026-12-13.md)
+- [x] T045 [A8] Ragged lanes: `mddf`, `modf`, `mmdx`, `mwmo`, `mtex_texture_paths` written as
+      per-tile plain files with a `row_count`/`row_bytes` header; C# `ReadRagged` and
+      `donor-archive-transfer` carry MTEX names, model names and placements into the rebuilt
+      ADT. [Receipt](evidence/phase10-a8-ragged-2026-12-13.md)
 
 ## Dependencies
 

@@ -475,7 +475,10 @@ class DonorArchiveStore:
             )
 
         try:
-            self._write_payload(rev, frame, spec)
+            if spec.form is SignalForm.RAGGED:
+                self._write_ragged_payload(rev, frame, spec)
+            else:
+                self._write_payload(rev, frame, spec)
         except Exception as exc:  # noqa: BLE001 - recorded, never silent
             rev.counters.objects_failed += 1
             self._record_absent(rev, header, f"write_failed: {exc}")
@@ -508,6 +511,29 @@ class DonorArchiveStore:
         else:
             array[frame.tile_y, frame.tile_x].write(values).result()
             presence[frame.tile_y, frame.tile_x].write(one).result()
+
+    def _write_ragged_payload(
+        self, rev: RevisionHandle, frame: Frame, spec: SignalSpec
+    ) -> None:
+        """A8: ragged rows are a per-tile plain file, addressed by tile coordinates.
+
+        The payload is ``uint32 row_count, uint32 row_bytes`` followed by the rows
+        (fixed-size when ``row_bytes > 0``, length-prefixed otherwise). A per-tile
+        file keeps addressing O(1) and resume safe without a global offset array.
+        """
+        path = (
+            rev.signals_dir
+            / frame.map
+            / spec.kind
+            / "tiles"
+            / f"{frame.tile_y}_{frame.tile_x}.bin"
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(frame.payload)
+        os.replace(tmp, path)
+        presence = self._open_presence(rev, frame.map, spec)
+        presence[frame.tile_y, frame.tile_x].write(np.asarray(1, dtype=np.uint8)).result()
 
     def _catalog_row(
         self,
