@@ -25,9 +25,9 @@ internal static class DonorArchiveExportSupport
     private static readonly string[] LkDefaultKinds =
     [
         "mcvt", "base_height", "mcnr", "mcnk_flags_16", "hole_mask_16",
-        "area_id_16", "wdt_flags", "mcly_texture_ids", "alpha_256", "mccv_rgb",
-        "mtex_texture_paths", "mmdx", "mwmo", "mddf", "modf",
-        "liquid_present", "liquid_height", "liquid_type_256",
+        "area_id_16", "wdt_flags", "mcly_texture_ids", "mcly_layer_mask",
+        "alpha_256", "mccv_rgb", "mtex_texture_paths", "mmdx", "mwmo",
+        "mddf", "modf", "liquid_present", "liquid_height", "liquid_type_256",
         "wdl_outer_17", "wdl_inner_16",
     ];
 
@@ -35,7 +35,9 @@ internal static class DonorArchiveExportSupport
     [
         "height_257", "normal_xyz", "shadow_mask", "mcnk_flags_16",
         "hole_mask_16", "area_id_16", "wdt_flags", "mcly_texture_ids",
-        "alpha_256", "wdl_outer_17", "wdl_inner_16",
+        "mcly_layer_mask", "alpha_256", "mtex_texture_paths", "mmdx", "mwmo",
+        "mddf", "modf", "liquid_present", "liquid_height", "liquid_type_256",
+        "wdl_outer_17", "wdl_inner_16",
     ];
 
     private static readonly string[] RawKinds = ["raw_adt", "raw_wdl", "raw_wdt"];
@@ -146,6 +148,30 @@ internal static class DonorArchiveExportSupport
             if (kinds.Contains("raw_wdl") && wdlBytes is { Length: > 0 })
                 writer.WriteBlob(map, -1, -1, "raw_wdl", wdlBytes,
                     $@"world/maps/{map}/{map}.wdl", Digest(wdlBytes), "wdl");
+
+            // Alpha 0.5.3 stores every tile inside the WDT; there are no loose ADTs to
+            // enumerate. Read the WDT's MAIN table instead.
+            if (era == "alpha-0.5.3")
+            {
+                if (wdtBytes is { Length: > 0 })
+                {
+                    string alphaSourcePath = $@"world/maps/{map}/{map}.wdt";
+                    string alphaSourceSha = Digest(wdtBytes);
+                    foreach ((int x, int y) in AlphaWdtReader.ReadExistingTiles(wdtBytes)
+                        .OrderBy(static t => t.X).ThenBy(static t => t.Y))
+                    {
+                        if (tiles is not null && !tiles.Contains((x, y)))
+                            continue;
+                        tileCount++;
+                        if (kinds.Contains("wdt_flags"))
+                            writer.WriteGrid(map, x, y, "wdt_flags", "int32", [1],
+                                Ints([ReadMphdFlags(wdtBytes)]), alphaSourcePath, alphaSourceSha);
+                        ExportAlpha(writer, map, x, y, wdtBytes, wdtBytes,
+                            alphaSourcePath, alphaSourceSha, kinds, wdl);
+                    }
+                }
+                continue;
+            }
 
             foreach (var tile in DonorTileInventory.Enumerate([map], reader.Exists))
             {
@@ -303,6 +329,9 @@ internal static class DonorArchiveExportSupport
         if (kinds.Contains("mcly_texture_ids"))
             writer.WriteGrid(map, tileX, tileY, "mcly_texture_ids", "int32", [16, 16, 4],
                 Ints(LayerIds(chunks)), sourcePath, sourceSha);
+        if (kinds.Contains("mcly_layer_mask"))
+            writer.WriteGrid(map, tileX, tileY, "mcly_layer_mask", "float32", [16, 16, 4],
+                Floats(LayerMask(chunks)), sourcePath, sourceSha);
         if (kinds.Contains("alpha_256"))
         {
             float[]? alpha = BuildAlpha256(chunks);
@@ -396,6 +425,37 @@ internal static class DonorArchiveExportSupport
         return (present, heights, types);
     }
 
+    /// <summary>
+    /// Alpha MCLQ liquid: one 81-cell grid per chunk from the tile's liquid chunks.
+    /// Absent chunks are present=0, height=0, type=0.
+    /// </summary>
+    private static (byte[] Present, float[] Heights, byte[] Types) BuildAlphaLiquidCells(
+        AlphaTileData data, int chunkIndex, int row, int col)
+    {
+        var present = new byte[81];
+        var heights = new float[81];
+        var types = new byte[81];
+        AlphaLiquidChunk? liquid = data.LiquidChunks?
+            .FirstOrDefault(l => l.ChunkIndex == chunkIndex);
+        if (liquid is null)
+            return (present, heights, types);
+
+        int type = data.MclqTypeMask is not null ? data.MclqTypeMask[row, col] : 0;
+        float fallback = float.IsFinite(liquid.MinHeight) &&
+            liquid.MinHeight is > -100000f and < 100000f
+            ? liquid.MinHeight
+            : 0f;
+        for (int i = 0; i < 81; i++)
+        {
+            present[i] = 1;
+            float h = liquid.Heights is { Length: >= 81 } ? liquid.Heights[i] : fallback;
+            // Alpha MCLQ can carry float.MaxValue sentinels for absent vertices.
+            heights[i] = float.IsFinite(h) && h is > -100000f and < 100000f ? h : fallback;
+            types[i] = (byte)Math.Clamp(type, 0, 255);
+        }
+        return (present, heights, types);
+    }
+
     private static byte[] SerializeMtexRows(IReadOnlyList<string> names)
     {
         using var ms = new MemoryStream();
@@ -454,6 +514,68 @@ internal static class DonorArchiveExportSupport
             BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 58), p.DoodadSet);
             BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 60), p.NameSet);
             BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 62), (ushort)MathF.Round(p.Scale * 1024f));
+        }
+        return data;
+    }
+
+    private static byte[] SerializeAlphaMddf(
+        IReadOnlyList<AlphaModelPlacement> placements, IReadOnlyList<string> names)
+    {
+        var index = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < names.Count; i++)
+            index[names[i]] = i;
+
+        byte[] data = new byte[placements.Count * 36];
+        for (int i = 0; i < placements.Count; i++)
+        {
+            AlphaModelPlacement p = placements[i];
+            int off = i * 36;
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(off),
+                index.TryGetValue(p.ModelPath, out int id) ? id : 0);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(off + 4), p.UniqueId);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 8), 17066.666f - p.Position.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 12), p.Position.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 16), 17066.666f - p.Position.X);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 20), p.Rotation.X);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 24), p.Rotation.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 28), p.Rotation.Y);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 32), (ushort)MathF.Round(p.Scale * 1024f));
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 34), 0);
+        }
+        return data;
+    }
+
+    private static byte[] SerializeAlphaModf(
+        IReadOnlyList<AlphaWorldModelPlacement> placements, IReadOnlyList<string> names)
+    {
+        var index = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < names.Count; i++)
+            index[names[i]] = i;
+
+        byte[] data = new byte[placements.Count * 64];
+        for (int i = 0; i < placements.Count; i++)
+        {
+            AlphaWorldModelPlacement p = placements[i];
+            int off = i * 64;
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(off),
+                index.TryGetValue(p.ModelPath, out int id) ? id : 0);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(off + 4), p.UniqueId);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 8), 17066.666f - p.Position.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 12), p.Position.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 16), 17066.666f - p.Position.X);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 20), p.Rotation.X);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 24), p.Rotation.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 28), p.Rotation.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 32), 17066.666f - p.BoundsMax.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 36), p.BoundsMin.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 40), 17066.666f - p.BoundsMax.X);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 44), 17066.666f - p.BoundsMin.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 48), p.BoundsMax.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 52), 17066.666f - p.BoundsMin.X);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 56), p.Flags);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 58), 0);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 60), 0);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 62), 1024);
         }
         return data;
     }
@@ -602,9 +724,56 @@ internal static class DonorArchiveExportSupport
         if (kinds.Contains("mcly_texture_ids"))
             writer.WriteGrid(map, tileX, tileY, "mcly_texture_ids", "int32", [16, 16, 4],
                 Ints3D(data.MclyTextureIds), sourcePath, sourceSha);
+        if (kinds.Contains("mcly_layer_mask"))
+            writer.WriteGrid(map, tileX, tileY, "mcly_layer_mask", "float32", [16, 16, 4],
+                Floats3DBool(data.MclyLayerMask), sourcePath, sourceSha);
         if (kinds.Contains("alpha_256") && data.McalAlphaPack is not null)
             writer.WriteGrid(map, tileX, tileY, "alpha_256", "float32", [256, 256, 4],
                 Floats3D(data.McalAlphaPack), sourcePath, sourceSha);
+
+        List<string> alphaModelNames = data.ModelPlacements
+            .Select(static p => p.ModelPath).Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        List<string> alphaWmoNames = data.WorldModelPlacements
+            .Select(static p => p.ModelPath).Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        if (kinds.Contains("mtex_texture_paths"))
+            writer.WriteRagged(map, tileX, tileY, "mtex_texture_paths",
+                data.TextureNames.Count, 0, SerializeMtexRows(data.TextureNames), sourcePath, sourceSha);
+        if (kinds.Contains("mmdx"))
+            writer.WriteRagged(map, tileX, tileY, "mmdx",
+                alphaModelNames.Count, 0, SerializeMtexRows(alphaModelNames), sourcePath, sourceSha);
+        if (kinds.Contains("mwmo"))
+            writer.WriteRagged(map, tileX, tileY, "mwmo",
+                alphaWmoNames.Count, 0, SerializeMtexRows(alphaWmoNames), sourcePath, sourceSha);
+        if (kinds.Contains("mddf"))
+            writer.WriteRagged(map, tileX, tileY, "mddf",
+                data.ModelPlacements.Count, 36,
+                SerializeAlphaMddf(data.ModelPlacements, alphaModelNames), sourcePath, sourceSha);
+        if (kinds.Contains("modf"))
+            writer.WriteRagged(map, tileX, tileY, "modf",
+                data.WorldModelPlacements.Count, 64,
+                SerializeAlphaModf(data.WorldModelPlacements, alphaWmoNames), sourcePath, sourceSha);
+        if (kinds.Contains("liquid_present") || kinds.Contains("liquid_height") ||
+            kinds.Contains("liquid_type_256"))
+        {
+            for (int index = 0; index < 256; index++)
+            {
+                int row = index / 16, col = index % 16;
+                (byte[] present, float[] heights, byte[] types) = BuildAlphaLiquidCells(data, index, row, col);
+                float posX = ((32 - tileY) * 533.33333f) - (row * (533.33333f / 16f));
+                float posY = ((32 - tileX) * 533.33333f) - (col * (533.33333f / 16f));
+                if (kinds.Contains("liquid_present"))
+                    writer.WriteChunk(map, tileX, tileY, row, col, "liquid_present", "uint8",
+                        [81], present, sourcePath, sourceSha, -1, 0, posX, posY, 0f, 0);
+                if (kinds.Contains("liquid_height"))
+                    writer.WriteChunk(map, tileX, tileY, row, col, "liquid_height", "float32",
+                        [81], Floats(heights), sourcePath, sourceSha, -1, 0, posX, posY, 0f, 0);
+                if (kinds.Contains("liquid_type_256"))
+                    writer.WriteChunk(map, tileX, tileY, row, col, "liquid_type_256", "uint8",
+                        [81], types, sourcePath, sourceSha, -1, 0, posX, posY, 0f, 0);
+            }
+        }
 
         WriteWdl(writer, map, tileX, tileY, sourcePath, sourceSha, kinds, wdl);
     }
@@ -649,12 +818,27 @@ internal static class DonorArchiveExportSupport
         return ids;
     }
 
+    private static float[] LayerMask(Dictionary<int, LkMcnkData> chunks)
+    {
+        var mask = new float[16 * 16 * 4];
+        for (int index = 0; index < 256; index++)
+        {
+            if (!chunks.TryGetValue(index, out LkMcnkData? chunk))
+                continue;
+            for (int layer = 0; layer < Math.Min(4, chunk.Layers.Count); layer++)
+                mask[(index * 4) + layer] = 1f;
+        }
+        return mask;
+    }
+
     private static HashSet<string> ParseKinds(string? value, string[] defaults)
     {
         if (string.IsNullOrWhiteSpace(value))
             return new HashSet<string>(defaults, StringComparer.OrdinalIgnoreCase);
+        // "all" means every supported kind. Raw custody blobs are a later lane and can
+        // exceed the frame cap (an alpha WDT is ~750 MB), so they are opt-in only.
         if (string.Equals(value, "all", StringComparison.OrdinalIgnoreCase))
-            return new HashSet<string>(defaults.Concat(RawKinds), StringComparer.OrdinalIgnoreCase);
+            return new HashSet<string>(defaults, StringComparer.OrdinalIgnoreCase);
         return new HashSet<string>(
             value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             StringComparer.OrdinalIgnoreCase);
@@ -702,6 +886,18 @@ internal static class DonorArchiveExportSupport
         for (int r = 0; r < rows; r++)
             for (int c = 0; c < cols; c++, offset += 4)
                 BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(offset, 4), values[r, c]);
+        return bytes;
+    }
+
+    private static byte[] Floats3DBool(bool[,,] values)
+    {
+        int a = values.GetLength(0), b = values.GetLength(1), c = values.GetLength(2);
+        var bytes = new byte[a * b * c * 4];
+        int offset = 0;
+        for (int i = 0; i < a; i++)
+            for (int j = 0; j < b; j++)
+                for (int k = 0; k < c; k++, offset += 4)
+                    BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(offset, 4), values[i, j, k] ? 1f : 0f);
         return bytes;
     }
 

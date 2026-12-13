@@ -18,10 +18,26 @@ regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directive
 **Spec 316 T036 PM4/MPRR wiring landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-t036-pm4-wiring-2026-12-13.md).
 **Spec 316 bounded real 3.3.5 Kalimdor slice landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-real-slice-3_3_5-kalimdor-2026-12-13.md).
 **Spec 316 MCCV lane on real Northrend landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-mccv-northrend-2026-12-13.md).
-**Next bounded step:** the 0.5.3 bounded run (T015) and the full seven-revision harvest (T016); operator runs the self-donor harvest, paste atlas and minimap atlas; T024 and real-client proof remain operator-owned.
+**Spec 316 Alpha 0.5.3 full-signal harvest landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-alpha-0_5_3-2026-12-13.md).
+**Next bounded step:** the full seven-revision harvest (T016) and the minimap/texture artwork lanes; operator runs the self-donor harvest, paste atlas and minimap atlas; T024 and real-client proof remain operator-owned.
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes
+
+- **Spec 316 Alpha 0.5.3 full-signal harvest — COMPLETE at source/evidence level · 2026-12-13.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-alpha-0_5_3-2026-12-13.md).
+  0.5.3 stores tiles inside the WDT, so the exporter now enumerates the WDT MAIN table
+  instead of probing loose ADTs. Alpha now emits the full set: `height_257`, `normal_xyz`,
+  `shadow_mask`, `mcnk_flags_16`, `hole_mask_16`, `area_id_16`, `wdt_flags`,
+  `mcly_texture_ids`, `mcly_layer_mask`, `alpha_256`, `mtex_texture_paths`, `mmdx`,
+  `mwmo`, `mddf`, `modf`, `liquid_present/height/type`, `wdl_*`. LK also emits
+  `mcly_layer_mask`. `--kinds all` now means all supported kinds (raw custody is opt-in;
+  an alpha WDT is ~750 MB). Alpha MCLQ `float.MaxValue` sentinels are sanitized.
+  Verified: `Azeroth_0_0`/`Azeroth_1_0` → 1570 frames → **1570 written / 0 failed / 0
+  absent / no unavailable signals**, `verify --no-source-reads` 1570/1570; `pytest
+  tests/v316` 114/114; solution build 0 errors. **Open:** alpha→LK transfer
+  (`AlphaToLkConverter` lane) not exercised; minimap/texture artwork lanes not run on
+  this slice; full harvest operator-owned.
 
 - **Spec 316 MCCV lane on real Northrend — COMPLETE at source/evidence level · 2026-12-13.**
   [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-mccv-northrend-2026-12-13.md).

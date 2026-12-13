@@ -25,6 +25,12 @@ dotnet build I:\parp\parp-tools\wow-viewer\tools\inspect\WowViewer.Tool.Inspect\
 
 ## 2. Harvest one build (operator-owned run)
 
+Alpha 0.5.3 stores every tile inside the WDT and keeps the maps under
+`<client>\Data\World\Maps`; point `--client-root` at the `Data` directory and pass
+`--source mpq`. LK/Cata clients use the client root and `--source auto` (or `mpq` when a
+loose `World\Maps` shadows the archives). `--kinds all` means every supported signal;
+raw custody blobs are opt-in only.
+
 ```powershell
 $tool = "I:\parp\parp-tools\wow-viewer\tools\inspect\WowViewer.Tool.Inspect\bin\Debug\net10.0\WowViewer.Tool.Inspect.dll"
 $archive = "I:\parp\parp-tools\wow-viewer\output\zarr\donor-archive"
@@ -159,6 +165,11 @@ uv run python scripts/v316_dataset.py completeness `
 ```
 
 ## 9. DBC, textures, minimaps, control corpus
+
+Run the artwork lanes per build after the signal harvest: `texture` writes the
+content-addressed PNGs (tileset + object textures, `has_alpha` measured) and `minimap`
+writes the authored/synthesized minimaps. Both are required for the downstream ML and
+restoration tooling.
 
 ```powershell
 uv run python scripts/v316_dataset.py dbc `
