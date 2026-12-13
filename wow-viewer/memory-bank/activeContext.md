@@ -1,7 +1,9 @@
 # Active Context — wow-viewer
 
 **Updated 2026-12-13.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
-**Session handoff:** [`handoff-2026-12-12-spec316.md`](handoff-2026-12-12-spec316.md) — MCNK header
+**Session handoff:** [`handoff-2026-12-13-spec316-harvest.md`](handoff-2026-12-13-spec316-harvest.md) —
+harvest state, **do-not-convert Alpha→LK** directive, AreaID crosswalk, "harvest once" checklist.
+Prior handoff: [`handoff-2026-12-12-spec316.md`](handoff-2026-12-12-spec316.md) — MCNK header
 regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directives A1–A3.
 **Spec 316 Phase 1+2 landed 2026-12-12** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase1-2-receipt-2026-12-12.md).
 **Spec 316 Phase 3 US1 (T011–T014) landed 2026-12-12** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase3-us1-receipt-2026-12-12.md).
