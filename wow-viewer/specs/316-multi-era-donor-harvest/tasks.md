@@ -175,9 +175,10 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
 - [ ] T035 [US5] Extend the whole-tile transfer pipeline to carry MCCV + MCLY/MCAL textures +
       MDDF/MODF placements (315 A2) using the Spec 311 T042 donor-conversion path and
       unified-merge 28-field precedence; output tiles pass the A2 gate.
-      **Open 2026-12-13:** the C# plain-file Zarr v3 reader landed (`DonorArchiveReader.cs`,
-      3/3 tests) and `donor-archive-complete-tile` consumes it; the transfer command wiring
-      remains.
+      **Partial 2026-12-13:** `DonorArchiveReader` (3/3 tests) + `donor-archive-transfer`
+      build a structurally valid ADT carrying terrain + MCCV + MCLY (465,044 bytes, 256
+      chunks, `validation.valid=true`). MCAL alpha encoding and MDDF/MODF placements remain
+      open (ragged lanes not stored).
 - [ ] T036 [US5] Wire the PM4/MPRR terrain-recovery lane (315 A3, Spec 306) as the donor source
       for tiles the ADT corpora cannot supply (e.g. `22_49`); PM4 provenance recorded per tile.
       **Open 2026-12-13:** `Pm4TerrainRecoverySupport` exists; archive wiring and per-tile

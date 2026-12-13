@@ -59,6 +59,9 @@ switch (area)
 	case "donor-archive-complete-tile":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorArchiveCompleteTileSupport.Run(tail);
 		break;
+	case "donor-archive-transfer":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DonorArchiveTransferSupport.Run(tail);
+		break;
 	case "brush-match":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushMatchSupport.Run(tail);
 		break;

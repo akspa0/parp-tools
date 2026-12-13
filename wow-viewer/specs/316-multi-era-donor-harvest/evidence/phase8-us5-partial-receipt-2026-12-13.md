@@ -1,8 +1,8 @@
-# Receipt — Spec 316 Phase 8 US5 (T037) and open T035/T036
+# Receipt — Spec 316 Phase 8 US5 (T037) and partial T035
 
-**Date**: 2026-12-13 · **Scope**: complete-tile audit (T037) and the C# plain-file Zarr v3
-reader that unblocks T035. **T035/T036 transfer wiring is not implemented** and is recorded
-open below.
+**Date**: 2026-12-13 · **Scope**: complete-tile audit (T037), the C# plain-file Zarr v3
+reader, and the archive→ADT transfer command (terrain + MCCV + MCLY). **MCAL alpha and
+placements remain open**, as does T036.
 
 ## 1. Files changed
 
@@ -13,6 +13,7 @@ open below.
 | `data-harvester/tests/v316/test_completeness.py` | 2 tests: terrain-only tile is incomplete; map counts |
 | `src/core/WowViewer.Core.IO/Maps/DonorArchiveReader.cs` | C# plain-file Zarr v3 reader (`DonorZarrArray`, `DonorArchiveReader`), no TensorStore binding |
 | `tools/inspect/WowViewer.Tool.Inspect/DonorArchiveCompleteTileSupport.cs` | `donor-archive-complete-tile` command |
+| `tools/inspect/WowViewer.Tool.Inspect/DonorArchiveTransferSupport.cs` | `donor-archive-transfer` command: archive signals → `LkAdtWriter` ADT (terrain + MCCV + MCLY) |
 | `tests/WowViewer.Core.Tests/DonorArchiveReaderTests.cs` | 3 tests: chunk values, missing chunk zeros, absent kind |
 
 ## 2. Commands and exit status
@@ -24,6 +25,8 @@ open below.
 | `uv run python scripts/v316_dataset.py completeness --archive ... --rev-id ... --map MapA --tile 12_28` | 0 | `{"complete":false,"missing_groups":["mccv","textures","placements"],"fields":{"terrain":{"mcvt":"present","height_257":"missing"},...}}` |
 | `dotnet test ... --filter "FullyQualifiedName~DonorArchiveReader"` | 0 | `Passed! - Failed: 0, Passed: 3, Skipped: 0, Total: 3` |
 | `dotnet ... donor-archive-complete-tile --archive ... --rev-id ... --map MapA --tile 12_28` | 0 | `{"complete":false,"missing_groups":["mccv","textures","placements"],"fields":{"terrain":{"mcvt":"present",...}}}` |
+| `dotnet ... donor-archive-transfer --archive ... --map MapA --tile 12_28 --out ...` | 0 | `{"bytes":308372,"chunks":256,"mccv":false,"mcly_layers":false,"validation":{"valid":true,"issues":[]}}` |
+| `dotnet ... donor-archive-transfer` on an archive with `mccv_rgb` + `mcly_texture_ids` | 0 | `{"bytes":465044,"chunks":256,"mccv":true,"mcly_layers":true,"validation":{"valid":true,"issues":[]}}` |
 
 ## 3. Criterion → evidence
 
@@ -37,9 +40,10 @@ open below.
 ## 4. Open tasks (not marked complete)
 
 - **T035 — whole-tile transfer carries MCCV + MCLY/MCAL + MDDF/MODF.** The C# plain-file
-  Zarr v3 reader is now landed (`DonorArchiveReader.cs`, 3/3 tests) and the completeness
-  command consumes it. The transfer command that feeds the Spec 311 T042 donor-conversion /
-  unified-merge pipeline from the archive is still not implemented.
+  Zarr v3 reader is landed (`DonorArchiveReader.cs`, 3/3 tests), and `donor-archive-transfer`
+  now builds a structurally valid ADT from archive signals carrying terrain + MCCV + MCLY
+  (465,044 bytes, 256 chunks, `validation.valid=true`). **MCAL alpha encoding and
+  MDDF/MODF placements remain open** because the ragged lanes are not stored yet.
 - **T036 — PM4/MPRR terrain-recovery lane as donor source.** The C# `Pm4TerrainRecoverySupport`
   exists; wiring it to the archive and recording per-tile PM4 provenance is not implemented.
 - **T037 gate for a real tile.** The audit is implemented and tested on synthetic data; a
