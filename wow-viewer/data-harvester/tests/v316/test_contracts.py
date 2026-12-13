@@ -6,8 +6,12 @@ import pytest
 
 from harvester.v316.contracts import (
     CHUNKS_PER_TILE,
+    DEFERRED_KINDS,
+    DERIVED_OPTIONAL_KINDS,
+    REQUIRED_KINDS,
     REVISION_REGISTRY,
     SCHEMA_VERSION,
+    SIGNAL_SPECS,
     CatalogRow,
     EraProfile,
     SignalForm,
@@ -15,6 +19,7 @@ from harvester.v316.contracts import (
     resolve_era_profile,
     supported_kinds,
     validate_build_id,
+    validate_signal_classification,
 )
 
 
@@ -22,6 +27,22 @@ def test_registry_has_eight_revisions() -> None:
     # Seven client builds plus the loose original_development self-donor (A5).
     assert len(REVISION_REGISTRY) == 8
     assert SCHEMA_VERSION == "donor-archive-v1"
+
+
+def test_a12_signal_tiers() -> None:
+    """A12 classification is disjoint, exhaustive and reflected on SignalSpec."""
+    validate_signal_classification()
+    assert len(REQUIRED_KINDS) == 33
+    assert len(DERIVED_OPTIONAL_KINDS) == 6
+    assert len(DEFERRED_KINDS) == 26
+    assert len(SIGNAL_SPECS) == 65
+    assert not (REQUIRED_KINDS & DERIVED_OPTIONAL_KINDS)
+    assert not (REQUIRED_KINDS & DEFERRED_KINDS)
+    assert not (DERIVED_OPTIONAL_KINDS & DEFERRED_KINDS)
+    assert get_signal_spec("mcvt").required is True
+    assert get_signal_spec("normal_xyz").required is True
+    assert get_signal_spec("mcsh").required is False
+    assert get_signal_spec("texture_png").required is False
 
 
 @pytest.mark.parametrize(

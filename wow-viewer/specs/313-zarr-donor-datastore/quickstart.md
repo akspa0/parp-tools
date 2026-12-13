@@ -12,7 +12,7 @@ Prerequisites: the implementation tasks of [`tasks.md`](tasks.md) are complete (
 
 ```powershell
 cd i:/parp/parp-tools/wow-viewer/data-harvester
-uv run python -c "import tensorstore, zarr, numpy, pyarrow; print('tensorstore', tensorstore.__version__, '| zarr', zarr.__version__)"
+uv run python -c "import importlib.metadata as m, tensorstore, zarr, numpy, pyarrow; print('tensorstore', m.version('tensorstore'), '| zarr', m.version('zarr'), '| numpy', numpy.__version__, '| pyarrow', pyarrow.__version__)"
 uv run python -c "import torch, transformers; print('torch', torch.__version__, '| transformers', transformers.__version__)"
 ```
 

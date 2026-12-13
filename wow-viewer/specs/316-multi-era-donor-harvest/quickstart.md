@@ -22,7 +22,7 @@ exist).
 
 ```powershell
 cd i:/parp/parp-tools/wow-viewer/data-harvester
-uv run python -c "import tensorstore, zarr, numpy, pyarrow; print('tensorstore', tensorstore.__version__, '| zarr', zarr.__version__)"
+uv run python -c "import importlib.metadata as m, tensorstore, zarr, numpy, pyarrow; print('tensorstore', m.version('tensorstore'), '| zarr', m.version('zarr'), '| numpy', numpy.__version__, '| pyarrow', pyarrow.__version__)"
 uv run python -c "import torch, transformers; print('torch', torch.__version__, '| transformers', transformers.__version__)"
 ```
 
@@ -281,6 +281,46 @@ uv run python scripts/v316_dataset.py coverage `
 
 `raw_adt` is default-on for ADTs (A2 ground truth). `raw_wdt`/`raw_wdl` stay opt-in
 because a whole WDT can exceed the 512 MiB frame cap.
+
+### T054 real-tile proof (executed 2026-12-13)
+
+[Receipt](evidence/t054-real-tile-2026-12-13.md) — real `Kalimdor_0_0`, 1553 written /
+0 failed / 10 absent, verify 1553/1553 zero source reads, coverage 26 deferred /
+0 required gaps. The chain below is retained for re-proof.
+
+Run this chain on one real tile to close T054. It must end with 26 `deferred`
+kinds and **0** required `not-harvested` kinds in the coverage report.
+
+```powershell
+$ClientRoot = 'H:\CLIENTS\WoW335\3.X_Retail_Windows_enUS_3.3.5.12340\World of Warcraft'
+$Archive = 'I:/parp/parp-tools/wow-viewer/output/zarr/donor-archive'
+$Out = 'I:/parp/parp-tools/wow-viewer/output/tmp/donor316'
+
+# 1. Required-set export (raw_adt on; whole-WDT custody opt-in)
+dotnet run --project I:/parp/parp-tools/wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  donor-archive-export `
+  --client-root $ClientRoot --build-id 3_3_5 --maps Kalimdor --tiles 0_0 `
+  --kinds required --source mpq `
+  --out-frames $Out/export-3_3_5-0_0.d316 `
+  --out-summary $Out/export-3_3_5-0_0.json
+
+# 2. Ingest + publish
+uv run python scripts/v316_dataset.py build `
+  --archive $Archive --build-id 3_3_5 `
+  --frames $Out/export-3_3_5-0_0.d316 --apply
+$RevId = (uv run python scripts/v316_dataset.py finalize `
+  --archive $Archive --rev-id <staging-rev> --apply | ConvertFrom-Json).rev_id
+
+# 3. Archive-only verification + coverage
+uv run python scripts/v316_dataset.py verify --archive $Archive --rev-id $RevId
+uv run python scripts/v316_dataset.py coverage --archive $Archive --rev-id $RevId `
+  --out $Out/coverage-3_3_5-0_0.json
+```
+
+The summary's `kind_set` must read `required` and its `kinds` array must include
+`minimap_rgb`, `normal_xyz`, `raw_adt` and exclude `raw_wdl`/`raw_wdt`. The coverage
+report's `totals.deferred` must be 26 and `totals.required_gaps` must be 0 (or each
+required gap must carry a named `absent_reason`).
 
 ## Operator-owned runs (prepared, never executed by the agent)
 

@@ -164,7 +164,11 @@ def resolve_era_profile(build_id: str) -> EraProfile:
 
 @dataclass(frozen=True)
 class SignalSpec:
-    """One FR07 signal kind (data-model §13)."""
+    """One FR07 signal kind (data-model §13).
+
+    ``required`` is derived from :data:`REQUIRED_KINDS` (A12): the registry stays
+    the single authority and no kind is removed from ``SIGNAL_SPECS``.
+    """
 
     kind: str
     form: SignalForm
@@ -175,6 +179,7 @@ class SignalSpec:
     era_gate: tuple[EraProfile, ...] | None = None
     derivation: str | None = None
     note: str = ""
+    required: bool = False
 
     def __post_init__(self) -> None:
         validate_component(self.kind, "kind")
@@ -182,6 +187,8 @@ class SignalSpec:
             raise ValueError(f"grid kind {self.kind} needs a per-tile shape")
         if self.form is SignalForm.CHUNKGRID and not self.per_chunk_shape:
             raise ValueError(f"chunkgrid kind {self.kind} needs a per-chunk shape")
+        # REQUIRED_KINDS is defined below, before SIGNAL_SPECS is constructed.
+        object.__setattr__(self, "required", self.kind in REQUIRED_KINDS)
 
     @property
     def is_chunk_level(self) -> bool:
@@ -263,6 +270,84 @@ def _blob_supported(kind: str, **kw: Any) -> SignalSpec:
 
 def _table(kind: str, **kw: Any) -> SignalSpec:
     return SignalSpec(kind, SignalForm.TABLE, "bytes", supported=False, **kw)
+
+
+# --- A12 signal right-sizing -------------------------------------------------
+# Binding split from contracts/signal-requirements.md. These sets are the single
+# authority for what the current donor-tile restoration work harvests. Every
+# registered kind stays in SIGNAL_SPECS; the tiers only classify it.
+
+#: 33 kinds a current consumer reads or a complete tile cannot be written without.
+REQUIRED_KINDS: frozenset[str] = frozenset(
+    {
+        # Terrain / geometry (11)
+        "mcvt", "base_height", "mcnr", "height_257", "normal_xyz",
+        "mcnk_flags_16", "hole_mask_16", "area_id_16", "wdt_flags",
+        "mfbo_flight_bounds", "mcrf",
+        # Textures / layers (7)
+        "mcly_texture_ids", "mcly_layer_mask", "alpha_256", "mccv_rgb",
+        "mtex_texture_paths", "mmdx", "mwmo",
+        # Liquid (4)
+        "liquid_present", "liquid_height", "liquid_type_256", "liquid_instances",
+        # WDL (2)
+        "wdl_outer_17", "wdl_inner_16",
+        # Minimap (1)
+        "minimap_rgb",
+        # Objects / placements (2)
+        "mddf", "modf",
+        # PM4 (3)
+        "pm4_mprr", "pm4_mprl", "pm4_provenance",
+        # Custody (3)
+        "raw_adt", "raw_wdl", "raw_wdt",
+    }
+)
+
+#: 6 cheap, useful kinds that are not needed for a transfer.
+DERIVED_OPTIONAL_KINDS: frozenset[str] = frozenset(
+    {
+        "mcly_tileset_ids", "mddf_mask", "modf_mask", "object_mask",
+        "normal_mask", "mcnr_mask_257",
+    }
+)
+
+#: 26 ML-only kinds registered for a future lane; not harvested, not a gap.
+DEFERRED_KINDS: frozenset[str] = frozenset(
+    {
+        # Derived terrain / loss masks (7)
+        "ground_intent_height_257", "signal_class", "surviving_height_levels",
+        "terrain_shadow_256", "weight_257", "terrain_valid_mask_257",
+        "object_presence_257",
+        # Object occlusion chain / clean-signal lane (10)
+        "object_filtered_mask", "object_precise_mask", "object_instance_mask",
+        "object_geometry_visible_mask_257", "object_geometry_visible_source_257",
+        "object_geometry_visible_instance_257", "object_contamination_mask_256",
+        "object_instance_id_256", "object_roof_mask", "object_roof_confidence",
+        # Minimap extras (3)
+        "minimap_rgb_1024", "minimap_rgb_authored", "minimap_raw",
+        # Texture artwork (1)
+        "texture_png",
+        # WDL presence grids (2)
+        "wdl_outer_present", "wdl_inner_present",
+        # Dropped by operator / redundant / alpha shadow (3)
+        "mcsh", "raw_chunk", "shadow_mask",
+    }
+)
+
+
+def validate_signal_classification() -> None:
+    """Fail if the A12 tiers drift from the registry (single-authority guard)."""
+    all_kinds = set(SIGNAL_SPECS)
+    classified = REQUIRED_KINDS | DERIVED_OPTIONAL_KINDS | DEFERRED_KINDS
+    if len(classified) != (
+        len(REQUIRED_KINDS) + len(DERIVED_OPTIONAL_KINDS) + len(DEFERRED_KINDS)
+    ):
+        raise ValueError("A12 signal tiers overlap; each kind must be in exactly one")
+    if classified != all_kinds:
+        missing = sorted(all_kinds - classified)
+        unknown = sorted(classified - all_kinds)
+        raise ValueError(
+            f"A12 signal tiers disagree with SIGNAL_SPECS: missing={missing}, unknown={unknown}"
+        )
 
 
 #: FR07 baseline (data-model §13). ``supported=False`` marks forms whose writer
@@ -369,6 +454,9 @@ SIGNAL_SPECS: dict[str, SignalSpec] = {
     "pm4_mprl": _ragged_supported("pm4_mprl", "bytes"),
     "pm4_provenance": _table("pm4_provenance"),
 }
+
+# Fail fast on registry/tier drift (A12 single-authority guard).
+validate_signal_classification()
 
 #: Kinds whose payload is a height field and therefore subject to the
 #: finite/denormal/world-bound plausibility checks.

@@ -169,9 +169,10 @@ def validate_header(header: dict[str, Any], payload: bytes) -> None:
                 raise StreamProtocolError(
                     f"dtype {header['dtype']!r} does not match {spec.kind} ({spec.dtype})"
                 )
-            # A8 ragged frames carry ``[row_count, row_bytes]``; their structure is
-            # validated by verify._check_ragged_structural, not by a dense shape.
-            if spec.form is not SignalForm.RAGGED and tuple(shape) != spec.payload_shape:
+            # Only dense forms have a payload shape. RAGGED carries
+            # ``[row_count, row_bytes]`` (validated by verify._check_ragged_structural);
+            # BLOB/TABLE carry opaque bytes. Absent frames for any form use [0].
+            if spec.form in (SignalForm.GRID, SignalForm.CHUNKGRID) and tuple(shape) != spec.payload_shape:
                 raise StreamProtocolError(
                     f"shape {tuple(shape)} does not match {spec.kind} ({spec.payload_shape})"
                 )

@@ -23,28 +23,28 @@ regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directive
 **Spec 316 Alpha 0.5.3 full-signal harvest landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-alpha-0_5_3-2026-12-13.md).
 **Spec 316 T047 DBC-resolved metadata lane landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-metadata-lane-2026-12-13.md).
 **Spec 316 T048/T049 signal completeness + raw custody + derived lanes landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-signal-completeness-2026-12-13.md).
-**Spec 316 A12 signal right-sizing PLANNED 2026-12-13** — [contract](../specs/316-multi-era-donor-harvest/contracts/signal-requirements.md) · [plan Phase 11](../specs/316-multi-era-donor-harvest/plan.md) · [audit](../specs/316-multi-era-donor-harvest/evidence/audit-2026-12-13.md). 33 required / 6 derived-optional / 26 deferred kinds; `--kinds required` default; coverage gains a `deferred` state; normals (`mcnr` + `normal_xyz`) required for every era.
-**Next bounded step:** implement Phase 11 T050–T053 (registry classification, coverage semantics, `--kinds required` exporter default + `raw_adt` default-on, real `minimap_rgb` harvest lane), then T054 operator real-tile proof. The full seven-revision harvest (T016) and the artwork lanes remain operator-owned.
+**Spec 316 A12 signal right-sizing LANDED 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase11-a12-signal-rightsizing-2026-12-13.md) · [contract](../specs/316-multi-era-donor-harvest/contracts/signal-requirements.md). 33 required / 6 derived-optional / 26 deferred kinds; `--kinds required` default; coverage four-state; real `minimap_rgb` lane; LK/Cata `normal_xyz` decode + validity masks. `pytest tests/v316` 130/130, solution build 0 errors.
+**T054 real-tile proof landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/t054-real-tile-2026-12-13.md): real `Kalimdor_0_0` required-set chain, 1553 written / 0 failed / 10 absent, verify 1553/1553 zero source reads, coverage 26 deferred / 0 required gaps. Fixed silent required-kind gaps in the exporter and BLOB/TABLE absent-frame validation in `stream.py`; Python 142/142, C# `DonorArchive` 24/24, ruff clean. **Next bounded step:** T016 full seven-revision harvest and the artwork lanes, both operator-owned; commands in [quickstart §12](../specs/316-multi-era-donor-harvest/quickstart.md).
+**Spec 316 T057 multi-tile transfer landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/multi-tile-transfer-2026-12-13.md): `--tiles`/`--out-dir` batch (mutually exclusive with `--tile`/`--out`), fresh 2-tile real 3.3.5 archive, 2/2 valid, 842,648 bytes / 1172 ms = 1.706 tiles/s / 0.686 MB/s, `adt validate` 2/2 `FAILED=0`; C# `DonorArchive` 31/31, Python 142/142. **Next bounded step:** T016 full harvest operator-owned.
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes
 
-- **Spec 316 A12 signal right-sizing — PLANNED · 2026-12-13.**
-  [Contract](../specs/316-multi-era-donor-harvest/contracts/signal-requirements.md) ·
-  [plan Phase 11](../specs/316-multi-era-donor-harvest/plan.md) ·
-  [audit](../specs/316-multi-era-donor-harvest/evidence/audit-2026-12-13.md).
+- **Spec 316 A12 signal right-sizing — LANDED at source/evidence level · 2026-12-13.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase11-a12-signal-rightsizing-2026-12-13.md) ·
+  [contract](../specs/316-multi-era-donor-harvest/contracts/signal-requirements.md).
   The v50/v60 catalogs were built for large-corpus ML training; the current donor-tile
-  restoration work consumes far less. Binding split: **33 required** (terrain, textures/
-  layers, liquid, WDL, `minimap_rgb`, placements, PM4, raw custody), **6 derived-optional**
-  (`mcly_tileset_ids`, `mddf_mask`, `modf_mask`, `object_mask`, `normal_mask`,
-  `mcnr_mask_257`), **26 deferred** (loss/weight masks, object-occlusion chain,
-  object-sieve rows, minimap extras, `texture_png`, WDL presence grids, `mcsh`,
-  `raw_chunk`, `shadow_mask`). **Normals are required for every era:** `mcnr` raw plus
-  the decoded `normal_xyz` grid; the LK/Cata exporter currently emits only raw `mcnr`,
-  so T056 adds the decode. Phase 11 tasks T050–T056: registry classification, `coverage`
-  `deferred` state, `--kinds required` exporter default + `raw_adt` default-on, real
-  `minimap_rgb` harvest lane, operator real-tile proof, doc sync, LK `normal_xyz` +
-  validity masks. **Not implemented yet.**
+  restoration work consumes far less. Binding split implemented in `contracts.py`:
+  **33 required**, **6 derived-optional**, **26 deferred** (single authority, import-time
+  disjointness guard). `coverage.py` reports `present` / `recorded-absent` / `deferred` /
+  `derived-optional` / `not-harvested`; only a required kind with no rows is a gap.
+  Exporter default is `--kinds required` with `raw_adt` on and whole-WDT custody opt-in;
+  summary carries `kind_set` + sorted `kinds`. Real authored-minimap lane reads the client
+  BLP via `BlpRgbReader` into `minimap_rgb` (missing/undecodable recorded absent), with a
+  `minimap-real` CLI verb for decoded RGB import. LK/Cata MCNR now decodes into `normal_xyz`
+  with `normal_mask`/`mcnr_mask_257` validity masks. Verified: `pytest tests/v316` 130/130,
+  focused C# 3/3, solution build 0 errors. **Open:** T054 operator real-tile proof;
+  real authored BLPs absent from synthetic fixtures (recorded `minimap_blp_missing`).
 
 - **Spec 316 T048/T049 signal completeness + raw custody + derived lanes — COMPLETE at source/evidence level · 2026-12-13.**
   [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-signal-completeness-2026-12-13.md).

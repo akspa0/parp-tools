@@ -363,6 +363,30 @@ def _cmd_minimap(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_minimap_real(args: argparse.Namespace) -> int:
+    import numpy as np
+
+    from harvester.v316.minimap_real import write_real_minimap_stream
+
+    rgb = np.load(args.rgb)
+    tile_x, tile_y = (int(v) for v in args.tile.split("_"))
+    out = Path(args.out_frames)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("wb") as stream:
+        header = write_real_minimap_stream(
+            stream,
+            build_id=args.build_id,
+            map_name=args.map,
+            tile_x=tile_x,
+            tile_y=tile_y,
+            rgb=rgb,
+            source_blp_path=args.source_blp,
+            source_blp_sha256=args.source_blp_sha,
+        )
+    _emit({"out_frames": str(out), "kind": header["kind"], "shape": header["shape"]})
+    return EXIT_OK
+
+
 def _cmd_control(args: argparse.Namespace) -> int:
     from harvester.v316.control import build_control_corpus
 
@@ -648,6 +672,18 @@ def build_parser() -> argparse.ArgumentParser:
     minimap.add_argument("--height", required=True, help="257x257 .npy")
     minimap.add_argument("--generator", default="hillshade-v1")
     minimap.set_defaults(func=_cmd_minimap)
+
+    minimap_real = sub.add_parser(
+        "minimap-real", help="import a decoded authored minimap BLP as a minimap_rgb frame"
+    )
+    minimap_real.add_argument("--build-id", required=True)
+    minimap_real.add_argument("--map", required=True)
+    minimap_real.add_argument("--tile", required=True, help="x_y")
+    minimap_real.add_argument("--rgb", required=True, help="256x256x3 uint8 .npy")
+    minimap_real.add_argument("--source-blp", required=True, help="authored BLP virtual path")
+    minimap_real.add_argument("--source-blp-sha", required=True, help="SHA-256 of the BLP bytes")
+    minimap_real.add_argument("--out-frames", required=True, help="output .d316 stream")
+    minimap_real.set_defaults(func=_cmd_minimap_real)
 
     control = sub.add_parser("control", help="build the labeled control corpus")
     control.add_argument("--out-dir", required=True)

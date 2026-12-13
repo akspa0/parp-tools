@@ -100,6 +100,29 @@ def test_writer_helpers() -> None:
     assert data.endswith(SENTINEL)
 
 
+@pytest.mark.parametrize("kind", ["raw_wdl", "pm4_provenance"])
+def test_absent_non_dense_frame_round_trip(kind: str) -> None:
+    """A12: BLOB/TABLE absent frames carry [0] and a named reason, not a dense shape."""
+    header = make_header(
+        build_id="3_3_5",
+        map_name="Kalimdor",
+        tile_x=0,
+        tile_y=0,
+        kind=kind,
+        dtype="bytes",
+        shape=(0,),
+        payload=b"",
+        source_path="world/maps/kalimdor/kalimdor_0_0.adt",
+        source_sha256=FIXED_SHA,
+        era_profile="lk-monolithic",
+        absent_reason="custody_opt_in",
+    )
+    frames = list(frames_from_bytes(encode_frame(header, b"") + SENTINEL))
+    assert len(frames) == 1
+    assert frames[0].is_absent
+    assert frames[0].header["absent_reason"] == "custody_opt_in"
+
+
 def test_map_level_raw_frame_allows_minus_one_tiles() -> None:
     """raw_wdt/raw_wdl are map-level blobs with tile_x = tile_y = -1."""
     payload = b"MPHD"

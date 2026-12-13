@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
@@ -17,14 +18,84 @@ namespace WowViewer.Tool.Inspect;
 /// carried. When the archive has no <c>mcvt</c> for the tile, the PM4/MPRR
 /// terrain-recovery lane (315 A3) supplies the terrain and the tile records PM4
 /// provenance. The output is validated structurally.
+///
+/// Two mutually exclusive invocation forms:
+/// <list type="bullet">
+/// <item><description>single: <c>--tile x_y --out <file.adt></c> (original, unchanged summary shape)</description></item>
+/// <item><description>batch: <c>--tiles x_y,x_y,... --out-dir <dir></c> (one batch summary with throughput)</description></item>
+/// </list>
 /// </summary>
 internal static class DonorArchiveTransferSupport
 {
     private const float TileWorldSize = 533.33333f;
 
+    private const string SingleUsage =
+        "donor-archive-transfer --archive <root> --rev-id <rev> --map <map> --tile x_y --out <file.adt> " +
+        "[--pm4 <dir>] [--pm4-map <name>] [--wdl <file.wdl>]";
+    private const string BatchUsage =
+        "donor-archive-transfer --archive <root> --rev-id <rev> --map <map> --tiles x_y,x_y,... --out-dir <dir> " +
+        "[--pm4 <dir>] [--pm4-map <name>] [--wdl <file.wdl>]";
+    private const string Usage = SingleUsage + "\n" + BatchUsage + "\n" +
+        "The two forms are mutually exclusive: use --tile with --out, or --tiles with --out-dir.";
+
+    internal sealed record TileCoord(int X, int Y);
+
+    internal sealed record TransferOptions(
+        string Archive,
+        string RevId,
+        string Map,
+        bool Batch,
+        string? Tile,
+        string? Output,
+        IReadOnlyList<TileCoord> Tiles,
+        string? OutDir,
+        string? Pm4Directory,
+        string? Pm4Map,
+        string? WdlPath);
+
+    internal sealed record TileTransferResult(
+        string Tile,
+        string Output,
+        bool Ok,
+        int ExitCode,
+        string? Error,
+        int Bytes,
+        int Chunks,
+        string TerrainSource,
+        bool Mccv,
+        bool MclyLayers,
+        bool Mcal,
+        bool Liquid,
+        bool Placements,
+        bool TextureNames,
+        int ModelNames,
+        int WorldModelNames,
+        int Mddf,
+        int Modf,
+        object? Pm4,
+        bool Valid,
+        IReadOnlyList<string> Issues,
+        long ElapsedMs);
+
     public static int Run(string[] args)
     {
+        (TransferOptions? options, string? error) = ParseArguments(args);
+        if (options is null)
+        {
+            Console.Error.WriteLine(error ?? Usage);
+            return 2;
+        }
+        return options.Batch ? RunBatch(options) : RunSingle(options);
+    }
+
+    /// <summary>
+    /// Pure argument parse shared by both invocation forms. Kept internal so the
+    /// batch/CLI contract can be unit-tested without touching an archive.
+    /// </summary>
+    internal static (TransferOptions? Options, string? Error) ParseArguments(string[] args)
+    {
         string? archive = null, revId = null, map = null, tile = null, output = null;
+        string? tilesValue = null, outDir = null;
         string? pm4Directory = null, pm4Map = null, wdlPath = null;
         for (int i = 0; i < args.Length; i++)
         {
@@ -35,30 +106,186 @@ internal static class DonorArchiveTransferSupport
                 case "--map": map = Next(args, ref i); break;
                 case "--tile": tile = Next(args, ref i); break;
                 case "--out": output = Next(args, ref i); break;
+                case "--tiles": tilesValue = Next(args, ref i); break;
+                case "--out-dir": outDir = Next(args, ref i); break;
                 case "--pm4": pm4Directory = Next(args, ref i); break;
                 case "--pm4-map": pm4Map = Next(args, ref i); break;
                 case "--wdl": wdlPath = Next(args, ref i); break;
                 default:
-                    Console.Error.WriteLine($"donor-archive-transfer: unknown option {args[i]}");
-                    return 2;
+                    return (null, $"donor-archive-transfer: unknown option {args[i]}");
             }
         }
+
+        bool hasSingle = tile is not null || output is not null;
+        bool hasBatch = tilesValue is not null || outDir is not null;
+        if (hasSingle && hasBatch)
+            return (null, "donor-archive-transfer: --tile/--out and --tiles/--out-dir are mutually exclusive; " + Usage);
         if (string.IsNullOrWhiteSpace(archive) || string.IsNullOrWhiteSpace(revId) ||
-            string.IsNullOrWhiteSpace(map) || string.IsNullOrWhiteSpace(tile) ||
-            string.IsNullOrWhiteSpace(output))
+            string.IsNullOrWhiteSpace(map))
+            return (null, Usage);
+
+        if (hasBatch)
         {
-            Console.Error.WriteLine(
-                "donor-archive-transfer --archive <root> --rev-id <rev> --map <map> --tile x_y --out <file.adt> " +
-                "[--pm4 <dir>] [--pm4-map <name>] [--wdl <file.wdl>]");
-            return 2;
-        }
-        string[] parts = tile.Split('_');
-        if (parts.Length != 2 || !int.TryParse(parts[0], out int tileX) || !int.TryParse(parts[1], out int tileY))
-        {
-            Console.Error.WriteLine("donor-archive-transfer: --tile must be x_y");
-            return 2;
+            if (string.IsNullOrWhiteSpace(tilesValue) || string.IsNullOrWhiteSpace(outDir))
+                return (null, Usage);
+            var coords = new List<TileCoord>();
+            foreach (string token in tilesValue.Split(','))
+            {
+                if (!TryParseTile(token.Trim(), out int x, out int y))
+                    return (null, "donor-archive-transfer: --tiles entries must be x_y");
+                coords.Add(new TileCoord(x, y));
+            }
+            if (coords.Count == 0)
+                return (null, "donor-archive-transfer: --tiles must list at least one tile");
+            return (new TransferOptions(archive!, revId!, map!, true, null, null, coords, outDir,
+                pm4Directory, pm4Map, wdlPath), null);
         }
 
+        if (string.IsNullOrWhiteSpace(tile) || string.IsNullOrWhiteSpace(output))
+            return (null, Usage);
+        if (!TryParseTile(tile, out int tileX, out int tileY))
+            return (null, "donor-archive-transfer: --tile must be x_y");
+        return (new TransferOptions(archive!, revId!, map!, false, tile, output,
+            [new TileCoord(tileX, tileY)], null, pm4Directory, pm4Map, wdlPath), null);
+    }
+
+    private static bool TryParseTile(string? text, out int x, out int y)
+    {
+        x = 0;
+        y = 0;
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+        string[] parts = text.Split('_');
+        return parts.Length == 2 && int.TryParse(parts[0], out x) && int.TryParse(parts[1], out y);
+    }
+
+    private static int RunSingle(TransferOptions options)
+    {
+        TileCoord coord = options.Tiles[0];
+        TileTransferResult result = TransferTile(
+            options, options.Tile!, coord.X, coord.Y, options.Output!);
+        if (!result.Ok)
+        {
+            if (result.Error is not null)
+                Console.Error.WriteLine(result.Error);
+            return result.ExitCode;
+        }
+
+        // Keep the original single-tile summary shape and property order exactly.
+        var summary = new
+        {
+            rev_id = options.RevId,
+            map = options.Map,
+            tile = options.Tile,
+            output = options.Output,
+            terrain_source = result.TerrainSource,
+            bytes = result.Bytes,
+            chunks = result.Chunks,
+            mccv = result.Mccv,
+            mcly_layers = result.MclyLayers,
+            mcal = result.Mcal,
+            liquid = result.Liquid,
+            placements = result.Placements,
+            texture_names = result.TextureNames,
+            model_names = result.ModelNames,
+            world_model_names = result.WorldModelNames,
+            mddf = result.Mddf,
+            modf = result.Modf,
+            pm4 = result.Pm4,
+            validation = new
+            {
+                valid = result.Valid,
+                issues = result.Issues,
+            },
+        };
+        Console.WriteLine(JsonSerializer.Serialize(summary));
+        return result.Valid ? 0 : 1;
+    }
+
+    private static int RunBatch(TransferOptions options)
+    {
+        var watch = Stopwatch.StartNew();
+        var results = new List<TileTransferResult>(options.Tiles.Count);
+        foreach (TileCoord coord in options.Tiles)
+        {
+            string tile = $"{coord.X}_{coord.Y}";
+            string output = Path.Combine(options.OutDir!, $"{options.Map}_{coord.X}_{coord.Y}.adt");
+            results.Add(TransferTile(options, tile, coord.X, coord.Y, output));
+        }
+        watch.Stop();
+        Console.WriteLine(JsonSerializer.Serialize(
+            BuildBatchSummary(options.RevId, options.Map, results, watch.ElapsedMilliseconds)));
+        return results.Count > 0 && results.All(r => r.Ok && r.Valid) ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Pure batch-summary projection. Kept internal so counts, byte totals and
+    /// throughput arithmetic can be unit-tested with fixed elapsed time.
+    /// </summary>
+    internal static object BuildBatchSummary(
+        string revId, string map, IReadOnlyList<TileTransferResult> results, long elapsedMs)
+    {
+        int attempted = results.Count;
+        int succeeded = results.Count(r => r.Ok);
+        int failed = attempted - succeeded;
+        long totalBytes = results.Where(r => r.Ok).Sum(r => (long)r.Bytes);
+        double seconds = elapsedMs > 0 ? elapsedMs / 1000.0 : 0.0;
+        double tilesPerSecond = seconds > 0 ? attempted / seconds : 0.0;
+        double mbPerSecond = seconds > 0 ? (totalBytes / (1024.0 * 1024.0)) / seconds : 0.0;
+        var tiles = results.Select(r => new
+        {
+            tile = r.Tile,
+            output = r.Output,
+            ok = r.Ok,
+            error = r.Error,
+            bytes = r.Bytes,
+            chunks = r.Chunks,
+            terrain_source = r.TerrainSource,
+            mccv = r.Mccv,
+            mcly_layers = r.MclyLayers,
+            mcal = r.Mcal,
+            liquid = r.Liquid,
+            placements = r.Placements,
+            texture_names = r.TextureNames,
+            model_names = r.ModelNames,
+            world_model_names = r.WorldModelNames,
+            mddf = r.Mddf,
+            modf = r.Modf,
+            pm4 = r.Pm4,
+            validation = new { valid = r.Valid, issues = r.Issues },
+            elapsed_ms = r.ElapsedMs,
+        }).ToArray();
+        return new
+        {
+            rev_id = revId,
+            map,
+            mode = "batch",
+            tiles_attempted = attempted,
+            tiles_succeeded = succeeded,
+            tiles_failed = failed,
+            total_bytes = totalBytes,
+            elapsed_ms = elapsedMs,
+            tiles_per_second = tilesPerSecond,
+            mb_per_second = mbPerSecond,
+            tiles,
+        };
+    }
+
+    private static TileTransferResult Failure(
+        string tile, string output, int exitCode, string error, long elapsedMs) =>
+        new(tile, output, false, exitCode, error, 0, 0, "archive",
+            false, false, false, false, false, false, 0, 0, 0, 0, null, false, [], elapsedMs);
+
+    /// <summary>
+    /// The reusable per-tile body: read signals, build the LK ADT, write it,
+    /// validate it and collect the summary. Never prints; the caller decides
+    /// whether to emit a single-tile or batch summary.
+    /// </summary>
+    private static TileTransferResult TransferTile(
+        TransferOptions options, string tile, int tileX, int tileY, string output)
+    {
+        var watch = Stopwatch.StartNew();
+        string archive = options.Archive, revId = options.RevId, map = options.Map;
         try
         {
             float[]? mcvt = DonorArchiveReader.ReadSignal(archive, revId, map, "mcvt", tileX, tileY, 0) as float[];
@@ -68,23 +295,25 @@ internal static class DonorArchiveTransferSupport
             LkAdtData? pm4Terrain = null;
             if (mcvt is null)
             {
-                if (string.IsNullOrWhiteSpace(pm4Directory))
+                if (string.IsNullOrWhiteSpace(options.Pm4Directory))
                 {
-                    Console.Error.WriteLine(
-                        "donor-archive-transfer: mcvt is absent for this tile and no --pm4 directory was given");
-                    return 1;
+                    watch.Stop();
+                    return Failure(tile, output, 1,
+                        "donor-archive-transfer: mcvt is absent for this tile and no --pm4 directory was given",
+                        watch.ElapsedMilliseconds);
                 }
-                pm4Source = ResolvePm4(pm4Directory, pm4Map ?? map, tileX, tileY);
+                pm4Source = ResolvePm4(options.Pm4Directory, options.Pm4Map ?? map, tileX, tileY);
                 if (pm4Source is null)
                 {
-                    Console.Error.WriteLine(
-                        $"donor-archive-transfer: no PM4 file for {map}_{tileX}_{tileY} under {pm4Directory}");
-                    return 1;
+                    watch.Stop();
+                    return Failure(tile, output, 1,
+                        $"donor-archive-transfer: no PM4 file for {map}_{tileX}_{tileY} under {options.Pm4Directory}",
+                        watch.ElapsedMilliseconds);
                 }
                 string terrainDirectory = Path.Combine(
                     Path.GetDirectoryName(Path.GetFullPath(output))!, "_pm4-terrain");
                 pm4Export = new Pm4AdtTerrainExporter().Export(
-                    pm4Source.Path, terrainDirectory, map, tileX, tileY, null, wdlPath);
+                    pm4Source.Path, terrainDirectory, map, tileX, tileY, null, options.WdlPath);
                 pm4Terrain = LkAdtReader.Read(
                     File.ReadAllBytes(pm4Export.AdtPath), null, null, tileX, tileY);
                 terrainSource = "pm4";
@@ -211,32 +440,6 @@ internal static class DonorArchiveTransferSupport
                     mprl_rows = pm4Source.MprlRows,
                     terrain_adt = pm4Export is null ? null : Path.GetFileName(pm4Export.AdtPath),
                 };
-            var summary = new
-            {
-                rev_id = revId,
-                map,
-                tile,
-                output,
-                terrain_source = terrainSource,
-                bytes = outputBytes.Length,
-                chunks = chunks.Count,
-                mccv = mccv is not null,
-                mcly_layers = layers is not null,
-                mcal = anyAlpha,
-                liquid = chunks.Any(c => c.LiquidData is not null),
-                placements = modelPlacements.Count > 0 || worldModelPlacements.Count > 0,
-                texture_names = textureNames.Count > 0,
-                model_names = modelNames.Count,
-                world_model_names = worldModelNames.Count,
-                mddf = modelPlacements.Count,
-                modf = worldModelPlacements.Count,
-                pm4 = pm4Block,
-                validation = new
-                {
-                    valid = validation.Valid,
-                    issues = validation.Violations,
-                },
-            };
             if (pm4Source is not null)
             {
                 var provenance = new
@@ -258,13 +461,20 @@ internal static class DonorArchiveTransferSupport
                     output + ".pm4-provenance.json",
                     JsonSerializer.Serialize(provenance, new JsonSerializerOptions { WriteIndented = true }));
             }
-            Console.WriteLine(JsonSerializer.Serialize(summary));
-            return validation.Valid ? 0 : 1;
+            watch.Stop();
+            return new TileTransferResult(
+                tile, output, true, 0, null, outputBytes.Length, chunks.Count, terrainSource,
+                mccv is not null, layers is not null, anyAlpha,
+                chunks.Any(c => c.LiquidData is not null),
+                modelPlacements.Count > 0 || worldModelPlacements.Count > 0,
+                textureNames.Count > 0, modelNames.Count, worldModelNames.Count,
+                modelPlacements.Count, worldModelPlacements.Count, pm4Block,
+                validation.Valid, validation.Violations, watch.ElapsedMilliseconds);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            Console.Error.WriteLine($"donor-archive-transfer: {e.Message}");
-            return 2;
+            watch.Stop();
+            return Failure(tile, output, 2, $"donor-archive-transfer: {e.Message}", watch.ElapsedMilliseconds);
         }
     }
 

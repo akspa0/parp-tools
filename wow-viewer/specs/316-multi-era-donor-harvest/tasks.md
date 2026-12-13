@@ -275,30 +275,48 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
 
 ## Phase 11 — A12 signal right-sizing (2026-12-13 operator directive)
 
-- [ ] T050 [A12] Add the required/deferred classification to
+- [x] T050 [A12] Add the required/deferred classification to
       `data-harvester/src/harvester/v316/contracts.py`: `REQUIRED_KINDS` (33),
       `DERIVED_OPTIONAL_KINDS` (6), `DEFERRED_KINDS` (26), and a `required` flag on
       `SignalSpec`. The registry stays the single authority; no kind is removed.
       Contract: [contracts/signal-requirements.md](contracts/signal-requirements.md).
-- [ ] T051 [A12] Update `coverage.py` to report `present` / `recorded-absent` /
+      [Receipt](evidence/phase11-a12-signal-rightsizing-2026-12-13.md)
+- [x] T051 [A12] Update `coverage.py` to report `present` / `recorded-absent` /
       `deferred` / `not-harvested`, with the required set as the gap baseline; add a
       test that a deferred kind is not a gap and a required kind with no rows is.
-- [ ] T052 [A12] Exporter: `--kinds required` becomes the default (required set),
+      [Receipt](evidence/phase11-a12-signal-rightsizing-2026-12-13.md)
+- [x] T052 [A12] Exporter: `--kinds required` becomes the default (required set),
       `--kinds all` keeps the full set; `raw_adt` becomes default-on for ADTs while
       `raw_wdt`/`raw_wdl` stay opt-in. Update the summary `by_kind`/`absent` output.
-- [ ] T053 [A12] Implement the real minimap harvest lane (`minimap_rgb` from the
+      [Receipt](evidence/phase11-a12-signal-rightsizing-2026-12-13.md)
+- [x] T053 [A12] Implement the real minimap harvest lane (`minimap_rgb` from the
       client BLP) because correlation and the atlas require it and no lane writes it
       today; add a bounded test and a CLI verb.
-- [ ] T054 [A12] End-to-end proof on a real tile: `--kinds required` export → ingest →
+      [Receipt](evidence/phase11-a12-signal-rightsizing-2026-12-13.md)
+- [x] T054 [A12] End-to-end proof on a real tile: `--kinds required` export → ingest →
       finalize → `verify --no-source-reads` → `coverage` shows 26 `deferred` and 0
-      required `not-harvested`. Operator-owned run; receipt required.
-- [ ] T055 [A12] Sync `data-model.md` §13.10, `quickstart.md` §12, `spec.md` A12,
+      required `not-harvested`. Executed 2026-12-13 on real `Kalimdor_0_0` (3.3.5):
+      1553 written / 0 failed / 10 absent-with-reason, verify 1553/1553 with
+      `source_reads 0`, coverage `deferred 26` / `required_gaps 0`. Two defects
+      found and fixed en route (silent required-kind gaps; BLOB/TABLE absent-frame
+      validation). [Receipt](evidence/t054-real-tile-2026-12-13.md)
+- [x] T055 [A12] Sync `data-model.md` §13.10, `quickstart.md` §12, `spec.md` A12,
       `STATUS.md` and the memory bank with the landed classification.
-- [ ] T056 [A12] Normals for every era: decode LK/Cata MCNR into the `normal_xyz`
+      [Receipt](evidence/phase11-a12-signal-rightsizing-2026-12-13.md)
+- [x] T056 [A12] Normals for every era: decode LK/Cata MCNR into the `normal_xyz`
       grid in the exporter (alpha already emits it), and write the derived
       `normal_mask`/`mcnr_mask_257` validity masks so real normals are
       distinguishable from the transfer's neutral up-normal fallback. Add a test
       that an LK tile with MCNR produces a non-flat `normal_xyz` grid.
+      [Receipt](evidence/phase11-a12-signal-rightsizing-2026-12-13.md)
+- [x] T057 [A12 follow-on, 2026-12-13] Multi-tile datastore-backed transfer:
+      `donor-archive-transfer` gains `--tiles x_y,x_y,...` + `--out-dir <dir>`
+      (mutually exclusive with the original `--tile`/`--out`), a reusable
+      per-tile body and one batch summary with tiles/s and MB/s. Proven on a
+      fresh bounded real 3.3.5 archive (`Kalimdor_0_0`, `Kalimdor_1_0`): 3106
+      written / 0 failed, verify 3106/3106 zero source reads, batch 2/2 valid,
+      842,648 bytes / 1172 ms = 1.706 tiles/s / 0.686 MB/s, `adt validate` 2/2
+      `FAILED=0`. [Receipt](evidence/multi-tile-transfer-2026-12-13.md)
 
 ## Dependencies
 

@@ -3,9 +3,11 @@ using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using WowViewer.Core.IO.Blp;
 using WowViewer.Core.IO.Files;
 using WowViewer.Core.IO.Maps;
 using WowViewer.Core.Maps;
+using WowViewer.Core.Terrain;
 using WowViewer.Core.PM4.Models;
 using WowViewer.Core.PM4.Research;
 using WowViewer.Core.PM4.Services;
@@ -22,12 +24,85 @@ internal static class DonorArchiveExportSupport
     private static readonly byte[] Magic = "D316"u8.ToArray();
     private static readonly byte[] Sentinel = "ENDS"u8.ToArray();
 
+    // A12 (contracts/signal-requirements.md): the 33 required kinds. This mirrors
+    // Python's REQUIRED_KINDS. The exporter emits what the source carries; an
+    // era-gated kind is recorded absent with a named reason, never fabricated.
+    private static readonly string[] RequiredKinds =
+    [
+        // Terrain / geometry (11)
+        "mcvt", "base_height", "mcnr", "height_257", "normal_xyz",
+        "mcnk_flags_16", "hole_mask_16", "area_id_16", "wdt_flags",
+        "mfbo_flight_bounds", "mcrf",
+        // Textures / layers (7)
+        "mcly_texture_ids", "mcly_layer_mask", "alpha_256", "mccv_rgb",
+        "mtex_texture_paths", "mmdx", "mwmo",
+        // Liquid (4)
+        "liquid_present", "liquid_height", "liquid_type_256", "liquid_instances",
+        // WDL (2)
+        "wdl_outer_17", "wdl_inner_16",
+        // Minimap (1)
+        "minimap_rgb",
+        // Objects / placements (2)
+        "mddf", "modf",
+        // PM4 (3)
+        "pm4_mprr", "pm4_mprl", "pm4_provenance",
+        // Custody (3)
+        "raw_adt", "raw_wdl", "raw_wdt",
+    ];
+
+    // Whole-WDT custody stays opt-in: a WDT can exceed the 512 MiB frame cap.
+    // raw_adt is default-on for ADTs (A2 ground truth).
+    private static readonly HashSet<string> OptInCustody =
+        new(["raw_wdl", "raw_wdt"], StringComparer.OrdinalIgnoreCase);
+
+    // Mirrors contracts.py SIGNAL_SPECS dtype/shape for the required kinds. The
+    // store validates dtype even on absent frames, so a named reason must carry
+    // the kind's real layout rather than a generic bytes/[0].
+    private static readonly Dictionary<string, (string Dtype, int[] Shape)> RequiredKindLayout =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["mcvt"] = ("float32", [145]),
+            ["base_height"] = ("float32", [1]),
+            ["mcnr"] = ("uint8", [448]),
+            ["height_257"] = ("float32", [257, 257]),
+            ["normal_xyz"] = ("float32", [257, 257, 3]),
+            ["mcnk_flags_16"] = ("int32", [16, 16]),
+            ["hole_mask_16"] = ("uint16", [16, 16]),
+            ["area_id_16"] = ("int32", [16, 16]),
+            ["wdt_flags"] = ("int32", [1]),
+            ["mfbo_flight_bounds"] = ("int32", [2, 3, 3]),
+            ["mcrf"] = ("bytes", [0]),
+            ["mcly_texture_ids"] = ("int32", [16, 16, 4]),
+            ["mcly_layer_mask"] = ("float32", [16, 16, 4]),
+            ["alpha_256"] = ("float32", [256, 256, 4]),
+            ["mccv_rgb"] = ("uint8", [257, 257, 3]),
+            ["mtex_texture_paths"] = ("bytes", [0]),
+            ["mmdx"] = ("bytes", [0]),
+            ["mwmo"] = ("bytes", [0]),
+            ["liquid_present"] = ("uint8", [81]),
+            ["liquid_height"] = ("float32", [81]),
+            ["liquid_type_256"] = ("uint8", [81]),
+            ["liquid_instances"] = ("bytes", [0]),
+            ["wdl_outer_17"] = ("float32", [17, 17]),
+            ["wdl_inner_16"] = ("float32", [16, 16]),
+            ["minimap_rgb"] = ("uint8", [256, 256, 3]),
+            ["mddf"] = ("bytes", [0]),
+            ["modf"] = ("bytes", [0]),
+            ["pm4_mprr"] = ("bytes", [0]),
+            ["pm4_mprl"] = ("bytes", [0]),
+            ["pm4_provenance"] = ("bytes", [0]),
+            ["raw_adt"] = ("bytes", [0]),
+            ["raw_wdl"] = ("bytes", [0]),
+            ["raw_wdt"] = ("bytes", [0]),
+        };
+
     // MCSH is deliberately not harvested: the operator does not use it in any
     // downstream consumer. The signal stays registered for old archives, but new
     // exports do not emit it.
     private static readonly string[] LkDefaultKinds =
     [
-        "mcvt", "base_height", "mcnr", "mcnk_flags_16", "hole_mask_16",
+        "mcvt", "base_height", "mcnr", "normal_xyz", "normal_mask", "mcnr_mask_257",
+        "mcnk_flags_16", "hole_mask_16",
         "area_id_16", "wdt_flags", "mfbo_flight_bounds", "mcly_texture_ids",
         "mcly_layer_mask", "alpha_256", "mccv_rgb", "mtex_texture_paths",
         "mmdx", "mwmo", "mddf", "modf", "mcrf", "liquid_present",
@@ -83,7 +158,7 @@ internal static class DonorArchiveExportSupport
         {
             Console.Error.WriteLine(
                 "donor-archive-export --client-root <root> --build-id <build> " +
-                "[--maps all|<csv>] [--tiles x_y,...] [--kinds all|<csv>] " +
+                "[--maps all|<csv>] [--tiles x_y,...] [--kinds required|all|<csv>] " +
                 "[--source auto|loose|mpq] [--workers N] " +
                 "[--out-frames -|<file>] [--out-summary <file>]");
             return 2;
@@ -174,6 +249,8 @@ internal static class DonorArchiveExportSupport
                                 Ints([ReadMphdFlags(wdtBytes)]), alphaSourcePath, alphaSourceSha);
                         ExportAlpha(writer, reader, map, x, y, wdtBytes, wdtBytes,
                             alphaSourcePath, alphaSourceSha, kinds, wdl);
+                        WriteMinimap(writer, reader, map, x, y, alphaSourcePath, alphaSourceSha, kinds);
+                        RecordUnwrittenRequired(writer, map, x, y, alphaSourcePath, alphaSourceSha, kinds);
                     }
                 }
                 continue;
@@ -190,6 +267,7 @@ internal static class DonorArchiveExportSupport
                 {
                     writer.WriteAbsent(map, tile.X, tile.Y, -1, -1, "mcvt", "float32",
                         [145], sourcePath, "", "adt_missing");
+                    RecordUnwrittenRequired(writer, map, tile.X, tile.Y, sourcePath, "", kinds);
                     continue;
                 }
                 string sourceSha = Digest(rootBytes);
@@ -211,6 +289,8 @@ internal static class DonorArchiveExportSupport
                     byte[]? obj0 = reader.Read($@"World\Maps\{map}\{map}_{tile.X}_{tile.Y}_obj0.adt");
                     ExportLk(writer, reader, map, tile.X, tile.Y, rootBytes, tex0, obj0,
                         sourcePath, sourceSha, kinds, wdl);
+                    WriteMinimap(writer, reader, map, tile.X, tile.Y, sourcePath, sourceSha, kinds);
+                    RecordUnwrittenRequired(writer, map, tile.X, tile.Y, sourcePath, sourceSha, kinds);
                 }
             }
         }
@@ -226,8 +306,45 @@ internal static class DonorArchiveExportSupport
             ["frames"] = writer.Frames,
             ["by_kind"] = writer.ByKind,
             ["absent"] = writer.Absent,
+            // A12: make the requested set explicit in the summary so a required-set
+            // export is distinguishable from an explicit CSV or an "all" export.
+            ["kind_set"] = string.IsNullOrWhiteSpace(kindsValue)
+                ? "required"
+                : kindsValue,
+            ["kinds"] = kinds.OrderBy(static k => k, StringComparer.Ordinal).ToArray(),
             ["schema_version"] = "donor-archive-v1",
         };
+    }
+
+    /// <summary>
+    /// A12 §7.2: a required kind the source tile does not carry is recorded absent
+    /// with a named reason, never silently skipped. Called once per tile after all
+    /// lanes have run, so coverage sees recorded-absent instead of not-harvested.
+    /// </summary>
+    internal static void RecordUnwrittenRequired(
+        FrameWriter writer, string map, int tileX, int tileY,
+        string sourcePath, string sourceSha, HashSet<string> kinds)
+    {
+        foreach (string kind in RequiredKinds)
+        {
+            if (writer.HasTileKind(map, tileX, tileY, kind))
+                continue;
+            bool requested = kinds.Contains(kind);
+            // Opt-in custody is excluded from the default requested set, but it is
+            // still a required kind: record why it was not written, never skip it.
+            if (!requested && !OptInCustody.Contains(kind))
+                continue;
+            string reason = kind switch
+            {
+                "height_257" => "alpha_only_kind",
+                "pm4_provenance" => "pm4_provenance_not_in_stream",
+                "raw_wdl" or "raw_wdt" when !requested => "custody_opt_in",
+                _ => "not_available_for_tile",
+            };
+            var (dtype, shape) = RequiredKindLayout[kind];
+            writer.WriteAbsent(map, tileX, tileY, -1, -1, kind, dtype, shape,
+                sourcePath, sourceSha, reason);
+        }
     }
 
     private static void ExportLk(
@@ -320,6 +437,23 @@ internal static class DonorArchiveExportSupport
             }
         }
 
+        // A12 T056: normals are required for every era. Alpha emits the decoded
+        // grid in ExportAlpha; LK/Cata decode their raw MCNR here. The validity
+        // masks are derived-optional and label real normals vs the neutral fallback.
+        if (kinds.Contains("normal_xyz") || kinds.Contains("normal_mask") ||
+            kinds.Contains("mcnr_mask_257"))
+        {
+            (float[] xyz, byte[] mask) = BuildLkNormalGrid(chunks);
+            if (kinds.Contains("normal_xyz"))
+                writer.WriteGrid(map, tileX, tileY, "normal_xyz", "float32", [257, 257, 3],
+                    Floats(xyz), sourcePath, sourceSha);
+            if (kinds.Contains("normal_mask"))
+                writer.WriteGrid(map, tileX, tileY, "normal_mask", "bool", [257, 257],
+                    mask, sourcePath, sourceSha, "derived:normal-validity");
+            if (kinds.Contains("mcnr_mask_257"))
+                writer.WriteGrid(map, tileX, tileY, "mcnr_mask_257", "bool", [257, 257],
+                    mask, sourcePath, sourceSha, "derived:mcnr-validity");
+        }
         if (kinds.Contains("mcnk_flags_16"))
             writer.WriteGrid(map, tileX, tileY, "mcnk_flags_16", "int32", [16, 16],
                 Ints(Enumerable.Range(0, 256).Select(i =>
@@ -1089,17 +1223,136 @@ internal static class DonorArchiveExportSupport
         return mask;
     }
 
-    private static HashSet<string> ParseKinds(string? value, string[] defaults)
+    /// <summary>
+    /// A12 T056: decode LK/Cata MCNR (145 signed-byte normals per chunk) into the
+    /// 257x257x3 <c>normal_xyz</c> grid. The component order is the measured LK
+    /// order (b0,b1,b2) from AdtTensorPackBuilder; alpha keeps its own decode.
+    /// The returned mask marks vertices backed by a real MCNR normal; the rest
+    /// stay zero (the transfer's neutral up-normal fallback).
+    /// </summary>
+    internal static (float[] Xyz, byte[] Mask) BuildLkNormalGrid(
+        IReadOnlyDictionary<int, LkMcnkData> chunks)
     {
-        if (string.IsNullOrWhiteSpace(value))
-            return new HashSet<string>(defaults, StringComparer.OrdinalIgnoreCase);
-        // "all" means every supported kind. Raw custody blobs are a later lane and can
-        // exceed the frame cap (an alpha WDT is ~750 MB), so they are opt-in only.
+        var xyz = new float[257 * 257 * 3];
+        var mask = new byte[257 * 257];
+        foreach (LkMcnkData chunk in chunks.Values)
+        {
+            if (chunk.Normals.Length < 145 * 3)
+                continue;
+            int chunkX = chunk.IndexX;
+            int chunkY = chunk.IndexY;
+            if ((uint)chunkX >= 16 || (uint)chunkY >= 16)
+                continue;
+            for (int sample = 0; sample < 145; sample++)
+            {
+                int offset = sample * 3;
+                var normal = new Vector3(
+                    (sbyte)chunk.Normals[offset] / 127f,
+                    (sbyte)chunk.Normals[offset + 1] / 127f,
+                    (sbyte)chunk.Normals[offset + 2] / 127f);
+                normal = normal.LengthSquared() > 1e-6f
+                    ? Vector3.Normalize(normal)
+                    : Vector3.UnitZ;
+                TerrainVertexLattice.ResolveDenseCoordinates(
+                    chunkX, chunkY, sample, out int px, out int py);
+                int index = (py * 257) + px;
+                xyz[index * 3] = normal.X;
+                xyz[index * 3 + 1] = normal.Y;
+                xyz[index * 3 + 2] = normal.Z;
+                mask[index] = 1;
+            }
+        }
+        return (xyz, mask);
+    }
+
+    /// <summary>
+    /// A12 T053: harvest the authored client minimap BLP for one tile into the
+    /// required <c>minimap_rgb</c> grid (256x256x3). A missing or undecodable BLP is
+    /// recorded absent with a named reason — never synthesized into the source layer.
+    /// </summary>
+    private static void WriteMinimap(
+        FrameWriter writer, ClientSourceReader reader, string map, int tileX, int tileY,
+        string sourcePath, string sourceSha, HashSet<string> kinds)
+    {
+        if (!kinds.Contains("minimap_rgb"))
+            return;
+
+        string lower = map.ToLowerInvariant();
+        string[] candidates =
+        [
+            MinimapService.GetMinimapTilePath(map, tileX, tileY),
+            $@"textures/minimap/{lower}/{lower}_{tileX}_{tileY}.blp",
+            $@"world/minimaps/{lower}/map{tileX}_{tileY}.blp",
+        ];
+        foreach (string candidate in candidates)
+        {
+            byte[]? blp = reader.Read(candidate);
+            if (blp is not { Length: > 0 })
+                continue;
+            BlpRgbResult decoded = BlpRgbReader.ReadRgb(blp, candidate);
+            if (decoded.LoadError != 0 || decoded.Rgb is not { Length: > 0 })
+            {
+                writer.WriteAbsent(map, tileX, tileY, -1, -1, "minimap_rgb", "uint8",
+                    [256, 256, 3], candidate, Digest(blp), "minimap_blp_decode_failed");
+                return;
+            }
+            byte[] rgb = ResampleRgb(decoded.Rgb, decoded.Width, decoded.Height, 256, 256);
+            writer.WriteGrid(map, tileX, tileY, "minimap_rgb", "uint8", [256, 256, 3],
+                rgb, candidate, Digest(blp));
+            return;
+        }
+        writer.WriteAbsent(map, tileX, tileY, -1, -1, "minimap_rgb", "uint8", [256, 256, 3],
+            candidates[0], sourceSha, "minimap_blp_missing");
+    }
+
+    /// <summary>Nearest-neighbour RGB resample; returns the source array unchanged at 1:1.</summary>
+    private static byte[] ResampleRgb(byte[] src, int srcW, int srcH, int dstW, int dstH)
+    {
+        if (srcW == dstW && srcH == dstH)
+            return src;
+        var dst = new byte[dstW * dstH * 3];
+        for (int y = 0; y < dstH; y++)
+        {
+            int sy = Math.Min(srcH - 1, y * srcH / dstH);
+            for (int x = 0; x < dstW; x++)
+            {
+                int sx = Math.Min(srcW - 1, x * srcW / dstW);
+                int s = ((sy * srcW) + sx) * 3;
+                int d = ((y * dstW) + x) * 3;
+                dst[d] = src[s];
+                dst[d + 1] = src[s + 1];
+                dst[d + 2] = src[s + 2];
+            }
+        }
+        return dst;
+    }
+
+    private static HashSet<string> ParseKinds(string? value, string[] eraAllKinds)
+    {
+        // A12: the default is the required set (raw_adt on, whole-WDT custody opt-in).
+        if (string.IsNullOrWhiteSpace(value) ||
+            string.Equals(value, "required", StringComparison.OrdinalIgnoreCase))
+            return RequiredDefaultKinds();
+        // "all" keeps the old full-set behaviour: every supported non-custody kind
+        // for this era plus the required kinds. Whole-WDT custody stays opt-in
+        // because a WDT can exceed the 512 MiB frame cap.
         if (string.Equals(value, "all", StringComparison.OrdinalIgnoreCase))
-            return new HashSet<string>(defaults, StringComparer.OrdinalIgnoreCase);
+        {
+            var all = new HashSet<string>(eraAllKinds, StringComparer.OrdinalIgnoreCase);
+            all.UnionWith(RequiredKinds);
+            all.ExceptWith(OptInCustody);
+            return all;
+        }
         return new HashSet<string>(
             value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             StringComparer.OrdinalIgnoreCase);
+    }
+
+    internal static HashSet<string> RequiredDefaultKinds()
+    {
+        var kinds = new HashSet<string>(RequiredKinds, StringComparer.OrdinalIgnoreCase);
+        kinds.ExceptWith(OptInCustody);
+        return kinds;
     }
 
     private static HashSet<(int X, int Y)>? ParseTiles(string? value)
@@ -1313,12 +1566,13 @@ internal static class DonorArchiveExportSupport
         public void Dispose() => _catalog?.Dispose();
     }
 
-    private sealed class FrameWriter
+    internal sealed class FrameWriter
     {
         private readonly Stream _stream;
         private readonly string _buildId;
         private readonly string _era;
         private readonly Dictionary<string, int> _byKind = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<(string Map, int X, int Y, string Kind)> _writtenByTile = [];
 
         public FrameWriter(Stream stream, string buildId, string era)
         {
@@ -1343,11 +1597,11 @@ internal static class DonorArchiveExportSupport
 
         public void WriteGrid(
             string map, int tileX, int tileY, string kind, string dtype, int[] shape,
-            byte[] payload, string sourcePath, string sourceSha)
+            byte[] payload, string sourcePath, string sourceSha, string derivation = "harvested")
         {
             Write(map, tileX, tileY, -1, -1, kind, dtype, shape, payload,
                 sourcePath, sourceSha, raw: false, -1, -1, -1, -1,
-                "harvested", null, null, null, null, null);
+                derivation, null, null, null, null, null);
         }
 
         public void WriteBlob(
@@ -1435,7 +1689,11 @@ internal static class DonorArchiveExportSupport
             _stream.Write(bodyBytes);
             Frames++;
             _byKind[kind] = _byKind.GetValueOrDefault(kind) + 1;
+            _writtenByTile.Add((map, tileX, tileY, kind));
         }
+
+        public bool HasTileKind(string map, int tileX, int tileY, string kind) =>
+            _writtenByTile.Contains((map, tileX, tileY, kind));
 
         public void WriteSentinel() => _stream.Write(Sentinel);
     }

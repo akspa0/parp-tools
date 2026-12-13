@@ -11,6 +11,11 @@ import pyarrow.parquet as pq
 import pytest
 from PIL import Image
 
+from harvester.v316.contracts import (
+    DEFERRED_KINDS,
+    DERIVED_OPTIONAL_KINDS,
+    REQUIRED_KINDS,
+)
 from harvester.v316.control import build_control_corpus
 from harvester.v316.coverage import FR07_BASELINE, coverage_report
 from harvester.v316.dbc import build_dbc_tables, read_table
@@ -47,6 +52,32 @@ def test_coverage_report(archive_root: Path, allowed_roots: tuple[Path, ...]) ->
     assert report["kinds"]["mcnr"]["status"] == "not-harvested"
     assert report["totals"]["baseline"] == len(FR07_BASELINE)
     assert report["totals"]["present"] == 2
+
+
+def test_coverage_a12_tiers(archive_root: Path, allowed_roots: tuple[Path, ...]) -> None:
+    """A deferred kind is not a gap; only a required kind with no rows is."""
+    rev = _build_archive(archive_root, allowed_roots)
+    report = coverage_report(archive_root, rev.rev_id)
+    kinds = report["kinds"]
+
+    for kind in sorted(DEFERRED_KINDS):
+        assert kinds[kind]["status"] == "deferred", kind
+        assert kinds[kind]["tier"] == "deferred"
+        assert kinds[kind]["is_gap"] is False
+    for kind in sorted(DERIVED_OPTIONAL_KINDS):
+        assert kinds[kind]["status"] == "derived-optional", kind
+        assert kinds[kind]["tier"] == "derived-optional"
+        assert kinds[kind]["is_gap"] is False
+
+    assert kinds["mcnr"]["status"] == "not-harvested"
+    assert kinds["mcnr"]["tier"] == "required"
+    assert kinds["mcnr"]["is_gap"] is True
+
+    assert report["totals"]["deferred"] == len(DEFERRED_KINDS)
+    assert report["totals"]["derived_optional"] == len(DERIVED_OPTIONAL_KINDS)
+    assert report["totals"]["baseline"] == len(REQUIRED_KINDS)
+    assert report["totals"]["required_gaps"] >= 1
+    assert report["totals"]["registered"] == len(kinds)
 
 
 def _write_wdbc(path: Path) -> None:
