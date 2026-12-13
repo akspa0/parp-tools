@@ -197,19 +197,27 @@ prove it. That work needs far less data.
 Binding split (full table and consumer evidence in
 [`contracts/signal-requirements.md`](contracts/signal-requirements.md)):
 
-- **Required (30 kinds):** `mcvt`, `base_height`, `mcnr`, `height_257`,
+- **Required (33 kinds):** `mcvt`, `base_height`, `mcnr`, `height_257`,
   `normal_xyz`, `mcnk_flags_16`, `hole_mask_16`, `area_id_16`, `wdt_flags`,
   `mfbo_flight_bounds`, `mcrf`, `mcly_texture_ids`, `mcly_layer_mask`, `alpha_256`,
   `mccv_rgb`, `mtex_texture_paths`, `mmdx`, `mwmo`, `liquid_present`,
   `liquid_height`, `liquid_type_256`, `liquid_instances`, `wdl_outer_17`,
   `wdl_inner_16`, `minimap_rgb`, `mddf`, `modf`, `pm4_mprr`, `pm4_mprl`,
   `pm4_provenance`, `raw_adt`, `raw_wdl`, `raw_wdt`.
-- **Derived-optional (4):** `mcly_tileset_ids`, `mddf_mask`, `modf_mask`,
-  `object_mask`.
-- **Deferred (31):** the derived terrain/loss masks, the object-occlusion chain and
+- **Derived-optional (6):** `mcly_tileset_ids`, `mddf_mask`, `modf_mask`,
+  `object_mask`, `normal_mask`, `mcnr_mask_257`.
+- **Deferred (26):** the derived terrain/loss masks, the object-occlusion chain and
   clean-signal lane, `minimap_rgb_1024`/`minimap_rgb_authored`/`minimap_raw`,
   `texture_png`, the WDL presence grids, `mcsh` (operator-dropped), `raw_chunk`
   (redundant with `raw_adt`) and `shadow_mask`.
+
+**Normals are required for every era.** `mcnr` is the raw chunk signal the transfer
+writes; `normal_xyz` is the decoded 257×257×3 grid. The exporter currently emits
+`normal_xyz` only for alpha, so LK/Cata tiles carry raw `mcnr` but no decoded grid.
+Normals carry the shading detail that keeps flat-looking terrain readable, so the LK
+path must decode MCNR into `normal_xyz` too. `normal_mask`/`mcnr_mask_257` are
+derived-optional validity masks that distinguish real normals from the transfer's
+neutral up-normal fallback.
 
 Consequences:
 

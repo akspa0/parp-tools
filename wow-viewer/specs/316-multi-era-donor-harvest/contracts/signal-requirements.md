@@ -27,7 +27,7 @@ Evidence: the consumers in the repository today.
 | PM4 fallback (T036) | `pm4_mprr`, `pm4_mprl`, `pm4_provenance` |
 | A2 custody | `raw_adt`, `raw_wdl`, `raw_wdt` |
 
-## 2. Required set (30 kinds)
+## 2. Required set (33 kinds)
 
 A kind is **required** when a current consumer reads it, or when a complete tile
 cannot be written without it.
@@ -35,6 +35,15 @@ cannot be written without it.
 ### Terrain / geometry (11)
 `mcvt`, `base_height`, `mcnr`, `height_257`, `normal_xyz`, `mcnk_flags_16`,
 `hole_mask_16`, `area_id_16`, `wdt_flags`, `mfbo_flight_bounds`, `mcrf`
+
+**Normals are required for every era, not just alpha.** `mcnr` is the raw chunk
+signal the transfer writes; `normal_xyz` is the decoded 257×257×3 grid. Today the
+exporter emits `normal_xyz` only for alpha; LK/Cata tiles carry raw `mcnr` but no
+decoded grid. Normals are what keep flat-looking terrain readable (shading carries
+the detail the height field alone loses), so the LK path must decode MCNR into
+`normal_xyz` as well. The validity masks (`normal_mask`, `mcnr_mask_257`) are
+derived-optional: they distinguish real normals from the transfer's neutral
+up-normal fallback.
 
 ### Textures / layers (6)
 `mcly_texture_ids`, `mcly_layer_mask`, `alpha_256`, `mccv_rgb`,
@@ -58,19 +67,24 @@ cannot be written without it.
 ### Custody (3)
 `raw_adt`, `raw_wdl`, `raw_wdt`
 
-## 3. Derived-optional set (4 kinds)
+## 3. Derived-optional set (6 kinds)
 
 Cheap, useful for the atlas/ML later, but not required for a transfer:
 
-`mcly_tileset_ids`, `mddf_mask`, `modf_mask`, `object_mask`
+`mcly_tileset_ids`, `mddf_mask`, `modf_mask`, `object_mask`, `normal_mask`,
+`mcnr_mask_257`
 
-## 4. Deferred set (31 kinds)
+`normal_mask`/`mcnr_mask_257` are the normal-validity masks: they mark where the
+normal grid is real and where the transfer fell back to the neutral up-normal. They
+are cheap and make the normals signal trustworthy.
+
+## 4. Deferred set (26 kinds)
 
 Registered for a future ML lane; **not harvested now** and **not a coverage gap**:
 
 - Derived terrain/loss masks: `ground_intent_height_257`, `signal_class`,
-  `surviving_height_levels`, `terrain_shadow_256`, `normal_mask`, `mcnr_mask_257`,
-  `weight_257`, `terrain_valid_mask_257`, `object_presence_257`
+  `surviving_height_levels`, `terrain_shadow_256`, `weight_257`,
+  `terrain_valid_mask_257`, `object_presence_257`
 - Object occlusion chain / clean-signal lane: `object_filtered_mask`,
   `object_precise_mask`, `object_instance_mask`, `object_geometry_visible_mask_257`,
   `object_geometry_visible_source_257`, `object_geometry_visible_instance_257`,
@@ -108,7 +122,7 @@ The FR07 baseline for the current work is the **required set**, not
 
 ## 7. Acceptance
 
-1. `coverage` on a real revision reports `deferred` for the 31 deferred kinds and
+1. `coverage` on a real revision reports `deferred` for the 26 deferred kinds and
    `not-harvested` only for required kinds.
 2. `donor-archive-export --kinds required` emits every required kind that the source
    tile carries, and records the rest absent with a reason.

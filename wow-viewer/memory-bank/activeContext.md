@@ -23,7 +23,7 @@ regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directive
 **Spec 316 Alpha 0.5.3 full-signal harvest landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-alpha-0_5_3-2026-12-13.md).
 **Spec 316 T047 DBC-resolved metadata lane landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-metadata-lane-2026-12-13.md).
 **Spec 316 T048/T049 signal completeness + raw custody + derived lanes landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-signal-completeness-2026-12-13.md).
-**Spec 316 A12 signal right-sizing PLANNED 2026-12-13** — [contract](../specs/316-multi-era-donor-harvest/contracts/signal-requirements.md) · [plan Phase 11](../specs/316-multi-era-donor-harvest/plan.md) · [audit](../specs/316-multi-era-donor-harvest/evidence/audit-2026-12-13.md). 30 required / 4 derived-optional / 31 deferred kinds; `--kinds required` default; coverage gains a `deferred` state.
+**Spec 316 A12 signal right-sizing PLANNED 2026-12-13** — [contract](../specs/316-multi-era-donor-harvest/contracts/signal-requirements.md) · [plan Phase 11](../specs/316-multi-era-donor-harvest/plan.md) · [audit](../specs/316-multi-era-donor-harvest/evidence/audit-2026-12-13.md). 33 required / 6 derived-optional / 26 deferred kinds; `--kinds required` default; coverage gains a `deferred` state; normals (`mcnr` + `normal_xyz`) required for every era.
 **Next bounded step:** implement Phase 11 T050–T053 (registry classification, coverage semantics, `--kinds required` exporter default + `raw_adt` default-on, real `minimap_rgb` harvest lane), then T054 operator real-tile proof. The full seven-revision harvest (T016) and the artwork lanes remain operator-owned.
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
@@ -34,14 +34,17 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   [plan Phase 11](../specs/316-multi-era-donor-harvest/plan.md) ·
   [audit](../specs/316-multi-era-donor-harvest/evidence/audit-2026-12-13.md).
   The v50/v60 catalogs were built for large-corpus ML training; the current donor-tile
-  restoration work consumes far less. Binding split: **30 required** (terrain, textures/
-  layers, liquid, WDL, `minimap_rgb`, placements, PM4, raw custody), **4 derived-optional**
-  (`mcly_tileset_ids`, `mddf_mask`, `modf_mask`, `object_mask`), **31 deferred** (loss/
-  weight masks, object-occlusion chain, object-sieve rows, minimap extras, `texture_png`,
-  WDL presence grids, `mcsh`, `raw_chunk`, `shadow_mask`). Phase 11 tasks T050–T055:
-  registry classification, `coverage` `deferred` state, `--kinds required` exporter
-  default + `raw_adt` default-on, real `minimap_rgb` harvest lane, operator real-tile
-  proof, doc sync. **Not implemented yet.**
+  restoration work consumes far less. Binding split: **33 required** (terrain, textures/
+  layers, liquid, WDL, `minimap_rgb`, placements, PM4, raw custody), **6 derived-optional**
+  (`mcly_tileset_ids`, `mddf_mask`, `modf_mask`, `object_mask`, `normal_mask`,
+  `mcnr_mask_257`), **26 deferred** (loss/weight masks, object-occlusion chain,
+  object-sieve rows, minimap extras, `texture_png`, WDL presence grids, `mcsh`,
+  `raw_chunk`, `shadow_mask`). **Normals are required for every era:** `mcnr` raw plus
+  the decoded `normal_xyz` grid; the LK/Cata exporter currently emits only raw `mcnr`,
+  so T056 adds the decode. Phase 11 tasks T050–T056: registry classification, `coverage`
+  `deferred` state, `--kinds required` exporter default + `raw_adt` default-on, real
+  `minimap_rgb` harvest lane, operator real-tile proof, doc sync, LK `normal_xyz` +
+  validity masks. **Not implemented yet.**
 
 - **Spec 316 T048/T049 signal completeness + raw custody + derived lanes — COMPLETE at source/evidence level · 2026-12-13.**
   [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-signal-completeness-2026-12-13.md).

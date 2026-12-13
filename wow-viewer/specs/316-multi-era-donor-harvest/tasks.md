@@ -276,8 +276,8 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
 ## Phase 11 — A12 signal right-sizing (2026-12-13 operator directive)
 
 - [ ] T050 [A12] Add the required/deferred classification to
-      `data-harvester/src/harvester/v316/contracts.py`: `REQUIRED_KINDS` (30),
-      `DERIVED_OPTIONAL_KINDS` (4), `DEFERRED_KINDS` (31), and a `required` flag on
+      `data-harvester/src/harvester/v316/contracts.py`: `REQUIRED_KINDS` (33),
+      `DERIVED_OPTIONAL_KINDS` (6), `DEFERRED_KINDS` (26), and a `required` flag on
       `SignalSpec`. The registry stays the single authority; no kind is removed.
       Contract: [contracts/signal-requirements.md](contracts/signal-requirements.md).
 - [ ] T051 [A12] Update `coverage.py` to report `present` / `recorded-absent` /
@@ -290,10 +290,15 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
       client BLP) because correlation and the atlas require it and no lane writes it
       today; add a bounded test and a CLI verb.
 - [ ] T054 [A12] End-to-end proof on a real tile: `--kinds required` export → ingest →
-      finalize → `verify --no-source-reads` → `coverage` shows 31 `deferred` and 0
+      finalize → `verify --no-source-reads` → `coverage` shows 26 `deferred` and 0
       required `not-harvested`. Operator-owned run; receipt required.
 - [ ] T055 [A12] Sync `data-model.md` §13.10, `quickstart.md` §12, `spec.md` A12,
       `STATUS.md` and the memory bank with the landed classification.
+- [ ] T056 [A12] Normals for every era: decode LK/Cata MCNR into the `normal_xyz`
+      grid in the exporter (alpha already emits it), and write the derived
+      `normal_mask`/`mcnr_mask_257` validity masks so real normals are
+      distinguishable from the transfer's neutral up-normal fallback. Add a test
+      that an LK tile with MCNR produces a non-flat `normal_xyz` grid.
 
 ## Dependencies
 

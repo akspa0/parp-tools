@@ -545,9 +545,14 @@ donor-tile restoration work the **required** set is much smaller; the rest is
 
 | Tier | Count | Kinds |
 |---|---|---|
-| Required | 30 | `mcvt`, `base_height`, `mcnr`, `height_257`, `normal_xyz`, `mcnk_flags_16`, `hole_mask_16`, `area_id_16`, `wdt_flags`, `mfbo_flight_bounds`, `mcrf`, `mcly_texture_ids`, `mcly_layer_mask`, `alpha_256`, `mccv_rgb`, `mtex_texture_paths`, `mmdx`, `mwmo`, `liquid_present`, `liquid_height`, `liquid_type_256`, `liquid_instances`, `wdl_outer_17`, `wdl_inner_16`, `minimap_rgb`, `mddf`, `modf`, `pm4_mprr`, `pm4_mprl`, `pm4_provenance`, `raw_adt`, `raw_wdl`, `raw_wdt` |
-| Derived-optional | 4 | `mcly_tileset_ids`, `mddf_mask`, `modf_mask`, `object_mask` |
-| Deferred | 31 | `ground_intent_height_257`, `signal_class`, `surviving_height_levels`, `terrain_shadow_256`, `normal_mask`, `mcnr_mask_257`, `weight_257`, `terrain_valid_mask_257`, `object_presence_257`, `object_filtered_mask`, `object_precise_mask`, `object_instance_mask`, `object_geometry_visible_mask_257`, `object_geometry_visible_source_257`, `object_geometry_visible_instance_257`, `object_contamination_mask_256`, `object_instance_id_256`, `object_roof_mask`, `object_roof_confidence`, `minimap_rgb_1024`, `minimap_rgb_authored`, `minimap_raw`, `texture_png`, `wdl_outer_present`, `wdl_inner_present`, `mcsh`, `raw_chunk`, `shadow_mask` |
+| Required | 33 | `mcvt`, `base_height`, `mcnr`, `height_257`, `normal_xyz`, `mcnk_flags_16`, `hole_mask_16`, `area_id_16`, `wdt_flags`, `mfbo_flight_bounds`, `mcrf`, `mcly_texture_ids`, `mcly_layer_mask`, `alpha_256`, `mccv_rgb`, `mtex_texture_paths`, `mmdx`, `mwmo`, `liquid_present`, `liquid_height`, `liquid_type_256`, `liquid_instances`, `wdl_outer_17`, `wdl_inner_16`, `minimap_rgb`, `mddf`, `modf`, `pm4_mprr`, `pm4_mprl`, `pm4_provenance`, `raw_adt`, `raw_wdl`, `raw_wdt` |
+| Derived-optional | 6 | `mcly_tileset_ids`, `mddf_mask`, `modf_mask`, `object_mask`, `normal_mask`, `mcnr_mask_257` |
+| Deferred | 26 | `ground_intent_height_257`, `signal_class`, `surviving_height_levels`, `terrain_shadow_256`, `weight_257`, `terrain_valid_mask_257`, `object_presence_257`, `object_filtered_mask`, `object_precise_mask`, `object_instance_mask`, `object_geometry_visible_mask_257`, `object_geometry_visible_source_257`, `object_geometry_visible_instance_257`, `object_contamination_mask_256`, `object_instance_id_256`, `object_roof_mask`, `object_roof_confidence`, `minimap_rgb_1024`, `minimap_rgb_authored`, `minimap_raw`, `texture_png`, `wdl_outer_present`, `wdl_inner_present`, `mcsh`, `raw_chunk`, `shadow_mask` |
+
+**Normals.** `mcnr` (raw) and `normal_xyz` (decoded 257×257×3) are both required for
+every era. The LK/Cata exporter must decode MCNR into `normal_xyz`; today only alpha
+emits the grid. `normal_mask`/`mcnr_mask_257` are derived-optional validity masks
+(real normal vs the transfer's neutral up-normal fallback).
 
 **Coverage states.** `present` / `recorded-absent` / `deferred` / `not-harvested`.
 Only a **required** kind with no rows is `not-harvested` (a gap). A deferred kind is

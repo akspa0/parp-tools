@@ -250,9 +250,10 @@ output).
 
 ## 12. Right-sized harvest (Amendment A12)
 
-The current restoration work needs 30 required kinds, not the full v50/v60 catalog.
+The current restoration work needs 33 required kinds, not the full v50/v60 catalog.
 The exporter default is now `--kinds required`; `--kinds all` keeps the old full-set
 behaviour. Full table: [`contracts/signal-requirements.md`](contracts/signal-requirements.md).
+Normals are required for every era: `mcnr` raw plus the decoded `normal_xyz` grid.
 
 ```powershell
 # Required set only (the default for restoration work)

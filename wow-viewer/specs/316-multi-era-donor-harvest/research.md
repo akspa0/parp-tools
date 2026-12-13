@@ -388,12 +388,19 @@ success criterion 2 names the < 1 s p95 gate explicitly.
 ## R17 — Consumer-driven signal requirements (A12)
 
 **Decision.** The required signal set is derived from the current consumers, not from
-the v50/v60 catalogs. Required = 30 kinds (terrain, textures/layers, liquid, WDL,
-`minimap_rgb`, placements, PM4, raw custody); derived-optional = 4 (`mcly_tileset_ids`,
-`mddf_mask`, `modf_mask`, `object_mask`); deferred = 31 (loss/weight masks, object
-occlusion chain, object-sieve rows, minimap extras, `texture_png`, WDL presence grids,
-`mcsh`, `raw_chunk`, `shadow_mask`). Full table and per-consumer evidence:
-[`contracts/signal-requirements.md`](contracts/signal-requirements.md).
+the v50/v60 catalogs. Required = 33 kinds (terrain, textures/layers, liquid, WDL,
+`minimap_rgb`, placements, PM4, raw custody); derived-optional = 6 (`mcly_tileset_ids`,
+`mddf_mask`, `modf_mask`, `object_mask`, `normal_mask`, `mcnr_mask_257`); deferred = 26
+(loss/weight masks, object occlusion chain, object-sieve rows, minimap extras,
+`texture_png`, WDL presence grids, `mcsh`, `raw_chunk`, `shadow_mask`). Full table and
+per-consumer evidence: [`contracts/signal-requirements.md`](contracts/signal-requirements.md).
+
+**Normals.** `mcnr` (raw) and `normal_xyz` (decoded 257×257×3) are both required for
+every era. The exporter currently emits `normal_xyz` only for alpha; LK/Cata tiles
+carry raw `mcnr` but no decoded grid. Normals carry the shading detail that keeps
+flat-looking terrain readable, so the LK path must decode MCNR into `normal_xyz` too.
+The validity masks (`normal_mask`, `mcnr_mask_257`) are derived-optional: they mark
+real normals versus the transfer's neutral up-normal fallback.
 
 **Rationale.** The v50/v60 catalogs were built for large-corpus ML training. The
 current work is donor-tile restoration: the transfer reads 17 kinds, correlation reads

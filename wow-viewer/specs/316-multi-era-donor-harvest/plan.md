@@ -21,9 +21,11 @@ all 8 D4 transforms with fitted Z scale, aggregated into coherent **paste blocks
 macro-paste discovery queries the store instead of re-scanning archives. Embedding-Gemma vectors
 index cell-shape, tile-shape, texture and minimap descriptors for sub-second candidate ranking that
 never overrides an exact match. **Amendment A12 (2026-12-13) right-sizes the signal corpus for the
-current restoration work:** 30 required kinds, 4 derived-optional, and 31 deferred ML-only kinds
+current restoration work:** 33 required kinds, 6 derived-optional, and 26 deferred ML-only kinds
 (the old v50/v60 loss/weight masks, object-occlusion chain and object-sieve rows). The full catalog
-stays registered as the historical baseline; it is no longer the required set.
+stays registered as the historical baseline; it is no longer the required set. Normals are required
+for every era: `mcnr` raw plus the decoded `normal_xyz` grid, with `normal_mask`/`mcnr_mask_257`
+as derived validity masks.
 
 ## Operator Intent Check
 
@@ -251,16 +253,22 @@ exporter, so the remaining harvest is bounded by what the pipeline actually read
    opt-in.
 4. A real minimap harvest lane (`minimap_rgb` from the client BLP) is added because
    the correlation and atlas lanes require it and no lane writes it today.
-5. `data-model.md` §13.10 and `quickstart.md` record the reduced harvest command and
+5. **LK/Cata normals:** the LK exporter decodes MCNR into the `normal_xyz` grid (it
+   currently emits only raw `mcnr`), and the derived lane writes
+   `normal_mask`/`mcnr_mask_257` so real normals are distinguishable from the
+   transfer's neutral up-normal fallback.
+6. `data-model.md` §13.10 and `quickstart.md` record the reduced harvest command and
    the new coverage semantics.
 
 **Gates.**
 
-- `coverage` on a real revision: 31 deferred kinds reported `deferred`, 0 required
+- `coverage` on a real revision: 26 deferred kinds reported `deferred`, 0 required
   kinds `not-harvested` (or each named absent with a reason).
 - `donor-archive-export --kinds required` emits every required kind the source tile
-  carries; the A2/A8/A9 complete-tile gates are unchanged.
-- `pytest tests/v316` green, including a new coverage-semantics test.
+  carries, including `normal_xyz` on LK/Cata tiles; the A2/A8/A9 complete-tile gates
+  are unchanged.
+- `pytest tests/v316` green, including a new coverage-semantics test and a
+  normal-grid test.
 
 **Out of scope.** The deferred ML-only kinds (object-occlusion chain, loss/weight
 masks, object-sieve library rows, `texture_png`, `raw_chunk`) are not implemented in
@@ -303,10 +311,11 @@ absent-with-reason counts with named evidence.
 | **FR10** | Existing readers/writers stay frozen; the archive is a new layer above them; embedding work under `data-harvester/`; harvest CLIs that decode client formats stay in `tools/` and stream to the store | Project Structure; Constraints | Frozen-file check in the receipt; no reader/writer diff |
 
 **FR07 re-scope (A12).** FR07's "complete corpus" is now the **required set** in
-[`contracts/signal-requirements.md`](contracts/signal-requirements.md) (30 kinds), not
-the full v50/v60 catalog. The 31 deferred kinds stay registered and are reported as
+[`contracts/signal-requirements.md`](contracts/signal-requirements.md) (33 kinds), not
+the full v50/v60 catalog. The 26 deferred kinds stay registered and are reported as
 `deferred`, not as coverage gaps. Phase 11 implements the classification, the coverage
-semantics, the `--kinds required` exporter default and the missing `minimap_rgb` lane.
+semantics, the `--kinds required` exporter default, the missing `minimap_rgb` lane and
+the LK/Cata `normal_xyz` decode.
 
 ## Complexity Tracking
 
