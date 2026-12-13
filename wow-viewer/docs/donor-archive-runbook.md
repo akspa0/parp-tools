@@ -244,7 +244,66 @@ uv run python scripts/v316_dataset.py minimap-atlas `
 Outputs: `<archive>/pastes/patterns.parquet`, `<archive>/pastes/instances.parquet`,
 `<archive>/atlas/minimap_tiles.parquet`, `<archive>/atlas/minimap_tilesets.parquet`.
 
-## 13. Operator-owned runs
+## 13. Full harvest — all seven revisions (operator-owned)
+
+Concrete roots on this machine (confirm before running; the 2.0.1 and 4.0.1 roots are
+the closest available clients, not exact registry builds):
+
+| Build id | Client root | Source mode |
+|---|---|---|
+| `0_5_3_3368` | `H:\CLIENTS\Vanilla\0.x\0_5_3_3368\World of Warcraft\Data` | `mpq` (loose `World\Maps` with per-map MPQs) |
+| `2_0_0_5610` | `H:\CLIENTS\TBC\2.X_Pre-Release_Windows_enUS_2.0.0.5610\World of Warcraft` | `auto` |
+| `3_0_1_8303` | `H:\CLIENTS\Wrath\3.X_Pre-Release_Windows_enUS_3.0.1.8303\World of Warcraft` | `auto` |
+| `3_0_1_8334` | `H:\CLIENTS\Wrath\3.X_Pre-Release_Windows_enUS_3.0.1.8334\World of Warcraft` | `auto` |
+| `3_0_1_8391` | `H:\CLIENTS\Wrath\3.X_Pre-Release_Windows_enUS_3.0.1.8391\World of Warcraft` | `auto` |
+| `3_3_5` | `H:\CLIENTS\WoW335\3.X_Retail_Windows_enUS_3.3.5.12340\World of Warcraft` | `mpq` (loose `World\Maps` shadows the archives) |
+| `4_0_1_11927` | `H:\CLIENTS\World of Warcraft Cata beta 11927` | `auto` |
+
+```powershell
+$tool = "I:\parp\parp-tools\wow-viewer\tools\inspect\WowViewer.Tool.Inspect\bin\Debug\net10.0\WowViewer.Tool.Inspect.dll"
+$archive = "I:\parp\parp-tools\wow-viewer\output\zarr\donor-archive"
+$tmp = "I:\parp\parp-tools\wow-viewer\output\tmp\donor316"
+
+$builds = @(
+  @{ Id = "0_5_3_3368"; Root = "H:\CLIENTS\Vanilla\0.x\0_5_3_3368\World of Warcraft\Data"; Source = "mpq" },
+  @{ Id = "2_0_0_5610"; Root = "H:\CLIENTS\TBC\2.X_Pre-Release_Windows_enUS_2.0.0.5610\World of Warcraft"; Source = "auto" },
+  @{ Id = "3_0_1_8303"; Root = "H:\CLIENTS\Wrath\3.X_Pre-Release_Windows_enUS_3.0.1.8303\World of Warcraft"; Source = "auto" },
+  @{ Id = "3_0_1_8334"; Root = "H:\CLIENTS\Wrath\3.X_Pre-Release_Windows_enUS_3.0.1.8334\World of Warcraft"; Source = "auto" },
+  @{ Id = "3_0_1_8391"; Root = "H:\CLIENTS\Wrath\3.X_Pre-Release_Windows_enUS_3.0.1.8391\World of Warcraft"; Source = "auto" },
+  @{ Id = "3_3_5"; Root = "H:\CLIENTS\WoW335\3.X_Retail_Windows_enUS_3.3.5.12340\World of Warcraft"; Source = "mpq" },
+  @{ Id = "4_0_1_11927"; Root = "H:\CLIENTS\World of Warcraft Cata beta 11927"; Source = "auto" }
+)
+
+foreach ($b in $builds) {
+  $frames = Join-Path $tmp "export-$($b.Id).d316"
+  dotnet $tool donor-archive-export `
+    --client-root $b.Root --build-id $b.Id --maps all --kinds all `
+    --source $b.Source --workers 8 --out-frames $frames `
+    --out-summary (Join-Path $tmp "export-$($b.Id).json")
+  if ($LASTEXITCODE -ne 0) { Write-Error "export failed: $($b.Id)"; continue }
+
+  cd I:\parp\parp-tools\wow-viewer\data-harvester
+  $build = uv run python scripts/v316_dataset.py build `
+    --archive $archive --build-id $b.Id --frames $frames --apply | ConvertFrom-Json
+  uv run python scripts/v316_dataset.py finalize `
+    --archive $archive --build-id $b.Id --rev-id $build.rev_id --apply
+  uv run python scripts/v316_dataset.py verify `
+    --archive $archive --rev-id $build.rev_id --no-source-reads
+}
+```
+
+Then run the artwork lanes per build (textures + minimaps), and the atlases:
+
+```powershell
+cd I:\parp\parp-tools\wow-viewer\data-harvester
+uv run python scripts/v316_dataset.py dbc --client-root <root> --build-id <build> --archive $archive
+uv run python scripts/v316_dataset.py texture --archive $archive --build-id <build> --png <tileset.png> --texture-id <id> --scope tileset
+uv run python scripts/v316_dataset.py minimap --archive $archive --build-id <build> --map <map> --tile <x_y> --height <height_257.npy>
+uv run python scripts/v316_dataset.py pastes --archive $archive --rev-id <rev_id> --maps all --apply
+uv run python scripts/v316_dataset.py minimap-atlas --archive $archive --rev-id <rev_id> --maps all --apply
+```
+
+## 14. Operator-owned runs
 
 - Full seven-revision harvest (T016).
 - Bounded real 0.5.3 run (T015).
