@@ -356,6 +356,27 @@ def _cmd_completeness(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_pm4_provenance(args: argparse.Namespace) -> int:
+    from harvester.v316.provenance import record_pm4_provenance
+
+    tile_x, tile_y = (int(v) for v in args.tile.split("_"))
+    row = record_pm4_provenance(
+        args.archive,
+        args.build_id,
+        args.map,
+        tile_x,
+        tile_y,
+        source_path=args.source_path,
+        source_sha256=args.source_sha,
+        decode_status=args.decode_status,
+        mprr_rows=args.mprr_rows,
+        mprl_rows=args.mprl_rows,
+        notes=args.notes,
+    )
+    _emit(row)
+    return EXIT_OK
+
+
 def _cmd_not_implemented(args: argparse.Namespace) -> int:
     _emit(
         {
@@ -509,6 +530,19 @@ def build_parser() -> argparse.ArgumentParser:
     completeness.add_argument("--tile", default=None, help="x_y (omit for the whole map)")
     completeness.add_argument("--out", default=None)
     completeness.set_defaults(func=_cmd_completeness)
+
+    pm4 = sub.add_parser("pm4-provenance", help="record PM4/MPRR provenance")
+    pm4.add_argument("--archive", required=True)
+    pm4.add_argument("--build-id", required=True)
+    pm4.add_argument("--map", required=True)
+    pm4.add_argument("--tile", required=True, help="x_y")
+    pm4.add_argument("--source-path", required=True)
+    pm4.add_argument("--source-sha", required=True)
+    pm4.add_argument("--decode-status", default="decoded")
+    pm4.add_argument("--mprr-rows", type=int, default=0)
+    pm4.add_argument("--mprl-rows", type=int, default=0)
+    pm4.add_argument("--notes", default="")
+    pm4.set_defaults(func=_cmd_pm4_provenance)
 
     return parser
 

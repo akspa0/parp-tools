@@ -181,8 +181,8 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
       open (ragged lanes not stored).
 - [ ] T036 [US5] Wire the PM4/MPRR terrain-recovery lane (315 A3, Spec 306) as the donor source
       for tiles the ADT corpora cannot supply (e.g. `22_49`); PM4 provenance recorded per tile.
-      **Open 2026-12-13:** `Pm4TerrainRecoverySupport` exists; archive wiring and per-tile
-      provenance are not implemented.
+      **Partial 2026-12-13:** the provenance table landed (`provenance.py`, `pm4-provenance`
+      CLI, 2 tests); wiring `Pm4TerrainRecoverySupport` to the archive remains.
 - [x] T037 [US5] Gate: a reconstructed complete tile carries terrain, MCCV, texture layers and
       placements that byte-match the donor reference; a PM4-sourced tile records provenance and
       passes the same completeness check. Receipt required.

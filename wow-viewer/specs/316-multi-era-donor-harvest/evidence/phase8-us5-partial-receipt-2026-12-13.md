@@ -14,6 +14,8 @@ placements remain open**, as does T036.
 | `src/core/WowViewer.Core.IO/Maps/DonorArchiveReader.cs` | C# plain-file Zarr v3 reader (`DonorZarrArray`, `DonorArchiveReader`), no TensorStore binding |
 | `tools/inspect/WowViewer.Tool.Inspect/DonorArchiveCompleteTileSupport.cs` | `donor-archive-complete-tile` command |
 | `tools/inspect/WowViewer.Tool.Inspect/DonorArchiveTransferSupport.cs` | `donor-archive-transfer` command: archive signals → `LkAdtWriter` ADT (terrain + MCCV + MCLY) |
+| `data-harvester/src/harvester/v316/provenance.py` | PM4/MPRR provenance table (`pm4/<build>/provenance.parquet`) |
+| `data-harvester/tests/v316/test_provenance.py` | 2 tests: upsert + missing table |
 | `tests/WowViewer.Core.Tests/DonorArchiveReaderTests.cs` | 3 tests: chunk values, missing chunk zeros, absent kind |
 
 ## 2. Commands and exit status
@@ -27,6 +29,7 @@ placements remain open**, as does T036.
 | `dotnet ... donor-archive-complete-tile --archive ... --rev-id ... --map MapA --tile 12_28` | 0 | `{"complete":false,"missing_groups":["mccv","textures","placements"],"fields":{"terrain":{"mcvt":"present",...}}}` |
 | `dotnet ... donor-archive-transfer --archive ... --map MapA --tile 12_28 --out ...` | 0 | `{"bytes":308372,"chunks":256,"mccv":false,"mcly_layers":false,"validation":{"valid":true,"issues":[]}}` |
 | `dotnet ... donor-archive-transfer` on an archive with `mccv_rgb` + `mcly_texture_ids` | 0 | `{"bytes":465044,"chunks":256,"mccv":true,"mcly_layers":true,"validation":{"valid":true,"issues":[]}}` |
+| `uv run python scripts/v316_dataset.py pm4-provenance ...` | 0 | `{"map":"MapA","tile_x":12,"tile_y":28,"mprr_rows":12,"mprl_rows":4,"decode_status":"decoded"}` |
 
 ## 3. Criterion → evidence
 
@@ -44,8 +47,9 @@ placements remain open**, as does T036.
   now builds a structurally valid ADT from archive signals carrying terrain + MCCV + MCLY
   (465,044 bytes, 256 chunks, `validation.valid=true`). **MCAL alpha encoding and
   MDDF/MODF placements remain open** because the ragged lanes are not stored yet.
-- **T036 — PM4/MPRR terrain-recovery lane as donor source.** The C# `Pm4TerrainRecoverySupport`
-  exists; wiring it to the archive and recording per-tile PM4 provenance is not implemented.
+- **T036 — PM4/MPRR terrain-recovery lane as donor source.** The provenance table is landed
+  (`provenance.py`, `pm4-provenance` CLI, 2 tests). Wiring `Pm4TerrainRecoverySupport` to the
+  archive and consuming the provenance rows is not implemented.
 - **T037 gate for a real tile.** The audit is implemented and tested on synthetic data; a
   real reconstructed tile that byte-matches a donor reference is operator-owned.
 
