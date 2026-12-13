@@ -222,6 +222,9 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
       per-tile plain files with a `row_count`/`row_bytes` header; C# `ReadRagged` and
       `donor-archive-transfer` carry MTEX names, model names and placements into the rebuilt
       ADT. [Receipt](evidence/phase10-a8-ragged-2026-12-13.md)
+- [x] T046 [A9] Liquid lane: `liquid_present`, `liquid_height`, `liquid_type_256` emitted per
+      chunk from MH2O/MCLQ; `donor-archive-transfer` rebuilds `AdtLiquidChunk`.
+      [Receipt](evidence/phase10-a9-liquid-2026-12-13.md)
 
 ## Dependencies
 

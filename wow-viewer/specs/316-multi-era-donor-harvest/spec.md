@@ -186,6 +186,13 @@ their source bytes; a texture-signature query returns the tiles containing that 
 4. An interrupted harvest resumes without re-reading completed work, and the previous complete
    revision remains fully usable throughout.
 
+## Amendment A9 (2026-12-13): liquid lane — MH2O/MCLQ per-cell signals
+
+`liquid_present`, `liquid_height` and `liquid_type_256` are now emitted per chunk (81 cells,
+9×9 vertices) from the donor's MH2O/MCLQ layers. Absent cells are `present=0`, `height=NaN`,
+`type=0`. `donor-archive-transfer` rebuilds an `AdtLiquidChunk` from the three signals, so a
+rebuilt tile carries liquid as well as terrain, MCCV, textures and placements.
+
 ## Amendment A8 (2026-12-13): ragged lanes — placements, model names, texture names
 
 `mddf`, `modf`, `mmdx`, `mwmo` and `mtex_texture_paths` are now written. The payload is

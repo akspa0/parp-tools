@@ -24,6 +24,7 @@ internal static class DonorArchiveExportSupport
         "mcvt", "mcnr", "mcsh", "mcnk_flags_16", "hole_mask_16",
         "area_id_16", "wdt_flags", "mcly_texture_ids", "alpha_256",
         "mtex_texture_paths", "mmdx", "mwmo", "mddf", "modf",
+        "liquid_present", "liquid_height", "liquid_type_256",
         "wdl_outer_17", "wdl_inner_16",
     ];
 
@@ -248,6 +249,27 @@ internal static class DonorArchiveExportSupport
                         [512], sourcePath, sourceSha,
                         chunk.ShadowMap is null ? "mcsh_missing" : $"mcsh_size_{chunk.ShadowMap.Length}");
             }
+            if (kinds.Contains("liquid_present") || kinds.Contains("liquid_height") ||
+                kinds.Contains("liquid_type_256"))
+            {
+                (byte[] liquidPresent, float[] liquidHeights, byte[] liquidTypes) =
+                    BuildLiquidCells(chunk.LiquidData);
+                if (kinds.Contains("liquid_present"))
+                    writer.WriteChunk(map, tileX, tileY, row, col, "liquid_present", "uint8",
+                        [81], liquidPresent, sourcePath, sourceSha,
+                        chunk.AreaId, chunk.Flags, chunk.PosX, chunk.PosY, chunk.PosZ,
+                        chunk.NLayers);
+                if (kinds.Contains("liquid_height"))
+                    writer.WriteChunk(map, tileX, tileY, row, col, "liquid_height", "float32",
+                        [81], Floats(liquidHeights), sourcePath, sourceSha,
+                        chunk.AreaId, chunk.Flags, chunk.PosX, chunk.PosY, chunk.PosZ,
+                        chunk.NLayers);
+                if (kinds.Contains("liquid_type_256"))
+                    writer.WriteChunk(map, tileX, tileY, row, col, "liquid_type_256", "uint8",
+                        [81], liquidTypes, sourcePath, sourceSha,
+                        chunk.AreaId, chunk.Flags, chunk.PosX, chunk.PosY, chunk.PosZ,
+                        chunk.NLayers);
+            }
         }
 
         if (kinds.Contains("mcnk_flags_16"))
@@ -307,6 +329,44 @@ internal static class DonorArchiveExportSupport
         }
 
         WriteWdl(writer, map, tileX, tileY, sourcePath, sourceSha, kinds, wdl);
+    }
+
+    /// <summary>
+    /// Flatten a chunk's MH2O/MCLQ layers into the 9x9 (81-cell) liquid grid.
+    /// Absent cells are present=0, height=NaN, type=0.
+    /// </summary>
+    private static (byte[] Present, float[] Heights, byte[] Types) BuildLiquidCells(
+        AdtLiquidChunk? liquid)
+    {
+        var present = new byte[81];
+        var heights = new float[81];
+        var types = new byte[81];
+        Array.Fill(heights, float.NaN);
+        if (liquid is not { Layers.Count: > 0 })
+            return (present, heights, types);
+
+        foreach (AdtLiquidLayer layer in liquid.Layers)
+        {
+            for (int vy = 0; vy <= 8; vy++)
+            {
+                for (int vx = 0; vx <= 8; vx++)
+                {
+                    if (vx < layer.XOffset || vx > layer.XOffset + layer.Width ||
+                        vy < layer.YOffset || vy > layer.YOffset + layer.Height)
+                        continue;
+                    int cell = (vy * 9) + vx;
+                    present[cell] = 1;
+                    types[cell] = (byte)Math.Min(255, (int)layer.LiquidTypeId);
+                    int localX = vx - layer.XOffset;
+                    int localY = vy - layer.YOffset;
+                    int index = (localY * (layer.Width + 1)) + localX;
+                    heights[cell] = layer.Heights is { Length: > 0 } && index < layer.Heights.Length
+                        ? layer.Heights[index]
+                        : layer.MinHeight;
+                }
+            }
+        }
+        return (present, heights, types);
     }
 
     private static byte[] SerializeMtexRows(IReadOnlyList<string> names)

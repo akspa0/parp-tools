@@ -84,6 +84,10 @@ internal static class DonorArchiveTransferSupport
                 float[] heights = ReadChunk<float>(archive, revId, map, "mcvt", tileX, tileY, index) ?? new float[145];
                 byte[] normals = ReadChunk<byte>(archive, revId, map, "mcnr", tileX, tileY, index) ?? [];
                 byte[] shadow = ReadChunk<byte>(archive, revId, map, "mcsh", tileX, tileY, index) ?? [];
+                byte[]? liquidPresent = ReadChunk<byte>(archive, revId, map, "liquid_present", tileX, tileY, index);
+                float[]? liquidHeight = ReadChunk<float>(archive, revId, map, "liquid_height", tileX, tileY, index);
+                byte[]? liquidType = ReadChunk<byte>(archive, revId, map, "liquid_type_256", tileX, tileY, index);
+                AdtLiquidChunk? liquid = BuildLiquid(index, liquidPresent, liquidHeight, liquidType);
                 var textureIds = new List<uint>();
                 var layerSlots = new List<int>();
                 if (layers is { Length: >= 1024 })
@@ -116,6 +120,7 @@ internal static class DonorArchiveTransferSupport
                     AlphaMapData = chunkAlpha,
                     AlphaMapSize = chunkAlpha?.Length ?? 0,
                     Layers = chunkLayers,
+                    LiquidData = liquid,
                     MccvColors = mccv is not null ? SliceMccv(mccv, row, col) : null,
                     PosX = (32 - tileY) * TileWorldSize,
                     PosY = (32 - tileX) * TileWorldSize,
@@ -152,6 +157,7 @@ internal static class DonorArchiveTransferSupport
                 mccv = mccv is not null,
                 mcly_layers = layers is not null,
                 mcal = anyAlpha,
+                liquid = chunks.Any(c => c.LiquidData is not null),
                 placements = modelPlacements.Count > 0 || worldModelPlacements.Count > 0,
                 texture_names = textureNames.Count > 0,
                 model_names = modelNames.Count,
@@ -212,6 +218,39 @@ internal static class DonorArchiveTransferSupport
         target[offset + 1] = grid[source + 1];
         target[offset + 2] = grid[source];
         target[offset + 3] = 255;
+    }
+
+    private static AdtLiquidChunk? BuildLiquid(
+        int chunkIndex, byte[]? present, float[]? heights, byte[]? types)
+    {
+        if (present is not { Length: >= 81 })
+            return null;
+        bool any = false;
+        float min = float.MaxValue, max = float.MinValue;
+        for (int i = 0; i < 81; i++)
+        {
+            if (present[i] == 0)
+                continue;
+            any = true;
+            float value = heights is { Length: >= 81 } && !float.IsNaN(heights[i])
+                ? heights[i]
+                : 0f;
+            min = MathF.Min(min, value);
+            max = MathF.Max(max, value);
+        }
+        if (!any)
+            return null;
+
+        var layerHeights = new float[81];
+        for (int i = 0; i < 81; i++)
+            layerHeights[i] = heights is { Length: >= 81 } && !float.IsNaN(heights[i])
+                ? heights[i]
+                : min;
+        ushort type = types is { Length: >= 81 } ? types[0] : (ushort)0;
+        var layer = new AdtLiquidLayer(
+            type, AdtLiquidBasicType.Water, AdtLiquidVertexFormat.HeightDepth,
+            min, max, 0, 0, 8, 8, null, layerHeights, null, null);
+        return new AdtLiquidChunk(chunkIndex, null, null, [layer]);
     }
 
     private static List<string> ParseStringRows(DonorRaggedPayload? payload)
