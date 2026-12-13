@@ -341,6 +341,35 @@ def _cmd_control(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_pastes(args: argparse.Namespace) -> int:
+    from harvester.v316.pastes import build_paste_atlas
+
+    maps = None if args.maps == "all" else {m.strip() for m in args.maps.split(",") if m.strip()}
+    summary = build_paste_atlas(
+        args.archive,
+        args.rev_id,
+        maps=maps,
+        min_block_chunks=args.min_block_chunks,
+        dry_run=not args.apply,
+    )
+    _emit(summary)
+    return EXIT_OK
+
+
+def _cmd_minimap_atlas(args: argparse.Namespace) -> int:
+    from harvester.v316.minimap_atlas import build_minimap_atlas
+
+    maps = None if args.maps == "all" else {m.strip() for m in args.maps.split(",") if m.strip()}
+    summary = build_minimap_atlas(
+        args.archive,
+        args.rev_id,
+        maps=maps,
+        dry_run=not args.apply,
+    )
+    _emit(summary)
+    return EXIT_OK
+
+
 def _cmd_completeness(args: argparse.Namespace) -> int:
     from harvester.v316.completeness import audit_map, audit_tile
 
@@ -530,6 +559,21 @@ def build_parser() -> argparse.ArgumentParser:
     completeness.add_argument("--tile", default=None, help="x_y (omit for the whole map)")
     completeness.add_argument("--out", default=None)
     completeness.set_defaults(func=_cmd_completeness)
+
+    pastes = sub.add_parser("pastes", help="build the repeated-pattern paste atlas")
+    pastes.add_argument("--archive", required=True)
+    pastes.add_argument("--rev-id", required=True)
+    pastes.add_argument("--maps", default="all")
+    pastes.add_argument("--min-block-chunks", type=int, default=2)
+    pastes.add_argument("--apply", action="store_true", help="write (default: dry-run)")
+    pastes.set_defaults(func=_cmd_pastes)
+
+    minimap_atlas = sub.add_parser("minimap-atlas", help="build the minimap tileset atlas")
+    minimap_atlas.add_argument("--archive", required=True)
+    minimap_atlas.add_argument("--rev-id", required=True)
+    minimap_atlas.add_argument("--maps", default="all")
+    minimap_atlas.add_argument("--apply", action="store_true", help="write (default: dry-run)")
+    minimap_atlas.set_defaults(func=_cmd_minimap_atlas)
 
     pm4 = sub.add_parser("pm4-provenance", help="record PM4/MPRR provenance")
     pm4.add_argument("--archive", required=True)

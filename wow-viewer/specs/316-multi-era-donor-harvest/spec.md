@@ -186,6 +186,40 @@ their source bytes; a texture-signature query returns the tiles containing that 
 4. An interrupted harvest resumes without re-reading completed work, and the previous complete
    revision remains fully usable throughout.
 
+## Amendment A7 (2026-12-13, operator directive): minimap tiles as a 3D art atlas
+
+Treat every map's minimap tiles as a literal 3D art atlas. Each tile carries its dominant
+tileset id (from MCLY), its mean overhead colour and a stable signature; tiles sharing a
+signature are grouped into a `tileset_id`, so a zone's texture set (Westfall/Westwood,
+Elwynn, Stranglethorn Vale, …) can be recognised from overhead. Derived data only; every row
+carries the canonical tile address. Implemented in `minimap_atlas.py` + CLI `minimap-atlas`.
+
+## Amendment A6 (2026-12-13, operator directive): paste atlas — every repeated macro pattern
+
+Level designers painted and sculpted with a single 3D brush, so the same macro block appears
+many times. A **paste** is a rectangular block of chunks whose MCVT shape, MCNR normals and
+MCLY texture-id tuple repeat elsewhere in the corpus. The archive builds a complete database
+of every instance: per-chunk pattern keys (MCVT quantised to 0.01 yd + MCNR + MCLY), grouped
+into patterns, with 4-connected rectangular blocks grown into paste instances. Every row
+carries the canonical chunk address. Implemented in `pastes.py` + CLI `pastes`.
+
+## Amendment A5 (2026-12-13, operator directive): loose `original_development` as a self-donor
+
+The loose `original_development` corpus is a known-good reference and a data source in its
+own right: many parts of the map are literally copies of other pasted bits on the same map.
+It is registered as the synthetic build `development_3_3_5` (LK decode, root + split
+companions) and harvested as its own revision, so restoration can refer to the map's own
+past. Operator command: `donor-archive-export --client-root <original_development>
+--build-id development_3_3_5 …`.
+
+## Amendment A4 (2026-12-13, operator directive): every ADT metadata bit is addressable
+
+Every bit of ADT metadata — MCNK flags, WDT flags, AreaID — is stored as addressable data
+alongside the signal it describes, so the lineage of every sample is exact and no MPQ ever
+needs to be opened again. New kinds: `area_id_16` (per-chunk AreaID grid) and `wdt_flags`
+(per-tile MPHD flags). `mcnk_flags_16` and `hole_mask_16` already carry the chunk flags and
+holes. The catalog row keeps `area_id`/`mcnk_flags` per chunk-level signal.
+
 ## Amendment A3 (2026-12-12, operator directive): synthesized minimaps for hidden tiles + control corpus
 
 - **Synthesized minimaps for every map.** Stored minimaps often omit tiles that exist but are

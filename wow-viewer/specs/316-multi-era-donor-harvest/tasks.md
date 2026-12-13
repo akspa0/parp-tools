@@ -204,6 +204,21 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
       a landed task; no C# TensorStore references anywhere.
       [Receipt](evidence/phase9-final-audit-2026-12-13.md)
 
+## Phase 10 — A4–A7 (2026-12-13 operator directives)
+
+- [x] T041 [A4] Store every ADT metadata bit as addressable data: `area_id_16` (per-chunk
+      AreaID grid) and `wdt_flags` (per-tile MPHD flags) added to the signal registry and
+      emitted by the exporter for LK and alpha. [Receipt](evidence/phase10-a4-a7-2026-12-13.md)
+- [x] T042 [A5] Register the loose `original_development` corpus as the synthetic build
+      `development_3_3_5` (LK decode, root + split companions) so restoration can use the
+      map's own past as a self-donor. [Receipt](evidence/phase10-a4-a7-2026-12-13.md)
+- [x] T043 [A6] Build the paste atlas: per-chunk MCVT+MCNR+MCLY pattern keys, grouped into
+      patterns, with 4-connected rectangular blocks grown into paste instances; CLI `pastes`.
+      [Receipt](evidence/phase10-a4-a7-2026-12-13.md)
+- [x] T044 [A7] Build the minimap tileset atlas: per-tile dominant tileset id, mean overhead
+      colour and signature, grouped into `tileset_id`; CLI `minimap-atlas`.
+      [Receipt](evidence/phase10-a4-a7-2026-12-13.md)
+
 ## Dependencies
 
 - Phase 2 blocks all user stories (store + stream + A2 gate + addressing).

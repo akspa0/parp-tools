@@ -18,8 +18,9 @@ from harvester.v316.contracts import (
 )
 
 
-def test_registry_has_seven_revisions() -> None:
-    assert len(REVISION_REGISTRY) == 7
+def test_registry_has_eight_revisions() -> None:
+    # Seven client builds plus the loose original_development self-donor (A5).
+    assert len(REVISION_REGISTRY) == 8
     assert SCHEMA_VERSION == "donor-archive-v1"
 
 
@@ -33,6 +34,7 @@ def test_registry_has_seven_revisions() -> None:
         ("3_0_1_8391", EraProfile.LK_MONOLITHIC),
         ("3_3_5_12340", EraProfile.LK_MONOLITHIC),
         ("4_0_1_12345", EraProfile.CATA_SPLIT),
+        ("development_3_3_5", EraProfile.LK_MONOLITHIC),
     ],
 )
 def test_era_resolution(build_id: str, era: EraProfile) -> None:

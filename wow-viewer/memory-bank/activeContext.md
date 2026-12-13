@@ -12,10 +12,22 @@ regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directive
 **Spec 316 Phase 8 T037 + Phase 9 landed 2026-12-13** — [T037 receipt](../specs/316-multi-era-donor-harvest/evidence/phase8-us5-partial-receipt-2026-12-13.md) ·
 [final audit](../specs/316-multi-era-donor-harvest/evidence/phase9-final-audit-2026-12-13.md).
 **Spec 316 T035 MCAL alpha landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase8-us5-mcal-alpha-2026-12-13.md).
-**Next bounded step:** T035 ragged lanes (`mddf`/`modf`/`mtex_texture_paths`) + T036 PM4/MPRR archive wiring; T015/T016/T024 and real-client proof remain operator-owned.
+**Spec 316 A4–A7 landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a4-a7-2026-12-13.md).
+**Next bounded step:** T035 ragged lanes (`mddf`/`modf`/`mtex_texture_paths`) + T036 PM4/MPRR archive wiring; operator runs the self-donor harvest, paste atlas and minimap atlas; T015/T016/T024 and real-client proof remain operator-owned.
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes
+
+- **Spec 316 A4–A7 — COMPLETE at source/evidence level · 2026-12-13.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a4-a7-2026-12-13.md).
+  A4: `area_id_16` + `wdt_flags` signal kinds, emitted by the exporter for LK and alpha.
+  A5: `development_3_3_5` self-donor registry entry for the loose `original_development`
+  corpus. A6: [`pastes.py`](../data-harvester/src/harvester/v316/pastes.py) groups
+  MCVT+MCNR+MCLY chunk patterns and grows 4-connected paste blocks; CLI `pastes`. A7:
+  [`minimap_atlas.py`](../data-harvester/src/harvester/v316/minimap_atlas.py) groups tiles
+  into `tileset_id` signatures; CLI `minimap-atlas`. Verified: `pytest tests/v316` 107/107,
+  ruff clean, solution build 0 errors, `LkAdt` 25/25. **Open:** exact-match paste detection
+  (no tolerance/embedding merge yet), DBC tileset naming, operator long runs.
 
 - **Spec 316 T035 MCAL alpha — COMPLETE at source/evidence level · 2026-12-13.**
   [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase8-us5-mcal-alpha-2026-12-13.md).

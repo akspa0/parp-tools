@@ -113,6 +113,14 @@ REVISION_REGISTRY: tuple[RevisionRegistryEntry, ...] = (
     RevisionRegistryEntry("3_0_1_8391", EraProfile.LK_MONOLITHIC, "3.0.1 beta 8391"),
     RevisionRegistryEntry("3_3_5", EraProfile.LK_MONOLITHIC, "3.3.5 LK", build_id_pattern=True),
     RevisionRegistryEntry("4_0_1", EraProfile.CATA_SPLIT, "4.0.1 Cataclysm", build_id_pattern=True),
+    # A5: the loose original_development corpus is a known-good self-donor. It is
+    # decoded as LK (root + split companions) and stored as its own revision so
+    # restoration can refer to the map's own pasted bits.
+    RevisionRegistryEntry(
+        "development_3_3_5",
+        EraProfile.LK_MONOLITHIC,
+        "original_development loose corpus (self-donor)",
+    ),
 )
 
 
@@ -267,6 +275,8 @@ SIGNAL_SPECS: dict[str, SignalSpec] = {
     ),
     "hole_mask_16": _grid("hole_mask_16", "uint16", (16, 16)),
     "mcnk_flags_16": _grid("mcnk_flags_16", "int32", (16, 16)),
+    "area_id_16": _grid("area_id_16", "int32", (16, 16)),
+    "wdt_flags": _grid("wdt_flags", "int32", (1,)),
     "signal_class": _grid("signal_class", "uint8", (16, 16), derivation="derived:signal-class"),
     "surviving_height_levels": _grid(
         "surviving_height_levels", "uint8", (16, 16), derivation="derived:surviving-height-levels"

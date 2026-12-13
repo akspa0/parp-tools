@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using WowViewer.Core.IO.Files;
 using WowViewer.Core.IO.Maps;
@@ -20,14 +21,15 @@ internal static class DonorArchiveExportSupport
     private static readonly string[] LkDefaultKinds =
     [
         "mcvt", "mcnr", "mcsh", "mcnk_flags_16", "hole_mask_16",
-        "mcly_texture_ids", "alpha_256", "wdl_outer_17", "wdl_inner_16",
+        "area_id_16", "wdt_flags", "mcly_texture_ids", "alpha_256",
+        "wdl_outer_17", "wdl_inner_16",
     ];
 
     private static readonly string[] AlphaDefaultKinds =
     [
         "height_257", "normal_xyz", "shadow_mask", "mcnk_flags_16",
-        "hole_mask_16", "mcly_texture_ids", "alpha_256",
-        "wdl_outer_17", "wdl_inner_16",
+        "hole_mask_16", "area_id_16", "wdt_flags", "mcly_texture_ids",
+        "alpha_256", "wdl_outer_17", "wdl_inner_16",
     ];
 
     private static readonly string[] RawKinds = ["raw_adt", "raw_wdl", "raw_wdt"];
@@ -148,6 +150,9 @@ internal static class DonorArchiveExportSupport
                 if (kinds.Contains("raw_adt"))
                     writer.WriteBlob(map, tile.X, tile.Y, "raw_adt", rootBytes,
                         sourcePath, sourceSha, "adt");
+                if (kinds.Contains("wdt_flags"))
+                    writer.WriteGrid(map, tile.X, tile.Y, "wdt_flags", "int32", [1],
+                        Ints([ReadMphdFlags(wdtBytes)]), sourcePath, sourceSha);
 
                 if (era == "alpha-0.5.3")
                 {
@@ -251,6 +256,10 @@ internal static class DonorArchiveExportSupport
             writer.WriteGrid(map, tileX, tileY, "hole_mask_16", "uint16", [16, 16],
                 UShorts(Enumerable.Range(0, 256).Select(i =>
                     (ushort)(chunks.TryGetValue(i, out var c) ? c.HoleMask : 0))), sourcePath, sourceSha);
+        if (kinds.Contains("area_id_16"))
+            writer.WriteGrid(map, tileX, tileY, "area_id_16", "int32", [16, 16],
+                Ints(Enumerable.Range(0, 256).Select(i =>
+                    chunks.TryGetValue(i, out var c) ? c.AreaId : -1)), sourcePath, sourceSha);
         if (kinds.Contains("mcly_texture_ids"))
             writer.WriteGrid(map, tileX, tileY, "mcly_texture_ids", "int32", [16, 16, 4],
                 Ints(LayerIds(chunks)), sourcePath, sourceSha);
@@ -349,6 +358,9 @@ internal static class DonorArchiveExportSupport
         if (kinds.Contains("hole_mask_16") && data.HoleFullMasks is not null)
             writer.WriteGrid(map, tileX, tileY, "hole_mask_16", "uint16", [16, 16],
                 UShorts2D(data.HoleFullMasks), sourcePath, sourceSha);
+        if (kinds.Contains("area_id_16") && data.AreaIds is not null)
+            writer.WriteGrid(map, tileX, tileY, "area_id_16", "int32", [16, 16],
+                Ints2D(data.AreaIds), sourcePath, sourceSha);
         if (kinds.Contains("mcly_texture_ids"))
             writer.WriteGrid(map, tileX, tileY, "mcly_texture_ids", "int32", [16, 16, 4],
                 Ints3D(data.MclyTextureIds), sourcePath, sourceSha);
@@ -520,6 +532,27 @@ internal static class DonorArchiveExportSupport
     }
 
     private static byte[] ShortsToFloats(short[] values) => Floats(values.Select(v => (float)v));
+
+    /// <summary>
+    /// Read the WDT MPHD flags (the first uint32 of the MPHD payload). Returns 0 when the
+    /// WDT is absent or malformed; the value is stored as the per-tile <c>wdt_flags</c> signal.
+    /// </summary>
+    private static int ReadMphdFlags(byte[]? wdt)
+    {
+        if (wdt is not { Length: >= 12 })
+            return 0;
+        for (int offset = 0; offset + 8 <= wdt.Length;)
+        {
+            string tag = Encoding.ASCII.GetString(wdt, offset, 4);
+            int size = BinaryPrimitives.ReadInt32LittleEndian(wdt.AsSpan(offset + 4, 4));
+            if (size < 0 || offset + 8 + size > wdt.Length)
+                return 0;
+            if (tag == "MPHD" && size >= 4)
+                return BinaryPrimitives.ReadInt32LittleEndian(wdt.AsSpan(offset + 8, 4));
+            offset += 8 + size;
+        }
+        return 0;
+    }
 
     private static string? Next(string[] args, ref int index) =>
         index + 1 < args.Length ? args[++index] : null;

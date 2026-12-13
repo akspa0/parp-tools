@@ -187,7 +187,49 @@ uv run python scripts/v316_dataset.py control `
 client archive; the C# exporter never opens the Zarr store. The only seam is the
 `donor-stream-v1` pipe.
 
-## 11. Operator-owned runs
+## 11. Self-donor: loose `original_development` (A5)
+
+The loose development corpus is a known-good reference and a data source in its own right.
+Harvest it as the synthetic build `development_3_3_5` (LK decode, root + split companions):
+
+```powershell
+dotnet $tool donor-archive-export `
+  --client-root <original_development-root> `
+  --build-id development_3_3_5 `
+  --maps all `
+  --kinds all `
+  --workers 8 `
+  --out-frames "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\export-development.d316"
+
+cd I:\parp\parp-tools\wow-viewer\data-harvester
+uv run python scripts/v316_dataset.py build `
+  --archive $archive `
+  --build-id development_3_3_5 `
+  --frames "I:\parp\parp-tools\wow-viewer\output\tmp\donor316\export-development.d316" `
+  --apply
+```
+
+## 12. Paste atlas and minimap tileset atlas (A6/A7)
+
+```powershell
+uv run python scripts/v316_dataset.py pastes `
+  --archive $archive `
+  --rev-id <rev_id> `
+  --maps all `
+  --min-block-chunks 2 `
+  --apply
+
+uv run python scripts/v316_dataset.py minimap-atlas `
+  --archive $archive `
+  --rev-id <rev_id> `
+  --maps all `
+  --apply
+```
+
+Outputs: `<archive>/pastes/patterns.parquet`, `<archive>/pastes/instances.parquet`,
+`<archive>/atlas/minimap_tiles.parquet`, `<archive>/atlas/minimap_tilesets.parquet`.
+
+## 13. Operator-owned runs
 
 - Full seven-revision harvest (T016).
 - Bounded real 0.5.3 run (T015).
