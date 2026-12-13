@@ -17,10 +17,22 @@ regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directive
 **Spec 316 A9 liquid lane landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a9-liquid-2026-12-13.md).
 **Spec 316 T036 PM4/MPRR wiring landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-t036-pm4-wiring-2026-12-13.md).
 **Spec 316 bounded real 3.3.5 Kalimdor slice landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-real-slice-3_3_5-kalimdor-2026-12-13.md).
+**Spec 316 MCCV lane on real Northrend landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-mccv-northrend-2026-12-13.md).
 **Next bounded step:** the 0.5.3 bounded run (T015) and the full seven-revision harvest (T016); operator runs the self-donor harvest, paste atlas and minimap atlas; T024 and real-client proof remain operator-owned.
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes
+
+- **Spec 316 MCCV lane on real Northrend — COMPLETE at source/evidence level · 2026-12-13.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-mccv-northrend-2026-12-13.md).
+  MCCV was never harvested: `mccv_rgb` was absent from the exporter. `BuildMccv257` now
+  writes the 257×257 grid; `Northrend_20_20` transfers with `mccv=true`, `mcal=true`,
+  `placements=true` (757 MDDF / 1 MODF), 2,696,839 bytes, `adt validate` 1/1, A2 gate
+  1548/1548. The alpha grid resolution was fixed (256×256 tile grid, 16×16 per chunk,
+  down/up-sampled 4×). **MCSH is dropped from the default harvest** (operator directive:
+  not a signal we use). Verified: `pytest tests/v316` 114/114, solution build 0 errors,
+  focused C# 10/10. **Open:** `mccv_rgb` per-kind reporting is coarser than per-tile
+  presence; no live viewer proof.
 
 - **Spec 316 T036 PM4/MPRR wiring — COMPLETE at source/evidence level · 2026-12-13.**
   [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-t036-pm4-wiring-2026-12-13.md).

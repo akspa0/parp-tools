@@ -19,10 +19,13 @@ internal static class DonorArchiveExportSupport
     private static readonly byte[] Magic = "D316"u8.ToArray();
     private static readonly byte[] Sentinel = "ENDS"u8.ToArray();
 
+    // MCSH is deliberately not harvested: the operator does not use it in any
+    // downstream consumer. The signal stays registered for old archives, but new
+    // exports do not emit it.
     private static readonly string[] LkDefaultKinds =
     [
-        "mcvt", "base_height", "mcnr", "mcsh", "mcnk_flags_16", "hole_mask_16",
-        "area_id_16", "wdt_flags", "mcly_texture_ids", "alpha_256",
+        "mcvt", "base_height", "mcnr", "mcnk_flags_16", "hole_mask_16",
+        "area_id_16", "wdt_flags", "mcly_texture_ids", "alpha_256", "mccv_rgb",
         "mtex_texture_paths", "mmdx", "mwmo", "mddf", "modf",
         "liquid_present", "liquid_height", "liquid_type_256",
         "wdl_outer_17", "wdl_inner_16",
@@ -100,7 +103,7 @@ internal static class DonorArchiveExportSupport
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            Console.Error.WriteLine($"donor-archive-export: {e.Message}");
+            Console.Error.WriteLine($"donor-archive-export: {e}");
             return 2;
         }
     }
@@ -310,6 +313,16 @@ internal static class DonorArchiveExportSupport
                 writer.WriteAbsent(map, tileX, tileY, -1, -1, "alpha_256", "float32",
                     [256, 256, 4], sourcePath, sourceSha, "mcal_missing");
         }
+        if (kinds.Contains("mccv_rgb"))
+        {
+            byte[]? mccv = BuildMccv257(chunks);
+            if (mccv is not null)
+                writer.WriteGrid(map, tileX, tileY, "mccv_rgb", "uint8", [257, 257, 3],
+                    mccv, sourcePath, sourceSha);
+            else
+                writer.WriteAbsent(map, tileX, tileY, -1, -1, "mccv_rgb", "uint8",
+                    [257, 257, 3], sourcePath, sourceSha, "mccv_missing");
+        }
         if (kinds.Contains("mtex_texture_paths"))
         {
             byte[] rows = SerializeMtexRows(adt.TextureNames);
@@ -446,6 +459,54 @@ internal static class DonorArchiveExportSupport
     }
 
     /// <summary>
+    /// Assemble every chunk's MCCV vertex colours into the tile-wide 257x257 RGB grid.
+    /// Each chunk's 9x9 outer vertices land on even grid coordinates and its 8x8 inner
+    /// vertices on odd coordinates, matching the transfer's <c>SliceMccv</c>.
+    /// Returns null when no chunk carries MCCV.
+    /// </summary>
+    private static byte[]? BuildMccv257(Dictionary<int, LkMcnkData> chunks)
+    {
+        const int size = 257;
+        var grid = new byte[size * size * 3];
+        bool any = false;
+        for (int index = 0; index < 256; index++)
+        {
+            if (!chunks.TryGetValue(index, out LkMcnkData? chunk) ||
+                chunk.MccvColors is not { Length: >= 580 })
+                continue;
+
+            any = true;
+            int row = index / 16, col = index % 16;
+            int vertex = 0;
+            for (int r = 0; r < 9; r++)
+            {
+                for (int c = 0; c < 9; c++)
+                {
+                    int source = (((row * 16) + (r * 2)) * size + ((col * 16) + (c * 2))) * 3;
+                    WriteRgb(grid, source, chunk.MccvColors, vertex++);
+                }
+                if (r < 8)
+                {
+                    for (int c = 0; c < 8; c++)
+                    {
+                        int source = (((row * 16) + (r * 2) + 1) * size + ((col * 16) + (c * 2) + 1)) * 3;
+                        WriteRgb(grid, source, chunk.MccvColors, vertex++);
+                    }
+                }
+            }
+        }
+        return any ? grid : null;
+    }
+
+    private static void WriteRgb(byte[] grid, int source, byte[] mccv, int vertex)
+    {
+        int offset = vertex * 4;
+        grid[source] = mccv[offset + 2];     // R
+        grid[source + 1] = mccv[offset + 1]; // G
+        grid[source + 2] = mccv[offset];     // B
+    }
+
+    /// <summary>
     /// Decode every chunk's MCAL into the tile-wide 256x256x4 alpha grid. Layer 0 is the
     /// opaque base and is left at 1.0; overlay layers are decoded with the LK profile.
     /// Returns null when no chunk carries MCAL.
@@ -470,7 +531,10 @@ internal static class DonorArchiveExportSupport
                     layer, entry.TextureId, entry.Flags, entry.AlphaOffset, entry.EffectId));
             }
 
-            for (int layer = 1; layer < descriptors.Count; layer++)
+            // The tile-wide grid has four layer slots; a chunk with more than four
+            // MCLY layers must not index past it.
+            int layerCount = Math.Min(descriptors.Count, 4);
+            for (int layer = 1; layer < layerCount; layer++)
             {
                 AdtMcalDecodedLayer? decoded = AdtMcalDecoder.DecodeLayer(
                     chunk.AlphaMapData,
@@ -479,16 +543,22 @@ internal static class DonorArchiveExportSupport
                     useBigAlpha: true,
                     doNotFixAlphaMap: false,
                     AdtMcalDecodeProfile.LichKingStrict);
-                if (decoded is null)
+                if (decoded is null || decoded.AlphaMap.Length < 64 * 64)
                     continue;
                 any = true;
-                for (int y = 0; y < 64; y++)
+                // The tile grid is 256x256 (16x16 pixels per chunk); the native MCAL
+                // block is 64x64, so downsample 4x into the tile grid.
+                for (int y = 0; y < 16; y++)
                 {
-                    int rowBase = ((row * 64) + y) * 256;
-                    for (int x = 0; x < 64; x++)
+                    int rowBase = ((row * 16) + y) * 256;
+                    for (int x = 0; x < 16; x++)
                     {
-                        int target = ((rowBase + (col * 64) + x) * 4) + layer;
-                        grid[target] = decoded.AlphaMap[(y * 64) + x] / 255f;
+                        int sum = 0;
+                        for (int sy = 0; sy < 4; sy++)
+                            for (int sx = 0; sx < 4; sx++)
+                                sum += decoded.AlphaMap[(((y * 4) + sy) * 64) + ((x * 4) + sx)];
+                        int target = ((rowBase + (col * 16) + x) * 4) + layer;
+                        grid[target] = (sum / 16f) / 255f;
                     }
                 }
             }

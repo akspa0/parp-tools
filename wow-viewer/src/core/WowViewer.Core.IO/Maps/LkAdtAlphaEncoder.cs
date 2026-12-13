@@ -96,14 +96,19 @@ public static class LkAdtAlphaEncoder
             throw new ArgumentOutOfRangeException(nameof(chunkCol));
 
         var alpha = new byte[ChunkAlphaSize * ChunkAlphaSize];
-        int baseY = chunkRow * ChunkAlphaSize;
-        int baseX = chunkCol * ChunkAlphaSize;
+        // The tile grid is 256x256: each chunk owns a 16x16 block, upsampled 4x to
+        // the native 64x64 MCAL block.
+        const int TilePixelsPerChunk = TileAlphaSize / 16;
+        int baseY = chunkRow * TilePixelsPerChunk;
+        int baseX = chunkCol * TilePixelsPerChunk;
         for (int y = 0; y < ChunkAlphaSize; y++)
         {
-            int rowBase = ((baseY + y) * TileAlphaSize) + baseX;
+            int srcY = baseY + (y / (ChunkAlphaSize / TilePixelsPerChunk));
+            int rowBase = (srcY * TileAlphaSize) + baseX;
             for (int x = 0; x < ChunkAlphaSize; x++)
             {
-                float value = tileAlpha[((rowBase + x) * 4) + layer];
+                int srcX = x / (ChunkAlphaSize / TilePixelsPerChunk);
+                float value = tileAlpha[((rowBase + srcX) * 4) + layer];
                 alpha[(y * ChunkAlphaSize) + x] =
                     (byte)Math.Clamp((int)MathF.Round(value * 255f), 0, 255);
             }

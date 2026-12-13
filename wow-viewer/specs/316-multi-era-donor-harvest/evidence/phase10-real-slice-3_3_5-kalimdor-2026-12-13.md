@@ -62,8 +62,9 @@
 
 - Two tiles only; this is a bounded slice, not the full harvest.
 - `mcsh` is recorded absent on the real Kalimdor ADT with `mcsh_size_504`: the reader's
-  `sizeMcsh − 8` yields 504 bytes, not the expected 512. The gate fails closed rather than
-  fabricating a shadow map. The MCSH size convention for this client needs a follow-up.
+  `sizeMcsh − 8` yields 504 bytes, not the expected 512. **Operator directive
+  (2026-12-13): MCSH is not a signal we use; it is now dropped from the default harvest
+  entirely.** No follow-up is needed.
 - `Kalimdor_0_0` carries no MCCV, no MCAL and no MDDF/MODF placements, so those lanes are
   not exercised by this tile. The A8/A9 receipts cover the carrying code; a textured tile
   with placements is still needed for a full-lane gate proof.

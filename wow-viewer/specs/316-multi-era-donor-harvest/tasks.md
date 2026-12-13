@@ -190,9 +190,13 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
       errors. [Receipt](evidence/phase8-us5-mcal-alpha-2026-12-13.md). **A8 landed the
       MDDF/MODF/MTEX ragged lanes and the transfer carries them** (T045). **A2 gate now
       passes on the terrain/base/normals/liquid lanes** (T036 receipt: 3092 written, 0
-      failed, 518 absent-with-reason, `verify --no-source-reads` `ok:true`). **Remaining:**
-      the MCCV/MCLY/MCAL/placement lanes are carried but not yet gate-proven on a textured
-      tile (needs a real harvested tile, operator-owned).
+      failed, 518 absent-with-reason, `verify --no-source-reads` `ok:true`). **MCCV is now
+      harvested and gate-proven on a real Northrend tile** (2026-12-13): `mccv_rgb` was
+      missing from the exporter entirely; `BuildMccv257` now writes the 257×257 grid, and
+      `Northrend_20_20` transfers with `mccv=true`, `mcal=true`, `placements=true`
+      (757 MDDF / 1 MODF), A2 gate 1548/1548.
+      [Receipt](evidence/phase10-mccv-northrend-2026-12-13.md). **MCSH is dropped from the
+      default harvest** (operator directive: not a signal we use).
 - [x] T036 [US5] Wire the PM4/MPRR terrain-recovery lane (315 A3, Spec 306) as the donor source
       for tiles the ADT corpora cannot supply (e.g. `22_49`); PM4 provenance recorded per tile.
       **Landed 2026-12-13:** `donor-archive-transfer --pm4 <dir>` falls back to

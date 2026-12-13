@@ -58,7 +58,9 @@ public sealed class LkAdtAlphaEncoderTests
         const int chunkRow = 1;
         const int chunkCol = 2;
         const int layer = 1;
-        int source = ((((chunkRow * 64) + 5) * 256) + ((chunkCol * 64) + 7)) * 4 + layer;
+        // The tile grid is 256x256: each chunk owns a 16x16 block, so chunk-local
+        // pixel (5,7) maps to tile pixel (chunkRow*16 + 5/4, chunkCol*16 + 7/4).
+        int source = ((((chunkRow * 16) + (5 / 4)) * 256) + ((chunkCol * 16) + (7 / 4))) * 4 + layer;
         tileAlpha[source] = 0.25f;
 
         byte[] alpha = LkAdtAlphaEncoder.SliceChunkAlpha(tileAlpha, chunkRow, chunkCol, layer);
