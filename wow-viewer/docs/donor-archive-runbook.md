@@ -13,6 +13,10 @@ uv sync
 uv run python -c "import tensorstore, zarr, pyarrow; print('ok')"
 ```
 
+Zarr chunks are written with `gzip` level 4 (`codecs: [bytes, gzip]`). The Python
+plain-file reader and the C# `DonorZarrArray` both decode it; no extra dependency is
+needed.
+
 The C# exporter is built with:
 
 ```powershell

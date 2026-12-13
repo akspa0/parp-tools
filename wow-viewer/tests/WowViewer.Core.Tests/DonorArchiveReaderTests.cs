@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Text.Json;
 using WowViewer.Core.IO.Maps;
 
@@ -6,10 +7,18 @@ namespace WowViewer.Core.Tests;
 
 public sealed class DonorArchiveReaderTests
 {
-    private static string WriteArray(string root, long[] shape, int[] chunkShape, string dataType)
+    private static string WriteArray(
+        string root, long[] shape, int[] chunkShape, string dataType, bool gzip = false)
     {
         string path = Path.Combine(root, "array");
         Directory.CreateDirectory(path);
+        object[] codecs = gzip
+            ?
+            [
+                new { name = "bytes", configuration = new { endian = "little" } },
+                new { name = "gzip", configuration = new { level = 4 } },
+            ]
+            : [new { name = "bytes", configuration = new { endian = "little" } }];
         var metadata = new
         {
             zarr_format = 3,
@@ -26,7 +35,7 @@ public sealed class DonorArchiveReaderTests
                 name = "default",
                 configuration = new { separator = "/" },
             },
-            codecs = new[] { new { name = "bytes", configuration = new { endian = "little" } } },
+            codecs,
         };
         File.WriteAllText(
             Path.Combine(path, "zarr.json"),
@@ -51,6 +60,35 @@ public sealed class DonorArchiveReaderTests
             DonorZarrArray array = DonorZarrArray.Open(path);
             Assert.Equal([4L, 4L, 4L, 4L], array.Shape);
             Assert.Equal([1, 1, 4, 4], array.ChunkShape);
+            float[] values = Assert.IsType<float[]>(array.ReadPrefix([1, 2]));
+            Assert.Equal(16, values.Length);
+            Assert.Equal(0.5f, values[0]);
+            Assert.Equal(15.5f, values[15]);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ReadPrefix_DecodesGzipChunk()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"donor-gzip-{Guid.NewGuid():N}");
+        try
+        {
+            string path = WriteArray(root, [4, 4, 4, 4], [1, 1, 4, 4], "float32", gzip: true);
+            string chunkPath = Path.Combine(path, "c", "1", "2", "0", "0");
+            Directory.CreateDirectory(Path.GetDirectoryName(chunkPath)!);
+            var raw = new byte[16 * 4];
+            for (int i = 0; i < 16; i++)
+                BinaryPrimitives.WriteSingleLittleEndian(raw.AsSpan(i * 4, 4), i + 0.5f);
+            using (FileStream file = File.Create(chunkPath))
+            using (var gzip = new GZipStream(file, CompressionLevel.Optimal))
+                gzip.Write(raw);
+
+            DonorZarrArray array = DonorZarrArray.Open(path);
             float[] values = Assert.IsType<float[]>(array.ReadPrefix([1, 2]));
             Assert.Equal(16, values.Length);
             Assert.Equal(0.5f, values[0]);

@@ -9,6 +9,7 @@ little-endian data. Sharded, compressed or transformed chunks raise
 
 from __future__ import annotations
 
+import gzip
 import json
 from pathlib import Path
 from typing import Any
@@ -73,13 +74,21 @@ class PlainZarrArray:
             raise UnsupportedZarrFeatureError(f"{self.path}: chunk_key_encoding {encoding.get('name')!r}")
         self.separator = str(encoding.get("configuration", {}).get("separator", "/"))
         codecs = metadata.get("codecs", [])
-        if len(codecs) != 1 or codecs[0].get("name") != "bytes":
+        if not codecs or codecs[0].get("name") != "bytes":
             raise UnsupportedZarrFeatureError(
-                f"{self.path}: only a single 'bytes' codec is supported, got {codecs!r}"
+                f"{self.path}: the first codec must be 'bytes', got {codecs!r}"
             )
         endian = codecs[0].get("configuration", {}).get("endian", "little")
         if endian != "little":
             raise UnsupportedZarrFeatureError(f"{self.path}: endian {endian!r}")
+        self.compression: str | None = None
+        for codec in codecs[1:]:
+            name = codec.get("name")
+            if name != "gzip":
+                raise UnsupportedZarrFeatureError(
+                    f"{self.path}: unsupported compression codec {name!r}"
+                )
+            self.compression = "gzip"
         self.fill_value = metadata.get("fill_value", 0)
         self.attrs: dict[str, Any] = dict(metadata.get("attributes") or {})
 
@@ -108,6 +117,8 @@ class PlainZarrArray:
         if not path.exists():
             return np.full(self.chunk_shape, self.fill_value, dtype=self.dtype)
         data = path.read_bytes()
+        if self.compression == "gzip":
+            data = gzip.decompress(data)
         expected = int(np.prod(self.chunk_shape, dtype=np.int64)) * self.dtype.itemsize
         if len(data) != expected:
             raise ZarrMetadataError(

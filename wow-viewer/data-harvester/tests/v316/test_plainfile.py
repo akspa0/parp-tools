@@ -11,7 +11,10 @@ import tensorstore as ts
 from harvester.v316.plainfile import PlainZarrArray, UnsupportedZarrFeatureError
 
 
-def _open_ts(path: Path, shape, chunk_shape, dtype="float32"):
+def _open_ts(path: Path, shape, chunk_shape, dtype="float32", compression=False):
+    codecs = [{"name": "bytes", "configuration": {"endian": "little"}}]
+    if compression:
+        codecs.append({"name": "gzip", "configuration": {"level": 4}})
     spec = {
         "driver": "zarr3",
         "kvstore": {"driver": "file", "path": path.as_posix() + "/"},
@@ -22,7 +25,7 @@ def _open_ts(path: Path, shape, chunk_shape, dtype="float32"):
                 "configuration": {"chunk_shape": list(chunk_shape)},
             },
             "data_type": dtype,
-            "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}],
+            "codecs": codecs,
         },
     }
     return ts.open(spec, create=True, open=True).result()
@@ -55,6 +58,19 @@ def test_uint8_presence_round_trip(tmp_path: Path) -> None:
     reader = PlainZarrArray(path)
     assert int(reader.read((2, 1, 3))) == 1
     assert int(reader.read((0, 0, 0))) == 0
+
+
+def test_gzip_level4_chunk_round_trip(tmp_path: Path) -> None:
+    """The store writes gzip level 4; the plain-file reader must decode it."""
+    path = tmp_path / "arr"
+    array = _open_ts(path, (4, 4, 4, 4), (1, 1, 4, 4), compression=True)
+    values = np.arange(16, dtype=np.float32).reshape(4, 4)
+    array[1, 2].write(values).result()
+
+    reader = PlainZarrArray(path)
+    assert reader.compression == "gzip"
+    assert np.array_equal(reader.read_prefix((1, 2)), values)
+    assert np.array_equal(reader.read_region((0, 0, 0, 0), (4, 4, 4, 4))[1, 2], values)
 
 
 def test_unsupported_codec_rejected(tmp_path: Path) -> None:

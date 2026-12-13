@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Text.Json;
 
 namespace WowViewer.Core.IO.Maps;
@@ -13,14 +14,18 @@ public sealed class DonorZarrArray
 {
     private readonly string _path;
     private readonly string _separator;
+    private readonly string? _compression;
 
-    private DonorZarrArray(string path, long[] shape, int[] chunkShape, string dataType, string separator)
+    private DonorZarrArray(
+        string path, long[] shape, int[] chunkShape, string dataType, string separator,
+        string? compression)
     {
         _path = path;
         Shape = shape;
         ChunkShape = chunkShape;
         DataType = dataType;
         _separator = separator;
+        _compression = compression;
     }
 
     public long[] Shape { get; }
@@ -52,13 +57,21 @@ public sealed class DonorZarrArray
             encoding.TryGetProperty("configuration", out JsonElement configuration) &&
             configuration.TryGetProperty("separator", out JsonElement separatorElement))
             separator = separatorElement.GetString() ?? "/";
+        string? compression = null;
         if (root.TryGetProperty("codecs", out JsonElement codecs))
         {
             JsonElement[] list = codecs.EnumerateArray().ToArray();
-            if (list.Length != 1 || list[0].GetProperty("name").GetString() != "bytes")
-                throw new InvalidDataException($"{path}: only a single 'bytes' codec is supported");
+            if (list.Length == 0 || list[0].GetProperty("name").GetString() != "bytes")
+                throw new InvalidDataException($"{path}: the first codec must be 'bytes'");
+            foreach (JsonElement codec in list.Skip(1))
+            {
+                string? name = codec.GetProperty("name").GetString();
+                if (name != "gzip")
+                    throw new InvalidDataException($"{path}: unsupported compression codec {name}");
+                compression = "gzip";
+            }
         }
-        return new DonorZarrArray(path, shape, chunkShape, dataType, separator);
+        return new DonorZarrArray(path, shape, chunkShape, dataType, separator, compression);
     }
 
     public Array ReadPrefix(int[] prefix)
@@ -84,6 +97,14 @@ public sealed class DonorZarrArray
         if (!File.Exists(chunkPath))
             return CreateFilled(count);
         byte[] data = File.ReadAllBytes(chunkPath);
+        if (_compression == "gzip")
+        {
+            using var input = new MemoryStream(data);
+            using var gzip = new GZipStream(input, CompressionMode.Decompress);
+            using var output = new MemoryStream();
+            gzip.CopyTo(output);
+            data = output.ToArray();
+        }
         int itemsize = Itemsize(DataType);
         if (data.Length != count * itemsize)
             throw new InvalidDataException(

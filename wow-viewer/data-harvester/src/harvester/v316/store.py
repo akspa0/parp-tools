@@ -54,6 +54,12 @@ from .verify import VerificationResult, summarize_verification, verify_frame
 
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
+#: Zarr v3 chunk compression. gzip level 4 is TensorStore-native and decodable by
+#: .NET ``GZipStream`` and Python ``gzip`` with no extra dependency. The operator
+#: directive is "data compression, but only at level 4".
+COMPRESSION_CODEC = "gzip"
+COMPRESSION_LEVEL = 4
+
 
 class ArchiveContainmentError(ValueError):
     """The archive root is outside the allowed roots (exit code 2)."""
@@ -429,7 +435,13 @@ class DonorArchiveStore:
                     "configuration": {"chunk_shape": list(chunk_shape)},
                 },
                 "data_type": dtype,
-                "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}],
+                "codecs": [
+                    {"name": "bytes", "configuration": {"endian": "little"}},
+                    {
+                        "name": COMPRESSION_CODEC,
+                        "configuration": {"level": COMPRESSION_LEVEL},
+                    },
+                ],
                 "attributes": attributes,
             },
         }
