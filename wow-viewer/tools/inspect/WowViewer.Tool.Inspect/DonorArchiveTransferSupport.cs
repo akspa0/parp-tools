@@ -130,6 +130,10 @@ internal static class DonorArchiveTransferSupport
                     float[]? baseSignal = ReadChunk<float>(archive, revId, map, "base_height", tileX, tileY, index);
                     baseHeight = baseSignal is { Length: > 0 } ? baseSignal[0] : 0f;
                 }
+                // A zero MCNR is not a unit normal and fails the A2 gate. When the
+                // archive has no normals, write the neutral up-normal instead.
+                if (normals.Length != 448)
+                    normals = NeutralNormals();
                 byte[] shadow = ReadChunk<byte>(archive, revId, map, "mcsh", tileX, tileY, index) ?? [];
                 byte[]? liquidPresent = ReadChunk<byte>(archive, revId, map, "liquid_present", tileX, tileY, index);
                 float[]? liquidHeight = ReadChunk<float>(archive, revId, map, "liquid_height", tileX, tileY, index);
@@ -266,6 +270,15 @@ internal static class DonorArchiveTransferSupport
         int tileX, int tileY, int chunk) where T : struct
     {
         return DonorArchiveReader.ReadChunkSignal(archive, revId, map, kind, tileX, tileY, chunk) as T[];
+    }
+
+    /// <summary>145 up-normals (0,0,127) plus the 13-byte MCNR padding.</summary>
+    private static byte[] NeutralNormals()
+    {
+        var normals = new byte[448];
+        for (int i = 0; i < 145; i++)
+            normals[(i * 3) + 2] = 127;
+        return normals;
     }
 
     /// <summary>

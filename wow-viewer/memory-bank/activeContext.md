@@ -29,11 +29,18 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   `pm4/<build>/provenance.parquet`. Two transfer defects fixed en route: the `base_height`
   signal (MCNK `+0x70`) is now carried, and
   [`DonorArchiveReader.ReadChunkSignal`](../src/core/WowViewer.Core.IO/Maps/DonorArchiveReader.cs)
-  slices one chunk out of the whole-tile Zarr chunk. Verified: `pytest tests/v316` 110/110,
-  solution build 0 errors, focused C# 62/62; PM4-sourced tile `0_0` valid (308,372 bytes,
-  256 chunks) with a provenance row; archive tile `0_1` preserves base heights `0/3/6` and
-  distinct chunk heights. **Open:** real-archive CLI parity and live viewer proof
-  operator-owned; T035's full A2 gate on the transfer output remains.
+  slices one chunk out of the whole-tile Zarr chunk. En route fixes: ragged frames now
+  ingest through the stream, liquid heights are finite, missing MCNR falls back to the
+  neutral up-normal. Verified: `pytest tests/v316` 111/111, solution build 0 errors,
+  focused C# 62/62; PM4-sourced tile `0_0` valid (308,372 bytes, 256 chunks) with a
+  provenance row; archive tile `0_1` preserves base heights `0/3/6` and distinct chunk
+  heights. **Independent audit passed:** PM4 terrain byte-identical to the exporter
+  output, archive terrain byte-identical to the archive arrays, provenance row ==
+  sidecar == PM4 digest. **A2 gate passed:** 3092 written / 0 failed / 518
+  absent-with-reason, `verify --no-source-reads` `ok:true`. **Open:** the
+  MCCV/MCLY/MCAL/placement lanes are carried but not yet gate-proven on a textured tile
+  (real harvested tile, operator-owned); real-archive CLI parity and live viewer proof
+  operator-owned.
 
 - **Spec 316 A9 liquid lane — COMPLETE at source/evidence level · 2026-12-13.**
   [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-a9-liquid-2026-12-13.md).

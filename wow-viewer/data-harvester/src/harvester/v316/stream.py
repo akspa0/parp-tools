@@ -21,7 +21,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, BinaryIO
 
-from .contracts import STREAM_VERSION, get_signal_spec
+from .contracts import STREAM_VERSION, SignalForm, get_signal_spec
 
 MAGIC = b"D316"
 SENTINEL = b"ENDS"
@@ -162,7 +162,9 @@ def validate_header(header: dict[str, Any], payload: bytes) -> None:
                 raise StreamProtocolError(
                     f"dtype {header['dtype']!r} does not match {spec.kind} ({spec.dtype})"
                 )
-            if tuple(shape) != spec.payload_shape:
+            # A8 ragged frames carry ``[row_count, row_bytes]``; their structure is
+            # validated by verify._check_ragged_structural, not by a dense shape.
+            if spec.form is not SignalForm.RAGGED and tuple(shape) != spec.payload_shape:
                 raise StreamProtocolError(
                     f"shape {tuple(shape)} does not match {spec.kind} ({spec.payload_shape})"
                 )

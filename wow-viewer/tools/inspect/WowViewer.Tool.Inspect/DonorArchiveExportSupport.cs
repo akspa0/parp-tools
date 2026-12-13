@@ -338,7 +338,9 @@ internal static class DonorArchiveExportSupport
 
     /// <summary>
     /// Flatten a chunk's MH2O/MCLQ layers into the 9x9 (81-cell) liquid grid.
-    /// Absent cells are present=0, height=NaN, type=0.
+    /// Absent cells are present=0, height=0, type=0. Heights must stay finite:
+    /// the A2 gate rejects NaN payloads, and ``liquid_present`` already marks
+    /// which cells are real.
     /// </summary>
     private static (byte[] Present, float[] Heights, byte[] Types) BuildLiquidCells(
         AdtLiquidChunk? liquid)
@@ -346,7 +348,6 @@ internal static class DonorArchiveExportSupport
         var present = new byte[81];
         var heights = new float[81];
         var types = new byte[81];
-        Array.Fill(heights, float.NaN);
         if (liquid is not { Layers.Count: > 0 })
             return (present, heights, types);
 

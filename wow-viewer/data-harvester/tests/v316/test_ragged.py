@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import struct
 from pathlib import Path
 
 from harvester.v316.store import DonorArchiveStore
-from harvester.v316.stream import Frame
+from harvester.v316.stream import SENTINEL, Frame, encode_frame, read_frames
 from harvester.v316.verify import verify_archive
 from tests.v316.fixtures import frame_for
 
@@ -58,3 +59,20 @@ def test_ragged_frames_round_trip(
     result = verify_archive(archive_root, rev.rev_id)
     assert result["ok"] is True
     assert result["source_reads"] == 0
+
+
+def test_ragged_frame_survives_stream_round_trip() -> None:
+    """The CLI ingest path (read_frames) must accept ragged frames.
+
+    Regression: validate_header compared every supported kind's shape to
+    ``payload_shape``, which raises for ragged kinds, so a real ragged frame
+    could never be ingested through the stream even though the store handled it.
+    """
+    payload = _ragged_payload(2, 36, bytes(range(72)))
+    header, payload = frame_for("mddf", payload, dtype="bytes", shape=(2, 36))
+    stream = io.BytesIO(encode_frame(header, payload) + SENTINEL)
+
+    frames = list(read_frames(stream))
+    assert len(frames) == 1
+    assert frames[0].kind == "mddf"
+    assert frames[0].payload == payload
