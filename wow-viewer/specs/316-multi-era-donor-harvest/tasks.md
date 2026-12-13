@@ -273,6 +273,28 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
       `metadata/<build>/tileset_map.parquet` and fails closed with
       `tileset_map_missing`. [Receipt](evidence/phase10-signal-completeness-2026-12-13.md)
 
+## Phase 11 — A12 signal right-sizing (2026-12-13 operator directive)
+
+- [ ] T050 [A12] Add the required/deferred classification to
+      `data-harvester/src/harvester/v316/contracts.py`: `REQUIRED_KINDS` (30),
+      `DERIVED_OPTIONAL_KINDS` (4), `DEFERRED_KINDS` (31), and a `required` flag on
+      `SignalSpec`. The registry stays the single authority; no kind is removed.
+      Contract: [contracts/signal-requirements.md](contracts/signal-requirements.md).
+- [ ] T051 [A12] Update `coverage.py` to report `present` / `recorded-absent` /
+      `deferred` / `not-harvested`, with the required set as the gap baseline; add a
+      test that a deferred kind is not a gap and a required kind with no rows is.
+- [ ] T052 [A12] Exporter: `--kinds required` becomes the default (required set),
+      `--kinds all` keeps the full set; `raw_adt` becomes default-on for ADTs while
+      `raw_wdt`/`raw_wdl` stay opt-in. Update the summary `by_kind`/`absent` output.
+- [ ] T053 [A12] Implement the real minimap harvest lane (`minimap_rgb` from the
+      client BLP) because correlation and the atlas require it and no lane writes it
+      today; add a bounded test and a CLI verb.
+- [ ] T054 [A12] End-to-end proof on a real tile: `--kinds required` export → ingest →
+      finalize → `verify --no-source-reads` → `coverage` shows 31 `deferred` and 0
+      required `not-harvested`. Operator-owned run; receipt required.
+- [ ] T055 [A12] Sync `data-model.md` §13.10, `quickstart.md` §12, `spec.md` A12,
+      `STATUS.md` and the memory bank with the landed classification.
+
 ## Dependencies
 
 - Phase 2 blocks all user stories (store + stream + A2 gate + addressing).

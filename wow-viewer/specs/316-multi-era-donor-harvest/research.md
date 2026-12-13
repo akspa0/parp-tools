@@ -385,6 +385,33 @@ success criterion 2 names the < 1 s p95 gate explicitly.
 
 ---
 
+## R17 — Consumer-driven signal requirements (A12)
+
+**Decision.** The required signal set is derived from the current consumers, not from
+the v50/v60 catalogs. Required = 30 kinds (terrain, textures/layers, liquid, WDL,
+`minimap_rgb`, placements, PM4, raw custody); derived-optional = 4 (`mcly_tileset_ids`,
+`mddf_mask`, `modf_mask`, `object_mask`); deferred = 31 (loss/weight masks, object
+occlusion chain, object-sieve rows, minimap extras, `texture_png`, WDL presence grids,
+`mcsh`, `raw_chunk`, `shadow_mask`). Full table and per-consumer evidence:
+[`contracts/signal-requirements.md`](contracts/signal-requirements.md).
+
+**Rationale.** The v50/v60 catalogs were built for large-corpus ML training. The
+current work is donor-tile restoration: the transfer reads 17 kinds, correlation reads
+6, the atlas reads 2, and the PM4 fallback reads 3. Harvesting the other 31 kinds
+costs storage and run time for data no current consumer reads. The operator's
+directive is explicit: "we are doing different work than last time; we have less need
+for lots of data."
+
+**Alternatives considered.** Keep the full catalog as required (rejected: it makes
+every deferred kind a permanent coverage gap and inflates the harvest). Drop the
+deferred kinds from the registry (rejected: a future ML lane may want them; keeping
+them registered with `deferred` status preserves the option at no harvest cost).
+
+**Consequence.** `coverage.py` gains a `deferred` state; only a required kind with no
+rows is `not-harvested`. `--kinds required` becomes the exporter default.
+
+---
+
 ## Open items carried into `tasks.md` (not resolved here)
 
 | Item | Why it stays open | Who closes it |

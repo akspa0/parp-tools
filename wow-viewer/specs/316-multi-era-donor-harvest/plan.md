@@ -20,9 +20,10 @@ retained for lossless round-trips. The archive pre-computes cross-map MCVT + WDL
 all 8 D4 transforms with fitted Z scale, aggregated into coherent **paste blocks** so Spec 315's
 macro-paste discovery queries the store instead of re-scanning archives. Embedding-Gemma vectors
 index cell-shape, tile-shape, texture and minimap descriptors for sub-second candidate ranking that
-never overrides an exact match. The signal corpus is the union of the v50.1 and v60 catalogs plus the
-loss/weight masks stored as data, DBC-resolved names, and PNG-decoded tileset and object textures for
-downstream segmentation work.
+never overrides an exact match. **Amendment A12 (2026-12-13) right-sizes the signal corpus for the
+current restoration work:** 30 required kinds, 4 derived-optional, and 31 deferred ML-only kinds
+(the old v50/v60 loss/weight masks, object-occlusion chain and object-sieve rows). The full catalog
+stays registered as the historical baseline; it is no longer the required set.
 
 ## Operator Intent Check
 
@@ -228,6 +229,43 @@ into ≤10-step task groups.
    parity against the direct-from-client reference, and the Spec 315 gates unchanged. Gate: zero
    source reads; byte parity for the pinned revision.
 
+## Phase 11 — Signal right-sizing (Amendment A12, 2026-12-13)
+
+**Why.** The v50/v60 catalogs were the completeness baseline for a different job
+(large-corpus ML training). The current work is donor-tile restoration and consumes a
+much smaller set. Phase 11 makes that split explicit in code, coverage and the
+exporter, so the remaining harvest is bounded by what the pipeline actually reads.
+
+**Inputs.** [`contracts/signal-requirements.md`](contracts/signal-requirements.md)
+(required / derived-optional / deferred, with consumer evidence), research R17,
+[`data-model.md`](data-model.md) §13.10.
+
+**Technical approach.**
+
+1. `contracts.py` gains a `required` flag (or a `REQUIRED_KINDS` set) and a
+   `DEFERRED_KINDS` set; the registry stays the single authority.
+2. `coverage.py` reports `present` / `recorded-absent` / `deferred` /
+   `not-harvested`; only a required kind with no rows is a gap.
+3. `DonorArchiveExportSupport` gains `--kinds required` (new default) and keeps
+   `--kinds all`; `raw_adt` becomes default-on for ADTs, `raw_wdt`/`raw_wdl` stay
+   opt-in.
+4. A real minimap harvest lane (`minimap_rgb` from the client BLP) is added because
+   the correlation and atlas lanes require it and no lane writes it today.
+5. `data-model.md` §13.10 and `quickstart.md` record the reduced harvest command and
+   the new coverage semantics.
+
+**Gates.**
+
+- `coverage` on a real revision: 31 deferred kinds reported `deferred`, 0 required
+  kinds `not-harvested` (or each named absent with a reason).
+- `donor-archive-export --kinds required` emits every required kind the source tile
+  carries; the A2/A8/A9 complete-tile gates are unchanged.
+- `pytest tests/v316` green, including a new coverage-semantics test.
+
+**Out of scope.** The deferred ML-only kinds (object-occlusion chain, loss/weight
+masks, object-sieve library rows, `texture_png`, `raw_chunk`) are not implemented in
+this phase; they stay registered and reported as `deferred`.
+
 ## Verification Gate (spec 316 Amendment A2 — verified data only)
 
 Every ingest path runs the A2 verification gate before a signal is written; a failure records
@@ -263,6 +301,12 @@ absent-with-reason counts with named evidence.
 | **FR08** | DBC-enriched metadata: texture ids, alpha layer semantics, area ids, liquid types, map/light references resolved to names | research R11; [`data-model.md`](data-model.md) §8; [`contracts/addressing.md`](contracts/addressing.md) §5 | Unresolved-id report per revision; `resolver` recorded per row |
 | **FR09** | TensorStore + Zarr v3 driver run in Python under `data-harvester/`; **no C# TensorStore plugin**; C# frozen readers stream records; embedding-Gemma fine-tuning per the unsloth guide against the operator's on-disk library; GPU runs operator-owned | research R10, R13; Project Structure; [`contracts/ingest.md`](contracts/ingest.md) §1 | Zero TensorStore references in C#; receipt records the process boundary |
 | **FR10** | Existing readers/writers stay frozen; the archive is a new layer above them; embedding work under `data-harvester/`; harvest CLIs that decode client formats stay in `tools/` and stream to the store | Project Structure; Constraints | Frozen-file check in the receipt; no reader/writer diff |
+
+**FR07 re-scope (A12).** FR07's "complete corpus" is now the **required set** in
+[`contracts/signal-requirements.md`](contracts/signal-requirements.md) (30 kinds), not
+the full v50/v60 catalog. The 31 deferred kinds stay registered and are reported as
+`deferred`, not as coverage gaps. Phase 11 implements the classification, the coverage
+semantics, the `--kinds required` exporter default and the missing `minimap_rgb` lane.
 
 ## Complexity Tracking
 

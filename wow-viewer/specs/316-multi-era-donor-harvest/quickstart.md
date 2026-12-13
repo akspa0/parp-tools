@@ -248,6 +248,39 @@ output).
 
 ---
 
+## 12. Right-sized harvest (Amendment A12)
+
+The current restoration work needs 30 required kinds, not the full v50/v60 catalog.
+The exporter default is now `--kinds required`; `--kinds all` keeps the old full-set
+behaviour. Full table: [`contracts/signal-requirements.md`](contracts/signal-requirements.md).
+
+```powershell
+# Required set only (the default for restoration work)
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect/WowViewer.Tool.Inspect.csproj -c Debug -- `
+  donor-archive-export `
+  --client-root $ClientRoot `
+  --build-id 3_3_5 `
+  --maps all `
+  --kinds required `
+  --source auto `
+  --out-frames wow-viewer/output/tmp/donor316/export-3_3_5.d316 `
+  --out-summary wow-viewer/output/tmp/donor316/export-3_3_5.json
+```
+
+Coverage now reports four states:
+
+```powershell
+uv run python scripts/v316_dataset.py coverage `
+  --archive ../output/zarr/donor-archive --rev-id $RevId
+```
+
+- `present` / `recorded-absent` — as before.
+- `deferred` — a registered kind outside the required set; **not a gap**.
+- `not-harvested` — a **required** kind with no rows; this is the only gap state.
+
+`raw_adt` is default-on for ADTs (A2 ground truth). `raw_wdt`/`raw_wdl` stay opt-in
+because a whole WDT can exceed the 512 MiB frame cap.
+
 ## Operator-owned runs (prepared, never executed by the agent)
 
 | Run | Why operator-owned |

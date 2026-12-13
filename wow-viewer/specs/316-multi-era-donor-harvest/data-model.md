@@ -536,6 +536,27 @@ Every signal the v50.1/v60 plans defined, mapped to a 316 kind. `presence` is th
 | `minimap_rgb_1024` | only some eras ship the 1024² authored minimap | recorded absent with reason per tile |
 | Alpha-preserving PNG alpha | `BlpRgbReader` strips alpha (285 R7) | `has_alpha` measured per texture; no alpha fidelity claimed until measured (research R12) |
 
+### 13.10 Required vs deferred signal set (Amendment A12, 2026-12-13)
+
+The §13.1–§13.8 tables remain the historical v50/v60 mapping. For the current
+donor-tile restoration work the **required** set is much smaller; the rest is
+**deferred** (registered, not harvested, not a coverage gap). Full consumer evidence:
+[`contracts/signal-requirements.md`](contracts/signal-requirements.md).
+
+| Tier | Count | Kinds |
+|---|---|---|
+| Required | 30 | `mcvt`, `base_height`, `mcnr`, `height_257`, `normal_xyz`, `mcnk_flags_16`, `hole_mask_16`, `area_id_16`, `wdt_flags`, `mfbo_flight_bounds`, `mcrf`, `mcly_texture_ids`, `mcly_layer_mask`, `alpha_256`, `mccv_rgb`, `mtex_texture_paths`, `mmdx`, `mwmo`, `liquid_present`, `liquid_height`, `liquid_type_256`, `liquid_instances`, `wdl_outer_17`, `wdl_inner_16`, `minimap_rgb`, `mddf`, `modf`, `pm4_mprr`, `pm4_mprl`, `pm4_provenance`, `raw_adt`, `raw_wdl`, `raw_wdt` |
+| Derived-optional | 4 | `mcly_tileset_ids`, `mddf_mask`, `modf_mask`, `object_mask` |
+| Deferred | 31 | `ground_intent_height_257`, `signal_class`, `surviving_height_levels`, `terrain_shadow_256`, `normal_mask`, `mcnr_mask_257`, `weight_257`, `terrain_valid_mask_257`, `object_presence_257`, `object_filtered_mask`, `object_precise_mask`, `object_instance_mask`, `object_geometry_visible_mask_257`, `object_geometry_visible_source_257`, `object_geometry_visible_instance_257`, `object_contamination_mask_256`, `object_instance_id_256`, `object_roof_mask`, `object_roof_confidence`, `minimap_rgb_1024`, `minimap_rgb_authored`, `minimap_raw`, `texture_png`, `wdl_outer_present`, `wdl_inner_present`, `mcsh`, `raw_chunk`, `shadow_mask` |
+
+**Coverage states.** `present` / `recorded-absent` / `deferred` / `not-harvested`.
+Only a **required** kind with no rows is `not-harvested` (a gap). A deferred kind is
+reported as `deferred` and is not a gap.
+
+**Exporter default.** `--kinds required` emits the required set; `--kinds all` keeps
+the full-set behaviour. `raw_adt` is default-on for ADTs; `raw_wdt`/`raw_wdl` stay
+opt-in (whole-WDT size).
+
 ---
 
 ## Entity relationship summary
