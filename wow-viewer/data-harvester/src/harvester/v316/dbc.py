@@ -37,6 +37,9 @@ DBC_SCHEMA = pa.schema(
         ("id", pa.int32()),
         ("name", pa.string()),
         ("parent_id", pa.int32()),
+        # AreaTable field 1 is ContinentID (the map the area belongs to). Other
+        # tables leave it at -1 so the column is uniform across every table.
+        ("map_id", pa.int32()),
         ("extra", pa.string()),
         ("source_dbc_sha256", pa.string()),
         ("resolver", pa.string()),
@@ -89,12 +92,20 @@ def read_table(path: Path, table: str) -> DbcTable:
         row_id = struct.unpack_from("<I", record, 0)[0]
         name_offset = struct.unpack_from("<I", record, 4)[0]
         parent_id = struct.unpack_from("<I", record, 8)[0] if field_count >= 3 else 0
+        # AreaTable field 1 is ContinentID; every other table's field 1 is not a
+        # map id (Map.dbc field 1 is the directory string offset), so it stays -1.
+        map_id = (
+            struct.unpack_from("<I", record, 4)[0]
+            if table == "AreaTable" and field_count >= 2
+            else -1
+        )
         rows.append(
             {
                 "table": table,
                 "id": int(row_id),
                 "name": _string(strings, name_offset),
                 "parent_id": int(parent_id),
+                "map_id": int(map_id),
                 "extra": "",
                 "source_dbc_sha256": hashlib.sha256(data).hexdigest(),
                 "resolver": "WDBC",

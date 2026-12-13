@@ -6,6 +6,9 @@ using System.Text.Json;
 using WowViewer.Core.IO.Files;
 using WowViewer.Core.IO.Maps;
 using WowViewer.Core.Maps;
+using WowViewer.Core.PM4.Models;
+using WowViewer.Core.PM4.Research;
+using WowViewer.Core.PM4.Services;
 
 namespace WowViewer.Tool.Inspect;
 
@@ -25,19 +28,22 @@ internal static class DonorArchiveExportSupport
     private static readonly string[] LkDefaultKinds =
     [
         "mcvt", "base_height", "mcnr", "mcnk_flags_16", "hole_mask_16",
-        "area_id_16", "wdt_flags", "mcly_texture_ids", "mcly_layer_mask",
-        "alpha_256", "mccv_rgb", "mtex_texture_paths", "mmdx", "mwmo",
-        "mddf", "modf", "liquid_present", "liquid_height", "liquid_type_256",
-        "wdl_outer_17", "wdl_inner_16",
+        "area_id_16", "wdt_flags", "mfbo_flight_bounds", "mcly_texture_ids",
+        "mcly_layer_mask", "alpha_256", "mccv_rgb", "mtex_texture_paths",
+        "mmdx", "mwmo", "mddf", "modf", "mcrf", "liquid_present",
+        "liquid_height", "liquid_type_256", "liquid_instances",
+        "pm4_mprr", "pm4_mprl", "wdl_outer_17", "wdl_inner_16",
     ];
 
     private static readonly string[] AlphaDefaultKinds =
     [
         "height_257", "normal_xyz", "shadow_mask", "mcnk_flags_16",
-        "hole_mask_16", "area_id_16", "wdt_flags", "mcly_texture_ids",
-        "mcly_layer_mask", "alpha_256", "mtex_texture_paths", "mmdx", "mwmo",
-        "mddf", "modf", "liquid_present", "liquid_height", "liquid_type_256",
-        "wdl_outer_17", "wdl_inner_16",
+        "hole_mask_16", "area_id_16", "wdt_flags", "mfbo_flight_bounds",
+        "mcly_texture_ids", "mcly_layer_mask", "alpha_256",
+        "mtex_texture_paths", "mmdx", "mwmo", "mddf", "modf", "mcrf",
+        "liquid_present", "liquid_height", "liquid_type_256",
+        "liquid_instances", "pm4_mprr", "pm4_mprl", "wdl_outer_17",
+        "wdl_inner_16",
     ];
 
     private static readonly string[] RawKinds = ["raw_adt", "raw_wdl", "raw_wdt"];
@@ -166,7 +172,7 @@ internal static class DonorArchiveExportSupport
                         if (kinds.Contains("wdt_flags"))
                             writer.WriteGrid(map, x, y, "wdt_flags", "int32", [1],
                                 Ints([ReadMphdFlags(wdtBytes)]), alphaSourcePath, alphaSourceSha);
-                        ExportAlpha(writer, map, x, y, wdtBytes, wdtBytes,
+                        ExportAlpha(writer, reader, map, x, y, wdtBytes, wdtBytes,
                             alphaSourcePath, alphaSourceSha, kinds, wdl);
                     }
                 }
@@ -196,14 +202,14 @@ internal static class DonorArchiveExportSupport
 
                 if (era == "alpha-0.5.3")
                 {
-                    ExportAlpha(writer, map, tile.X, tile.Y, wdtBytes, rootBytes,
+                    ExportAlpha(writer, reader, map, tile.X, tile.Y, wdtBytes, rootBytes,
                         sourcePath, sourceSha, kinds, wdl);
                 }
                 else
                 {
                     byte[]? tex0 = reader.Read($@"World\Maps\{map}\{map}_{tile.X}_{tile.Y}_tex0.adt");
                     byte[]? obj0 = reader.Read($@"World\Maps\{map}\{map}_{tile.X}_{tile.Y}_obj0.adt");
-                    ExportLk(writer, map, tile.X, tile.Y, rootBytes, tex0, obj0,
+                    ExportLk(writer, reader, map, tile.X, tile.Y, rootBytes, tex0, obj0,
                         sourcePath, sourceSha, kinds, wdl);
                 }
             }
@@ -225,8 +231,8 @@ internal static class DonorArchiveExportSupport
     }
 
     private static void ExportLk(
-        FrameWriter writer, string map, int tileX, int tileY, byte[] rootBytes,
-        byte[]? tex0, byte[]? obj0, string sourcePath, string sourceSha,
+        FrameWriter writer, ClientSourceReader reader, string map, int tileX, int tileY,
+        byte[] rootBytes, byte[]? tex0, byte[]? obj0, string sourcePath, string sourceSha,
         HashSet<string> kinds, WdlSummary? wdl)
     {
         LkAdtData adt;
@@ -326,6 +332,15 @@ internal static class DonorArchiveExportSupport
             writer.WriteGrid(map, tileX, tileY, "area_id_16", "int32", [16, 16],
                 Ints(Enumerable.Range(0, 256).Select(i =>
                     chunks.TryGetValue(i, out var c) ? c.AreaId : -1)), sourcePath, sourceSha);
+        if (kinds.Contains("mfbo_flight_bounds"))
+        {
+            if (adt.MfboFlightBounds is not null)
+                writer.WriteGrid(map, tileX, tileY, "mfbo_flight_bounds", "int32", [2, 3, 3],
+                    Ints3D(adt.MfboFlightBounds), sourcePath, sourceSha);
+            else
+                writer.WriteAbsent(map, tileX, tileY, -1, -1, "mfbo_flight_bounds", "int32",
+                    [2, 3, 3], sourcePath, sourceSha, "mfbo_missing");
+        }
         if (kinds.Contains("mcly_texture_ids"))
             writer.WriteGrid(map, tileX, tileY, "mcly_texture_ids", "int32", [16, 16, 4],
                 Ints(LayerIds(chunks)), sourcePath, sourceSha);
@@ -382,7 +397,17 @@ internal static class DonorArchiveExportSupport
             writer.WriteRagged(map, tileX, tileY, "modf",
                 adt.WorldModelPlacements.Count, 64, rows, sourcePath, sourceSha);
         }
+        if (kinds.Contains("mcrf"))
+            writer.WriteRagged(map, tileX, tileY, "mcrf", 256, 0,
+                SerializeMcrf(chunks), sourcePath, sourceSha);
+        if (kinds.Contains("liquid_instances"))
+        {
+            (int rows, byte[] payload) = SerializeLiquidInstances(chunks);
+            writer.WriteRagged(map, tileX, tileY, "liquid_instances", rows, 0,
+                payload, sourcePath, sourceSha);
+        }
 
+        WritePm4(writer, reader, map, tileX, tileY, sourcePath, sourceSha, kinds);
         WriteWdl(writer, map, tileX, tileY, sourcePath, sourceSha, kinds, wdl);
     }
 
@@ -581,6 +606,220 @@ internal static class DonorArchiveExportSupport
     }
 
     /// <summary>
+    /// A8 variable-row table: each row is <c>uint32 length</c> followed by the row bytes.
+    /// </summary>
+    private static byte[] WriteVariableRows(IReadOnlyList<byte[]> rows)
+    {
+        using var ms = new MemoryStream();
+        foreach (byte[] row in rows)
+        {
+            ms.Write(BitConverter.GetBytes((uint)row.Length));
+            ms.Write(row);
+        }
+        return ms.ToArray();
+    }
+
+    /// <summary>
+    /// Per-chunk MCRF refs as 256 variable-length rows:
+    /// <c>uint32 doodadCount, uint32 wmoCount, int32[doodadCount], int32[wmoCount]</c>.
+    /// </summary>
+    private static byte[] SerializeMcrf(Dictionary<int, LkMcnkData> chunks)
+    {
+        var rows = new List<byte[]>(256);
+        for (int index = 0; index < 256; index++)
+        {
+            IReadOnlyList<int> doodads = chunks.TryGetValue(index, out LkMcnkData? chunk)
+                ? chunk.DoodadRefs
+                : Array.Empty<int>();
+            IReadOnlyList<int> wmos = chunks.TryGetValue(index, out LkMcnkData? chunk2)
+                ? chunk2.WorldModelRefs
+                : Array.Empty<int>();
+            using var row = new MemoryStream();
+            row.Write(BitConverter.GetBytes((uint)doodads.Count));
+            row.Write(BitConverter.GetBytes((uint)wmos.Count));
+            foreach (int reference in doodads)
+                row.Write(BitConverter.GetBytes(reference));
+            foreach (int reference in wmos)
+                row.Write(BitConverter.GetBytes(reference));
+            rows.Add(row.ToArray());
+        }
+        return WriteVariableRows(rows);
+    }
+
+    /// <summary>
+    /// Multi-layer MH2O instances, one variable-length row per layer:
+    /// <c>u8 chunkRow, u8 chunkCol, u8 xOffset, u8 yOffset, u8 width, u8 height,
+    /// u16 liquidType, f32 minHeight, u32 vertexCount, f32[vertexCount] heights</c>.
+    /// </summary>
+    private static (int Rows, byte[] Data) SerializeLiquidInstances(
+        Dictionary<int, LkMcnkData> chunks)
+    {
+        var rows = new List<byte[]>();
+        for (int index = 0; index < 256; index++)
+        {
+            if (!chunks.TryGetValue(index, out LkMcnkData? chunk) ||
+                chunk.LiquidData is not { Layers.Count: > 0 })
+                continue;
+            int chunkRow = index / 16, chunkCol = index % 16;
+            foreach (AdtLiquidLayer layer in chunk.LiquidData.Layers)
+            {
+                float[] heights = layer.Heights ?? Array.Empty<float>();
+                using var row = new MemoryStream();
+                row.WriteByte((byte)chunkRow);
+                row.WriteByte((byte)chunkCol);
+                row.WriteByte((byte)Math.Clamp(layer.XOffset, 0, 255));
+                row.WriteByte((byte)Math.Clamp(layer.YOffset, 0, 255));
+                row.WriteByte((byte)Math.Clamp(layer.Width, 0, 255));
+                row.WriteByte((byte)Math.Clamp(layer.Height, 0, 255));
+                row.Write(BitConverter.GetBytes((ushort)Math.Clamp((int)layer.LiquidTypeId, 0, 65535)));
+                row.Write(BitConverter.GetBytes(layer.MinHeight));
+                row.Write(BitConverter.GetBytes((uint)heights.Length));
+                foreach (float height in heights)
+                    row.Write(BitConverter.GetBytes(height));
+                rows.Add(row.ToArray());
+            }
+        }
+        return (rows.Count, WriteVariableRows(rows));
+    }
+
+    /// <summary>Alpha MCRF refs, same 256-row layout as the LK serializer.</summary>
+    private static byte[] SerializeAlphaMcrf(AlphaTileData data)
+    {
+        var rows = new List<byte[]>(256);
+        for (int index = 0; index < 256; index++)
+        {
+            IReadOnlyList<int>? doodads = data.McrfDoodadRefsByChunk is { Length: > 0 } d &&
+                index < d.Length ? d[index] : null;
+            IReadOnlyList<int>? wmos = data.McrfWorldModelRefsByChunk is { Length: > 0 } w &&
+                index < w.Length ? w[index] : null;
+            using var row = new MemoryStream();
+            row.Write(BitConverter.GetBytes((uint)(doodads?.Count ?? 0)));
+            row.Write(BitConverter.GetBytes((uint)(wmos?.Count ?? 0)));
+            if (doodads is not null)
+                foreach (int reference in doodads)
+                    row.Write(BitConverter.GetBytes(reference));
+            if (wmos is not null)
+                foreach (int reference in wmos)
+                    row.Write(BitConverter.GetBytes(reference));
+            rows.Add(row.ToArray());
+        }
+        return WriteVariableRows(rows);
+    }
+
+    /// <summary>Alpha MCLQ instances, one row per liquid chunk (81-cell grid).</summary>
+    private static (int Rows, byte[] Data) SerializeAlphaLiquidInstances(AlphaTileData data)
+    {
+        var rows = new List<byte[]>();
+        foreach (AlphaLiquidChunk liquid in data.LiquidChunks ?? Array.Empty<AlphaLiquidChunk>())
+        {
+            int index = liquid.ChunkIndex;
+            int chunkRow = index / 16, chunkCol = index % 16;
+            int type = data.MclqTypeMask is not null ? data.MclqTypeMask[chunkRow, chunkCol] : 0;
+            float minHeight = float.IsFinite(liquid.MinHeight) &&
+                liquid.MinHeight is > -100000f and < 100000f
+                ? liquid.MinHeight
+                : 0f;
+            float[] heights = liquid.Heights ?? Array.Empty<float>();
+            using var row = new MemoryStream();
+            row.WriteByte((byte)chunkRow);
+            row.WriteByte((byte)chunkCol);
+            row.WriteByte(0);
+            row.WriteByte(0);
+            row.WriteByte(8);
+            row.WriteByte(8);
+            row.Write(BitConverter.GetBytes((ushort)Math.Clamp(type, 0, 65535)));
+            row.Write(BitConverter.GetBytes(minHeight));
+            row.Write(BitConverter.GetBytes((uint)heights.Length));
+            foreach (float height in heights)
+                row.Write(BitConverter.GetBytes(
+                    float.IsFinite(height) && height is > -100000f and < 100000f
+                        ? height
+                        : minHeight));
+            rows.Add(row.ToArray());
+        }
+        return (rows.Count, WriteVariableRows(rows));
+    }
+
+    /// <summary>
+    /// PM4/MPRR rows for one tile. MPRL is 24 bytes (Titi's field layout), MPRR is
+    /// 4 bytes. A missing PM4 file is recorded absent with a named reason.
+    /// </summary>
+    private static void WritePm4(
+        FrameWriter writer, ClientSourceReader reader, string map, int tileX, int tileY,
+        string sourcePath, string sourceSha, HashSet<string> kinds)
+    {
+        if (!kinds.Contains("pm4_mprr") && !kinds.Contains("pm4_mprl"))
+            return;
+        byte[]? pm4 = reader.Read($@"World\Maps\{map}\{map}_{tileX}_{tileY}.pm4");
+        if (pm4 is not { Length: > 0 })
+        {
+            if (kinds.Contains("pm4_mprl"))
+                writer.WriteAbsent(map, tileX, tileY, -1, -1, "pm4_mprl", "bytes", [0],
+                    sourcePath, sourceSha, "pm4_missing");
+            if (kinds.Contains("pm4_mprr"))
+                writer.WriteAbsent(map, tileX, tileY, -1, -1, "pm4_mprr", "bytes", [0],
+                    sourcePath, sourceSha, "pm4_missing");
+            return;
+        }
+
+        Pm4ResearchDocument document;
+        try
+        {
+            document = Pm4ResearchReader.Read(pm4, $"{map}_{tileX}_{tileY}.pm4");
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            if (kinds.Contains("pm4_mprl"))
+                writer.WriteAbsent(map, tileX, tileY, -1, -1, "pm4_mprl", "bytes", [0],
+                    sourcePath, sourceSha, $"pm4_decode_failed: {e.Message}");
+            if (kinds.Contains("pm4_mprr"))
+                writer.WriteAbsent(map, tileX, tileY, -1, -1, "pm4_mprr", "bytes", [0],
+                    sourcePath, sourceSha, $"pm4_decode_failed: {e.Message}");
+            return;
+        }
+
+        if (kinds.Contains("pm4_mprl"))
+            writer.WriteRagged(map, tileX, tileY, "pm4_mprl",
+                document.KnownChunks.Mprl.Count, 24,
+                SerializePm4Mprl(document.KnownChunks.Mprl), sourcePath, sourceSha);
+        if (kinds.Contains("pm4_mprr"))
+            writer.WriteRagged(map, tileX, tileY, "pm4_mprr",
+                document.KnownChunks.Mprr.Count, 4,
+                SerializePm4Mprr(document.KnownChunks.Mprr), sourcePath, sourceSha);
+    }
+
+    private static byte[] SerializePm4Mprl(IReadOnlyList<Pm4MprlEntry> entries)
+    {
+        byte[] data = new byte[entries.Count * 24];
+        for (int i = 0; i < entries.Count; i++)
+        {
+            Pm4MprlEntry entry = entries[i];
+            int off = i * 24;
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off), entry.TileId);
+            BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(off + 2), entry.Unk02);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 4), entry.TouchedMsurIndex);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 6), entry.Unk06);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 8), entry.Position.X);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 12), entry.Position.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(off + 16), entry.Position.Z);
+            BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(off + 20), entry.PolygonEdgeIndex);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 22), entry.InteriorMarker);
+        }
+        return data;
+    }
+
+    private static byte[] SerializePm4Mprr(IReadOnlyList<Pm4MprrEntry> entries)
+    {
+        byte[] data = new byte[entries.Count * 4];
+        for (int i = 0; i < entries.Count; i++)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(i * 4), entries[i].Value1);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan((i * 4) + 2), entries[i].Value2);
+        }
+        return data;
+    }
+
+    /// <summary>
     /// Assemble every chunk's MCCV vertex colours into the tile-wide 257x257 RGB grid.
     /// Each chunk's 9x9 outer vertices land on even grid coordinates and its 8x8 inner
     /// vertices on odd coordinates, matching the transfer's <c>SliceMccv</c>.
@@ -690,9 +929,9 @@ internal static class DonorArchiveExportSupport
     }
 
     private static void ExportAlpha(
-        FrameWriter writer, string map, int tileX, int tileY, byte[]? wdtBytes,
-        byte[] rootBytes, string sourcePath, string sourceSha, HashSet<string> kinds,
-        WdlSummary? wdl)
+        FrameWriter writer, ClientSourceReader reader, string map, int tileX, int tileY,
+        byte[]? wdtBytes, byte[] rootBytes, string sourcePath, string sourceSha,
+        HashSet<string> kinds, WdlSummary? wdl)
     {
         if (wdtBytes is not { Length: > 0 } ||
             !AlphaWdtReader.TryReadTile(wdtBytes, tileX, tileY, sourcePath, out AlphaTileData? data) ||
@@ -721,6 +960,15 @@ internal static class DonorArchiveExportSupport
         if (kinds.Contains("area_id_16") && data.AreaIds is not null)
             writer.WriteGrid(map, tileX, tileY, "area_id_16", "int32", [16, 16],
                 Ints2D(data.AreaIds), sourcePath, sourceSha);
+        if (kinds.Contains("mfbo_flight_bounds"))
+        {
+            if (data.MfboFlightBounds is not null)
+                writer.WriteGrid(map, tileX, tileY, "mfbo_flight_bounds", "int32", [2, 3, 3],
+                    Ints3D(data.MfboFlightBounds), sourcePath, sourceSha);
+            else
+                writer.WriteAbsent(map, tileX, tileY, -1, -1, "mfbo_flight_bounds", "int32",
+                    [2, 3, 3], sourcePath, sourceSha, "mfbo_missing");
+        }
         if (kinds.Contains("mcly_texture_ids"))
             writer.WriteGrid(map, tileX, tileY, "mcly_texture_ids", "int32", [16, 16, 4],
                 Ints3D(data.MclyTextureIds), sourcePath, sourceSha);
@@ -774,7 +1022,17 @@ internal static class DonorArchiveExportSupport
                         [81], types, sourcePath, sourceSha, -1, 0, posX, posY, 0f, 0);
             }
         }
+        if (kinds.Contains("mcrf"))
+            writer.WriteRagged(map, tileX, tileY, "mcrf", 256, 0,
+                SerializeAlphaMcrf(data), sourcePath, sourceSha);
+        if (kinds.Contains("liquid_instances"))
+        {
+            (int rows, byte[] payload) = SerializeAlphaLiquidInstances(data);
+            writer.WriteRagged(map, tileX, tileY, "liquid_instances", rows, 0,
+                payload, sourcePath, sourceSha);
+        }
 
+        WritePm4(writer, reader, map, tileX, tileY, sourcePath, sourceSha, kinds);
         WriteWdl(writer, map, tileX, tileY, sourcePath, sourceSha, kinds, wdl);
     }
 

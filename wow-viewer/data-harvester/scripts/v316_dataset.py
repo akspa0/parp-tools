@@ -292,6 +292,36 @@ def _cmd_dbc(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_names(args: argparse.Namespace) -> int:
+    from harvester.v316.metadata import build_name_tables
+
+    summary = build_name_tables(args.archive, args.build_id)
+    _emit(summary)
+    return EXIT_OK
+
+
+def _cmd_area_crosswalk(args: argparse.Namespace) -> int:
+    from harvester.v316.metadata import build_area_crosswalk
+
+    summary = build_area_crosswalk(
+        args.archive, args.src_build_id, args.dst_build_id, out_dir=args.out_dir
+    )
+    _emit(summary)
+    return EXIT_OK
+
+
+def _cmd_area_resolve(args: argparse.Namespace) -> int:
+    from harvester.v316.metadata import resolve_tile_areas
+
+    tile_x, tile_y = (int(v) for v in args.tile.split("_"))
+    report = resolve_tile_areas(args.archive, args.rev_id, args.map, tile_x, tile_y)
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+    _emit(report)
+    return EXIT_OK
+
+
 def _cmd_texture(args: argparse.Namespace) -> int:
     from harvester.v316.textures import store_texture
 
@@ -361,6 +391,35 @@ def _cmd_minimap_atlas(args: argparse.Namespace) -> int:
 
     maps = None if args.maps == "all" else {m.strip() for m in args.maps.split(",") if m.strip()}
     summary = build_minimap_atlas(
+        args.archive,
+        args.rev_id,
+        maps=maps,
+        dry_run=not args.apply,
+    )
+    _emit(summary)
+    return EXIT_OK
+
+
+def _cmd_object_masks(args: argparse.Namespace) -> int:
+    from harvester.v316.object_masks import build_object_masks
+
+    maps = None if args.maps == "all" else {m.strip() for m in args.maps.split(",") if m.strip()}
+    summary = build_object_masks(
+        args.archive,
+        args.rev_id,
+        maps=maps,
+        radius=args.radius,
+        dry_run=not args.apply,
+    )
+    _emit(summary)
+    return EXIT_OK
+
+
+def _cmd_tileset_ids(args: argparse.Namespace) -> int:
+    from harvester.v316.tilesets import build_tileset_ids
+
+    maps = None if args.maps == "all" else {m.strip() for m in args.maps.split(",") if m.strip()}
+    summary = build_tileset_ids(
         args.archive,
         args.rev_id,
         maps=maps,
@@ -544,6 +603,30 @@ def build_parser() -> argparse.ArgumentParser:
     dbc.add_argument("--archive", required=True)
     dbc.set_defaults(func=_cmd_dbc)
 
+    names = sub.add_parser("names", help="resolve per-revision area/map name tables")
+    names.add_argument("--archive", required=True)
+    names.add_argument("--build-id", required=True)
+    names.set_defaults(func=_cmd_names)
+
+    area_crosswalk = sub.add_parser(
+        "area-crosswalk", help="build the derived labelled cross-era AreaID mapping"
+    )
+    area_crosswalk.add_argument("--archive", required=True)
+    area_crosswalk.add_argument("--src-build-id", required=True)
+    area_crosswalk.add_argument("--dst-build-id", required=True)
+    area_crosswalk.add_argument("--out-dir", default=None)
+    area_crosswalk.set_defaults(func=_cmd_area_crosswalk)
+
+    area_resolve = sub.add_parser(
+        "area-resolve", help="resolve one tile's per-chunk AreaIDs to names"
+    )
+    area_resolve.add_argument("--archive", required=True)
+    area_resolve.add_argument("--rev-id", required=True)
+    area_resolve.add_argument("--map", required=True)
+    area_resolve.add_argument("--tile", required=True, help="x_y")
+    area_resolve.add_argument("--out", default=None)
+    area_resolve.set_defaults(func=_cmd_area_resolve)
+
     texture = sub.add_parser("texture", help="store a decoded texture PNG")
     texture.add_argument("--archive", required=True)
     texture.add_argument("--build-id", required=True)
@@ -578,6 +661,25 @@ def build_parser() -> argparse.ArgumentParser:
     completeness.add_argument("--tile", default=None, help="x_y (omit for the whole map)")
     completeness.add_argument("--out", default=None)
     completeness.set_defaults(func=_cmd_completeness)
+
+    object_masks = sub.add_parser(
+        "object-masks", help="rasterize mddf/modf placements into derived object masks"
+    )
+    object_masks.add_argument("--archive", required=True)
+    object_masks.add_argument("--rev-id", required=True)
+    object_masks.add_argument("--maps", default="all")
+    object_masks.add_argument("--radius", type=int, default=2)
+    object_masks.add_argument("--apply", action="store_true", help="write (default: dry-run)")
+    object_masks.set_defaults(func=_cmd_object_masks)
+
+    tileset_ids = sub.add_parser(
+        "tileset-ids", help="resolve mcly_texture_ids to tileset ids (derived)"
+    )
+    tileset_ids.add_argument("--archive", required=True)
+    tileset_ids.add_argument("--rev-id", required=True)
+    tileset_ids.add_argument("--maps", default="all")
+    tileset_ids.add_argument("--apply", action="store_true", help="write (default: dry-run)")
+    tileset_ids.set_defaults(func=_cmd_tileset_ids)
 
     pastes = sub.add_parser("pastes", help="build the repeated-pattern paste atlas")
     pastes.add_argument("--archive", required=True)

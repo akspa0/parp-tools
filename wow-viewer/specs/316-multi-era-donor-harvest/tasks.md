@@ -255,6 +255,23 @@ criterion→evidence with real output). Operator owns harvest runs, GPU training
 - [x] T046 [A9] Liquid lane: `liquid_present`, `liquid_height`, `liquid_type_256` emitted per
       chunk from MH2O/MCLQ; `donor-archive-transfer` rebuilds `AdtLiquidChunk`.
       [Receipt](evidence/phase10-a9-liquid-2026-12-13.md)
+- [x] T047 [A10] DBC-resolved metadata lane: per-revision `area_names`/`map_names`
+      tables from the archive's own DBC parquet, a derived labelled cross-era AreaID
+      crosswalk (`match_kind`/`confidence`/`candidate_count`, unmatched recorded not
+      guessed), and per-tile `area_id_16` → name resolution; CLI `names`,
+      `area-crosswalk`, `area-resolve`. Replaces the 2012-era `area_crosswalk.csv`
+      dependency (handoff §3). [Receipt](evidence/phase10-metadata-lane-2026-12-13.md)
+- [x] T048 [A11] Remaining signal kinds + raw custody: `mfbo_flight_bounds` (grid
+      `(2,3,3)`), `mcrf` (256 variable rows), `liquid_instances` (multi-layer MH2O/MCLQ
+      rows), `pm4_mprr`/`pm4_mprl` (24/4-byte rows from the client `.pm4`), and opt-in
+      `raw_adt`/`raw_wdl`/`raw_wdt` blob custody (`raw/<map>/<kind>/`). Exporter emits
+      them for LK and alpha; store/verify handle BLOB and variable-row ragged payloads.
+      [Receipt](evidence/phase10-signal-completeness-2026-12-13.md)
+- [x] T049 [A11] Derived lanes: `object-masks` rasterizes `mddf`/`modf` into
+      `mddf_mask`/`modf_mask`/`object_mask` (257×257) in `derived/object_masks/`;
+      `tileset-ids` resolves `mcly_texture_ids` through
+      `metadata/<build>/tileset_map.parquet` and fails closed with
+      `tileset_map_missing`. [Receipt](evidence/phase10-signal-completeness-2026-12-13.md)
 
 ## Dependencies
 

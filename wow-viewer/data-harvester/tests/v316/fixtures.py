@@ -116,8 +116,16 @@ def _mcnk(
     struct.pack_into("<I", header, 0x34, 394)  # areaid
     struct.pack_into("<H", header, 0x3C, 0)  # holes
     struct.pack_into("<I", header, 0x58, 128 + len(mcvt_chunk))  # sizeMCNK
-    struct.pack_into("<f", header, 0x68, (32 - tile_y) * TILE_WORLD_SIZE)  # posX
-    struct.pack_into("<f", header, 0x6C, (32 - tile_x) * TILE_WORLD_SIZE)  # posY
+    # MCNK posX/posY are the chunk's own world position: tile origin minus the
+    # chunk's row/column offset (the A2 gate checks this exact formula).
+    struct.pack_into(
+        "<f", header, 0x68,
+        (32 - tile_y) * TILE_WORLD_SIZE - chunk_row * (TILE_WORLD_SIZE / 16),
+    )  # posX
+    struct.pack_into(
+        "<f", header, 0x6C,
+        (32 - tile_x) * TILE_WORLD_SIZE - chunk_col * (TILE_WORLD_SIZE / 16),
+    )  # posY
     struct.pack_into("<f", header, 0x70, base_height)  # posZ
     payload = bytes(header) + mcvt_chunk
     return b"MCNK" + struct.pack("<I", len(payload)) + payload
@@ -150,6 +158,128 @@ def build_lk_adt(tile_x: int, tile_y: int, seed: int = 0) -> bytes:
         offset += len(chunk)
     mcin = b"MCIN" + struct.pack("<I", 256 * 16) + b"".join(mcin_entries)
     return mver + mhdr + mcin + b"".join(chunks)
+
+
+def _mcnk_with_mcrf(
+    tile_x: int,
+    tile_y: int,
+    chunk_row: int,
+    chunk_col: int,
+    seed: int,
+    base_height: float,
+    doodad_ref: int,
+) -> bytes:
+    """One MCNK carrying MCVT plus an MCRF subchunk with a single doodad ref."""
+    mcvt = synthetic_mcvt(seed, chunk_row, chunk_col, base_height)
+    mcvt_chunk = b"MCVT" + struct.pack("<I", mcvt.nbytes) + mcvt.tobytes()
+    mcrf_payload = struct.pack("<ii", 1, 0) + struct.pack("<i", doodad_ref)
+    mcrf_chunk = b"MCRF" + struct.pack("<I", len(mcrf_payload)) + mcrf_payload
+    header = bytearray(128)
+    struct.pack_into("<I", header, 0x00, 0)  # flags
+    struct.pack_into("<I", header, 0x04, chunk_col)  # indexX
+    struct.pack_into("<I", header, 0x08, chunk_row)  # indexY
+    struct.pack_into("<I", header, 0x0C, 1)  # nLayers
+    struct.pack_into("<I", header, 0x14, 136)  # ofsHeight (MCVT payload)
+    struct.pack_into("<I", header, 0x18, 0)  # ofsNormal (absent)
+    # Same convention as ofsHeight: the offset lands on the subchunk payload
+    # (header + MCVT chunk + MCRF's own 8-byte tag/size).
+    struct.pack_into("<I", header, 0x20, 128 + len(mcvt_chunk) + 8)  # ofsMcrf
+    struct.pack_into("<I", header, 0x34, 394)  # areaid
+    struct.pack_into("<I", header, 0x38, 1)  # nDoodadRefs
+    struct.pack_into("<H", header, 0x3C, 0)  # holes
+    struct.pack_into("<I", header, 0x58, 128 + len(mcvt_chunk) + len(mcrf_chunk))
+    struct.pack_into(
+        "<f", header, 0x68,
+        (32 - tile_y) * TILE_WORLD_SIZE - chunk_row * (TILE_WORLD_SIZE / 16),
+    )  # posX
+    struct.pack_into(
+        "<f", header, 0x6C,
+        (32 - tile_x) * TILE_WORLD_SIZE - chunk_col * (TILE_WORLD_SIZE / 16),
+    )  # posY
+    struct.pack_into("<f", header, 0x70, base_height)  # posZ
+    payload = bytes(header) + mcvt_chunk + mcrf_chunk
+    return b"MCNK" + struct.pack("<I", len(payload)) + payload
+
+
+def build_lk_adt_with_signals(tile_x: int, tile_y: int, seed: int = 0) -> bytes:
+    """A synthetic LK ADT carrying MFBO, MTEX, MDDF, MODF and per-chunk MCRF.
+
+    Used by the signal-completeness end-to-end proof: the C# exporter must read
+    these chunks and emit the corresponding archive signals.
+    """
+    mver = b"MVER" + struct.pack("<II", 4, 18)
+    mhdr = b"MHDR" + struct.pack("<I", 64) + b"\x00" * 64
+    chunks = []
+    for chunk_row in range(16):
+        for chunk_col in range(16):
+            base = float((chunk_row * 16 + chunk_col) % 7) * 3.0
+            if chunk_row == 0 and chunk_col == 0:
+                chunks.append(
+                    _mcnk_with_mcrf(tile_x, tile_y, chunk_row, chunk_col, seed, base, 0)
+                )
+            else:
+                chunks.append(_mcnk(tile_x, tile_y, chunk_row, chunk_col, seed, base))
+    mcin_offset = len(mver) + len(mhdr)
+    mcin_entries = []
+    offset = mcin_offset + 8 + 256 * 16
+    for chunk in chunks:
+        mcin_entries.append(struct.pack("<IIII", offset, len(chunk), 0, 0))
+        offset += len(chunk)
+    mcin = b"MCIN" + struct.pack("<I", 256 * 16) + b"".join(mcin_entries)
+
+    # MFBO: two 3x3 int16 planes.
+    mfbo_values = [int(v) for v in range(-4, 5)] + [int(v) for v in range(0, 9)]
+    mfbo = b"MFBO" + struct.pack("<I", 36) + struct.pack("<18h", *mfbo_values)
+
+    # MTEX: one texture path.
+    mtex_name = b"tilesets/foo.blp\x00"
+    mtex = b"MTEX" + struct.pack("<I", len(mtex_name)) + mtex_name
+
+    # MDDF: one doodad at 100 yd in from the tile origin.
+    x = (32 - tile_y) * TILE_WORLD_SIZE - 100.0
+    y = (32 - tile_x) * TILE_WORLD_SIZE - 100.0
+    mddf_row = struct.pack(
+        "<iifff fff HH",
+        0,
+        1,
+        17066.666 - x,
+        0.0,
+        17066.666 - y,
+        0.0,
+        0.0,
+        0.0,
+        1024,
+        0,
+    )
+    mddf = b"MDDF" + struct.pack("<I", 36) + mddf_row
+
+    # MODF: one WMO at 150 yd in.
+    wx = x + 50.0
+    wy = y + 50.0
+    modf_row = struct.pack(
+        "<iifff fff ffffff HHHH",
+        0,
+        2,
+        17066.666 - wx,
+        0.0,
+        17066.666 - wy,
+        0.0,
+        0.0,
+        0.0,
+        17066.666 - (wy + 10),
+        -5.0,
+        17066.666 - (wx + 10),
+        17066.666 - (wy - 10),
+        5.0,
+        17066.666 - (wx - 10),
+        0,
+        0,
+        0,
+        1024,
+    )
+    modf = b"MODF" + struct.pack("<I", 64) + modf_row
+
+    return mver + mhdr + mcin + b"".join(chunks) + mfbo + mtex + mddf + modf
 
 
 def build_alpha_adt(tile_x: int, tile_y: int, seed: int = 0) -> bytes:

@@ -84,8 +84,10 @@ def test_supported_kinds_include_ragged_placements() -> None:
     kinds = supported_kinds()
     assert "mcvt" in kinds and "height_257" in kinds
     assert "mddf" in kinds and "modf" in kinds  # A8 ragged writer landed
-    assert "liquid_instances" not in kinds  # ragged, later phase
-    assert "raw_chunk" not in kinds  # blob, later phase
+    assert "liquid_instances" in kinds  # T048 ragged writer landed
+    assert "mcrf" in kinds and "pm4_mprl" in kinds  # T048 ragged writers
+    assert "raw_adt" in kinds  # T048 raw custody blob writer
+    assert "raw_chunk" not in kinds  # blob, still later phase
 
 
 def test_catalog_row_round_trip() -> None:

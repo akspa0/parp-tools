@@ -21,10 +21,44 @@ regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directive
 **Spec 316 bounded real 3.3.5 Kalimdor slice landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-real-slice-3_3_5-kalimdor-2026-12-13.md).
 **Spec 316 MCCV lane on real Northrend landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-mccv-northrend-2026-12-13.md).
 **Spec 316 Alpha 0.5.3 full-signal harvest landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-alpha-0_5_3-2026-12-13.md).
-**Next bounded step:** the full seven-revision harvest (T016) and the minimap/texture artwork lanes; operator runs the self-donor harvest, paste atlas and minimap atlas; T024 and real-client proof remain operator-owned.
+**Spec 316 T047 DBC-resolved metadata lane landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-metadata-lane-2026-12-13.md).
+**Spec 316 T048/T049 signal completeness + raw custody + derived lanes landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-signal-completeness-2026-12-13.md).
+**Next bounded step:** run the exporter with `--kinds all` on a real tile that has MH2O and a `.pm4`, ingest, and confirm `liquid_instances`/`pm4_mprl`/`pm4_mprr` rows > 0; then the full seven-revision harvest (T016) and the minimap/texture artwork lanes. Operator runs the self-donor harvest, paste atlas and minimap atlas; T024 and real-client proof remain operator-owned.
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes
+
+- **Spec 316 T048/T049 signal completeness + raw custody + derived lanes — COMPLETE at source/evidence level · 2026-12-13.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-signal-completeness-2026-12-13.md).
+  Closed the handoff §4 gaps: `mfbo_flight_bounds` (grid `(2,3,3)`), `mcrf` (256 variable
+  rows), `liquid_instances` (multi-layer MH2O/MCLQ rows), `pm4_mprr`/`pm4_mprl` (24/4-byte
+  rows from the client `.pm4`), and opt-in `raw_adt`/`raw_wdl`/`raw_wdt` blob custody
+  (`raw/<map>/<kind>/`). New derived lanes: [`object_masks.py`](../data-harvester/src/harvester/v316/object_masks.py)
+  (`mddf_mask`/`modf_mask`/`object_mask` 257×257) and [`tilesets.py`](../data-harvester/src/harvester/v316/tilesets.py)
+  (`mcly_tileset_ids` via `metadata/<build>/tileset_map.parquet`, fail-closed
+  `tileset_map_missing`). CLI gained `object-masks`, `tileset-ids`. Verified: tool build
+  0 errors; `pytest tests/v316` 125/125; ruff clean; synthetic loose-root e2e
+  **1294 written / 0 failed / 262 absent**, `verify --no-source-reads` 1294/1294,
+  `object-masks` 26 cells, raw custody 1 written + verify ok (189,737-byte blob).
+  **Open:** PM4/liquid rows are 0 on the synthetic tile (no `.pm4`/MH2O) and recorded
+  absent, not fabricated; real-client tiles operator-owned. **Finding:** `LkAdtReader`
+  reads MCRF at the payload while `LkAdtWriter` records the FourCC position — frozen
+  code, recorded in the receipt, not changed.
+
+- **Spec 316 T047 DBC-resolved metadata lane — COMPLETE at source/evidence level · 2026-12-13.**
+  [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-metadata-lane-2026-12-13.md).
+  New [`metadata.py`](../data-harvester/src/harvester/v316/metadata.py) writes
+  `metadata/<build>/area_names.parquet` + `map_names.parquet` from the archive's own
+  `dbc/<build>/*.parquet`, builds the cross-era AreaID mapping as a **derived, labelled**
+  table (`derived/area_crosswalk/<src>__<dst>.parquet` with `match_kind`/`confidence`/
+  `candidate_count`; unmatched recorded as `-1`, never guessed), and resolves a tile's
+  `area_id_16` to names. `dbc.py` gained an additive `map_id` column (AreaTable
+  ContinentID). CLI gained `names`, `area-crosswalk`, `area-resolve`. This replaces the
+  2012-era `area_crosswalk.csv` dependency (handoff §3). Verified: `pytest tests/v316`
+  120/120 (114 + 6 new), ruff clean; CLI smoke on a synthetic two-build archive produced
+  `exact_name 2 / normalized_name 1`, `ambiguous 1`, `unmatched 0`. **Open:** real-client
+  DBC coverage per build is operator-owned (`dbc` must run first); `mcly_tileset_ids`
+  still needs the C# DBC loader (3.3.5 `TextureFileData` is a DB2).
 
 - **Spec 316 Alpha 0.5.3 full-signal harvest — COMPLETE at source/evidence level · 2026-12-13.**
   [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase10-alpha-0_5_3-2026-12-13.md).

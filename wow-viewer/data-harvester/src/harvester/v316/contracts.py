@@ -256,6 +256,11 @@ def _blob(kind: str, **kw: Any) -> SignalSpec:
     return SignalSpec(kind, SignalForm.BLOB, "bytes", supported=False, **kw)
 
 
+def _blob_supported(kind: str, **kw: Any) -> SignalSpec:
+    """A blob kind whose custody writer has landed (raw_* custody lane)."""
+    return SignalSpec(kind, SignalForm.BLOB, "bytes", supported=True, **kw)
+
+
 def _table(kind: str, **kw: Any) -> SignalSpec:
     return SignalSpec(kind, SignalForm.TABLE, "bytes", supported=False, **kw)
 
@@ -289,6 +294,8 @@ SIGNAL_SPECS: dict[str, SignalSpec] = {
     "mcnk_flags_16": _grid("mcnk_flags_16", "int32", (16, 16)),
     "area_id_16": _grid("area_id_16", "int32", (16, 16)),
     "wdt_flags": _grid("wdt_flags", "int32", (1,)),
+    # MFBO flight bounds: two 3x3 int16 planes (min/max) stored as int32.
+    "mfbo_flight_bounds": _grid("mfbo_flight_bounds", "int32", (2, 3, 3)),
     "signal_class": _grid("signal_class", "uint8", (16, 16), derivation="derived:signal-class"),
     "surviving_height_levels": _grid(
         "surviving_height_levels", "uint8", (16, 16), derivation="derived:surviving-height-levels"
@@ -304,7 +311,8 @@ SIGNAL_SPECS: dict[str, SignalSpec] = {
     "liquid_present": _chunkgrid("liquid_present", "uint8", (CELLS_PER_CHUNK,)),
     "liquid_height": _chunkgrid("liquid_height", "float32", (CELLS_PER_CHUNK,)),
     "liquid_type_256": _chunkgrid("liquid_type_256", "uint8", (CELLS_PER_CHUNK,)),
-    "liquid_instances": _ragged("liquid_instances", "bytes"),
+    # Multi-layer MH2O/MCLQ instances: one variable-length row per layer.
+    "liquid_instances": _ragged_supported("liquid_instances", "bytes"),
     # 13.4 WDL
     "wdl_outer_17": _grid("wdl_outer_17", "float32", (17, 17)),
     "wdl_inner_16": _grid("wdl_inner_16", "float32", (16, 16)),
@@ -328,6 +336,8 @@ SIGNAL_SPECS: dict[str, SignalSpec] = {
     "modf": _ragged_supported("modf", "bytes"),
     "mmdx": _ragged_supported("mmdx", "bytes"),
     "mwmo": _ragged_supported("mwmo", "bytes"),
+    # Per-chunk MCRF refs: one variable-length row per chunk (doodad + WMO indices).
+    "mcrf": _ragged_supported("mcrf", "bytes"),
     "mddf_mask": _grid("mddf_mask", "float32", (257, 257)),
     "modf_mask": _grid("modf_mask", "float32", (257, 257)),
     "object_filtered_mask": _grid("object_filtered_mask", "float32", (257, 257)),
@@ -349,11 +359,14 @@ SIGNAL_SPECS: dict[str, SignalSpec] = {
     "object_roof_confidence": _grid("object_roof_confidence", "float32", (256, 256)),
     # 13.8 Era extras and raw custody
     "raw_chunk": _blob("raw_chunk"),
-    "raw_adt": _blob("raw_adt"),
-    "raw_wdl": _blob("raw_wdl"),
-    "raw_wdt": _blob("raw_wdt"),
-    "pm4_mprr": _ragged("pm4_mprr", "bytes"),
-    "pm4_mprl": _ragged("pm4_mprl", "bytes"),
+    # Raw custody is opt-in (an alpha WDT is ~750 MB) but the writer has landed:
+    # blobs are stored as per-tile plain files under raw/<map>/<kind>/.
+    "raw_adt": _blob_supported("raw_adt"),
+    "raw_wdl": _blob_supported("raw_wdl"),
+    "raw_wdt": _blob_supported("raw_wdt"),
+    # PM4/MPRR rows: MPRL 24-byte rows, MPRR 4-byte rows (Titi's field layout).
+    "pm4_mprr": _ragged_supported("pm4_mprr", "bytes"),
+    "pm4_mprl": _ragged_supported("pm4_mprl", "bytes"),
     "pm4_provenance": _table("pm4_provenance"),
 }
 

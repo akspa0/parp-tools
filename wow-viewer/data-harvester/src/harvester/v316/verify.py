@@ -117,6 +117,8 @@ def _check_structural(
         )
     if spec.form is SignalForm.RAGGED:
         return _check_ragged_structural(header, payload, checks)
+    if spec.form is SignalForm.BLOB:
+        return _check_blob_structural(header, payload, checks)
     if spec.form not in (SignalForm.GRID, SignalForm.CHUNKGRID):
         return _fail(checks, "structural.kind", f"kind {kind!r} is not a dense signal")
     if header["dtype"] != spec.dtype:
@@ -207,6 +209,33 @@ def _check_ragged_structural(
             checks, "structural.chunk", f"ragged kind {kind} must use chunk_row=chunk_col=-1"
         )
     _ok(checks, "structural", f"{kind} rows={row_count} row_bytes={row_bytes}")
+    return None
+
+
+def _check_blob_structural(
+    header: dict[str, Any], payload: bytes, checks: list[CheckResult]
+) -> VerificationResult | None:
+    """Raw custody blob: ``bytes`` dtype, shape ``[len]``, tile-level address."""
+    kind = str(header["kind"])
+    if header["dtype"] != "bytes":
+        return _fail(
+            checks, "structural.dtype", f"blob {kind} dtype {header['dtype']!r} != 'bytes'"
+        )
+    shape = tuple(int(v) for v in header["shape"])
+    if shape != (len(payload),):
+        return _fail(
+            checks,
+            "structural.shape",
+            f"blob {kind} shape {shape} != ({len(payload)},)",
+        )
+    tile_x, tile_y = int(header["tile_x"]), int(header["tile_y"])
+    if not (0 <= tile_x < 64 and 0 <= tile_y < 64):
+        return _fail(checks, "structural.tile", f"tile ({tile_x},{tile_y}) outside 0..63")
+    if int(header["chunk_row"]) != -1 or int(header["chunk_col"]) != -1:
+        return _fail(
+            checks, "structural.chunk", f"blob kind {kind} must use chunk_row=chunk_col=-1"
+        )
+    _ok(checks, "structural", f"{kind} blob {len(payload)} bytes")
     return None
 
 
@@ -461,6 +490,33 @@ def verify_archive(
                         "check": "presence",
                         "expected": 1,
                         "actual": 0,
+                    }
+                )
+            continue
+        if spec.form is SignalForm.BLOB:
+            blob_path = (
+                root / "revisions" / rev_id / "raw" / row["map"] / row["kind"]
+                / f"{int(row['tile_y'])}_{int(row['tile_x'])}.bin"
+            )
+            address = f"{row['map']}/{row['tile_x']}_{row['tile_y']}/-/{row['kind']}"
+            if not blob_path.exists():
+                failures.append(
+                    {
+                        "address": address,
+                        "check": "blob_file",
+                        "expected": "present",
+                        "actual": "missing",
+                    }
+                )
+                continue
+            digest = hashlib.sha256(blob_path.read_bytes()).hexdigest()
+            if digest != row["payload_sha256"]:
+                failures.append(
+                    {
+                        "address": address,
+                        "check": "payload_sha256",
+                        "expected": row["payload_sha256"],
+                        "actual": digest,
                     }
                 )
             continue

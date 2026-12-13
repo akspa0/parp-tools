@@ -78,31 +78,35 @@ needed later. Before the full run, confirm each item is covered:
 - [x] `height_257`, `normal_xyz` (alpha)
 - [x] `hole_mask_16`, `mcnk_flags_16`, `area_id_16`, `wdt_flags`
 - [x] `liquid_present`, `liquid_height`, `liquid_type_256` (LK MH2O + alpha MCLQ)
-- [ ] `liquid_instances` (ragged, multi-layer) — still unwritten
-- [ ] `mfbo_flight_bounds` — parsed by the alpha reader, not yet a signal
-- [ ] `mcrf` doodad/WMO refs — parsed by the alpha reader, not yet a signal
+- [x] `liquid_instances` (ragged, multi-layer) — T048
+- [x] `mfbo_flight_bounds` — T048 (grid `(2,3,3)`)
+- [x] `mcrf` doodad/WMO refs — T048 (256 variable rows)
 
 **Textures / layers**
 - [x] `mcly_texture_ids`, `mcly_layer_mask`, `alpha_256`
 - [x] `mtex_texture_paths`, `mmdx`, `mwmo`
 - [x] `mccv_rgb` (LK)
-- [ ] `mcly_tileset_ids` (DBC-resolved) — registered, not emitted
+- [x] `mcly_tileset_ids` (DBC-resolved) — T049 derived lane; needs
+  `metadata/<build>/tileset_map.parquet` (fails closed without it)
 - [ ] `texture_png` (A1 artwork lane) — CLI exists, not run on the full corpus
 - [ ] `minimap_rgb`, `minimap_rgb_1024`, `minimap_raw` — CLI exists, not run on the full corpus
 
 **Objects / placements**
 - [x] `mddf`, `modf` (LK + alpha)
-- [ ] `object_*` masks (derived) — registered, not emitted
-- [ ] `mcrf` refs (see above)
+- [x] `object_*` masks (derived) — T049 `object-masks` lane
+- [x] `mcrf` refs (see above)
+- [x] `pm4_mprr`, `pm4_mprl` — T048 (from the client `.pm4`)
 
 **Metadata / DBC**
 - [x] `dbc/<build>/<table>.parquet` lane
-- [ ] per-revision `area_name` / `map_name` resolution table
-- [ ] cross-era AreaID mapping as a labelled derived table
+- [x] per-revision `area_name` / `map_name` resolution table — T047, `metadata/<build>/`
+- [x] cross-era AreaID mapping as a labelled derived table — T047,
+  `derived/area_crosswalk/<src>__<dst>.parquet` (`match_kind`/`confidence`/`candidate_count`)
 
 **Custody**
-- [ ] `raw_adt`, `raw_wdt`, `raw_wdl` — registered, `unsupported_kind`; an alpha WDT is
-  ~750 MB and needs chunked custody, not one frame.
+- [x] `raw_adt`, `raw_wdt`, `raw_wdl` — T048 opt-in blob custody
+  (`raw/<map>/<kind>/<y>_<x>.bin`). An alpha WDT is ~750 MB and still exceeds the
+  512 MiB frame cap, so whole-WDT custody needs a chunked lane.
 
 ## 5. Next bounded steps (for the next chat)
 
@@ -112,7 +116,8 @@ needed later. Before the full run, confirm each item is covered:
 2. **Add the missing signals** from §4: `liquid_instances`, `mfbo_flight_bounds`,
    `mcrf` refs, `mcly_tileset_ids`, and the per-revision area/map name tables.
 3. **Replace the crosswalk dependency** with the on-the-fly DBC cross-reference described
-   in §3; keep the CSV only as a labelled fallback.
+   in §3; keep the CSV only as a labelled fallback. **Done 2026-12-13 (T047):**
+   `metadata/<build>/` name tables + `derived/area_crosswalk/` labelled mapping.
 4. **Run the artwork lanes** (`texture`, `minimap`) on a bounded slice per era, then the
    full corpus.
 5. **Only then** run the full seven-revision harvest (T016) and the atlases. The runbook

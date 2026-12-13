@@ -494,6 +494,8 @@ class DonorArchiveStore:
         try:
             if spec.form is SignalForm.RAGGED:
                 self._write_ragged_payload(rev, frame, spec)
+            elif spec.form is SignalForm.BLOB:
+                self._write_blob_payload(rev, frame, spec)
             else:
                 self._write_payload(rev, frame, spec)
         except Exception as exc:  # noqa: BLE001 - recorded, never silent
@@ -551,6 +553,26 @@ class DonorArchiveStore:
         os.replace(tmp, path)
         presence = self._open_presence(rev, frame.map, spec)
         presence[frame.tile_y, frame.tile_x].write(np.asarray(1, dtype=np.uint8)).result()
+
+    def _write_blob_payload(
+        self, rev: RevisionHandle, frame: Frame, spec: SignalSpec
+    ) -> None:
+        """Raw custody: one plain file per tile under ``raw/<map>/<kind>/``.
+
+        Blobs are not dense arrays, so they get no presence array; the catalog
+        row is the presence record and ``verify_archive`` re-reads the file.
+        """
+        path = (
+            rev.path
+            / "raw"
+            / frame.map
+            / spec.kind
+            / f"{frame.tile_y}_{frame.tile_x}.bin"
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(frame.payload)
+        os.replace(tmp, path)
 
     def _catalog_row(
         self,
