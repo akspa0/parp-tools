@@ -153,7 +153,16 @@ public static class WdlCellTransfer
         ArgumentNullException.ThrowIfNull(mesh);
         var chunk = decoded.Chunks[(globalY % 16) * 16 + globalX % 16];
         for (int i = 0; i < 145; i++)
-            if (Math.Abs(chunk.BaseHeight + chunk.Heights[i] - mesh[i]) > 0.0001f)
-                throw new InvalidDataException($"Mesh read-back failed at {file} {globalX},{globalY} vertex {i}.");
+        {
+            float actual = chunk.BaseHeight + chunk.Heights[i];
+            // base + relative is stored as float32; at ~1,250 yd one ULP is
+            // 0.000122 yd, so a fixed 0.0001 tolerance rejects a correct write.
+            float tolerance = Math.Max(0.0001f, Math.Abs(mesh[i]) * 1e-6f);
+            if (Math.Abs(actual - mesh[i]) > tolerance)
+                throw new InvalidDataException(
+                    $"Mesh read-back failed at {file} {globalX},{globalY} vertex {i}: " +
+                    $"expected {mesh[i]:R}, got {actual:R}, delta {Math.Abs(actual - mesh[i]):R}, " +
+                    $"base {chunk.BaseHeight:R}, tolerance {tolerance:R}");
+        }
     }
 }

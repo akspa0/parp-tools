@@ -1,5 +1,12 @@
 """TensorStore Zarr v3 archive writer (Spec 316 T006/T013).
 
+Zarr v3 chunks are written with the ``zstd`` codec at level 3 by default
+(operator directive 2026-12-13: a fast modern codec, not gzip and not
+uncompressed). ``compression="gzip"`` writes the legacy level-4 form and
+``compression=None`` writes only the ``bytes`` codec; both remain accepted for
+backward compatibility. The Python plain-file reader and the C#
+``DonorZarrArray`` read all three forms.
+
 Layout (research R1/R2/R3)::
 
     <archive>/
@@ -54,11 +61,15 @@ from .verify import VerificationResult, summarize_verification, verify_frame
 
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
-#: Zarr v3 chunk compression. gzip level 4 is TensorStore-native and decodable by
-#: .NET ``GZipStream`` and Python ``gzip`` with no extra dependency. The operator
-#: directive is "data compression, but only at level 4".
-COMPRESSION_CODEC = "gzip"
-COMPRESSION_LEVEL = 4
+#: Zarr v3 chunk compression. Operator directive 2026-12-13: zstd level 3 is
+#: the default — a fast modern codec, neither gzip nor uncompressed. The
+#: legacy gzip level-4 and no-codec forms remain accepted for backward
+#: compatibility; both readers decode all three.
+COMPRESSION_CODEC = "zstd"
+COMPRESSION_LEVEL = 3
+LEGACY_GZIP_CODEC = "gzip"
+LEGACY_GZIP_LEVEL = 4
+SUPPORTED_COMPRESSION = (None, COMPRESSION_CODEC, LEGACY_GZIP_CODEC)
 
 
 class ArchiveContainmentError(ValueError):
@@ -198,7 +209,13 @@ class DonorArchiveStore:
         *,
         allowed_roots: tuple[Path | str, ...] | None = None,
         dry_run: bool = False,
+        compression: str | None = COMPRESSION_CODEC,
     ) -> None:
+        if compression not in SUPPORTED_COMPRESSION:
+            raise ValueError(
+                f"unsupported compression {compression!r}; expected None, 'gzip' or 'zstd'"
+            )
+        self.compression = compression
         self.root = Path(root).resolve()
         self.dry_run = dry_run
         allowed = [Path(p).resolve() for p in (allowed_roots or ())]
@@ -210,6 +227,11 @@ class DonorArchiveStore:
             )
         self._context = ts.Context()
         self._closed = False
+        # TensorStore writes are issued asynchronously and drained in bounded
+        # batches. A sequential .write().result() per frame costs ~10 ms each
+        # and dominated ingest (33 s for 3,106 frames); frame decode is 0.04 s.
+        self._pending_writes: list[Any] = []
+        self._write_batch = 256
 
     # -- revision lifecycle -------------------------------------------------
 
@@ -425,6 +447,18 @@ class DonorArchiveStore:
         dtype: str,
         attributes: dict[str, Any],
     ) -> Any:
+        if self.compression == COMPRESSION_CODEC:
+            compression_codec = {
+                "name": COMPRESSION_CODEC,
+                "configuration": {"level": COMPRESSION_LEVEL},
+            }
+        elif self.compression == LEGACY_GZIP_CODEC:
+            compression_codec = {
+                "name": LEGACY_GZIP_CODEC,
+                "configuration": {"level": LEGACY_GZIP_LEVEL},
+            }
+        else:
+            compression_codec = None
         spec = {
             "driver": "zarr3",
             "kvstore": {"driver": "file", "path": path.as_posix() + "/"},
@@ -437,10 +471,7 @@ class DonorArchiveStore:
                 "data_type": dtype,
                 "codecs": [
                     {"name": "bytes", "configuration": {"endian": "little"}},
-                    {
-                        "name": COMPRESSION_CODEC,
-                        "configuration": {"level": COMPRESSION_LEVEL},
-                    },
+                    *([compression_codec] if compression_codec else []),
                 ],
                 "attributes": attributes,
             },
@@ -525,11 +556,19 @@ class DonorArchiveStore:
         )
         one = np.asarray(1, dtype=np.uint8)
         if spec.form is SignalForm.CHUNKGRID:
-            array[frame.tile_y, frame.tile_x, frame.chunk].write(values).result()
-            presence[frame.tile_y, frame.tile_x, frame.chunk].write(one).result()
+            self._pending_writes.append(array[frame.tile_y, frame.tile_x, frame.chunk].write(values))
+            self._pending_writes.append(presence[frame.tile_y, frame.tile_x, frame.chunk].write(one))
         else:
-            array[frame.tile_y, frame.tile_x].write(values).result()
-            presence[frame.tile_y, frame.tile_x].write(one).result()
+            self._pending_writes.append(array[frame.tile_y, frame.tile_x].write(values))
+            self._pending_writes.append(presence[frame.tile_y, frame.tile_x].write(one))
+        if len(self._pending_writes) >= self._write_batch:
+            self.flush_writes()
+
+    def flush_writes(self) -> None:
+        """Drain pending TensorStore writes; raise on the first failure."""
+        for future in self._pending_writes:
+            future.result()
+        self._pending_writes.clear()
 
     def _write_ragged_payload(
         self, rev: RevisionHandle, frame: Frame, spec: SignalSpec
@@ -933,6 +972,7 @@ class DonorArchiveStore:
         _atomic_write_parquet(path, table)
 
     def close(self) -> None:
+        self.flush_writes()
         self._closed = True
 
 

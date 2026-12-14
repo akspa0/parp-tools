@@ -135,3 +135,18 @@ the two-run SHA-256 determinism check. Runtime/visual claims stay operator-owned
 
 [`research.md`](research.md) · [`data-model.md`](data-model.md) ·
 [`contracts/cli.md`](contracts/cli.md) · [`quickstart.md`](quickstart.md)
+
+## A5 plan — U2a, target-relative paste
+
+The old batch path put every corner into a shared height field, so the tile writer could
+change eight unselected MCNKs. A generated zero base amplified the problem. Keep the target
+MCNK base and mask both MCVT and MCNR writes to selected physical samples in the existing
+terrain writer. In a selection of adjacent chunks, edit a vertex only if all its owners
+are accepted. Preserve the target WDL when preparing missing bases and withhold empty priors.
+
+For one selection, read a target ADT and a candidate donor tile (archive or ADT), compare
+at full terrain precision using D4 and an affine height fit, and report the best placement.
+Use the four corners to fit a single quad so its center can carry donor relief. Permit explicit
+source, transform and height adjustments. Preserve exterior vertices at every scale. Write
+only the accepted ADT to a new path and verify the fitted interior and out-of-scope bytes.
+Use existing validation and deterministic replay on bounded files. No whole-map reconstruction.

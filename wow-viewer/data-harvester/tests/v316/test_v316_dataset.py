@@ -104,6 +104,16 @@ def test_choice_constraints(cli: ModuleType) -> None:
         ])
 
 
+def test_build_codec_defaults_to_zstd(cli: ModuleType) -> None:
+    parser = cli.build_parser()
+    base = ["build", "--archive", "a", "--build-id", "b", "--frames", "f"]
+    assert parser.parse_args(base).codec == "zstd"
+    for codec in ("zstd", "gzip", "none"):
+        assert parser.parse_args([*base, "--codec", codec]).codec == codec
+    with pytest.raises(SystemExit):
+        parser.parse_args([*base, "--codec", "bogus"])
+
+
 def test_minimap_real_required_args(cli: ModuleType) -> None:
     """The verb added in the A12 changeset carries its provenance inputs."""
     subparser = _subparsers(cli.build_parser())["minimap-real"]

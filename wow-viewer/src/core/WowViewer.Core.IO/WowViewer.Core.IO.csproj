@@ -18,6 +18,7 @@
     <PackageReference Include="SixLabors.ImageSharp" />
     <PackageReference Include="BitMiracle.LibJpeg.NET" />
     <PackageReference Include="SharpZipLib" />
+    <PackageReference Include="ZstdSharp.Port" />
   </ItemGroup>
 
   <ItemGroup>

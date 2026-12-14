@@ -77,6 +77,9 @@ public static class DonorBrushTransfer
         }
 
         var applied = new List<(BrushTransferMatch Match, float[] Mesh)>();
+        // Written chunk indices per tile (row-major cy*16+cx). The feather step needs to know which
+        // chunks are authoritative so it never moves their own vertices.
+        var writtenChunksByTile = new Dictionary<(int X, int Y), HashSet<int>>();
         int skipped = 0;
         for (int i = 0; i < ordered.Length; i++)
         {
@@ -91,6 +94,10 @@ public static class DonorBrushTransfer
                     if (edits.TryGetValue((tx, ty), out var target))
                         target[ly * 257 + lx] = meshes[i][v];
             }
+            var tileKey = (m.TargetX / 16, m.TargetY / 16);
+            if (!writtenChunksByTile.TryGetValue(tileKey, out var writtenSet))
+                writtenChunksByTile[tileKey] = writtenSet = new HashSet<int>();
+            writtenSet.Add(((m.TargetY % 16) * 16) + (m.TargetX % 16));
             applied.Add((m, meshes[i]));
             onWritten?.Invoke(m);
         }
@@ -117,9 +124,13 @@ public static class DonorBrushTransfer
             // Start from the base ADT's own 257 lattice so non-target chunks round-trip unchanged.
             float[,] lattice = MuseumPm4MapMerger.ReadDevelopmentAdtHeight257(frame);
             var field = new float[257 * 257];
+            var baseField = new float[257 * 257];
             for (int y = 0; y < 257; y++)
             for (int x = 0; x < 257; x++)
+            {
                 field[y * 257 + x] = lattice[y, x];
+                baseField[y * 257 + x] = lattice[y, x];
+            }
 
             bool changed = false;
             foreach (var (i, z) in edits[key])
@@ -129,6 +140,13 @@ public static class DonorBrushTransfer
             }
             if (changed) modified++;
             WdlCellTransfer.FillMixedParity(field, edits[key].Keys);
+            // The shared 257 lattice means a written chunk's perimeter is also its neighbours'
+            // perimeter. Without this step the neighbours keep the donor edge but their base
+            // interior, which is the "chunk spike" defect. Feather the one-chunk ring so the
+            // donor perimeter meets the base terrain smoothly; written chunks stay fixed and the
+            // ring's far edge stays at the base height, so nothing two chunks away moves.
+            if (writtenChunksByTile.TryGetValue(key, out var writtenChunks))
+                FeatherNeighbourRing(field, baseField, writtenChunks);
             for (int y = 0; y < 257; y++)
             for (int x = 0; x < 257; x++)
                 lattice[y, x] = field[y * 257 + x];
@@ -152,5 +170,64 @@ public static class DonorBrushTransfer
         LkWdtWriter.Write(Path.Combine(outputRoot, "development.wdt"), tileKeys);
         WdlWriter.Write(Path.Combine(outputRoot, "development.wdl"), overview);
         return (applied.Count, skipped, conflicts.Count);
+    }
+
+    /// <summary>
+    /// Feathers the one-chunk ring of non-written neighbours around the written chunks so the donor
+    /// perimeter meets the base terrain without a cliff. Written chunks keep their own vertices; each
+    /// ring chunk's interior is a Coons patch of its four edge deltas, so the shared edge keeps the
+    /// donor height, the far edge stays at the base height, and the interior transitions smoothly.
+    /// Because the far edge is unchanged, chunks two or more chunks away are never touched.
+    /// </summary>
+    /// <param name="field">The tile's 257x257 lattice after the written chunks were applied.</param>
+    /// <param name="baseField">The same lattice before any edit, used as the feather datum.</param>
+    /// <param name="writtenChunks">Row-major chunk indices (<c>cy*16+cx</c>) that are authoritative.</param>
+    internal static void FeatherNeighbourRing(
+        float[] field, float[] baseField, IReadOnlySet<int> writtenChunks)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        ArgumentNullException.ThrowIfNull(baseField);
+        ArgumentNullException.ThrowIfNull(writtenChunks);
+        if (writtenChunks.Count == 0) return;
+
+        var delta = new float[field.Length];
+        for (int i = 0; i < delta.Length; i++) delta[i] = field[i] - baseField[i];
+
+        var affected = new HashSet<int>();
+        foreach (int chunk in writtenChunks)
+        {
+            int cx = chunk % 16, cy = chunk / 16;
+            for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                int nx = cx + dx, ny = cy + dy;
+                if ((uint)nx < 16u && (uint)ny < 16u) affected.Add((ny * 16) + nx);
+            }
+        }
+
+        foreach (int chunk in affected)
+        {
+            if (writtenChunks.Contains(chunk)) continue;
+            int cx = chunk % 16, cy = chunk / 16;
+            int x0 = cx * 16, y0 = cy * 16;
+            for (int ly = 1; ly <= 15; ly++)
+            for (int lx = 1; lx <= 15; lx++)
+            {
+                float u = lx / 16f, v = ly / 16f;
+                float dW = delta[((y0 + ly) * 257) + x0];
+                float dE = delta[((y0 + ly) * 257) + x0 + 16];
+                float dN = delta[(y0 * 257) + x0 + lx];
+                float dS = delta[((y0 + 16) * 257) + x0 + lx];
+                float p00 = delta[(y0 * 257) + x0];
+                float p10 = delta[(y0 * 257) + x0 + 16];
+                float p01 = delta[((y0 + 16) * 257) + x0];
+                float p11 = delta[((y0 + 16) * 257) + x0 + 16];
+                float coons = ((1f - v) * dN) + (v * dS) + ((1f - u) * dW) + (u * dE)
+                    - (((1f - u) * (1f - v) * p00) + (u * (1f - v) * p10)
+                       + ((1f - u) * v * p01) + (u * v * p11));
+                int index = ((y0 + ly) * 257) + x0 + lx;
+                field[index] = baseField[index] + coons;
+            }
+        }
     }
 }

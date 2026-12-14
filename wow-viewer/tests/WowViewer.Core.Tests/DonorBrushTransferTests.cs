@@ -46,8 +46,10 @@ public sealed class DonorBrushTransferTests
             var decoded = LkAdtReader.Read(output, null, null, 0, 0);
             Assert.Equal(mesh, decoded.Chunks[0].Heights);
 
-            // Chunk 0 is the match; chunks 1, 16 and 17 share an edge/corner with it and legitimately
-            // receive the duplicated boundary vertices; every other chunk is byte-identical.
+            // Chunk 0 is the match; chunks 1, 16 and 17 share an edge/corner with it and receive the
+            // duplicated boundary vertices plus the neighbour feather; every other chunk is
+            // byte-identical. The full eight-neighbour manifold contract is covered by
+            // ApplyFeathersEveryNeighbourAndKeepsSeamsManifold below.
             var baseDecoded = LkAdtReader.Read(baseAdt, null, null, 0, 0);
             for (int i = 0; i < 256; i++)
             {
@@ -82,6 +84,147 @@ public sealed class DonorBrushTransferTests
             Assert.Equal(0, skipped);
             Assert.Equal(0, conflicts);
             Assert.Equal(baseAdt, File.ReadAllBytes(Path.Combine(outDir, "development_0_0.adt")));
+        }
+        finally
+        {
+            DeleteWorkDirectory(work);
+        }
+    }
+
+    /// <summary>
+    /// Regression for the "chunk spike" defect: a written chunk's perimeter is shared with its
+    /// neighbours, so the old writer left each neighbour with the donor edge and its base interior
+    /// (a cliff). The fix feathers the one-chunk ring. This test keeps the target perimeter fixed,
+    /// checks all eight neighbours' shared heights and normals, proves the ring interior moved, and
+    /// proves nothing two chunks away changed.
+    /// </summary>
+    [Fact]
+    public void ApplyFeathersEveryNeighbourAndKeepsSeamsManifold()
+    {
+        string work = NewWorkDirectory();
+        try
+        {
+            string baseDir = Path.Combine(work, "base");
+            Directory.CreateDirectory(baseDir);
+            // Gentle global slope: the base is smooth, so a large donor delta at the target
+            // perimeter would be a cliff without the feather.
+            byte[] baseAdt = BuildAdt(static (gx, gy) => 0.01f * (gx + gy));
+            File.WriteAllBytes(Path.Combine(baseDir, "development_0_0.adt"), baseAdt);
+
+            var tile = BuildTile(0, 0);
+            // Interior chunk (5,5) so all eight neighbours are inside the tile.
+            const int targetChunk = (5 * 16) + 5;
+            float[] mesh = Enumerable.Range(0, 145).Select(i => 100f + i).ToArray();
+            var match = new BrushTransferMatch(targetChunk % 16, targetChunk / 16,
+                new CellCandidate("Donor", 0, 0, DonorDihedralTransform.Identity, 0f, 1f, 0f));
+
+            string outDir = Path.Combine(work, "out");
+            var (written, skipped, conflicts) = DonorBrushTransfer.Apply(baseDir, [tile], [match], _ => mesh, outDir);
+            Assert.Equal(1, written);
+            Assert.Equal(0, skipped);
+            Assert.Equal(0, conflicts);
+
+            var decoded = LkAdtReader.Read(File.ReadAllBytes(Path.Combine(outDir, "development_0_0.adt")), null, null, 0, 0);
+            var baseDecoded = LkAdtReader.Read(baseAdt, null, null, 0, 0);
+            int cx = targetChunk % 16, cy = targetChunk / 16;
+
+            // 1. Target perimeter fixed: the target chunk's 145 vertices are exactly the donor mesh.
+            for (int v = 0; v < 145; v++)
+                Assert.Equal(mesh[v], decoded.Chunks[targetChunk].BaseHeight + decoded.Chunks[targetChunk].Heights[v], 3);
+
+            // 2. Every surrounding chunk shares the target's perimeter (manifold heights + normals).
+            for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                if (dx == 0 && dy == 0) continue;
+                int neighbour = ((cy + dy) * 16) + (cx + dx);
+                for (int ly = 0; ly <= 16; ly += 2)
+                for (int lx = 0; lx <= 16; lx += 2)
+                {
+                    bool onSharedX = dx == 0 || (dx < 0 && lx == 0) || (dx > 0 && lx == 16);
+                    bool onSharedY = dy == 0 || (dy < 0 && ly == 0) || (dy > 0 && ly == 16);
+                    if (!onSharedX || !onSharedY) continue;
+                    int targetV = DonorHeight257Sampler.LocalDenseToMcvtIndex(lx, ly);
+                    int neighbourLx = dx < 0 ? 16 : dx > 0 ? 0 : lx;
+                    int neighbourLy = dy < 0 ? 16 : dy > 0 ? 0 : ly;
+                    int neighbourV = DonorHeight257Sampler.LocalDenseToMcvtIndex(neighbourLx, neighbourLy);
+                    if (targetV < 0 || neighbourV < 0) continue;
+
+                    float targetH = decoded.Chunks[targetChunk].BaseHeight + decoded.Chunks[targetChunk].Heights[targetV];
+                    float neighbourH = decoded.Chunks[neighbour].BaseHeight + decoded.Chunks[neighbour].Heights[neighbourV];
+                    Assert.Equal(targetH, neighbourH, 3);
+                    for (int c = 0; c < 3; c++)
+                        Assert.Equal(decoded.Chunks[targetChunk].Normals[(targetV * 3) + c],
+                                     decoded.Chunks[neighbour].Normals[(neighbourV * 3) + c]);
+                }
+            }
+
+            // 3. The feather actually moved the ring interior (not just the shared edge).
+            int feathered = 0;
+            for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                if (dx == 0 && dy == 0) continue;
+                int neighbour = ((cy + dy) * 16) + (cx + dx);
+                for (int v = 0; v < 145; v++)
+                    if (Math.Abs(baseDecoded.Chunks[neighbour].Heights[v] - decoded.Chunks[neighbour].Heights[v]) > 1e-3f)
+                        feathered++;
+            }
+            Assert.True(feathered > 0, "the neighbour ring was not feathered");
+
+            // 4. No cascade: chunks two or more away are byte-identical to the base.
+            for (int i = 0; i < 256; i++)
+            {
+                int icx = i % 16, icy = i / 16;
+                if (Math.Abs(icx - cx) <= 1 && Math.Abs(icy - cy) <= 1) continue;
+                for (int v = 0; v < 145; v++)
+                    Assert.True(Math.Abs(baseDecoded.Chunks[i].Heights[v] - decoded.Chunks[i].Heights[v]) < 1e-4f,
+                        $"chunk {i} vertex {v}: base={baseDecoded.Chunks[i].Heights[v]} out={decoded.Chunks[i].Heights[v]}");
+            }
+        }
+        finally
+        {
+            DeleteWorkDirectory(work);
+        }
+    }
+
+    /// <summary>
+    /// The terrain writer preserves every non-mesh byte, so a written chunk keeps the base tile's
+    /// (often absent) textures. This proves the texture step rebuilds the written chunk with the
+    /// donor's MCLY layers, MCAL alpha and MTEX names.
+    /// </summary>
+    [Fact]
+    public void TextureTransferRebuildsWrittenChunkWithDonorLayers()
+    {
+        string work = NewWorkDirectory();
+        try
+        {
+            string outDir = Path.Combine(work, "out");
+            Directory.CreateDirectory(outDir);
+            File.WriteAllBytes(Path.Combine(outDir, "development_0_0.adt"), BuildAdt(static (_, _) => 0f));
+
+            var tile = BuildTile(0, 0);
+            var match = new BrushTransferMatch(0, 0,
+                new CellCandidate("Donor", 0, 0, DonorDihedralTransform.Identity, 0f, 1f, 0f));
+            var alpha = new byte[64 * 64];
+            Array.Fill(alpha, (byte)128);
+            var texture = new DonorBrushTextureTransfer.DonorChunkTexture(
+                [new LkMclyEntry(0, 0, 0, 0), new LkMclyEntry(1, 0x100, 0, 0)],
+                alpha,
+                ["base.blp", "overlay.blp"]);
+
+            int textured = DonorBrushTextureTransfer.Apply(outDir, [tile], [match], _ => texture);
+
+            Assert.Equal(1, textured);
+            var decoded = LkAdtReader.Read(
+                File.ReadAllBytes(Path.Combine(outDir, "development_0_0.adt")), null, null, 0, 0);
+            Assert.Equal(new[] { "base.blp", "overlay.blp" }, decoded.TextureNames);
+            Assert.Equal(2, decoded.Chunks[0].Layers.Count);
+            Assert.Equal(0u, decoded.Chunks[0].Layers[0].TextureId);
+            Assert.Equal(1u, decoded.Chunks[0].Layers[1].TextureId);
+            Assert.Equal(0x100u, decoded.Chunks[0].Layers[1].Flags);
+            Assert.NotNull(decoded.Chunks[0].AlphaMapData);
+            Assert.True(decoded.Chunks[0].AlphaMapData!.Length > 0);
         }
         finally
         {

@@ -72,7 +72,11 @@ def _parse_chunk(text: str | None) -> int | None:
 
 
 def _cmd_build(args: argparse.Namespace) -> int:
-    store = DonorArchiveStore(args.archive, dry_run=not args.apply)
+    store = DonorArchiveStore(
+        args.archive,
+        dry_run=not args.apply,
+        compression=None if args.codec == "none" else args.codec,
+    )
     rev = store.open_revision(
         args.build_id,
         rev_id=args.rev_id,
@@ -535,6 +539,12 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--patch-identity", default="")
     build.add_argument("--source-fingerprint", default="")
     build.add_argument("--out-summary", default=None)
+    build.add_argument(
+        "--codec",
+        choices=["zstd", "gzip", "none"],
+        default="zstd",
+        help="Zarr chunk codec (default: zstd level 3; gzip is the legacy level-4 form; none is uncompressed)",
+    )
     build.add_argument("--apply", action="store_true", help="write (default: dry-run)")
     build.set_defaults(func=_cmd_build)
 

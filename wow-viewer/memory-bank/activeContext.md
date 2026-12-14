@@ -35,6 +35,22 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **Spec 315 donor brush writer — neighbour feather + donor texturing · 2026-12-14.**
+  [Receipt](../specs/315-donor-brush-matcher/evidence/neighbour-feather-and-texture-2026-12-14.md).
+  Root cause of the "chunk spike" output: `DonorBrushTransfer` writes each chunk into the shared
+  257×257 lattice, so a written chunk's perimeter is also its eight neighbours' perimeter, and
+  `PatchTileTerrainFromHeight257` rewrote each neighbour with the donor edge + base interior.
+  `FeatherNeighbourRing` now keeps written chunks fixed and rebuilds each non-written ring chunk's
+  interior as a Coons patch (shared edge = donor, far edge = base, no cascade). New
+  [`DonorBrushTextureTransfer`](../src/core/WowViewer.Core.IO/Maps/DonorBrushTextureTransfer.cs)
+  rebuilds written chunks with the donor's MCLY/MCAL/MTEX (the terrain writer preserves non-mesh
+  bytes, so written chunks were keeping the base's absent textures and rendering gray); wired into
+  `brush-apply --from-datastore` and `brush-fill --from-datastore`. Verified: focused `DonorBrush`
+  45/45, tool build 0 errors, full solution build 0 errors. Bounded real run on `0_0,1_0`
+  (rev `01M9QRGXMW9T126DWCSXC910ZB`): 12 written / 12 textured / 15 edge conflicts, validate 2/2,
+  `newInnerZero=0`, `spikeTiles=0`, determinism 4/4; output ADTs 304 KB → 392 KB. **Open:** operator
+  viewer proof.
+
 - **Spec 316 A12 signal right-sizing — LANDED at source/evidence level · 2026-12-13.**
   [Receipt](../specs/316-multi-era-donor-harvest/evidence/phase11-a12-signal-rightsizing-2026-12-13.md) ·
   [contract](../specs/316-multi-era-donor-harvest/contracts/signal-requirements.md).

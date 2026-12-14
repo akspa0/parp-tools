@@ -1,14 +1,16 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text.Json;
+using ZstdSharp;
 
 namespace WowViewer.Core.IO.Maps;
 
 /// <summary>
 /// Read-only plain-file Zarr v3 reader for the Spec 316 donor archive. This is the
 /// C# mirror of the Python <c>plainfile.py</c>; it never imports TensorStore (FR09).
-/// Only the codec set the archive writes is supported: a single little-endian
-/// <c>bytes</c> codec.
+/// Supported codecs: a little-endian <c>bytes</c> codec followed by an optional
+/// <c>zstd</c> (default) or <c>gzip</c> compression codec; no compression is also
+/// accepted.
 /// </summary>
 public sealed class DonorZarrArray
 {
@@ -66,9 +68,9 @@ public sealed class DonorZarrArray
             foreach (JsonElement codec in list.Skip(1))
             {
                 string? name = codec.GetProperty("name").GetString();
-                if (name != "gzip")
+                if (name is not ("gzip" or "zstd"))
                     throw new InvalidDataException($"{path}: unsupported compression codec {name}");
-                compression = "gzip";
+                compression = name;
             }
         }
         return new DonorZarrArray(path, shape, chunkShape, dataType, separator, compression);
@@ -104,6 +106,11 @@ public sealed class DonorZarrArray
             using var output = new MemoryStream();
             gzip.CopyTo(output);
             data = output.ToArray();
+        }
+        else if (_compression == "zstd")
+        {
+            using var decompressor = new Decompressor();
+            data = decompressor.Unwrap(data).ToArray();
         }
         int itemsize = Itemsize(DataType);
         if (data.Length != count * itemsize)

@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
 using WowViewer.Core.Audio;
 using WowViewer.Core.Blp;
 using WowViewer.Core.Chunks;
@@ -65,6 +66,9 @@ switch (area)
 	case "development-whole-tile-reconstruct":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentWholeTileReconstructSupport.Run(tail);
 		break;
+	case "development-swath-reconstruct":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentSwathReconstructSupport.Run(tail);
+		break;
 	case "brush-match":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushMatchSupport.Run(tail);
 		break;
@@ -76,6 +80,9 @@ switch (area)
 		break;
 	case "brush-fill":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushFillSupport.Run(tail);
+		break;
+	case "brush-region-paste":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushRegionPasteSupport.Run(tail);
 		break;
 	case "brush-fractal":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushFractalSupport.Run(tail);
@@ -6884,6 +6891,9 @@ static void RunAdt(string[] args)
 		case "wdl":
 			AdtWdlWriterSupport.Run(tail);
 			break;
+		case "render":
+			RunAdtRender(tail);
+			return;
 		case "terrain-shading":
 			AdtTerrainShadingSupport.Run(tail);
 			return;
@@ -6905,6 +6915,82 @@ static void RunAdt(string[] args)
 			break;
 	}
 }
+
+/// <summary>
+/// Renders one loose LK ADT to a PNG. <c>--mode height</c> (default) draws a hillshaded colour ramp
+/// of the tile's 257x257 absolute-Z lattice, which shows the terrain shape and every chunk seam
+/// without needing the client BLP textures. <c>--mode minimap</c> uses the production terrain
+/// compositor (needs <c>--texture-source</c> for real colours).
+/// </summary>
+static void RunAdtRender(string[] args)
+{
+	string? input = GetOption(args, "--input", "-i");
+	string? output = GetOption(args, "--output", "-o");
+	string? textureSource = GetOption(args, "--texture-source");
+	int resolution = int.TryParse(GetOption(args, "--resolution", "-r"), out int parsedResolution)
+		? parsedResolution : 512;
+	string mode = (GetOption(args, "--mode") ?? "height").Trim().ToLowerInvariant();
+	if (string.IsNullOrWhiteSpace(input) || string.IsNullOrWhiteSpace(output))
+	{
+		Console.Error.WriteLine("Usage: adt render --input <file.adt> --output <png> [--mode height|minimap] [--resolution <n>] [--texture-source <dir>]");
+		Environment.ExitCode = 1;
+		return;
+	}
+
+	string? dir = Path.GetDirectoryName(Path.GetFullPath(output));
+	if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+	if (mode == "minimap")
+	{
+		var pack = WowViewer.Core.IO.Maps.AdtTensorPackBuilder.Build(input, textureSource);
+		var textures = new Dictionary<int, byte[,,]>();
+		using var image = WowViewer.Core.IO.Maps.TerrainMinimapCompositor.Compose(
+			pack, textures,
+			new WowViewer.Core.IO.Maps.TerrainMinimapCompositionOptions(
+				resolution, WowViewer.Core.IO.Maps.TerrainMinimapLighting.CreateNoonWhiteGlobal()));
+		image.SaveAsPng(output);
+		Console.WriteLine($"adt render: {input} -> {output} ({resolution}px, minimap)");
+		return;
+	}
+
+	float[,] lattice = WowViewer.Core.IO.PM4Terrain.MuseumPm4MapMerger.ReadDevelopmentAdtHeight257(input);
+	float min = float.MaxValue, max = float.MinValue;
+	for (int y = 0; y < 257; y++)
+	for (int x = 0; x < 257; x++)
+	{
+		float v = lattice[y, x];
+		if (v < min) min = v;
+		if (v > max) max = v;
+	}
+	float span = Math.Max(1e-3f, max - min);
+	using var heightImage = new Image<Rgba32>(257, 257);
+	for (int y = 0; y < 257; y++)
+	for (int x = 0; x < 257; x++)
+	{
+		float t = (lattice[y, x] - min) / span;
+		Rgba32 color = t < 0.33f
+			? LerpColor(new Rgba32(20, 40, 120), new Rgba32(40, 140, 60), t / 0.33f)
+			: t < 0.66f
+				? LerpColor(new Rgba32(40, 140, 60), new Rgba32(140, 110, 60), (t - 0.33f) / 0.33f)
+				: LerpColor(new Rgba32(140, 110, 60), new Rgba32(245, 245, 245), (t - 0.66f) / 0.34f);
+		int x0 = Math.Max(0, x - 1), x1 = Math.Min(256, x + 1);
+		int y0 = Math.Max(0, y - 1), y1 = Math.Min(256, y + 1);
+		float dzdx = (lattice[y, x1] - lattice[y, x0]) / Math.Max(1, x1 - x0);
+		float dzdy = (lattice[y1, x] - lattice[y0, x]) / Math.Max(1, y1 - y0);
+		float shade = Math.Clamp(0.65f + ((dzdx + dzdy) * 0.35f), 0.25f, 1.25f);
+		heightImage[x, y] = new Rgba32(
+			(byte)Math.Clamp((int)(color.R * shade), 0, 255),
+			(byte)Math.Clamp((int)(color.G * shade), 0, 255),
+			(byte)Math.Clamp((int)(color.B * shade), 0, 255));
+	}
+	heightImage.SaveAsPng(output);
+	Console.WriteLine($"adt render: {input} -> {output} (257px height, span {span:F1} yd)");
+}
+
+static Rgba32 LerpColor(Rgba32 a, Rgba32 b, float t) => new(
+	(byte)(a.R + ((b.R - a.R) * t)),
+	(byte)(a.G + ((b.G - a.G) * t)),
+	(byte)(a.B + ((b.B - a.B) * t)));
 
 static void RunAdtValidate(string[] args)
 {
@@ -10593,6 +10679,7 @@ static void ShowUsage()
 	Console.WriteLine("  wowviewer-inspect terrain-generate-templated --output <dir> [--map-name <name>] [--theme garden|elwynn|cobblestone|dunmorogh|barrens|ashenvale] [--rows <n>] [--cols <n>] [--start-x <n>] [--start-y <n>] [--plaza-spacing <n>] [--overwrite]");
 	Console.WriteLine("  wowviewer-inspect brush-fractal --region <tx_ty[,tx_ty...]> --original-root <dir> [--out <dir>] [--threshold-mae <yd>] [--generators fbm,ridged,domainwarp-fbm] [--seed <n>]");
 	Console.WriteLine("  wowviewer-inspect development-whole-tile-reconstruct --archive <root> --revs <rev1,rev2,...> --dev-wdl <development.wdl> --base <base map dir> --out <out dir> [--tiles x_y,...] [--provenance <csv>] [--max-mae <float>]");
+	Console.WriteLine("  wowviewer-inspect development-swath-reconstruct --archive <root> --original-root <original_development> --dev-wdl <development.wdl> --base <base map dir> --out <out dir> [--revs <rev1,rev2,...>] [--tiles x_y,...] [--provenance <csv>] [--max-mae <float>] [--swath-min <n>]");
 }
 
 static Pm4SegmentExportFile AssertSinglePm4ExportFile(Pm4SegmentExportRun exportRun, string input)

@@ -1,9 +1,10 @@
-﻿"""Plain-file Zarr v3 reader (Spec 316 T009).
+"""Plain-file Zarr v3 reader (Spec 316 T009).
 
 Reads the arrays TensorStore writes without importing TensorStore, so the C#
-mirror and ``verify --no-source-reads`` have a dependency-free oracle. Only the
-codec set this archive writes is supported: a single ``bytes`` codec with
-little-endian data. Sharded, compressed or transformed chunks raise
+mirror and ``verify --no-source-reads`` have a dependency-free oracle. The
+supported codec set is a little-endian ``bytes`` codec followed by an optional
+``zstd`` (default) or ``gzip`` compression codec; no compression is also
+accepted. Sharded or transformed chunks raise
 :class:`UnsupportedZarrFeatureError` rather than returning wrong bytes.
 """
 
@@ -14,6 +15,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import compression.zstd
 import numpy as np
 
 _DTYPE_ALIASES = {
@@ -84,11 +86,11 @@ class PlainZarrArray:
         self.compression: str | None = None
         for codec in codecs[1:]:
             name = codec.get("name")
-            if name != "gzip":
+            if name not in ("gzip", "zstd"):
                 raise UnsupportedZarrFeatureError(
                     f"{self.path}: unsupported compression codec {name!r}"
                 )
-            self.compression = "gzip"
+            self.compression = name
         self.fill_value = metadata.get("fill_value", 0)
         self.attrs: dict[str, Any] = dict(metadata.get("attributes") or {})
 
@@ -119,6 +121,8 @@ class PlainZarrArray:
         data = path.read_bytes()
         if self.compression == "gzip":
             data = gzip.decompress(data)
+        elif self.compression == "zstd":
+            data = compression.zstd.decompress(data)
         expected = int(np.prod(self.chunk_shape, dtype=np.int64)) * self.dtype.itemsize
         if len(data) != expected:
             raise ZarrMetadataError(

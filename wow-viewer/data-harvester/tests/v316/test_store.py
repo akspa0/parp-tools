@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numpy as np
 import pyarrow.parquet as pq
 import pytest
 
@@ -189,3 +190,71 @@ def test_manifest_ledgers_and_verification_report(
     assert report["kinds"]["mcvt"]["verified"] == 1
     assert report["kinds"]["height_257"]["verified"] == 1
     assert report["totals"]["rejected"] == 0
+
+
+@pytest.mark.parametrize("compression", [None, "gzip", "zstd"])
+def test_codec_round_trip(
+    archive_root: Path,
+    allowed_roots: tuple[Path, ...],
+    compression: str | None,
+) -> None:
+    """All three codecs write a readable array; zstd is the default."""
+    store = _store(archive_root, allowed_roots, compression=compression)
+    rev = store.open_revision("3_0_1_8303", source_fingerprint="fp")
+    payload = synthetic_mcvt(0, 3, 5, 0.0).tobytes()
+    header, payload = frame_for("mcvt", payload, chunk_row=3, chunk_col=5)
+    assert store.write_frame(rev, Frame(header, payload)).status == "written"
+    store.finalize(rev)
+    store.close()
+
+    array_dir = archive_root / "revisions" / rev.rev_id / "signals" / "Northrend" / "mcvt"
+    metadata = json.loads((array_dir / "zarr.json").read_text(encoding="utf-8"))
+    names = [codec["name"] for codec in metadata["codecs"]]
+    expected = {"gzip": ["bytes", "gzip"], "zstd": ["bytes", "zstd"]}.get(
+        compression or "", ["bytes"]
+    )
+    assert names == expected
+
+    reader = PlainZarrArray(array_dir)
+    assert reader.compression == compression
+    assert np.asarray(reader.read_prefix((28, 12, 53)), dtype=np.float32).tobytes() == payload
+
+
+def test_default_codec_is_zstd(archive_root: Path, allowed_roots: tuple[Path, ...]) -> None:
+    """A store constructed without an explicit codec writes zstd level 3."""
+    store = _store(archive_root, allowed_roots)
+    assert store.compression == "zstd"
+    rev = store.open_revision("3_0_1_8303", source_fingerprint="fp")
+    payload = synthetic_mcvt(0, 3, 5, 0.0).tobytes()
+    header, payload = frame_for("mcvt", payload, chunk_row=3, chunk_col=5)
+    assert store.write_frame(rev, Frame(header, payload)).status == "written"
+    store.finalize(rev)
+    store.close()
+
+    array_dir = archive_root / "revisions" / rev.rev_id / "signals" / "Northrend" / "mcvt"
+    metadata = json.loads((array_dir / "zarr.json").read_text(encoding="utf-8"))
+    zstd = next(codec for codec in metadata["codecs"] if codec["name"] == "zstd")
+    assert zstd["configuration"]["level"] == 3
+    assert PlainZarrArray(array_dir).compression == "zstd"
+
+
+def test_batched_writes_are_drained(archive_root: Path, allowed_roots: tuple[Path, ...]) -> None:
+    """close() drains pending TensorStore futures; all frames are readable."""
+    store = _store(archive_root, allowed_roots)
+    store._write_batch = 2
+    rev = store.open_revision("3_0_1_8303", source_fingerprint="fp")
+    for row, col in ((0, 0), (0, 1), (1, 0)):
+        payload = synthetic_mcvt(0, row, col, 0.0).tobytes()
+        header, payload = frame_for("mcvt", payload, chunk_row=row, chunk_col=col)
+        assert store.write_frame(rev, Frame(header, payload)).status == "written"
+    store.finalize(rev)
+    store.close()
+    assert store._pending_writes == []
+
+    array = PlainZarrArray(
+        archive_root / "revisions" / rev.rev_id / "signals" / "Northrend" / "mcvt"
+    )
+    for row, col in ((0, 0), (0, 1), (1, 0)):
+        expected = synthetic_mcvt(0, row, col, 0.0).tobytes()
+        actual = np.asarray(array.read_prefix((28, 12, row * 16 + col)), dtype=np.float32).tobytes()
+        assert actual == expected

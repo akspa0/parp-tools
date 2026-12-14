@@ -29,11 +29,13 @@ internal static class DonorBrushApplySupport
         "inspect brush-apply --ledger <cell-matches-grouped.json> --base <development-adt-dir> " +
         "--out <output-dir> (--accept <review-file.json> | --accept-all) [--z-scale] " +
         "[--tiles <tx_ty,...>] [--blank-missing] [--inventory <donor-inventory.json>] " +
-        "[--provenance <provenance.csv>]";
+        "[--provenance <provenance.csv>] " +
+        "[--from-datastore <archive> --rev-id <rev>]   # datastore and inventory are mutually exclusive";
 
     internal sealed record Options(
         string Ledger, string Base, string Out, string? Accept, bool AcceptAll, bool ZScale, string Inventory,
-        IReadOnlyList<(int X, int Y)>? Tiles, bool BlankMissing, string? Provenance, bool BlankAll);
+        IReadOnlyList<(int X, int Y)>? Tiles, bool BlankMissing, string? Provenance, bool BlankAll,
+        string? FromDatastore = null, string? RevId = null);
 
     internal sealed record LedgerRow(
         string Target, int ChunkX, int ChunkY,
@@ -62,6 +64,11 @@ internal static class DonorBrushApplySupport
 
     /// <summary>One written non-identity match, for the D4 evidence trail.</summary>
     internal sealed record WrittenNonIdentity(string Tile, int ChunkX, int ChunkY, string Transform);
+
+    /// <summary>One cell skipped because its donor chunk could not be resolved from the archive.</summary>
+    internal sealed record ResolutionSkip(
+        string TargetTile, int TargetChunkX, int TargetChunkY,
+        string DonorMap, int DonorTileX, int DonorTileY, int DonorChunkX, int DonorChunkY, string Reason);
 
     /// <summary>Distribution of the written matches' fitted height MAE and transform mix.</summary>
     internal sealed record MatchStats(
@@ -98,6 +105,17 @@ internal static class DonorBrushApplySupport
                 Console.WriteLine("brush-apply: --accept-all is proof-only; every brush is accepted.");
 
             var tiles = LoadTiles(options.Base, rows);
+
+            if (!string.IsNullOrWhiteSpace(options.FromDatastore))
+            {
+                // Datastore path: resolve the ledger's real donor map/tile/chunk/transform/Z map from
+                // the Spec 316 archive. No MPQ catalog, no inventory, no same-coordinate substitution.
+                DonorBrushFillSupport.AssertNoAbsentReason(options.FromDatastore!, options.RevId!);
+                var resolver = new DatastoreMeshResolver(options.FromDatastore!, options.RevId!);
+                return Execute(options, rows, selection, tiles, resolver.Resolve, resolver.Validate);
+            }
+
+            // Existing MPQ path — byte-for-byte unchanged when --from-datastore is absent.
             var (client, sha) = LoadInventory(options.Inventory);
             using var catalog = new MpqArchiveCatalog();
             catalog.LoadArchives([client]);
@@ -130,7 +148,8 @@ internal static class DonorBrushApplySupport
         IReadOnlyList<LedgerRow> rows,
         AcceptSelection selection,
         IReadOnlyList<WdlTileSummary> tiles,
-        Func<CellCandidate, float[]> resolve)
+        Func<CellCandidate, float[]> resolve,
+        Func<CellCandidate, string?>? validateCandidate = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(rows);
@@ -139,6 +158,26 @@ internal static class DonorBrushApplySupport
         ArgumentNullException.ThrowIfNull(resolve);
 
         var matches = BuildMatches(rows, selection, options.ZScale, out int unresolved);
+
+        // Per-cell fail-closed: a donor chunk with no mcvt/base_height is skipped with a named
+        // reason, never replaced by same-coordinate or zero terrain. The MPQ path passes no
+        // validator, so its behaviour is unchanged.
+        var resolutionSkips = new List<ResolutionSkip>();
+        IReadOnlyList<BrushTransferMatch> resolvable = matches;
+        if (validateCandidate is not null)
+        {
+            var kept = new List<BrushTransferMatch>(matches.Count);
+            foreach (var match in matches)
+            {
+                string? reason = validateCandidate(match.Candidate);
+                if (reason is null) { kept.Add(match); continue; }
+                var c = match.Candidate;
+                resolutionSkips.Add(new ResolutionSkip(
+                    $"{match.TargetX / 16}_{match.TargetY / 16}", match.TargetX % 16, match.TargetY % 16,
+                    c.Map, c.X / 16, c.Y / 16, c.X % 16, c.Y % 16, reason));
+            }
+            resolvable = kept;
+        }
 
         var (resolvedBase, resolvedTiles, blankTiles, skippedTiles) = ResolveBase(options, tiles);
         if (resolvedTiles.Count == 0)
@@ -149,7 +188,7 @@ internal static class DonorBrushApplySupport
         }
 
         var skippedSet = new HashSet<(int X, int Y)>(skippedTiles.Select(t => (t.X, t.Y)));
-        var activeMatches = matches
+        var activeMatches = resolvable
             .Where(m => !skippedSet.Contains((m.TargetX / 16, m.TargetY / 16)))
             .ToArray();
 
@@ -157,6 +196,17 @@ internal static class DonorBrushApplySupport
         var (written, skipped, conflicts) = DonorBrushTransfer.Apply(
             resolvedBase, resolvedTiles, activeMatches, resolve, options.Out,
             m => writtenMatches.Add(m));
+
+        // Donor texturing: the terrain writer preserves every non-mesh byte, so a written chunk
+        // keeps the base tile's (often absent) textures and renders gray. When the datastore is the
+        // source, rebuild the written chunks with the donor's MCLY/MCAL/MTEX.
+        Func<CellCandidate, DonorBrushTextureTransfer.DonorChunkTexture?>? textureResolver = null;
+        int textured = 0;
+        if (!string.IsNullOrWhiteSpace(options.FromDatastore))
+        {
+            textureResolver = BuildTextureResolver(options.FromDatastore!, options.RevId!);
+            textured = DonorBrushTextureTransfer.Apply(options.Out, resolvedTiles, writtenMatches, textureResolver);
+        }
 
         if (!string.IsNullOrWhiteSpace(options.Provenance))
             WriteProvenance(options.Provenance!, writtenMatches);
@@ -169,17 +219,26 @@ internal static class DonorBrushApplySupport
 
         var validate = RunValidateGate(options.Out);
         var mcvt = RunMcvtGate(options.Out, resolvedBase, writtenChunks, blankSet);
-        var determinism = RunDeterminismGate(options, resolvedBase, resolvedTiles, activeMatches, resolve);
+        var determinism = RunDeterminismGate(options.Out, resolvedBase, resolvedTiles, activeMatches, resolve,
+            writtenMatches, textureResolver);
         bool ok = validate.Ok && mcvt.Ok && determinism.Ok;
 
         var tileStats = MeasureTiles(options.Out, resolvedTiles, writtenMatches, blankTiles);
         var matchStats = MeasureMatches(writtenMatches);
 
         WriteReport(options, rows, selection, resolvedTiles, matches.Count, unresolved, written, skipped,
-            conflicts, blankTiles, skippedTiles, tileStats, matchStats, validate, mcvt, determinism, ok);
+            conflicts, textured, resolutionSkips, blankTiles, skippedTiles, tileStats, matchStats,
+            validate, mcvt, determinism, ok);
 
         Console.WriteLine($"brush-apply: tiles={resolvedTiles.Count} matches={matches.Count} written={written} " +
-            $"skipped={skipped} conflicts={conflicts} unresolved={unresolved}");
+            $"skipped={skipped} conflicts={conflicts} unresolved={unresolved} " +
+            $"resolutionSkipped={resolutionSkips.Count} textured={textured}");
+        foreach (var skip in resolutionSkips.Take(20))
+            Console.WriteLine($"  resolution-skip: {skip.TargetTile} chunk {skip.TargetChunkX},{skip.TargetChunkY} " +
+                $"donor {skip.DonorMap} {skip.DonorTileX}_{skip.DonorTileY} chunk " +
+                $"{skip.DonorChunkX},{skip.DonorChunkY}: {skip.Reason}");
+        if (resolutionSkips.Count > 20)
+            Console.WriteLine($"  resolution-skip: ... {resolutionSkips.Count - 20} more (all in report)");
         foreach (var tile in blankTiles)
             Console.WriteLine($"  blank-base: {tile.X}_{tile.Y} (base absent/zero-byte; generated blank LK ADT)");
         foreach (var tile in skippedTiles)
@@ -436,7 +495,55 @@ internal static class DonorBrushApplySupport
         return row.Candidates is { Count: > 0 } ? row.Candidates[0] : null;
     }
 
-    private static ValidateGate RunValidateGate(string outDir)
+    /// <summary>
+    /// Builds a per-donor-chunk texture resolver over the Spec 316 archive. The donor's
+    /// <c>mcly_texture_ids</c> grid indexes its own <c>mtex_texture_paths</c>; the transfer remaps
+    /// those ids into the target tile's MTEX table. A tile with no MCLY signal resolves to null and
+    /// keeps its base texturing.
+    /// </summary>
+    internal static Func<CellCandidate, DonorBrushTextureTransfer.DonorChunkTexture?> BuildTextureResolver(
+        string archive, string revId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(archive);
+        ArgumentException.ThrowIfNullOrWhiteSpace(revId);
+        var cache = new Dictionary<(string Map, int TileX, int TileY), (int[]? Layers, float[]? Alpha, List<string> Names)>();
+        return candidate =>
+        {
+            int tileX = candidate.X / 16, tileY = candidate.Y / 16;
+            int chunkX = candidate.X % 16, chunkY = candidate.Y % 16;
+            var key = (candidate.Map, tileX, tileY);
+            if (!cache.TryGetValue(key, out var tile))
+            {
+                int[]? layers = DonorArchiveReader.ReadSignal(
+                    archive, revId, candidate.Map, "mcly_texture_ids", tileX, tileY) as int[];
+                float[]? alpha = DonorArchiveReader.ReadSignal(
+                    archive, revId, candidate.Map, "alpha_256", tileX, tileY) as float[];
+                DonorRaggedPayload? mtex = DonorArchiveReader.ReadRagged(
+                    archive, revId, candidate.Map, "mtex_texture_paths", tileX, tileY);
+                tile = (layers, alpha, DonorArchiveTransferSupport.ParseStringRows(mtex));
+                cache[key] = tile;
+            }
+            if (tile.Layers is not { Length: >= 1024 }) return null;
+
+            int index = (chunkY * 16) + chunkX;
+            var textureIds = new List<uint>();
+            var layerSlots = new List<int>();
+            for (int layer = 0; layer < 4; layer++)
+            {
+                int id = tile.Layers[(index * 4) + layer];
+                if (id != 0)
+                {
+                    textureIds.Add(unchecked((uint)id));
+                    layerSlots.Add(layer);
+                }
+            }
+            var (chunkLayers, chunkAlpha) = LkAdtAlphaEncoder.BuildLayers(
+                textureIds, layerSlots, tile.Alpha, chunkY, chunkX);
+            return new DonorBrushTextureTransfer.DonorChunkTexture(chunkLayers, chunkAlpha, tile.Names);
+        };
+    }
+
+    internal static ValidateGate RunValidateGate(string outDir)
     {
         var report = AdtValidateSupport.Validate(outDir);
         string? failing = report.Results.FirstOrDefault(static r => !r.Ok)?.File;
@@ -444,7 +551,7 @@ internal static class DonorBrushApplySupport
         return new ValidateGate(ok, report.Files, report.Passed, report.Failed, failing);
     }
 
-    private static McvtGate RunMcvtGate(
+    internal static McvtGate RunMcvtGate(
         string outDir, string baseDir,
         IReadOnlyDictionary<(int X, int Y), HashSet<int>>? writtenChunks = null,
         IReadOnlySet<(int X, int Y)>? blankTiles = null)
@@ -512,35 +619,41 @@ internal static class DonorBrushApplySupport
         return (tx, ty);
     }
 
-    private static DeterminismGate RunDeterminismGate(
-        Options options, string baseRoot, IReadOnlyList<WdlTileSummary> tiles,
-        IReadOnlyList<BrushTransferMatch> matches, Func<CellCandidate, float[]> resolve)
+    internal static DeterminismGate RunDeterminismGate(
+        string outDir, string baseRoot, IReadOnlyList<WdlTileSummary> tiles,
+        IReadOnlyList<BrushTransferMatch> matches, Func<CellCandidate, float[]> resolve,
+        IReadOnlyList<BrushTransferMatch>? writtenMatches = null,
+        Func<CellCandidate, DonorBrushTextureTransfer.DonorChunkTexture?>? textureResolver = null)
     {
-        string temp = Path.Combine(options.Out, "_determinism");
+        string temp = Path.Combine(outDir, "_determinism");
         try
         {
             if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
             DonorBrushTransfer.Apply(baseRoot, tiles, matches, resolve, temp);
+            if (textureResolver is not null && writtenMatches is not null)
+                DonorBrushTextureTransfer.Apply(temp, tiles, writtenMatches, textureResolver);
 
-            var expected = Directory.EnumerateFiles(options.Out, "*", SearchOption.TopDirectoryOnly)
-                .Where(f => !string.Equals(Path.GetFileName(f), ReportName, StringComparison.OrdinalIgnoreCase))
-                .OrderBy(static f => f, StringComparer.Ordinal).ToArray();
+            // Compare exactly the map files this run produced, not every file left in the output
+            // directory: a previous run's tiles or a report/CSV must not fail determinism.
+            var expectedNames = tiles.Select(t => $"development_{t.TileX}_{t.TileY}.adt")
+                .Append("development.wdl").Append("development.wdt")
+                .OrderBy(static n => n, StringComparer.Ordinal).ToArray();
             int identical = 0;
             string? failing = null;
-            foreach (string file in expected)
+            foreach (string name in expectedNames)
             {
-                string name = Path.GetFileName(file);
+                string file = Path.Combine(outDir, name);
                 string other = Path.Combine(temp, name);
-                if (!File.Exists(other)) { failing ??= name; continue; }
+                if (!File.Exists(file) || !File.Exists(other)) { failing ??= name; continue; }
                 if (Sha256(file) == Sha256(other)) identical++;
                 else failing ??= name;
             }
             foreach (string extra in Directory.EnumerateFiles(temp, "*", SearchOption.TopDirectoryOnly))
-                if (!File.Exists(Path.Combine(options.Out, Path.GetFileName(extra))))
+                if (!File.Exists(Path.Combine(outDir, Path.GetFileName(extra))))
                     failing ??= Path.GetFileName(extra);
 
-            bool ok = failing is null && expected.Length > 0 && identical == expected.Length;
-            return new DeterminismGate(ok, expected.Length, identical, failing);
+            bool ok = failing is null && expectedNames.Length > 0 && identical == expectedNames.Length;
+            return new DeterminismGate(ok, expectedNames.Length, identical, failing);
         }
         finally
         {
@@ -638,7 +751,8 @@ internal static class DonorBrushApplySupport
     private static void WriteReport(
         Options options, IReadOnlyList<LedgerRow> rows, AcceptSelection selection,
         IReadOnlyList<WdlTileSummary> tiles, int matches, int unresolved, int written, int skipped,
-        int conflicts, IReadOnlyList<TileBase> blankTiles, IReadOnlyList<TileBase> skippedTiles,
+        int conflicts, int textured, IReadOnlyList<ResolutionSkip> resolutionSkips,
+        IReadOnlyList<TileBase> blankTiles, IReadOnlyList<TileBase> skippedTiles,
         IReadOnlyList<TileStats> tileStats, MatchStats matchStats,
         ValidateGate validate, McvtGate mcvt, DeterminismGate determinism, bool ok)
     {
@@ -647,6 +761,9 @@ internal static class DonorBrushApplySupport
             ledger = options.Ledger,
             baseRoot = options.Base,
             outRoot = options.Out,
+            source = options.FromDatastore is null ? "mpq-inventory" : "datastore",
+            archive = options.FromDatastore,
+            revId = options.RevId,
             accept = new
             {
                 mode = selection.AcceptAll ? "accept-all" : "accept-file",
@@ -661,6 +778,14 @@ internal static class DonorBrushApplySupport
             written,
             skipped,
             conflicts,
+            textured,
+            resolutionSkipped = resolutionSkips.Count,
+            resolutionSkips = resolutionSkips.Select(s => new
+            {
+                targetTile = s.TargetTile, targetChunkX = s.TargetChunkX, targetChunkY = s.TargetChunkY,
+                donorMap = s.DonorMap, donorTile = $"{s.DonorTileX}_{s.DonorTileY}",
+                donorChunkX = s.DonorChunkX, donorChunkY = s.DonorChunkY, reason = s.Reason,
+            }).ToArray(),
             blankBaseTiles = blankTiles.Select(t => $"{t.X}_{t.Y}").ToArray(),
             skippedBaseTiles = skippedTiles.Select(t => $"{t.X}_{t.Y}").ToArray(),
             tileStats = tileStats.Select(s => new
@@ -826,12 +951,13 @@ internal static class DonorBrushApplySupport
         Console.WriteLine($"  provenance: {written.Count} rows -> {path}");
     }
 
-    private static bool TryParseArgs(string[] args, out Options? options, out string? error)
+    internal static bool TryParseArgs(string[] args, out Options? options, out string? error)
     {
         options = null;
         error = null;
         string? ledger = null, baseRoot = null, outDir = null, accept = null, inventory = null, provenance = null;
-        bool acceptAll = false, zScale = false, blankMissing = false, blankAll = false;
+        string? fromDatastore = null, revId = null;
+        bool acceptAll = false, zScale = false, blankMissing = false, blankAll = false, inventoryExplicit = false;
         IReadOnlyList<(int X, int Y)>? tiles = null;
 
         for (int i = 0; i < args.Length; i++)
@@ -852,6 +978,13 @@ internal static class DonorBrushApplySupport
                     break;
                 case "--inventory":
                     if (!Next(args, ref i, out inventory)) { error = "--inventory needs a value"; return false; }
+                    inventoryExplicit = true;
+                    break;
+                case "--from-datastore":
+                    if (!Next(args, ref i, out fromDatastore)) { error = "--from-datastore needs a value"; return false; }
+                    break;
+                case "--rev-id":
+                    if (!Next(args, ref i, out revId)) { error = "--rev-id needs a value"; return false; }
                     break;
                 case "--provenance":
                     if (!Next(args, ref i, out provenance)) { error = "--provenance needs a value"; return false; }
@@ -897,9 +1030,25 @@ internal static class DonorBrushApplySupport
             error = "either --accept <file> or --accept-all is required";
             return false;
         }
+        if (!string.IsNullOrWhiteSpace(fromDatastore) && inventoryExplicit)
+        {
+            error = "--from-datastore and --inventory are mutually exclusive";
+            return false;
+        }
+        if (!string.IsNullOrWhiteSpace(fromDatastore) && string.IsNullOrWhiteSpace(revId))
+        {
+            error = "--rev-id is required with --from-datastore";
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(fromDatastore) && !string.IsNullOrWhiteSpace(revId))
+        {
+            error = "--rev-id requires --from-datastore";
+            return false;
+        }
 
         options = new Options(ledger!, baseRoot!, outDir!, accept, acceptAll, zScale,
-            inventory ?? DefaultInventory, tiles, blankMissing, provenance, blankAll);
+            inventory ?? DefaultInventory, tiles, blankMissing, provenance, blankAll,
+            fromDatastore, revId);
         return true;
     }
 
@@ -908,5 +1057,50 @@ internal static class DonorBrushApplySupport
         if (i + 1 >= args.Length) { value = null; return false; }
         value = args[++i];
         return true;
+    }
+
+    /// <summary>
+    /// Caches archive meshes by <see cref="CellCandidate"/> and returns a named reason for a donor
+    /// chunk that cannot be read. Validation and resolution share the cache, so each candidate is
+    /// read from the archive at most once. No same-coordinate fallback and no fabricated terrain.
+    /// </summary>
+    internal sealed class DatastoreMeshResolver
+    {
+        private readonly string _archive;
+        private readonly string _revId;
+        private readonly Dictionary<CellCandidate, float[]> _meshes = new();
+        private readonly Dictionary<CellCandidate, string> _failures = new();
+
+        internal DatastoreMeshResolver(string archive, string revId)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(archive);
+            ArgumentException.ThrowIfNullOrWhiteSpace(revId);
+            _archive = archive;
+            _revId = revId;
+        }
+
+        internal string? Validate(CellCandidate candidate)
+        {
+            ArgumentNullException.ThrowIfNull(candidate);
+            if (_meshes.ContainsKey(candidate)) return null;
+            if (_failures.TryGetValue(candidate, out string? reason)) return reason;
+            var (mesh, failure) = DonorBrushFillSupport.TryResolveArchiveMesh(_archive, _revId, candidate);
+            if (mesh is not null)
+            {
+                _meshes[candidate] = mesh;
+                return null;
+            }
+            _failures[candidate] = failure ?? "unknown archive resolution failure";
+            return _failures[candidate];
+        }
+
+        internal float[] Resolve(CellCandidate candidate)
+        {
+            if (_meshes.TryGetValue(candidate, out var mesh)) return mesh;
+            string? reason = Validate(candidate);
+            if (reason is not null)
+                throw new InvalidDataException($"brush-apply: donor chunk unavailable: {reason}");
+            return _meshes[candidate];
+        }
     }
 }

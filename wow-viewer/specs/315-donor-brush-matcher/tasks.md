@@ -109,17 +109,35 @@ opt-in, threshold-gated, heights-only.
 the same gates; `brush-fractal` emits candidates only, rejecting those above `--threshold-mae`, and
 writes no ADT without review.
 
-- [ ] T022 [US3] Implement `brush-fill` CLI resolving `absent` cells from the zarr corpus behind `--from-datastore` (Spec 313 reader; file fallback only for tests) per `contracts/cli.md` in `tools/inspect/WowViewer.Tool.Inspect/DonorBrushFillSupport.cs`
-- [ ] T023 [P] [US3] Unit-test fill provenance labelling (`corpus-fill`) and gate integration in `tests/WowViewer.Core.Tests/DonorBrushFillTests.cs`
+- [x] T022 [US3] Implement `brush-fill` CLI resolving `absent` cells from the zarr corpus behind `--from-datastore` (Spec 313 reader; file fallback only for tests) per `contracts/cli.md` in `tools/inspect/WowViewer.Tool.Inspect/DonorBrushFillSupport.cs` — receipt [`datastore-fill-2026-12-13.md`](evidence/datastore-fill-2026-12-13.md)
+- [x] T023 [P] [US3] Unit-test fill provenance labelling (`corpus-fill`) and gate integration in `tests/WowViewer.Core.Tests/DonorBrushFillTests.cs` — 7/7 green; receipt [`datastore-fill-2026-12-13.md`](evidence/datastore-fill-2026-12-13.md)
 - [x] T024 [US3] Implement `brush-fractal` candidate fitting (fBm/ridged/domain-warp family, seed + params, reconstruction MAE vs WDL anchors + minimap luminance proxy per `data-model.md` `FractalCandidate`) in `src/core/WowViewer.Core.IO/Maps/DonorFractalFitter.cs`; heights-only, no liquid/objects/textures
 - [x] T025 [P] [US3] Unit-test the fitter (analytic plane/curvature reconstruction, threshold rejection) in `tests/WowViewer.Core.Tests/DonorFractalFitterTests.cs`
 - [x] T026 [US3] Bounded no-donor region run + receipt; candidates above threshold rejected, never fabricated
 
-**Phase 5 / US3 receipt (2026-12-12):** [`p7-fractal-2026-12-12.md`](evidence/p7-fractal-2026-12-12.md). T024–T026 landed: `DonorFractalFitter` (fbm/ridged/domainwarp-fbm, 13-candidate fixed grid, least-squares `a·field + b + c·u + d·v` fit, WDL-anchor MAE + minimap luminance proxy), 8/8 `DonorFractal` tests, `brush-fractal` CLI emitting `fractal-candidates.json` only. Bounded run on `32_24, 41_23, 62_63, 36_22` (highest-`absent` tiles with a base ADT): 52 candidates, 0 accepted / 52 rejected at the default 8 yd threshold (best 31.168 yd on `62_63`); 13 accepted / 39 rejected at 40 yd. Two-run SHA-256 identical (`6D74FA05…DAE8F7`); zero `.adt` written; base ADT hashes unchanged. Build 0 errors; US2 filter 58/58. **T022/T023 remain blocked** on Spec 313's C# Zarr reader — `ZarrTileDatasetLoader.LoadTile` throws `NotImplementedException` and the solution has no Zstd decoder, so corpus fill cannot precede fractal on real regions yet. Operator G5 viewer proof owed.
+**Phase 5 / US3 receipt (2026-12-12):** [`p7-fractal-2026-12-12.md`](evidence/p7-fractal-2026-12-12.md). T024–T026 landed: `DonorFractalFitter` (fbm/ridged/domainwarp-fbm, 13-candidate fixed grid, least-squares `a·field + b + c·u + d·v` fit, WDL-anchor MAE + minimap luminance proxy), 8/8 `DonorFractal` tests, `brush-fractal` CLI emitting `fractal-candidates.json` only. Bounded run on `32_24, 41_23, 62_63, 36_22` (highest-`absent` tiles with a base ADT): 52 candidates, 0 accepted / 52 rejected at the default 8 yd threshold (best 31.168 yd on `62_63`); 13 accepted / 39 rejected at 40 yd. Two-run SHA-256 identical (`6D74FA05…DAE8F7`); zero `.adt` written; base ADT hashes unchanged. Build 0 errors; US2 filter 58/58. Operator G5 viewer proof owed.
+
+**Phase 5 / US3 fill receipt (2026-12-13):** [`datastore-fill-2026-12-13.md`](evidence/datastore-fill-2026-12-13.md). T022/T023 unblocked by the working Spec 316 `DonorArchiveReader` (gzip Zarr v3 plain-file reader); the obsolete Blosc+Zstd `ZarrTileDatasetLoader` is not used. Bounded real run on the two-tile Kalimdor 3.3.5 archive (`01M9Q1T2X2Z618MXHT8K6KT0GF`): 126 `absent` cells filled (96 on `0_0`, 30 on `1_0`), every row `corpus-fill`, validate 2/2, mcvt nonFinite=0, determinism 4/4. Build 0 errors; focused fill tests 7/7; `pytest tests/v316` 142/142. Operator G5 viewer proof owed.
+
+**Writer amendment (2026-12-14) — neighbour feather + donor texturing.** Operator found the
+"chunk spike" cause: `DonorBrushTransfer` writes each chunk into the shared 257×257 lattice, so a
+written chunk's perimeter is also its eight neighbours' perimeter, and
+`PatchTileTerrainFromHeight257` rewrote each neighbour with the donor edge + base interior. The old
+test skipped chunks `1,16,17` and never checked normals. `FeatherNeighbourRing` now keeps written
+chunks fixed and rebuilds each non-written ring chunk's interior as a Coons patch (shared edge =
+donor, far edge = base, no cascade). New `DonorBrushTextureTransfer` rebuilds written chunks with
+the donor's MCLY/MCAL/MTEX (the terrain writer preserves non-mesh bytes, so written chunks were
+keeping the base's absent textures and rendering gray); wired into `brush-apply --from-datastore`
+and `brush-fill --from-datastore`. New tests `ApplyFeathersEveryNeighbourAndKeepsSeamsManifold`
+(all 8 neighbours, heights + normals, far-edge stability) and
+`TextureTransferRebuildsWrittenChunkWithDonorLayers`. Verified: focused `DonorBrush` 45/45, tool
+build 0 errors; solution build blocked only by the operator's running viewer holding DLLs. Receipt
+[`neighbour-feather-and-texture-2026-12-14.md`](evidence/neighbour-feather-and-texture-2026-12-14.md).
+Operator G5 viewer proof still owed.
 
 ## Phase 6 — Polish & cross-cutting
 
-- [ ] T027 Wire `--from-datastore` end-to-end once Spec 313's C# Zarr reader lands; re-run P1 sweep through the datastore and record throughput vs the file/MPQ path (S5) in `specs/315-donor-brush-matcher/evidence/`
+- [x] T027 Wire `--from-datastore` end-to-end once Spec 313's C# Zarr reader lands; re-run P1 sweep through the datastore and record throughput vs the file/MPQ path (S5) in `specs/315-donor-brush-matcher/evidence/` — receipt [`datastore-fill-2026-12-13.md`](evidence/datastore-fill-2026-12-13.md): datastore 210.00 chunks/s vs loose-file 398.73 chunks/s on the same 126 cells
 - [ ] T028 [P] Update [`../STATUS.md`](../STATUS.md) and the Epic 311 row with 315 phase receipts as they land
 - [ ] T029 Determinism audit: full two-run SHA-256 over ledger, library and transferred ADTs; receipt
 - [x] T030 Operator handoff: G5 viewer proof checklist for transferred tiles (operator-owned; never claimed from builds/tests)
@@ -134,7 +152,8 @@ writes no ADT without review.
   but cell-level apply can proceed after T014 review.
 - T022 (fill) and T024–T025 (fractal) are independent of each other; T024 requires T022's
   coverage report to define no-donor regions.
-- T027 blocks on the external Spec 313 reader milestone.
+- T027 was blocked on the external Spec 313 reader milestone; resolved 2026-12-13 by the Spec 316
+  `DonorArchiveReader` (see [`datastore-fill-2026-12-13.md`](evidence/datastore-fill-2026-12-13.md)).
 
 ## Parallel execution examples
 
@@ -149,3 +168,13 @@ MVP = US1 (T006–T014): the transform- and Z-scale-aware sweep with the S1 mirr
 delivers operator value alone — bigger match coverage with zero transfer risk. US2 adds the
 review-gated transfer and the brush library. US3 is last: corpus fill-in, then the opt-in fractal
 lane. Every phase ends with a §9.2 receipt; no runtime/visual claims from builds/tests.
+
+## A5 — U2a, match, adjust and paste one terrain selection
+
+The independent check is a before/after byte comparison and adjusted-height readback at
+each scale. T031 and T033 can start together. Integrate both before the end-to-end check.
+
+- [ ] T031 [P] [US2] Mask writes to real terrain samples in `src/core/WowViewer.Core.IO/Maps/AdtTerrainWriter.cs` and verify target coverage and finite values.
+- [ ] T032 [US2] Apply the mask to accepted chunks in `src/core/WowViewer.Core.IO/Maps/DonorBrushTransfer.cs` and replace synthetic zero surrounds with the target WDL prior in `tools/inspect/WowViewer.Tool.Inspect/DonorBrushApplySupport.cs`.
+- [ ] T033 [P] [US2] Match and adjust [`data-model.md`](data-model.md) `TerrainSelection.unit` and `TerrainSelection.origin` using `src/core/WowViewer.Core.IO/Maps/DonorTerrainPaste.cs` and expose review and acceptance in `tools/inspect/WowViewer.Tool.Inspect/DonorBrushPasteSupport.cs`.
+- [ ] T034 [US2] Prove S6 in `tests/WowViewer.Core.Tests/DonorTerrainPasteTests.cs` and `DonorBrushTransferTests.cs`, run bounded file checks and record the commands under `specs/315-donor-brush-matcher/evidence/`.

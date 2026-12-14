@@ -13,9 +13,16 @@ uv sync
 uv run python -c "import tensorstore, zarr, pyarrow; print('ok')"
 ```
 
-Zarr chunks are written with `gzip` level 4 (`codecs: [bytes, gzip]`). The Python
-plain-file reader and the C# `DonorZarrArray` both decode it; no extra dependency is
-needed.
+Zarr chunks are written with **zstd level 3** by default (`codecs: [bytes, zstd]`)
+as of 2026-12-13 — a fast modern codec, not gzip and not uncompressed. Pass
+`--codec gzip` to `v316_dataset.py build` for the legacy level-4 form
+(`codecs: [bytes, gzip]`) or `--codec none` for the uncompressed form
+(`codecs: [bytes]`); both remain accepted for backward compatibility. The Python
+plain-file reader uses `compression.zstd` (Python 3.14+) and the C#
+`DonorZarrArray` uses `ZstdSharp.Port` 0.8.7; both read all three forms.
+Digest-based dedup (`objects_skipped_unchanged`) is unchanged. Ingest was sped up
+5× by batching TensorStore writes; see
+[`ingest-performance-2026-12-13.md`](../specs/316-multi-era-donor-harvest/evidence/ingest-performance-2026-12-13.md).
 
 The C# exporter is built with:
 

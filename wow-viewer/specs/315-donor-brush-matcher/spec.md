@@ -170,3 +170,23 @@ fingerprint of a paste). Minimap comparison is the cheap whole-tile signal that 
 cell matcher misses; it complements, never replaces, terrain-level verification. All of this
 runs over the Spec 316 Zarr store — MPQ reading is doggedly slow, so the data is harvested
 multi-threaded into Zarr first and every discovery pass reads the store, not the archives.
+
+## Amendment A5 — Target-relative terrain paste (2026-12-13, operator correction)
+
+The operator wants to “match and adjust the match against the target map” and paste “just that
+cell/chunk/tile”. This corrects U2 for an explicitly selected terrain edit. A1/A2 still govern
+reconstruction and complete donor imports. This edit keeps the target's textures, placements,
+colour, liquid and other non-terrain data.
+
+- **U2a.** Select a target terrain quad (one of 8×8 in a chunk), chunk (one WDL cell) or tile.
+  Match a donor at that scale independently of the target address. Review orientation, height
+  scale, offset and fit error, adjust the selection or fit, then accept a separate patched ADT.
+- **R10.** Only selected interior heights and their normals can change. Shared exterior
+  edges and corners stay on the target. Selected chunks may share internal edges. No neighboring
+  tile or chunk may be rewritten to accommodate the paste.
+- **R11.** Use a real target. A missing target in the existing opt-in WDL workflow needs its
+  actual terrain prior. Never surround sparse matches with fabricated zero terrain. Missing or
+  invalid input, ambiguous automatic choices and unaccepted previews cannot publish a paste.
+- **S6.** Verify the output against the target bytes, including all eight neighbors of an
+  interior chunk, edge and corner cases, an isolated quad and a whole tile. Read back adjusted
+  elevations and prove repeatability on files. Viewer acceptance stays with the operator.

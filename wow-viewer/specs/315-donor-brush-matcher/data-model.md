@@ -6,6 +6,14 @@ queries once Spec 313's index conventions land.
 
 ## Entities
 
+### Terrain selection (A5, U2a)
+
+`TerrainSelection.unit` is an ADT terrain quad (`cell`), an MCNK (`chunk`) or a whole
+`tile`. `TerrainSelection.origin` is relative to each ADT independently. Chunk X,Y range
+from 0 to 15 and cell X,Y from 0 to 7 within a chunk. The corresponding half-step pitches
+are 2, 16 and 256. An archive signal index and a WDL cell have different meanings. The
+fit uses the same orientation and height conventions as `CellMatch` below.
+
 ### CellMatch (ledger row; extends the T014a `cell-transfers.json` patch row)
 
 | Field | Type | Rules |
