@@ -1,0 +1,154 @@
+# Quickstart — Spec 317 Development Map Rebuild
+
+**PowerShell 7.** Run Python from `wow-viewer/data-harvester/` under `uv`; never from the repo root.
+Every command below is dry-run unless `--apply` is present. The operator owns the full run, the GPU
+jobs and the viewer proof.
+
+## 0. Prerequisites
+
+```powershell
+cd I:\parp\parp-tools\wow-viewer\data-harvester
+uv sync
+```
+
+Inputs (all explicit; none is a source default):
+
+| Input | Example |
+|---|---|
+| Development minimaps | `--minimap-dir <path>\development\minimaps` (`development_<x>_<y>.png`) |
+| Development base ADTs | `--base-dir <path>\development` |
+| Development WDL | `--wdl <path>\development.wdl` |
+| Depth model root | `--model-root J:\fresh\models\depthanything` |
+| SAM 3.1 model root | `--model-root J:\fresh\models\sam3.1` (A1) |
+| Donor archive | `--archive I:\parp\parp-tools\wow-viewer\output\zarr\donor-archive` |
+
+## 1. Pair minimaps to tiles (FR-001)
+
+```powershell
+uv run python scripts/v317_rebuild.py pair `
+  --minimap-dir <minimaps> `
+  --base-dir <development> `
+  --wdl <development.wdl> `
+  --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\pairing `
+  --apply
+```
+
+Expect `paired` = tiles with both a minimap and an ADT, `minimap_only` = the rest, and
+`real_terrain` ≈ 976.
+
+## 2. Object masks (A1, operator-owned GPU)
+
+```powershell
+uv run python scripts/v317_rebuild.py objects `
+  --minimap-dir <minimaps> `
+  --model-root J:\fresh\models\sam3.1 `
+  --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\objects `
+  --apply
+```
+
+Skip this step to run unmasked; the manifest then records `object_mask: "unavailable"`.
+
+## 3. Estimate heights (FR-002)
+
+```powershell
+uv run python scripts/v317_rebuild.py estimate `
+  --pairing I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\pairing\pairing.parquet `
+  --minimap-dir <minimaps> `
+  --object-masks I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\objects `
+  --model-root J:\fresh\models\depthanything `
+  --checkpoint depth_anything_v2_metric_hypersim_vitl_fp32.safetensors `
+  --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\height `
+  --apply
+```
+
+CPU smoke path: `--checkpoint depth_anything_v2_vitb_fp32.safetensors --device cpu --limit 4`.
+
+## 4. Curate (FR-005)
+
+```powershell
+uv run python scripts/v317_rebuild.py curate `
+  --pairing I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\pairing\pairing.parquet `
+  --height-index I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\height\height-index.parquet `
+  --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\curation `
+  --apply
+```
+
+## 5. Plan contiguous regions (FR-003)
+
+```powershell
+uv run python scripts/v317_rebuild.py plan-regions `
+  --height-index I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\height\height-index.parquet `
+  --height-dir I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\height `
+  --curation I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\curation\curation.parquet `
+  --base-dir <development> `
+  --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\regions `
+  --apply
+```
+
+Expect `min_extent_chunks >= 4` for every `action == write` row and zero `drop`ped regions that were
+the only region on a tile.
+
+## 6. Write the map (C#)
+
+```powershell
+dotnet run --project I:\parp\parp-tools\wow-viewer\tools\inspect\WowViewer.Tool.Inspect `
+  -- development-rebuild `
+  --pairing I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\pairing\pairing.parquet `
+  --height-dir I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\height `
+  --regions I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\regions\regions.parquet `
+  --base-dir <development> `
+  --minimap-dir <minimaps> `
+  --out I:\parp\parp-tools\wow-viewer\output\exports\development-rebuild\run-001 `
+  --manifest I:\parp\parp-tools\wow-viewer\output\exports\development-rebuild\run-001\manifest.parquet `
+  --apply
+```
+
+Bounded first: add `--tiles 0_3,2_3,3_3,3_4,22_14,23_14,38_14,39_14`.
+
+## 7. Evaluate (SC-001…SC-005)
+
+```powershell
+uv run python scripts/v317_rebuild.py evaluate `
+  --manifest I:\parp\parp-tools\wow-viewer\output\exports\development-rebuild\run-001\manifest.parquet `
+  --base-dir <development> `
+  --out I:\parp\parp-tools\wow-viewer\output\exports\development-rebuild\run-001\evaluation `
+  --apply
+```
+
+The report must show: 0 isolated regions, every region ≥4×4, 100% MCCV, preserved tiles hash-equal to
+base, MAE ≤ 8 yd on real tiles, 0 silent drops.
+
+## 8. Determinism gate (FR-009)
+
+```powershell
+# second run into run-002, then compare
+Get-ChildItem I:\parp\parp-tools\wow-viewer\output\exports\development-rebuild\run-001\*.adt |
+  ForEach-Object {
+    $b = Join-Path 'I:\parp\parp-tools\wow-viewer\output\exports\development-rebuild\run-002' $_.Name
+    if ((Get-FileHash $_.FullName).Hash -ne (Get-FileHash $b).Hash) { $_.Name }
+  }
+```
+
+No output means byte-identical.
+
+## 9. Operator-owned training (optional, GPU)
+
+The paired corpus from `corpus` is the fine-tune input. Prepare the command; do not run it from the
+agent:
+
+```powershell
+uv run python scripts/v317_rebuild.py corpus `
+  --pairing I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\pairing\pairing.parquet `
+  --height-dir I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\height `
+  --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\corpus `
+  --apply
+```
+
+A fine-tune must record base model id + revision, dataset digest, hyperparameters and adapter digest,
+and produce a new `model_key` (data-model §10).
+
+## 10. Viewer proof (SC-006, operator-owned)
+
+Open `I:\parp\parp-tools\wow-viewer\output\exports\development-rebuild\run-001` in the viewer. The
+acceptance is visual: smooth, contiguous, textured/MCCV-coloured terrain with no patchwork and no
+damage to the real landscape. Structural validity (`adt validate`) is not visual correctness.

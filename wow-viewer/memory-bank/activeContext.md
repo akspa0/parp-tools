@@ -35,6 +35,21 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
+- **Spec 317 development map rebuild — plan artifact set landed · 2026-12-14.**
+  [Plan](../specs/317-development-map-rebuild/plan.md) · [research](../specs/317-development-map-rebuild/research.md) ·
+  [data-model](../specs/317-development-map-rebuild/data-model.md) · [contracts](../specs/317-development-map-rebuild/contracts/) ·
+  [quickstart](../specs/317-development-map-rebuild/quickstart.md). The rejected copy/paste lanes are
+  not extended. Design: DepthAnything-v2 **metric** checkpoint → 257×257 height, per-tile affine
+  calibration against the 545 WDL anchors, WDL prior (`refine_heightmap`) + optional donor residual
+  (`donor_residual`/`compose_transfer`) + exact anchor restore; v50/v60 curation wrapper with named
+  reasons; contiguous ≥4×4-chunk region planner + new `ContiguousRegionWriter` (whole-region write,
+  Coons seam feather, byte-preserved non-written chunks); MCCV bake at `Full` brightness; manifest +
+  two-run determinism gate. **Amendment A1 (operator directive):** SAM 3.1 segments objects obscuring
+  the ground, masks them out of the depth fit, and emits a basic object detector (instance list).
+  Recorded tension: v50 `direct_geometry_model` forbids DepthAnything-family; the exception is scoped
+  to `harvester.v317` and not applied to the v50 guard. **Next bounded step:** `speckit-tasks` for 317,
+  then Phase 1 pairing on real minimaps. No code written yet; no runtime/visual claim.
+
 - **Spec 315 donor brush writer — neighbour feather + donor texturing · 2026-12-14.**
   [Receipt](../specs/315-donor-brush-matcher/evidence/neighbour-feather-and-texture-2026-12-14.md).
   Root cause of the "chunk spike" output: `DonorBrushTransfer` writes each chunk into the shared

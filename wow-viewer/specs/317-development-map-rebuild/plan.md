@@ -1,0 +1,308 @@
+# Implementation Plan: 317 — Development Map Rebuild from Minimaps
+
+**Branch**: `314-development-map-rebuild` (feature dir `317-development-map-rebuild`) | **Date**: 2026-12-14 | **Spec**: [`spec.md`](spec.md)
+
+**Input**: Feature specification from `specs/317-development-map-rebuild/spec.md` (unmodified by this
+pass). Planning artifacts: [`research.md`](research.md), [`data-model.md`](data-model.md),
+[`contracts/pairing.md`](contracts/pairing.md), [`contracts/height-estimate.md`](contracts/height-estimate.md),
+[`contracts/region-plan.md`](contracts/region-plan.md), [`contracts/rebuild-manifest.md`](contracts/rebuild-manifest.md),
+[`contracts/cli.md`](contracts/cli.md), [`quickstart.md`](quickstart.md).
+
+## Summary
+
+Rebuild the development map from its own minimaps instead of pasting donor chunks. Every development
+minimap tile is paired with its real ADT tile where one exists; a DepthAnything-v2 **metric** depth
+model estimates a 257×257 height field per tile; the field is fused with the WDL lattice as a hard
+geometric prior (545 anchors restored exactly) and, where a curated donor exists, with a donor
+residual; the v50/v60 curation gates reject bad donors and bad reconstructions with named reasons;
+and a new C# **contiguous region writer** writes whole regions of at least 4×4 chunks (never isolated
+3×3 pastes), feathers the seam against preserved terrain, bakes MCCV from the minimap so every tile is
+coloured, and preserves real base terrain byte-for-byte. Every run emits a per-tile manifest
+(source, model, confidence, curation result, region id, hashes) and is byte-deterministic across two
+runs.
+
+The rejected copy/paste lanes (`brush-fill --same-tile`, `brush-apply --from-datastore`,
+`development-whole-tile-reconstruct`, `development-swath-reconstruct`) are **not** extended. Their
+receipts stay as failure evidence; the swath verb's donor index and the region-paste verb's
+bounding-box expansion are the only pieces reused, and only as inputs to the new region planner.
+
+## Operator Intent Check
+
+**Binding directives, each mapped to where this plan honours it:**
+
+| Directive (operator's words) | Where honoured |
+|---|---|
+| "The minimaps are the only real hint for how things need to be read, decoded or segmented." | Minimap is the primary observation for every rebuilt tile: `MinimapTile` is the root entity ([`data-model.md`](data-model.md) §2); the depth model consumes it directly (research R1); MCCV is baked from it (R8). |
+| "Pair every minimap to its real tile." | Phase 1 pairing ledger, FR-001, [`contracts/pairing.md`](contracts/pairing.md). |
+| "Use the v50/v60 dataset curation tooling to filter bad data." | Phase 3 wraps the existing gates (`mismatch_detector`, `v16_curation`, `v50/verify_v18`, `v25` buckets) behind one `curation.py` with named reasons (research R7, FR-005). |
+| "Rebuild the map from a minimap image tile with a depth model (DepthAnything, models under `j:\fresh\models\`)." | Phase 2 `depth_model.py` binds the DepthAnything-v2 metric checkpoints; the model root is a runtime CLI argument, never a source constant (research R1, R10). |
+| "Fix the writer so it stops producing isolated 3x3 chunk pastes with empty surroundings." | Phase 4 replaces the paste path with `ContiguousRegionWriter` + a region planner that refuses regions smaller than 4×4 chunks (FR-003, SC-001). |
+| "The output must be contiguous, smooth, textured and MCCV-coloured." | Phase 4 seam feathering (FR-007) + Phase 5 MCCV bake and texture carry (FR-006, SC-002). |
+| "Must not mar the real landscape we already have." | Phase 5 preservation rule: a base tile with terrain span ≥ 1 yd is byte-copied, never rewritten (FR-004). |
+| "Build a prior ADT mesh and then patch it with donor data and then smooth that data out so it sorta links back to the original WDL data." | Phase 3 prior fusion: WDL lattice → `refine_heightmap` → optional `donor_residual` → `restore_anchors` (research R3). |
+| "Contiguous meshes, not fruitcake 9-chunk pastes." | Region planner grows 4-connected regions and forbids isolated output (FR-003); the writer writes the whole region, not matched members. |
+| "Use the 3.0.1 builds we have in the zarr archive." | Donor residual source order: `original_development` self-donor, then 0.5.3, then 3.0.1 revisions (research R3, R6). |
+| "Use SAM31 to segment things based on if it thinks they are objects obscuring the ground beneath, and then we will have something that resembles a basic detector for objects?" | **Amendment A1 (2026-12-14):** Phase 2b object-occlusion lane — SAM 3.1 masks objects out of the depth fit, inpaints the ground beneath, and emits an instance list as the first-pass detector (research R13). |
+
+**Post-design re-check (Phase 1 done).** The minimap is the only observation the model reads; WDL is a
+prior/anchor set, not an observation; donor data enters only as a residual and only after curation.
+The writer is a new file, not an extension of the rejected verb. No `spec.md` is modified by this
+pass. One recorded tension (DepthAnything vs the v50 guard) is in Complexity Tracking and research
+R10; the operator owns any spec amendment.
+
+## Technical Context
+
+**Language/Version**: Python 3.14.x (uv-managed env in `wow-viewer/data-harvester/`) for pairing,
+depth inference, prior fusion, curation, corpus build and evaluation; C# / .NET 10 for the ADT writer,
+MCCV bake and the thin CLI verb.
+
+**Primary Dependencies**:
+
+- `torch`, `transformers` — DepthAnything-v2 inference (`DepthAnythingForDepthEstimation`); already
+  present in the data-harvester environment (Spec 089/v23 lane).
+- SAM 3.1 — object-occlusion segmentation via the existing `ComfyUIOrchestrator` (operator's ComfyUI
+  endpoint) or the local `sam3.1` model; GPU inference is operator-owned (research R13).
+- `numpy` ≥2.0, `pyarrow` ≥24, `Pillow` — arrays, Parquet ledgers, minimap PNG decode.
+- `tensorstore` — read-only access to the Spec 316 donor archive (`output/zarr/donor-archive`).
+- C# side: existing `WowViewer.Core.IO` readers/writers (`LkAdtReader`, `LkAdtWriter`,
+  `MccvMinimapBaker`, `DonorArchiveReader`, `DonorBrushTransfer` feather math). **No new NuGet
+  package.**
+
+**Storage**: rebuild outputs under `wow-viewer/output/exports/development-rebuild/<run-id>/` (ADTs,
+WDT, WDL) plus `manifest.parquet` + `run.json`; intermediate height fields and curation records under
+`wow-viewer/output/datasets/development-rebuild/<run-id>/` (NPZ/Parquet). Write containment per
+AGENTS §5.
+
+**Testing**: `pytest` under `data-harvester/tests/v317/` (synthetic minimap/height fixtures; real
+client checks are receipts); `dotnet test` for the writer (`ContiguousRegionWriterTests`,
+`RegionPlannerTests`). Every runtime, MAE, determinism and visual claim gets a §9.2 receipt under
+`specs/317-development-map-rebuild/evidence/`.
+
+**Target Platform**: Windows 11 Pro workstation, local SSD, single operator; CUDA optional (CPU smoke
+path must work with the `vitb` checkpoint).
+
+**Project Type**: library + thin CLIs (no service, no HTTP). Python package `harvester.v317`; C#
+writer in `WowViewer.Core.IO/Maps/`; CLI verb in `tools/inspect/`.
+
+**Performance Goals** (measured, recorded in receipts):
+
+- Depth inference: bounded per tile; throughput recorded as tiles/min on the operator's GPU and on
+  CPU for the `vitb` smoke path.
+- Region write: bounded per tile; recorded as tiles/s and MB/s.
+- Full-map rebuild (1,496 tiles): wall-clock recorded; two-run SHA-256 identical.
+
+**Constraints**:
+
+- Write containment: all writes under `wow-viewer/output/` or an operator-supplied root; receipts
+  under `specs/317-development-map-rebuild/evidence/`.
+- Client roots and the model root (`j:\fresh\models\`) are runtime configuration; no machine-local
+  path in source, tests or docs (AGENTS §5).
+- Frozen: every existing reader/writer, `AlphaWdtWriter.cs`, the Spec 315 gates, the Spec 316 archive
+  layout. The rebuild is a new layer above them.
+- No new members in `WorldScene`/`ViewerApp`; no source file above ~2,000 lines. `Program.cs` gains at
+  most a one-line dispatch for the new verb.
+- Operator-owned (prepared commands only, never executed by the agent): model training/fine-tuning,
+  GPU jobs, the full-map rebuild, real-client viewer acceptance.
+- Python work stays in `wow-viewer/data-harvester/` under `uv`; never launched from the repo root.
+- The rejected verbs are not extended; `DevelopmentSwathReconstructSupport` and
+  `DevelopmentWholeTileReconstructSupport` stay as-is (failure evidence).
+
+**Scale/Scope**: 1,496 development tiles; 2,252 minimap tiles on hand; 976 tiles with real terrain
+(span ≥ 1 yd) preserved; 256 MCNKs per tile; 257×257 height lattice per tile; 545 WDL anchors per
+tile; 5 Python CLI verbs (`pair`, `estimate`, `curate`, `plan-regions`, `evaluate`) plus one C# verb
+(`development-rebuild`).
+
+## Constitution Check (Gates)
+
+*GATE: Must pass before Phase 0 research. Re-checked after Phase 1 design — see Operator Intent Check
+above.*
+
+| Gate | Verdict | Notes |
+|---|---|---|
+| I. Repo Independence | PASS | All code under `wow-viewer/` (`data-harvester/src/harvester/v317/`, `src/core/WowViewer.Core.IO/Maps/`, `tools/inspect/`). No path outside `wow-viewer/` referenced by source. |
+| II. Library-First | PASS | `harvester.v317` is a library; CLIs are thin argparse wrappers; the writer lives in `WowViewer.Core.IO` (format I/O home); the verb is a bounded `tools/inspect` entry. Frozen readers are consumed, never duplicated. |
+| III. Real-Data Validation | PASS | Pairing and evaluation read the real development minimaps and real ADTs; every gate records commands, exit codes and measured MAE; structural validity is never claimed as visual correctness. |
+| IV. Model Architecture / Evidence | PASS (operator-owned training) | DepthAnything-v2 is used as a frozen pretrained encoder; any fine-tune produces a new `model_key` with base id + revision, dataset digest, hyperparameters and adapter digest. Training runs are operator-owned. |
+| V. Streaming-First Dataset Pipeline | PASS | Height fields are written per tile as NPZ/Parquet; the writer consumes them tile-by-tile. No monolithic in-memory map. |
+| VI. No Game Client Path Assumptions | PASS | Client root, minimap dir and model root are explicit CLI arguments; the run manifest records fingerprints, never raw machine paths. |
+| VII. Blizzard Containers Read-Only / Own Storage | PASS | Client MPQ/CASC and loose ADTs are opened read-only; every write goes to the rebuild output root. |
+| Safety: read-only reference, frozen files | PASS | `gillijimproject_refactor/` untouched; `AlphaWdtWriter.cs` untouched; frozen readers consumed read-only; no `spec.md` modified by this pass. |
+| One phase at a time / bite-sized plans | PASS | The delivery phases below are bounded; the later `tasks.md` pass keeps each phase ≤10 independently validatable steps with a named receipt. |
+| God-class freeze & UI standard | PASS (N/A) | No viewer UI work; no `WorldScene`/`ViewerApp` members; no file above ~2,000 lines. |
+
+One deliberate deviation is recorded in Complexity Tracking (DepthAnything-family use, which the v50
+direct-geometry lane forbids). No gate is violated.
+
+## Project Structure
+
+### Documentation (this feature)
+
+```text
+specs/317-development-map-rebuild/
+├── spec.md                 # Binding specification (unmodified by this pass)
+├── plan.md                 # This file
+├── research.md             # Phase 0: R1–R13 decisions + open items
+├── data-model.md           # Phase 1: entities, keys, validation
+├── contracts/
+│   ├── pairing.md          # pairing ledger schema + CLI
+│   ├── height-estimate.md  # height field artifact + model identity
+│   ├── region-plan.md      # region plan schema + writer input contract
+│   ├── rebuild-manifest.md # run manifest schema
+│   └── cli.md              # verbs, arguments, exit codes
+├── quickstart.md           # Operator runnable path (PowerShell 7, uv, dry-run first)
+├── checklists/requirements.md
+├── tasks.md                # LATER pass (speckit-tasks) — not produced here
+└── evidence/               # §9.2 receipts (created by implementation tasks)
+```
+
+### Source Code (repository layout for this feature)
+
+```text
+wow-viewer/data-harvester/
+├── src/harvester/v317/
+│   ├── __init__.py
+│   ├── pairing.py          # minimap ↔ ADT pairing ledger (FR-001)
+│   ├── depth_model.py      # DepthAnything-v2 metric inference + model identity (FR-002)
+│   ├── objects.py          # SAM 3.1 object-occlusion masks + instance list (A1)
+│   ├── calibration.py      # per-tile affine depth→yards fit against WDL anchors
+│   ├── prior.py            # WDL prior + donor residual + anchor restore (FR-002/FR-007)
+│   ├── curation.py         # v50/v60 gate wrapper, named reasons (FR-005)
+│   ├── regions.py          # contiguous ≥4×4 region planner (FR-003)
+│   ├── corpus.py           # paired minimap→height corpus for training/eval
+│   ├── evaluate.py         # MAE / seam / colour gates (SC-001…SC-005)
+│   └── cli.py              # argparse: pair, estimate, curate, plan-regions, evaluate
+└── tests/v317/             # pytest (synthetic fixtures; real-client = receipts)
+
+wow-viewer/src/core/WowViewer.Core.IO/Maps/
+├── ContiguousRegionWriter.cs   # whole-region write + seam feather + MCCV (FR-003/006/007)
+└── RegionPlan.cs               # region plan model shared with the CLI
+
+wow-viewer/tools/inspect/WowViewer.Tool.Inspect/
+└── DevelopmentRebuildSupport.cs  # development-rebuild verb (one-line dispatch in Program.cs)
+```
+
+**Structure Decision**: Python owns the learned/structured estimation (pairing, depth inference,
+calibration, prior fusion, curation, region planning, evaluation) inside the data-harvester uv project
+per AGENTS §5. C# owns ADT I/O (the writer, MCCV bake, seam feathering) because the frozen readers and
+`MccvMinimapBaker` live there and the writer must be byte-deterministic. The interchange surface is
+the per-tile height field + region plan on disk — no HTTP, no shared process. `Program.cs` gains at
+most a one-line dispatch; the verb logic lives in
+[`DevelopmentRebuildSupport.cs`](../../tools/inspect/WowViewer.Tool.Inspect/DevelopmentRebuildSupport.cs).
+
+## Delivery Phases
+
+Each phase is independently validatable with a named receipt. The later `tasks.md` pass expands these
+into ≤10-step task groups.
+
+1. **Pairing and corpus.** `pairing.py` enumerates `development_{x}_{y}.png` minimaps, pairs each with
+   its real ADT where present, records `has_real_terrain` (span ≥ 1 yd), minimap SHA-256 and ADT
+   SHA-256 in `pairing.parquet`. `corpus.py` emits paired `(minimap_rgb, height_257, wdl_outer_17,
+   wdl_inner_16)` rows for tiles with real terrain. Gate: 100% of minimaps have a pairing row; every
+   row's `has_real_terrain` matches an independent span measurement.
+2. **Height estimation.** `depth_model.py` runs the DepthAnything-v2 metric checkpoint on each
+   minimap, resamples to 257×257, and `calibration.py` fits `z = a·d + b` per tile against the 545
+   WDL anchors (falling back to a per-build calibration profile when anchors are flat). Gate: on tiles
+   with real terrain, estimated height MAE ≤ 8 yd after calibration; low-confidence tiles are flagged,
+   not guessed.
+3. **Prior fusion and curation.** `prior.py` builds the WDL prior lattice (`refine_heightmap`), adds
+   an optional curated donor residual (`donor_residual` → `compose_transfer`), and hard-restores the
+   545 anchors (`restore_anchors`). `curation.py` runs the v50/v60 gates on every donor and every
+   rebuilt tile and records a named reason on rejection. Gate: a known-bad donor (non-finite heights,
+   height-normal mismatch) is rejected with a named reason; a known-good donor passes; anchor max
+   error is 0.
+4. **Contiguous region writer.** `regions.py` grows 4-connected regions of ≥4×4 chunks from seed
+   chunks and refuses isolated output; `ContiguousRegionWriter` writes the whole region from the
+   257×257 field, feathers the outer ring with the existing Coons math, and preserves non-written
+   chunks byte-for-byte. Gate: 0 isolated 3×3 regions; every written region ≥4×4 chunks; shared-edge
+   heights and normals agree; `adt validate` passes.
+5. **Colour and preservation.** `ContiguousRegionWriter` bakes MCCV from the minimap
+   (`MccvMinimapBaker.BakeTileFile`, `MccvBrightnessMode.Full`) on every written and preserved tile,
+   and carries donor MCLY/MCAL/MTEX where a curated donor supplied them. Real base tiles (span ≥ 1 yd)
+   are byte-copied. Gate: 100% of output tiles carry MCCV; 0 gray tiles; preserved tiles are
+   byte-identical to the base.
+6. **Manifest, determinism and gates.** `rebuild-manifest.md` schema is emitted per run; the
+   determinism gate re-runs the writer and compares SHA-256 per file. Gate: two runs byte-identical;
+   100% of rejected donors carry a named reason; manifest rows == output tiles.
+7. **Brush database and visual minimap model (P3, deferred).** Reuse `v316/pastes.py`,
+   `v316/minimap_atlas.py` and `v60/fractal_brush_extractor.py` to build a brush/paste library and a
+   minimap→brush classifier. Not required for P1/P2; scoped only after phases 1–6 are accepted.
+8. **Operator proof and runbook.** Bounded proof on a mixed tile set (blank + real), then the full
+   1,496-tile rebuild; the operator opens the output in the viewer. Gate: SC-006 operator visual
+   acceptance; runbook commands in [`quickstart.md`](quickstart.md).
+
+## Amendment A1 — SAM 3.1 object-occlusion lane (2026-12-14, operator directive)
+
+**Why.** The operator asked for SAM 3.1 to segment "objects obscuring the ground beneath", which both
+improves the height estimate (a roof is not terrain) and yields a basic object detector as a
+by-product. This is an additive amendment; it does not change FR-001…FR-009.
+
+**Inputs.** Research R13; [`data-model.md`](data-model.md) §6 (`ObjectMask`, `ObjectInstance`);
+[`contracts/height-estimate.md`](contracts/height-estimate.md) §4 (mask consumption).
+
+**Technical approach.**
+
+1. `objects.py` runs SAM 3.1 over each minimap tile through the existing
+   [`ComfyUIOrchestrator`](../../data-harvester/src/harvester/v60/comfyui_orchestrator.py) or the local
+   `sam3.1` model, reusing `SamMinimapSieve` and `refine_mask_morphology`.
+2. It writes `object_mask_256` (soft mask) and an instance list (`bbox`, `area_px`, `confidence`,
+   `label`) per tile; a mask covering more than the plausibility fraction is rejected as
+   `mask_implausible`.
+3. `depth_model.py` excludes masked pixels from the depth→height fit and inpaints them from the
+   surrounding terrain (`multiscale_laplacian_inpaint`), so object height never enters the terrain
+   field.
+4. `curation.py` cross-checks the mask against placement rows (has-flag truthfulness pattern) and
+   records disagreements.
+5. The instance list is the first-pass detector; it feeds the P3 visual model and later placement
+   synthesis.
+
+**Gates.**
+
+- Mask precision measured on a labelled sample; the threshold is recorded in the receipt.
+- A tile with no mask fails closed (`object_mask: "unavailable"`) and is still rebuilt from the
+  unmasked depth estimate — never fabricated.
+- Rebuilt-tile MAE on masked tiles is not worse than on unmasked tiles (the mask must help, not hurt).
+
+**Out of scope.** Training a learned object-mask model (`real_object_mask_model`) and synthesising
+MDDF/MODF placements from the detector; both are P3.
+
+## FR Traceability
+
+| FR | Requirement (abbreviated) | Plan / design home | Acceptance |
+|---|---|---|---|
+| **FR-001** | Pair every development minimap with its real ADT and record the pairing | Phase 1; [`contracts/pairing.md`](contracts/pairing.md); [`data-model.md`](data-model.md) §2–§3 | `pairing.parquet` covers 100% of minimaps; span check matches |
+| **FR-002** | Estimate a 257×257 height field from a minimap with a depth model | Phase 2; research R1, R2; [`contracts/height-estimate.md`](contracts/height-estimate.md) | MAE ≤ 8 yd on real tiles; low-confidence flagged |
+| **FR-003** | Write contiguous regions ≥4×4 chunks; never isolated 3×3 pastes | Phase 4; research R4, R5; [`contracts/region-plan.md`](contracts/region-plan.md) | 0 isolated regions; every region ≥4×4; `adt validate` |
+| **FR-004** | Preserve real base terrain byte-for-byte; only fill missing data | Phase 5; research R6 | Preserved tiles SHA-256 identical to base |
+| **FR-005** | Apply v50/v60 curation gates; reject bad data with a named reason | Phase 3; research R7 | Known-bad donor rejected with reason; 0 silent drops |
+| **FR-006** | Bake MCCV from the minimap so every output tile is coloured | Phase 5; research R8 | 100% of output tiles carry MCCV; 0 gray tiles |
+| **FR-007** | Feather the seam so shared heights and normals agree | Phase 4; research R5 | Shared-edge max error 0; no cliff/spike |
+| **FR-008** | Record per-tile provenance in a run manifest | Phase 6; [`contracts/rebuild-manifest.md`](contracts/rebuild-manifest.md) | Manifest rows == output tiles; every row has source/model/confidence/curation |
+| **FR-009** | Deterministic: two runs produce byte-identical outputs | Phase 6; research R9 | Two-run SHA-256 identical |
+| **A1** (amendment) | SAM 3.1 masks objects obscuring the ground; emits a basic object detector | Phase 2b; research R13; [`data-model.md`](data-model.md) §6 | Mask precision recorded; masked pixels excluded from the height fit; instance list emitted |
+
+## Complexity Tracking
+
+| Deviation | Why Needed | Simpler Alternative Rejected Because |
+|---|---|---|
+| **DepthAnything-family model** (the v50 `direct_geometry_model.py` lane refuses DepthAnything-family sources) | Spec 317 FR-002 names DepthAnything explicitly and the operator's model library ships the v2 metric checkpoints. | A from-scratch U-Net (the v50 lane's choice) needs a training run before any output exists; the operator asked for the depth model now. The v50 guard is **not** relaxed — the exception is scoped to `harvester.v317` and recorded in research R10. |
+| **Python estimation + C# writer split** | The frozen ADT readers/writers and `MccvMinimapBaker` are C#; the depth model is Python. | A Python ADT writer would duplicate frozen format code; a C# depth model would need a new inference stack. The on-disk height field is the seam. |
+| **New writer file instead of extending `DevelopmentSwathReconstructSupport`** | The handoff marks that verb as the wrong abstraction (whole-tile copy, not a converter). | Extending it would carry the copy/paste semantics into the new lane and re-create the rejected output. |
+
+## Notes
+
+- **No `tasks.md` in this pass.** The delivery phases above are the input to the later `speckit-tasks`
+  pass.
+- **No `spec.md` edits.** The DepthAnything/v50 tension is recorded here and in research R10; spec
+  amendments are operator-owned.
+- **Rejected lanes stay as evidence.** `development-whole-tile-reconstruct` and
+  `development-swath-reconstruct` are not extended; their receipts remain under
+  `specs/316-multi-era-donor-harvest/evidence/` and `specs/315-donor-brush-matcher/evidence/`.
+- **Spec 314 relationship.** The prior/residual/anchor math (`wdl_mesh_refiner.py`,
+  `wdl_refiner.py`) is reused, not reimplemented. The mesh catalog at
+  `output/zarr/wdl-mesh-catalog` is not required for P1/P2.
+- **Spec 316 relationship.** The donor archive supplies `minimap_rgb`, `height_257`, `mccv_rgb`,
+  `alpha_256`, `mcly_*` and placements for the donor-residual lane; the C# `DonorArchiveReader` is the
+  read path.
+- **Spec 315 relationship.** The seam feathering (`FeatherNeighbourRing`) and the texture transfer
+  (`DonorBrushTextureTransfer`) are reused by the writer; the Spec 315 gates (validate / mcvt /
+  determinism) are the writer's acceptance gates.
