@@ -203,14 +203,17 @@ Used for both the depth model and SAM 3.1.
 | Field | Type | Rule |
 |---|---|---|
 | `model_key` | string | `model@revision#finetune_run`; `#` part empty for a frozen checkpoint |
-| `family` | enum | `depthanything-v2-metric` \| `depthanything-v2-relative` \| `sam-3.1` |
+| `family` | enum | `depthanything-v2-comfyui` \| `depthanything-v2-inprocess` \| `sam-3.1-comfyui` |
 | `checkpoint_sha256` | hex string | hash of the checkpoint file |
+| `workflow_sha256` | hex string? | required for a ComfyUI family; hash of the workflow JSON |
+| `node_class` | string? | required for a ComfyUI family (`DepthAnythingV2Preprocessor`, `SAMLoader`) |
 | `dataset_digest` | hex string? | required for a fine-tune |
 | `hyperparameters` | object? | required for a fine-tune |
 | `adapter_sha256` | hex string? | required for a fine-tune |
 
 **Validation.** A fine-tune without `dataset_digest`, `hyperparameters` and `adapter_sha256` is
-rejected. A frozen checkpoint records only `model_key`, `family` and `checkpoint_sha256`.
+rejected. A ComfyUI family without `workflow_sha256` and `node_class` is rejected. A frozen checkpoint
+records `model_key`, `family`, `checkpoint_sha256` and, for ComfyUI, the workflow identity.
 
 ---
 

@@ -18,9 +18,21 @@ Inputs (all explicit; none is a source default):
 | Development minimaps | `--minimap-dir <path>\development\minimaps` (`development_<x>_<y>.png`) |
 | Development base ADTs | `--base-dir <path>\development` |
 | Development WDL | `--wdl <path>\development.wdl` |
-| Depth model root | `--model-root J:\fresh\models\depthanything` |
-| SAM 3.1 model root | `--model-root J:\fresh\models\sam3.1` (A1) |
+| ComfyUI endpoint | `--comfyui-url http://localhost:8199` |
+| Depth workflow | `--workflow workflows/depthanything_v2.json` |
+| SAM workflow | `--workflow workflows/sam31_objects.json` (A1) |
 | Donor archive | `--archive I:\parp\parp-tools\wow-viewer\output\zarr\donor-archive` |
+
+### ComfyUI health check (verified 2026-12-14)
+
+```powershell
+Invoke-RestMethod http://localhost:8199/system_stats | ConvertTo-Json -Depth 3
+# comfyui_version 0.48.0, cuda:0 RTX 4070 Ti SUPER, models root J:\fresh\models
+```
+
+The depth node is `DepthAnythingV2Preprocessor` (`ckpt_name` default `depth_anything_v2_vitl.pth`,
+`resolution` default 512). The segmentation nodes are `SAMLoader` (choose
+`sam3.1\sam3.1_multiplex_fp16.safetensors`) and `SAMDetectorCombined`.
 
 ## 1. Pair minimaps to tiles (FR-001)
 
@@ -41,7 +53,9 @@ Expect `paired` = tiles with both a minimap and an ADT, `minimap_only` = the res
 ```powershell
 uv run python scripts/v317_rebuild.py objects `
   --minimap-dir <minimaps> `
-  --model-root J:\fresh\models\sam3.1 `
+  --comfyui-url http://localhost:8199 `
+  --workflow workflows/sam31_objects.json `
+  --sam-model "sam3.1\sam3.1_multiplex_fp16.safetensors" `
   --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\objects `
   --apply
 ```
@@ -55,13 +69,16 @@ uv run python scripts/v317_rebuild.py estimate `
   --pairing I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\pairing\pairing.parquet `
   --minimap-dir <minimaps> `
   --object-masks I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\objects `
-  --model-root J:\fresh\models\depthanything `
-  --checkpoint depth_anything_v2_metric_hypersim_vitl_fp32.safetensors `
+  --comfyui-url http://localhost:8199 `
+  --workflow workflows/depthanything_v2.json `
+  --ckpt-name depth_anything_v2_vitl.pth `
+  --resolution 512 `
   --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\height `
   --apply
 ```
 
-CPU smoke path: `--checkpoint depth_anything_v2_vitb_fp32.safetensors --device cpu --limit 4`.
+Bounded smoke path: add `--limit 4`. Higher-detail retry: `--ckpt-name depth_anything_v2_vitg.pth
+--resolution 1024`.
 
 ## 4. Curate (FR-005)
 

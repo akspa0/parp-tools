@@ -5,33 +5,46 @@ on the operator's disk; nothing is invented. Open items are named at the end.
 
 ---
 
-## R1 — Depth model: DepthAnything-v2 **metric** checkpoints, frozen
+## R1 — Depth model: DepthAnything-v2 through the local ComfyUI server
 
-**Decision.** Use the DepthAnything-v2 **metric** checkpoints as the primary estimator:
-`depth_anything_v2_metric_hypersim_vitl_fp32.safetensors` (indoor/outdoor metric depth) with
-`depth_anything_v2_metric_vkitti_vitl_fp32.safetensors` as the alternate, and
-`depth_anything_v2_vitb_fp32.safetensors` for the CPU smoke path. The model root is a CLI argument
-(`--model-root`), defaulting to nothing; the operator passes `j:\fresh\models\depthanything`.
+**Decision.** Run DepthAnything-v2 through the operator's **ComfyUI** server, not in-process. The
+server is live on this machine (verified 2026-12-14: ComfyUI `0.48.0`, RTX 4070 Ti SUPER, models root
+`J:\fresh\models`, `--port 8199`). The node is `DepthAnythingV2Preprocessor` from
+`comfyui_controlnet_aux`:
 
-**Rationale.** Metric checkpoints emit depth in a physical-ish scale, which removes the global scale
-ambiguity that a relative-depth checkpoint leaves to the calibration step. The affine calibration in
-R2 absorbs the remaining domain gap (a minimap is a shaded relief image, not a photograph). The
-`vitb` checkpoint keeps a CPU-only smoke path available so the pipeline is testable without a GPU.
+| Input | Values (verified from `/object_info`) |
+|---|---|
+| `image` | the 256×256 minimap PNG |
+| `ckpt_name` | `depth_anything_v2_vitg.pth`, `depth_anything_v2_vitl.pth` (default), `depth_anything_v2_vitb.pth`, `depth_anything_v2_vits.pth` |
+| `resolution` | INT, default `512`, min 64, max 16384, step 64 |
+| output | `IMAGE` — a normalized relative-depth map |
+
+The endpoint is a runtime argument (`--comfyui-url`, default `http://localhost:8199`), never a source
+constant. The workflow JSON is versioned in the repo and its SHA-256 is recorded in the model
+identity.
+
+**Rationale.** The operator runs ComfyUI on this machine and asked for it to be used directly. It
+removes the in-process `torch`/`transformers` load, keeps the GPU work in the operator's existing
+service, and gives a reproducible workflow artifact. The preprocessor emits a **relative** depth map,
+so the per-tile affine calibration in R2 is mandatory rather than optional — which is exactly the
+design already chosen.
 
 **Alternatives considered.**
 
-- *Relative-depth `vitl` + per-tile scale fit*: rejected as the primary because scale and offset are
-  then both free, which makes the fit under-determined on flat tiles.
+- *In-process `transformers` `DepthAnythingForDepthEstimation`* (the v23 pattern): kept as the
+  offline/test fallback only; it duplicates the model load the operator already serves.
+- *Metric checkpoints in-process* (`depth_anything_v2_metric_hypersim_vitl_fp32.safetensors`): not
+  exposed by the ComfyUI node; the affine fit makes the metric/relative distinction moot.
 - *From-scratch supervised U-Net* (the v50 `direct_geometry_model.py` lineage): rejected for P1
   because it needs a training run before any output exists; it remains the P3/learned-converter
   option once the paired corpus exists.
 - *Photometric normals only* (`v60/trestle_dataset.compute_photometric_normals`): rejected as the
   primary because it yields gradients, not absolute Z; it is a useful auxiliary channel later.
 
-**Loading.** `transformers` already exposes `DepthAnythingForDepthEstimation`; the v23 encoder wrapper
-([`v23/encoder.py`](../../data-harvester/src/harvester/v23/encoder.py)) shows the local-load pattern
-(`AutoModelForDepthEstimation`, `local_files_only`). The `.safetensors` files are loaded through the
-same path; no new dependency.
+**Client.** Reuse [`v60/comfyui_orchestrator.py`](../../data-harvester/src/harvester/v60/comfyui_orchestrator.py)
+(`ComfyUIOrchestrator`: `check_health`, `get_object_info`, `upload_image`, queue/prompt/history) rather
+than writing a second HTTP client. The depth lane adds only the workflow JSON and the depth-image
+decode.
 
 ---
 
@@ -258,12 +271,21 @@ objects obscuring the ground beneath, and then we will have something that resem
 for objects?" A minimap is a shaded relief image; buildings and trees are exactly the pixels that
 corrupt a depth estimate. Masking them improves FR-002 and produces a detector as a by-product.
 
+**Verified ComfyUI nodes (2026-12-14, `/object_info`).**
+
+| Node | Inputs | Notes |
+|---|---|---|
+| `SAMLoader` (Impact Pack) | `model_name`, `device_mode` (`AUTO`/`Prefer GPU`/`CPU`) | `model_name` includes `sam3.1\sam3.1_multiplex_fp16.safetensors`; the node's own tooltip says "A file whose name starts with `sam3` is loaded as SAM3" |
+| `SAMDetectorCombined` (Impact Pack) | `sam_model`, `segm_detector_opt`, `image`, `detection_hint`, `dilation`, `threshold`, `bbox_expansion`, `mask_hint_threshold`, `mask_hint_use_negative` | emits `MASK` + `SEGS` (the instance list) |
+
+So SAM 3.1 **is** reachable through ComfyUI on this machine; no custom node needs to be written.
+
 **Existing pieces to reuse (do not reimplement).**
 
 - [`v60/sam_minimap_sieve.py`](../../data-harvester/src/harvester/v60/sam_minimap_sieve.py) —
   `SamMinimapSieve`, `compute_mask_iou`, `refine_mask_morphology`.
 - [`v60/comfyui_orchestrator.py`](../../data-harvester/src/harvester/v60/comfyui_orchestrator.py) —
-  `ComfyUIOrchestrator` dispatches SAM 3.1 workflows to the operator's ComfyUI endpoint.
+  `ComfyUIOrchestrator` dispatches the SAM workflow to the operator's ComfyUI endpoint.
 - [`v60/object_marker.py`](../../data-harvester/src/harvester/v60/object_marker.py) and
   [`v60/real_object_mask_model.py`](../../data-harvester/src/harvester/v60/real_object_mask_model.py) —
   mask projection (`project_mask_257_to_256`) and the learned mask head for later.
@@ -281,9 +303,10 @@ never fabricates a mask. A CPU smoke path uses a tiny synthetic mask fixture in 
 
 ## Open items (resolved by implementation, not by this pass)
 
-1. **Metric-depth scale on shaded relief.** The affine fit absorbs it, but the residual distribution
-   is unmeasured until Phase 2 runs on real tiles. If MAE > 8 yd, the fallback is the relative `vitl`
-   checkpoint with a per-tile scale fit, or the P3 fine-tune.
+1. **Relative-depth scale on shaded relief.** The ComfyUI preprocessor emits a normalized relative
+   depth map, so the affine fit is mandatory. The residual distribution is unmeasured until Phase 2
+   runs on real tiles. If MAE > 8 yd, the fallbacks are `vitg` at `resolution 1024`, the in-process
+   metric checkpoint, or the P3 fine-tune.
 2. **Minimap coverage vs tile grid.** 2,252 minimaps vs 1,496 tiles: the extra minimaps are
    non-development maps or out-of-grid tiles. Phase 1 records the exact pairing and the unmatched
    minimaps with a reason.

@@ -36,6 +36,11 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 ## Live lanes
 
 - **Spec 317 development map rebuild — plan + tasks landed · 2026-12-14.**
+  **ComfyUI verified live** (`localhost:8199`, ComfyUI 0.48.0, RTX 4070 Ti SUPER, models root
+  `J:\fresh\models`): `DepthAnythingV2Preprocessor` (`vitg/vitl/vitb/vits`, default `vitl`,
+  `resolution` 512) and `SAMLoader`/`SAMDetectorCombined` with
+  `sam3.1\sam3.1_multiplex_fp16.safetensors`. Depth and segmentation run through
+  `ComfyUIOrchestrator`; workflow JSONs are versioned and hashed into the model identity.
   [Plan](../specs/317-development-map-rebuild/plan.md) · [research](../specs/317-development-map-rebuild/research.md) ·
   [data-model](../specs/317-development-map-rebuild/data-model.md) · [contracts](../specs/317-development-map-rebuild/contracts/) ·
   [quickstart](../specs/317-development-map-rebuild/quickstart.md) ·

@@ -10,8 +10,10 @@
 | Pairing ledger | `--pairing` | `pairing.parquet` from the pairing contract |
 | Minimap directory | `--minimap-dir` | PNG source |
 | Object masks | `--object-masks` | optional directory of `object_mask_<x>_<y>.npz` (A1) |
-| Model root | `--model-root` | operator path; never a source constant |
-| Checkpoint | `--checkpoint` | one of the DepthAnything-v2 metric/relative files |
+| ComfyUI endpoint | `--comfyui-url` | default `http://localhost:8199`; never a source constant |
+| Depth workflow | `--workflow` | versioned JSON using `DepthAnythingV2Preprocessor` |
+| Checkpoint | `--ckpt-name` | `depth_anything_v2_vitg/vitl/vitb/vits.pth` (default `vitl`) |
+| Inference resolution | `--resolution` | INT, default 512 (node default) |
 | Output | `--out` | `height/<x>_<y>.npz` + `height-index.parquet` |
 
 ## 2. Output artifact (`height/<x>_<y>.npz`)
@@ -30,13 +32,18 @@
 
 1. **Observation is the minimap only.** The depth model reads `minimap_rgb`; it never reads the real
    ADT height (that is the evaluation target).
-2. **Masked pixels are excluded** from the depth→height fit and inpainted from the surrounding terrain
+2. **Depth arrives from ComfyUI as an image.** The workflow returns a normalized relative-depth
+   `IMAGE`; the lane decodes it to float32, resamples to 257×257, and records the workflow SHA-256 and
+   `ckpt_name` in the model identity. A ComfyUI error or timeout is `depth_unavailable`, never a
+   zero-filled field.
+3. **Masked pixels are excluded** from the depth→height fit and inpainted from the surrounding terrain
    (`multiscale_laplacian_inpaint`). `masked_fraction > 0.5` → `mask_implausible`, estimate rejected.
-3. **Calibration is per tile** against the 545 WDL anchors (`kind: "anchors"`). When the anchors are
+4. **Calibration is per tile** against the 545 WDL anchors (`kind: "anchors"`). When the anchors are
    flat (span < 1 yd), a per-build profile is used (`kind: "profile"`) and the tile is flagged.
-4. **Prior fusion order** (research R3): `refine_heightmap` → optional `donor_residual` +
+   Because the ComfyUI depth is relative, calibration is mandatory for every tile.
+5. **Prior fusion order** (research R3): `refine_heightmap` → optional `donor_residual` +
    `compose_transfer` → `restore_anchors`. After `restore_anchors`, `anchor_max_error` must be `0.0`.
-5. **No fabrication.** A missing mask, WDL or donor is recorded `unavailable`/`absent`; the estimate
+6. **No fabrication.** A missing mask, WDL or donor is recorded `unavailable`/`absent`; the estimate
    falls back to the next available source and records which one was used.
 
 ## 4. Mask consumption (A1)
@@ -62,4 +69,4 @@
 |---|---|
 | 0 | all estimates written and valid |
 | 1 | at least one tile rejected (named in the index) |
-| 2 | bad arguments, missing model root, or unreadable checkpoint |
+| 2 | bad arguments, unreachable ComfyUI endpoint, or unreadable workflow |

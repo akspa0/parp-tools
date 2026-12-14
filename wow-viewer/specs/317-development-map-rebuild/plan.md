@@ -11,8 +11,9 @@ pass). Planning artifacts: [`research.md`](research.md), [`data-model.md`](data-
 ## Summary
 
 Rebuild the development map from its own minimaps instead of pasting donor chunks. Every development
-minimap tile is paired with its real ADT tile where one exists; a DepthAnything-v2 **metric** depth
-model estimates a 257×257 height field per tile; the field is fused with the WDL lattice as a hard
+minimap tile is paired with its real ADT tile where one exists; DepthAnything-v2, served by the
+operator's local **ComfyUI** instance, estimates a 257×257 height field per tile; the field is fused
+with the WDL lattice as a hard
 geometric prior (545 anchors restored exactly) and, where a curated donor exists, with a donor
 residual; the v50/v60 curation gates reject bad donors and bad reconstructions with named reasons;
 and a new C# **contiguous region writer** writes whole regions of at least 4×4 chunks (never isolated
@@ -35,7 +36,8 @@ bounding-box expansion are the only pieces reused, and only as inputs to the new
 | "The minimaps are the only real hint for how things need to be read, decoded or segmented." | Minimap is the primary observation for every rebuilt tile: `MinimapTile` is the root entity ([`data-model.md`](data-model.md) §2); the depth model consumes it directly (research R1); MCCV is baked from it (R8). |
 | "Pair every minimap to its real tile." | Phase 1 pairing ledger, FR-001, [`contracts/pairing.md`](contracts/pairing.md). |
 | "Use the v50/v60 dataset curation tooling to filter bad data." | Phase 3 wraps the existing gates (`mismatch_detector`, `v16_curation`, `v50/verify_v18`, `v25` buckets) behind one `curation.py` with named reasons (research R7, FR-005). |
-| "Rebuild the map from a minimap image tile with a depth model (DepthAnything, models under `j:\fresh\models\`)." | Phase 2 `depth_model.py` binds the DepthAnything-v2 metric checkpoints; the model root is a runtime CLI argument, never a source constant (research R1, R10). |
+| "Rebuild the map from a minimap image tile with a depth model (DepthAnything, models under `j:\fresh\models\`)." | Phase 2 `depth_model.py` calls the ComfyUI `DepthAnythingV2Preprocessor` node through `ComfyUIOrchestrator`; the endpoint (`--comfyui-url`) and checkpoint name are runtime arguments, never source constants (research R1, R10). |
+| "You can use comfyui directly on this machine to run depthanything, and a proper workflow." | Verified 2026-12-14: ComfyUI `0.48.0` on `localhost:8199`, `DepthAnythingV2Preprocessor` with `vitg/vitl/vitb/vits` (default `vitl`, `resolution` 512), and `SAMLoader`/`SAMDetectorCombined` with `sam3.1_multiplex_fp16.safetensors`. Workflow JSONs are versioned in the repo and hashed into the model identity (research R1, R13). |
 | "Fix the writer so it stops producing isolated 3x3 chunk pastes with empty surroundings." | Phase 4 replaces the paste path with `ContiguousRegionWriter` + a region planner that refuses regions smaller than 4×4 chunks (FR-003, SC-001). |
 | "The output must be contiguous, smooth, textured and MCCV-coloured." | Phase 4 seam feathering (FR-007) + Phase 5 MCCV bake and texture carry (FR-006, SC-002). |
 | "Must not mar the real landscape we already have." | Phase 5 preservation rule: a base tile with terrain span ≥ 1 yd is byte-copied, never rewritten (FR-004). |
@@ -58,10 +60,14 @@ MCCV bake and the thin CLI verb.
 
 **Primary Dependencies**:
 
-- `torch`, `transformers` — DepthAnything-v2 inference (`DepthAnythingForDepthEstimation`); already
+- **ComfyUI HTTP API** (no new Python dependency) — the depth and segmentation lanes call the
+  operator's local server through the existing
+  [`ComfyUIOrchestrator`](../../data-harvester/src/harvester/v60/comfyui_orchestrator.py)
+  (`check_health`, `get_object_info`, `upload_image`, prompt/history). Verified nodes:
+  `DepthAnythingV2Preprocessor` (comfyui_controlnet_aux) and `SAMLoader` + `SAMDetectorCombined`
+  (Impact Pack, SAM 3.1 checkpoint). GPU inference is operator-owned (research R1, R13).
+- `torch`, `transformers` — offline/test fallback only (`DepthAnythingForDepthEstimation`); already
   present in the data-harvester environment (Spec 089/v23 lane).
-- SAM 3.1 — object-occlusion segmentation via the existing `ComfyUIOrchestrator` (operator's ComfyUI
-  endpoint) or the local `sam3.1` model; GPU inference is operator-owned (research R13).
 - `numpy` ≥2.0, `pyarrow` ≥24, `Pillow` — arrays, Parquet ledgers, minimap PNG decode.
 - `tensorstore` — read-only access to the Spec 316 donor archive (`output/zarr/donor-archive`).
 - C# side: existing `WowViewer.Core.IO` readers/writers (`LkAdtReader`, `LkAdtWriter`,
@@ -159,10 +165,14 @@ specs/317-development-map-rebuild/
 
 ```text
 wow-viewer/data-harvester/
+├── workflows/
+│   ├── depthanything_v2.json   # DepthAnythingV2Preprocessor workflow (R1)
+│   └── sam31_objects.json      # SAMLoader + SAMDetectorCombined workflow (R13)
 ├── src/harvester/v317/
 │   ├── __init__.py
 │   ├── pairing.py          # minimap ↔ ADT pairing ledger (FR-001)
-│   ├── depth_model.py      # DepthAnything-v2 metric inference + model identity (FR-002)
+│   ├── comfy.py            # ComfyUI client wrapper + workflow loading (R1, R13)
+│   ├── depth_model.py      # DepthAnything-v2 via ComfyUI + model identity (FR-002)
 │   ├── objects.py          # SAM 3.1 object-occlusion masks + instance list (A1)
 │   ├── calibration.py      # per-tile affine depth→yards fit against WDL anchors
 │   ├── prior.py            # WDL prior + donor residual + anchor restore (FR-002/FR-007)
@@ -199,11 +209,11 @@ into ≤10-step task groups.
    SHA-256 in `pairing.parquet`. `corpus.py` emits paired `(minimap_rgb, height_257, wdl_outer_17,
    wdl_inner_16)` rows for tiles with real terrain. Gate: 100% of minimaps have a pairing row; every
    row's `has_real_terrain` matches an independent span measurement.
-2. **Height estimation.** `depth_model.py` runs the DepthAnything-v2 metric checkpoint on each
-   minimap, resamples to 257×257, and `calibration.py` fits `z = a·d + b` per tile against the 545
-   WDL anchors (falling back to a per-build calibration profile when anchors are flat). Gate: on tiles
-   with real terrain, estimated height MAE ≤ 8 yd after calibration; low-confidence tiles are flagged,
-   not guessed.
+2. **Height estimation.** `depth_model.py` submits each minimap to the ComfyUI
+   `DepthAnythingV2Preprocessor` workflow, decodes the returned depth image to float, resamples to
+   257×257, and `calibration.py` fits `z = a·d + b` per tile against the 545 WDL anchors (falling back
+   to a per-build calibration profile when anchors are flat). Gate: on tiles with real terrain,
+   estimated height MAE ≤ 8 yd after calibration; low-confidence tiles are flagged, not guessed.
 3. **Prior fusion and curation.** `prior.py` builds the WDL prior lattice (`refine_heightmap`), adds
    an optional curated donor residual (`donor_residual` → `compose_transfer`), and hard-restores the
    545 anchors (`restore_anchors`). `curation.py` runs the v50/v60 gates on every donor and every
@@ -284,7 +294,7 @@ MDDF/MODF placements from the detector; both are P3.
 
 | Deviation | Why Needed | Simpler Alternative Rejected Because |
 |---|---|---|
-| **DepthAnything-family model** (the v50 `direct_geometry_model.py` lane refuses DepthAnything-family sources) | Spec 317 FR-002 names DepthAnything explicitly and the operator's model library ships the v2 metric checkpoints. | A from-scratch U-Net (the v50 lane's choice) needs a training run before any output exists; the operator asked for the depth model now. The v50 guard is **not** relaxed — the exception is scoped to `harvester.v317` and recorded in research R10. |
+| **DepthAnything-family model** (the v50 `direct_geometry_model.py` lane refuses DepthAnything-family sources) | Spec 317 FR-002 names DepthAnything explicitly and the operator runs it in ComfyUI on this machine. | A from-scratch U-Net (the v50 lane's choice) needs a training run before any output exists; the operator asked for the depth model now. The v50 guard is **not** relaxed — the exception is scoped to `harvester.v317` and recorded in research R10. |
 | **Python estimation + C# writer split** | The frozen ADT readers/writers and `MccvMinimapBaker` are C#; the depth model is Python. | A Python ADT writer would duplicate frozen format code; a C# depth model would need a new inference stack. The on-disk height field is the seam. |
 | **New writer file instead of extending `DevelopmentSwathReconstructSupport`** | The handoff marks that verb as the wrong abstraction (whole-tile copy, not a converter). | Extending it would carry the copy/paste semantics into the new lane and re-create the rejected output. |
 
