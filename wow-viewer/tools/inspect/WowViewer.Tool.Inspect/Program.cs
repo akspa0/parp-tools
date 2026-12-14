@@ -62,6 +62,9 @@ switch (area)
 	case "donor-archive-transfer":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorArchiveTransferSupport.Run(tail);
 		break;
+	case "development-whole-tile-reconstruct":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentWholeTileReconstructSupport.Run(tail);
+		break;
 	case "brush-match":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushMatchSupport.Run(tail);
 		break;
@@ -70,6 +73,9 @@ switch (area)
 		break;
 	case "brush-apply":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushApplySupport.Run(tail);
+		break;
+	case "brush-fill":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushFillSupport.Run(tail);
 		break;
 	case "brush-fractal":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushFractalSupport.Run(tail);
@@ -10586,6 +10592,7 @@ static void ShowUsage()
 	Console.WriteLine("  wowviewer-inspect rosetta-synthesize-companions <pm4Dir> --output <adtDir> [--map <mapName>] [--texture <tex>] [--report <provenance.json>] [--split-obj0] [--overwrite]");
 	Console.WriteLine("  wowviewer-inspect terrain-generate-templated --output <dir> [--map-name <name>] [--theme garden|elwynn|cobblestone|dunmorogh|barrens|ashenvale] [--rows <n>] [--cols <n>] [--start-x <n>] [--start-y <n>] [--plaza-spacing <n>] [--overwrite]");
 	Console.WriteLine("  wowviewer-inspect brush-fractal --region <tx_ty[,tx_ty...]> --original-root <dir> [--out <dir>] [--threshold-mae <yd>] [--generators fbm,ridged,domainwarp-fbm] [--seed <n>]");
+	Console.WriteLine("  wowviewer-inspect development-whole-tile-reconstruct --archive <root> --revs <rev1,rev2,...> --dev-wdl <development.wdl> --base <base map dir> --out <out dir> [--tiles x_y,...] [--provenance <csv>] [--max-mae <float>]");
 }
 
 static Pm4SegmentExportFile AssertSinglePm4ExportFile(Pm4SegmentExportRun exportRun, string input)

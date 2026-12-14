@@ -1,6 +1,10 @@
 # Active Context — wow-viewer
 
-**Updated 2026-12-13.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
+**Updated 2026-12-14.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
+**STOP — development reconstruction attempts all rejected 2026-12-14.** Read
+[`handoff-2026-12-14-reconstruction-failures.md`](handoff-2026-12-14-reconstruction-failures.md)
+first. The operator wants a learned/structured minimap→ADT converter with a WDL prior and donor
+residual, not donor copy/paste. No reconstruction output is accepted; do not use any as a base.
 **Session handoff:** [`handoff-2026-12-13-spec316-harvest.md`](handoff-2026-12-13-spec316-harvest.md) —
 harvest state, **do-not-convert Alpha→LK** directive, AreaID crosswalk, "harvest once" checklist.
 Prior handoff: [`handoff-2026-12-12-spec316.md`](handoff-2026-12-12-spec316.md) — MCNK header
@@ -26,6 +30,7 @@ regression fix, output cleanup, Spec 316 spec/plan/tasks, all operator directive
 **Spec 316 A12 signal right-sizing LANDED 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/phase11-a12-signal-rightsizing-2026-12-13.md) · [contract](../specs/316-multi-era-donor-harvest/contracts/signal-requirements.md). 33 required / 6 derived-optional / 26 deferred kinds; `--kinds required` default; coverage four-state; real `minimap_rgb` lane; LK/Cata `normal_xyz` decode + validity masks. `pytest tests/v316` 130/130, solution build 0 errors.
 **T054 real-tile proof landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/t054-real-tile-2026-12-13.md): real `Kalimdor_0_0` required-set chain, 1553 written / 0 failed / 10 absent, verify 1553/1553 zero source reads, coverage 26 deferred / 0 required gaps. Fixed silent required-kind gaps in the exporter and BLOB/TABLE absent-frame validation in `stream.py`; Python 142/142, C# `DonorArchive` 24/24, ruff clean. **Next bounded step:** T016 full seven-revision harvest and the artwork lanes, both operator-owned; commands in [quickstart §12](../specs/316-multi-era-donor-harvest/quickstart.md).
 **Spec 316 T057 multi-tile transfer landed 2026-12-13** — [receipt](../specs/316-multi-era-donor-harvest/evidence/multi-tile-transfer-2026-12-13.md): `--tiles`/`--out-dir` batch (mutually exclusive with `--tile`/`--out`), fresh 2-tile real 3.3.5 archive, 2/2 valid, 842,648 bytes / 1172 ms = 1.706 tiles/s / 0.686 MB/s, `adt validate` 2/2 `FAILED=0`; C# `DonorArchive` 31/31, Python 142/142. **Next bounded step:** T016 full harvest operator-owned.
+**Spec 315 T022/T023/T027 `brush-fill --from-datastore` landed 2026-12-13** — [receipt](../specs/315-donor-brush-matcher/evidence/datastore-fill-2026-12-13.md): `DonorArchiveReader`-backed fill of 126 `absent` cells on two real Kalimdor tiles, all `corpus-fill`, gates pass, 210.00 vs 398.73 chunks/s vs loose-file path; build 0 errors, focused 7/7, Python 142/142. **Next bounded step:** operator G5 viewer proof; MCLY decode and corpus-level S4 replay remain open.
 Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-active-context.md`](archive/2026-12-05-pre-harness-consolidation-active-context.md).
 
 ## Live lanes

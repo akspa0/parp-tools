@@ -279,10 +279,12 @@ internal static class DonorArchiveTransferSupport
     /// <summary>
     /// The reusable per-tile body: read signals, build the LK ADT, write it,
     /// validate it and collect the summary. Never prints; the caller decides
-    /// whether to emit a single-tile or batch summary.
+    /// whether to emit a single-tile or batch summary. Internal so the
+    /// whole-tile reconstruction verb can reuse the complete-ADT writer.
     /// </summary>
-    private static TileTransferResult TransferTile(
-        TransferOptions options, string tile, int tileX, int tileY, string output)
+    internal static TileTransferResult TransferTile(
+        TransferOptions options, string tile, int tileX, int tileY, string output,
+        float zOffset = 0f)
     {
         var watch = Stopwatch.StartNew();
         string archive = options.Archive, revId = options.RevId, map = options.Map;
@@ -350,14 +352,14 @@ internal static class DonorArchiveTransferSupport
                 {
                     heights = pm4Chunk.Heights;
                     normals = pm4Chunk.Normals;
-                    baseHeight = pm4Chunk.BaseHeight;
+                    baseHeight = pm4Chunk.BaseHeight + zOffset;
                 }
                 else
                 {
                     heights = ReadChunk<float>(archive, revId, map, "mcvt", tileX, tileY, index) ?? new float[145];
                     normals = ReadChunk<byte>(archive, revId, map, "mcnr", tileX, tileY, index) ?? [];
                     float[]? baseSignal = ReadChunk<float>(archive, revId, map, "base_height", tileX, tileY, index);
-                    baseHeight = baseSignal is { Length: > 0 } ? baseSignal[0] : 0f;
+                    baseHeight = (baseSignal is { Length: > 0 } ? baseSignal[0] : 0f) + zOffset;
                 }
                 // A zero MCNR is not a unit normal and fails the A2 gate. When the
                 // archive has no normals, write the neutral up-normal instead.
@@ -610,7 +612,7 @@ internal static class DonorArchiveTransferSupport
         return new AdtLiquidChunk(chunkIndex, null, null, [layer]);
     }
 
-    private static List<string> ParseStringRows(DonorRaggedPayload? payload)
+    internal static List<string> ParseStringRows(DonorRaggedPayload? payload)
     {
         var result = new List<string>();
         if (payload is null || payload.RowBytes != 0)
@@ -631,7 +633,7 @@ internal static class DonorArchiveTransferSupport
         return result;
     }
 
-    private static List<LkMddfEntry> ParseMddf(DonorRaggedPayload? payload)
+    internal static List<LkMddfEntry> ParseMddf(DonorRaggedPayload? payload)
     {
         var result = new List<LkMddfEntry>();
         if (payload is null || payload.RowBytes != 36)
@@ -659,7 +661,7 @@ internal static class DonorArchiveTransferSupport
         return result;
     }
 
-    private static List<LkModfEntry> ParseModf(DonorRaggedPayload? payload)
+    internal static List<LkModfEntry> ParseModf(DonorRaggedPayload? payload)
     {
         var result = new List<LkModfEntry>();
         if (payload is null || payload.RowBytes != 64)
