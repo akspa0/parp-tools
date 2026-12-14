@@ -134,29 +134,48 @@ unmasked estimate and the manifest records `object_mask: "unavailable"`. A mask 
 
 ---
 
-## 7. `RegionPlan`
+## 7. `ChunkAssignment` and `DonorPatch`
 
-The FR-003 artifact, one per region.
+**Amendment A3 (2026-12-14).** The unit of output is the **chunk**, not a region. Every chunk of every
+output tile is assigned a source; a donor is accepted only as a ≥4×4-chunk **patch** (identification),
+and its chunks are pasted individually.
+
+### 7.1 `ChunkAssignment` (one row per chunk, 256 per tile)
 
 | Field | Type | Rule |
 |---|---|---|
-| `region_id` | string | `region/<run>/<n>` |
-| `tiles` | list of `(tile_x, tile_y)` | 1..N tiles; a multi-tile region is a swath |
-| `chunk_mask` | 256-bit set per tile | chunks written by this region |
-| `min_extent_chunks` | int | `≥ 4` in both axes of the bounding box (SC-001) |
-| `seed` | `(tile, chunk)` | the confident chunk the region grew from |
-| `source` | enum | `depth` \| `prior` \| `donor:<build>/<map>/<x>_<y>` |
-| `confidence` | float | minimum cell confidence in the region |
-| `seam_edges` | list | `{tile, side, neighbour_tile?, neighbour_region?}` |
-| `action` | enum | `write` \| `merge` \| `drop` |
+| `tile` | `(tile_x, tile_y)` | required |
+| `chunk` | int | `0..255` |
+| `source` | enum | `donor` \| `estimate` \| `prior` \| `preserved` |
+| `donor_ref` | string? | required when `source == donor`: `<build>/<map>/<x>_<y>/<chunk>` |
+| `transform` | enum? | one of the 8 D4 transforms; required when `source == donor` |
+| `z_scale`, `z_offset` | float? | required when `source == donor` |
+| `detail_class` | int | `0..3` (flat/void, low, medium, high) |
+| `confidence` | float | `[0,1]` |
+| `patch_id` | string? | the `DonorPatch` that authorised a donor chunk |
 
-**Validation.** A region with `action == write` must have `min_extent_chunks ≥ 4`; a smaller grown
-region is `merge`d into a neighbour or `drop`ped, never written alone. `chunk_mask` must be
-4-connected. A region crossing a tile boundary must list the shared edge in `seam_edges`.
+**Validation.** Every tile has exactly 256 rows; `missing_chunks == 0` (ADR 317 D12). A `donor` row
+must carry `donor_ref`, `transform`, `z_scale`, `z_offset` and a `patch_id` whose patch is ≥4×4 chunks
+and whose `detail_class` matches the target's (D13, D14).
+
+### 7.2 `DonorPatch` (identification only)
+
+| Field | Type | Rule |
+|---|---|---|
+| `patch_id` | string | `patch/<run>/<n>` |
+| `tiles` | list of `(tile_x, tile_y)` | 1..N tiles |
+| `chunk_mask` | 256-bit set per tile | the patch's chunks |
+| `min_extent_chunks` | int | `≥ 4` in both axes of the bounding box |
+| `detail_class` | int | `0..3`; must match the target chunks |
+| `evidence` | object | `mcal_layers`, `mcly_ids`, `albedo_variance`, `mprr_regions` |
+| `mae_yd` | float | patch-level fit error |
+
+**Validation.** `min_extent_chunks ≥ 4`; `chunk_mask` 4-connected; `evidence` names at least one of
+MCAL/MCLY/albedo/MPRR. A patch is never written as a block — it authorises per-chunk assignments.
 
 ---
 
-## 8. `WrittenRegion` / `RebuildTileRecord`
+## 8. `WrittenTile` / `RebuildTileRecord`
 
 The writer's output record, one per tile.
 
@@ -164,17 +183,20 @@ The writer's output record, one per tile.
 |---|---|---|
 | `tile` | `(tile_x, tile_y)` | required |
 | `action` | enum | `preserved` \| `rebuilt` \| `skipped` |
-| `region_id` | string? | required when `action == rebuilt` |
-| `chunks_written` | int | `0` when preserved |
-| `seam_max_error_yd` | float | max shared-edge height difference; `0.0` when no seam |
+| `chunks_written` | int | `256` for `rebuilt`; `0` for `preserved` |
+| `missing_chunks` | int | must be `0` for `rebuilt` (ADR 317 D12) |
+| `donor_chunks` | int | chunks sourced from a donor patch |
+| `estimate_chunks` | int | chunks sourced from the fused estimate |
+| `prior_chunks` | int | chunks filled from the WDL prior |
+| `seam_max_error_yd` | float | max chunk-edge height difference after the perimeter blend |
 | `mccv` | bool | true iff the output tile carries MCCV (SC-002) |
 | `textures` | bool | true iff MCLY/MCAL/MTEX were carried |
 | `adt_sha256` | hex string | hash of the output ADT |
 | `base_sha256` | hex string? | hash of the base ADT; equal to `adt_sha256` when preserved (FR-004) |
 
 **Validation.** `action == preserved` requires `adt_sha256 == base_sha256`. `action == rebuilt`
-requires `region_id` and `chunks_written > 0`. `mccv == false` on a written tile is a gate failure
-(SC-002).
+requires `chunks_written == 256` and `missing_chunks == 0`. `donor_chunks + estimate_chunks +
+prior_chunks == 256`. `mccv == false` on a written tile is a gate failure (SC-002).
 
 ---
 
@@ -188,8 +210,9 @@ The FR-008 artifact, one per run.
 `rejected`).
 
 **Rows** (`manifest.parquet`): one row per output tile, joining `TilePairing`, `HeightEstimate`,
-`CurationRecord`, `RegionPlan` and `WrittenRegion` by tile. Every row carries `source`, `model_key`,
-`confidence`, `curation_verdict`, `curation_reason`, `region_id`, `action`, `adt_sha256`.
+`CurationRecord`, `ChunkAssignment` and `WrittenTile` by tile. Every row carries `source`, `model_key`,
+`confidence`, `curation_verdict`, `curation_reason`, `action`, `chunks_written`, `missing_chunks`,
+`donor_chunks`, `estimate_chunks`, `prior_chunks`, `adt_sha256`.
 
 **Validation.** Row count equals the output tile count. Every row has a non-null `model_key` and
 `curation_verdict`. No absolute machine path appears in a row (only in the header fingerprint).
@@ -240,3 +263,7 @@ Not produced in P1/P2. Registered here so the P3 pass has one authority.
 4. **Preservation is byte-exact.** `action == preserved` implies `adt_sha256 == base_sha256`.
 5. **Determinism.** Two runs with identical inputs produce identical `adt_sha256` for every tile and
    identical `manifest.parquet` bytes (excluding the header timestamps).
+6. **Full chunk coverage (A3).** Every rebuilt tile has 256 `ChunkAssignment` rows and
+   `missing_chunks == 0`; `donor_chunks + estimate_chunks + prior_chunks == 256`.
+7. **Patch authorises, chunk writes (A3).** A `donor` chunk always cites a `DonorPatch` with
+   `min_extent_chunks >= 4` and a matching `detail_class`; no chunk is written from an unpatched donor.

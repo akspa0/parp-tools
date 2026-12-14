@@ -86,20 +86,22 @@ output hash equals its base hash.
 
 ## Phase 4: User Story 2 — Contiguous regions, not 3×3 patchwork (Priority: P1)
 
-**Goal**: Every written region is ≥4×4 chunks and 4-connected; seams against preserved terrain are
-manifold; no written chunk is surrounded by empty chunks.
+**Goal**: Every chunk of every output tile is written (no empty chunks, no 3×3 pastes); donors are
+accepted only as ≥4×4-chunk patches whose detail class matches; chunk edges are manifold after the
+perimeter blend.
 
-**Independent Test**: Run the planner + writer on a bounded tile set. Assert every written region is
-≥4×4 chunks, 0 isolated regions, and shared-edge heights/normals agree.
+**Independent Test**: Run the assignment + writer on a bounded tile set. Assert `missing_chunks == 0`
+on every rebuilt tile, every donor chunk cites a ≥4×4 patch with a matching `detail_class`, and
+chunk-edge heights/normals agree.
 
 ### Implementation for User Story 2
 
-- [ ] T023 [US2] Implement `regions.py` — 4-connected growth from confident seeds, ≥4×4-chunk minimum, `merge`/`drop` for undersized regions, deterministic numbering, in `wow-viewer/data-harvester/src/harvester/v317/regions.py` (cites `data-model.md` §7 `RegionPlan.chunk_mask`, `RegionPlan.min_extent_chunks`, `RegionPlan.action`, `RegionPlan.seed`)
-- [ ] T024 [US2] Add multi-tile swath grouping (same donor translation) and `seam_edges` emission to `regions.py` (cites `data-model.md` §7 `RegionPlan.tiles`, `RegionPlan.seam_edges`, `RegionPlan.source`)
-- [ ] T025 [US2] Implement the Coons seam feather in `ContiguousRegionWriter.cs` — written chunks fixed, non-written ring rebuilt from four edge deltas, no cascade (cites `data-model.md` §8 `WrittenRegion.seam_max_error_yd`; [`contracts/region-plan.md`](contracts/region-plan.md) §5.2)
-- [ ] T026 [US2] Add the isolation gate to `evaluate.py` — fail on any written region < 4×4 chunks or any written chunk with no written 4-neighbour, in `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` (SC-001)
-- [ ] T027 [US2] Add tests: planner minimum extent, 4-connectivity, merge/drop, seam manifold on a shared edge, no-isolated gate, in `wow-viewer/data-harvester/tests/v317/test_regions.py` and `wow-viewer/tests/WowViewer.Core.Tests/ContiguousRegionWriterTests.cs`
-- [ ] T028 [US2] Bounded real proof: a partial region inside a real tile plus a two-tile swath; record region extents, seam max error, `adt validate`, determinism; write `evidence/us2-regions-2026-12-14.md`
+- [ ] T023 [US2] Implement `detail.py` — per-chunk `detail_class` (0–3) from MCAL/MCLY mask imagery (layer count, alpha variance, distinct texture ids), the albedo-processed minimap (shadow-stripped luminance variance) and MPRR regions, in `wow-viewer/data-harvester/src/harvester/v317/detail.py` (cites `data-model.md` §7 `ChunkAssignment.detail_class`, §7.2 `DonorPatch.detail_class`, `DonorPatch.evidence`; research R15; ADR 317 D14)
+- [ ] T024 [US2] Implement `regions.py` — discover ≥4×4-chunk donor patches whose `detail_class` matches the target, then assign **every chunk** of every tile a source (`donor`/`estimate`/`prior`/`preserved`) with per-chunk D4 transform and Z fit, in `wow-viewer/data-harvester/src/harvester/v317/regions.py` (cites `data-model.md` §7.1 `ChunkAssignment.source`, `ChunkAssignment.donor_ref`, `ChunkAssignment.transform`, `ChunkAssignment.z_scale`, `ChunkAssignment.patch_id`, §7.2 `DonorPatch.min_extent_chunks`, `DonorPatch.chunk_mask`; ADR 317 D12–D13)
+- [ ] T025 [US2] Implement the per-chunk writer and perimeter blend in `ContiguousRegionWriter.cs` — write all 256 chunks, paste one chunk at a time, blend the last 8 cells of each chunk edge toward its neighbour, recompute MCNR (cites `data-model.md` §8 `WrittenTile.chunks_written`, `WrittenTile.missing_chunks`, `WrittenTile.seam_max_error_yd`; [`contracts/region-plan.md`](contracts/region-plan.md) §5.1–§5.4)
+- [ ] T026 [US2] Add the coverage and patch gates to `evaluate.py` — fail on `missing_chunks != 0`, on a `donor` chunk without a ≥4×4 patch, or on a `detail_class` mismatch, in `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` (SC-001; ADR 317 D12–D13)
+- [ ] T027 [US2] Add tests: detail classification, patch discovery ≥4×4, full 256-chunk assignment, per-chunk paste, perimeter blend manifold, coverage gate, in `wow-viewer/data-harvester/tests/v317/test_detail.py`, `test_regions.py` and `wow-viewer/tests/WowViewer.Core.Tests/ContiguousRegionWriterTests.cs`
+- [ ] T028 [US2] Bounded real proof: a tile with a real base plus a blank tile, full chunk coverage, donor patches with matching detail class, chunk-edge max error, `adt validate`, determinism; write `evidence/us2-chunk-coverage-2026-12-14.md`
 
 **Checkpoint**: US1 and US2 both work independently.
 

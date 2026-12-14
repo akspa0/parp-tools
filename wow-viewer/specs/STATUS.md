@@ -74,6 +74,15 @@ DepthAnything-v2 low-frequency prior via ComfyUI); the **minimapâ†’17Ã—1
 inpaint run as ComfyUI workflows. Glossary:
 [`glossary-317-development-rebuild-2026-12-14.md`](../docs/architecture/glossary-317-development-rebuild-2026-12-14.md).
 
+**Spec 317 Amendment A3 landed 2026-12-14** â€” operator correction recorded in
+[ADR 317](../docs/architecture/adr-317-development-rebuild-2026-12-14.md) D12â€“D14 and
+[research R15](317-development-map-rebuild/research.md): the output invariant is **full chunk coverage**
+(every one of the 256 chunks per tile written, `missing_chunks == 0`) and the writer pastes **one chunk
+at a time**; the â‰¥4Ã—4 rule is a **donor-identification** rule (patches whose MCAL/MCLY mask imagery and
+`detail_class` agree), not an output rule. `detail_class` comes from MCAL/MCLY masks, the albedo
+minimap and MPRR. Perimeter blend = last 8 cells toward the neighbour. `data-model.md` Â§7 is now
+`ChunkAssignment` + `DonorPatch`; `contracts/region-plan.md` rewritten; tasks T023â€“T028 updated.
+
 **Spec 316 Phase 11 (A12 signal right-sizing) landed 2026-12-13** â€”
 [receipt](316-multi-era-donor-harvest/evidence/phase11-a12-signal-rightsizing-2026-12-13.md).
 T050â€“T053/T055/T056: 33 required / 6 derived-optional / 26 deferred registry split,

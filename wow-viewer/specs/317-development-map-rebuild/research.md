@@ -342,6 +342,33 @@ would fire on most tiles).
 
 ---
 
+## R15 — Detail-guided donor search: MCAL/MCLY masks, albedo minimap, MPRR
+
+**Decision (operator, 2026-12-14).** Donor search is guided by the signals that encode where the
+artists put detail, not by a single WDL-shape score:
+
+1. **MCAL/MCLY mask imagery** — the alpha layers and texture layers are a visual depiction of the 3D
+   brush work. High layer count, high alpha variance and many distinct texture ids mark detail.
+2. **Albedo-processed minimap** — `minimap_shadow_stripper` removes lighting; the residual luminance
+   variance marks detail.
+3. **MPRR** — the PM4 region data marks important detail regions by construction (Spec 279/304/306).
+
+These produce a per-chunk `detail_class` (0 = flat/void, 1 = low, 2 = medium, 3 = high). A donor is
+accepted only as a **≥4×4-chunk patch** whose `detail_class` matches the target's, because cell-level
+mesh matching is not available. The paste itself is **per chunk** (ADR 317 D13).
+
+**Rationale.** The operator's words: "we need to identify patches of 4x4 or more, since we seem unable
+to do terrain-cell-level mesh matching so we can find proper donors guided by MCAL/MCLY mask image
+data, which literally gives us a visual depiction of the 3d brush data the artists left behind… use
+minimap processed via albedo as a guide to 'detail' areas… or use the MPRR to guide us to these detail
+areas."
+
+**Alternatives considered.** WDL-shape-only matching (rejected: treats all chunks as interchangeable
+and produced the rejected patchwork); cell-level mesh matching (not available); texture-id-only
+matching (rejected: ignores alpha/brush structure).
+
+---
+
 ## Open items (resolved by implementation, not by this pass)
 
 1. **Relative-depth scale on shaded relief.** The ComfyUI preprocessor emits a normalized relative

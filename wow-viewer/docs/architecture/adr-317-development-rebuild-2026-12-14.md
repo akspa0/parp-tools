@@ -123,20 +123,53 @@ low-frequency prior. Recorded as D9. Rejected: A (depth only — reads baked lig
 B (analytic only — cannot recover the coarse shape from one lit image), D (depth first with analytic
 fallback — the fallback would fire on most tiles).
 
-### F3 — Is "≥4×4 chunks" the right contiguity invariant?
+### F3 — RESOLVED 2026-12-14: every chunk is written; 4×4 is a donor-identification rule, not an output rule
 
-A 4×4 region surrounded by empty chunks is still a patch. The stronger invariant is: the union of
-written chunks in a tile is connected **and** touches either the tile edge or another written region.
-Options: keep 4×4; replace with connected-and-not-isolated; require the written set to cover the whole
-tile unless the tile has real terrain.
+Operator: "I expect one chunk for every chunk, no missing chunks… we currently lose a ton of data
+because you copy and paste not a single chunk at a time, but 9… I don't think I said 4x4, I meant that
+we need to identify patches of 4x4 or more, since we seem unable to do terrain-cell-level mesh matching
+so we can find proper donors guided by MCAL/MCLY mask image data."
 
-### F4 — Does the rebuilt tile have to match its preserved neighbour along the full 257-edge?
+So the two rules are separate and both binding:
 
-The WDL anchors give 17 shared points per edge. Between anchors the rebuilt edge can differ from the
-preserved neighbour by yards — a visible cliff that no current gate catches. Options: (a) accept and
-rely on the Coons feather inside the tile; (b) resample the rebuilt edge to the preserved neighbour's
-257 heights (breaks anchor exactness); (c) blend the last 8 cells toward the neighbour (breaks anchor
-exactness only at the perimeter).
+- **Output coverage (D12):** every one of the 256 chunks in every output tile is written. Zero empty
+  chunks. The unit of output is the **chunk**, not a 3×3 paste and not a region.
+- **Donor identification (D13):** because cell-level mesh matching is not available, a donor is
+  accepted only as a **patch of ≥4×4 chunks** whose MCAL/MCLY mask imagery agrees. The patch is how we
+  *find* the donor; the paste is still per chunk.
+
+### F4 — RESOLVED 2026-12-14: option B, blend the perimeter band
+
+Operator chose **B**: blend the last 8 cells of a rebuilt chunk edge toward the neighbouring chunk's
+edge. Anchor exactness holds everywhere except the perimeter band, which is where the seam lives
+anyway. Because every chunk is written (D12), the blend is chunk-to-chunk inside a tile and
+tile-to-tile only at the map edge or against a preserved tile.
+
+### D12 — Full chunk coverage: one chunk for every chunk
+
+Every output tile carries all 256 chunks. A chunk with no donor and no confident estimate is filled
+from the WDL prior lattice, never left empty. **Consequence:** the "empty surroundings" failure mode is
+structurally impossible; the gate is `missing_chunks == 0` per tile, not a region-size threshold.
+
+### D13 — Per-chunk paste, patch-level donor acceptance
+
+The writer pastes **one chunk at a time** from the best available source. A donor is accepted only as a
+≥4×4-chunk patch whose MCAL/MCLY mask imagery agrees with the target's, because cell-level matching is
+not available. **Consequence:** the 3×3 block paste is gone; the patch is an identification unit, and
+its chunks may be pasted individually with per-chunk Z fit.
+
+### D14 — Detail-guided donor search: MCAL/MCLY masks, albedo minimap, MPRR
+
+Donor search is guided by the signals that encode where the artists put detail:
+
+- **MCAL/MCLY mask imagery** — alpha layers and texture layers are a visual depiction of the 3D brush
+  work; high layer count / alpha variance marks detail.
+- **Albedo-processed minimap** — shadow-stripped luminance variance marks detail.
+- **MPRR** — the PM4 region data marks important detail regions by construction.
+
+These produce a per-chunk `detail_class`; donor patches are required to match the target's detail
+class, and high-detail chunks get the strictest match. **Consequence:** the matcher stops treating all
+chunks as interchangeable and stops relying on a single WDL-shape score.
 
 ### F5 — What provides SAM's prompts?
 
@@ -167,8 +200,10 @@ correlation). Options: add it as a hard gate; add it as a report only; rely on t
 
 - **Phase 2 is now two phases.** 2a is the minimap→WDL helper (D10); 2b is the full height field with
   segmentation and inpainting (D9, D11). 2a must pass before 2b starts.
-- **Phase 4 is still blocked on F3 and F4.** The current writer cannot satisfy a full-edge match to a
-  preserved neighbour; the 4×4 minimum may still produce an island.
+- **Phase 4 is unblocked (F3/F4 resolved).** The writer now targets full chunk coverage (D12), per-chunk
+  paste (D13) and a perimeter blend (F4 option B). The 4×4 rule moved to donor identification (D13).
+- **Phase 3 gains a detail-guided donor search (D14).** MCAL/MCLY mask imagery, the albedo minimap and
+  MPRR produce a per-chunk `detail_class`; donor patches must match it.
 - **Phase 5 MCCV bake may double-count lighting** (minimap shading baked into a lighting multiplier).
   The operator accepted the same bake in the museum/merge lanes, but it should be watched in the first
   visual review; `minimap_shadow_stripper` is the fallback if it looks wrong.

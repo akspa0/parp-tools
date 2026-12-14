@@ -48,8 +48,13 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   [ADR 317](../docs/architecture/adr-317-development-rebuild-2026-12-14.md) D9–D11 and
   [research R14](../specs/317-development-map-rebuild/research.md); glossary at
   [`glossary-317-development-rebuild-2026-12-14.md`](../docs/architecture/glossary-317-development-rebuild-2026-12-14.md).
-  **Open forks that still gate Phase 4:** F3 (is ≥4×4 the right contiguity invariant?), F4 (full-edge
-  match to a preserved neighbour), F5 (SAM prompt source), F8 (visual gate).
+  **Amendment A3 (operator correction):** the output invariant is **full chunk coverage** — every one
+  of the 256 chunks per tile is written (`missing_chunks == 0`), pasted **one chunk at a time**; the
+  ≥4×4 rule is a **donor-identification** rule (patches whose MCAL/MCLY mask imagery and `detail_class`
+  agree), not an output rule. `detail_class` comes from MCAL/MCLY masks, the albedo minimap and MPRR.
+  Perimeter blend = last 8 cells toward the neighbour (F4 option B). Recorded in ADR 317 D12–D14,
+  research R15, `data-model.md` §7 (`ChunkAssignment`/`DonorPatch`), `contracts/region-plan.md`, plan
+  Amendment A3, tasks T023–T028. **Still open:** F5 (SAM prompt source), F8 (visual gate).
   [Plan](../specs/317-development-map-rebuild/plan.md) · [research](../specs/317-development-map-rebuild/research.md) ·
   [data-model](../specs/317-development-map-rebuild/data-model.md) · [contracts](../specs/317-development-map-rebuild/contracts/) ·
   [quickstart](../specs/317-development-map-rebuild/quickstart.md) ·

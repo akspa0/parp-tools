@@ -30,15 +30,23 @@ Terms already defined by Spec 315 keep their 315 meaning and are cross-reference
 - **Object instance** — one segmented object: `bbox`, `area_px`, `confidence`, `label`. The first-pass
   detector output.
 
-## Regions and writing
+## Chunks, patches and writing
 
-- **Region** — a 4-connected set of chunks written together from one height field. Minimum 4×4 chunks.
-- **Swath** — a region spanning more than one tile, grouped by a shared donor translation.
-- **Seam** — the boundary between a written region and preserved terrain.
-- **Coons feather** — rebuilding a non-written ring chunk's interior as a Coons patch of its four edge
-  deltas (shared edge = written field, far edge = preserved base). No cascade.
+- **Chunk coverage** — the output invariant: every one of the 256 chunks in every rebuilt tile is
+  written. `missing_chunks == 0`. (ADR 317 D12)
+- **Chunk assignment** — one row per chunk naming its source: `donor`, `estimate`, `prior` or
+  `preserved`. The unit of output. (ADR 317 D13)
+- **Donor patch** — a ≥4×4-chunk region of a donor whose MCAL/MCLY mask imagery and `detail_class`
+  agree with the target. It **authorises** donor chunks; it is never pasted as a block. (ADR 317 D13)
+- **Detail class** — per-chunk `0..3` (flat/void, low, medium, high) derived from MCAL/MCLY mask
+  imagery, the albedo minimap and MPRR. (ADR 317 D14, research R15)
+- **Per-chunk paste** — writing one chunk at a time from its assigned source, with a per-chunk D4
+  transform and Z fit. Replaces the rejected 3×3 block paste.
+- **Perimeter blend** — blending the last 8 cells of each chunk edge toward the neighbouring chunk's
+  edge. Anchor exactness holds outside this band. (ADR 317 F4 option B)
 - **Preserved tile** — a base tile with terrain span ≥ 1 yd, copied byte-for-byte.
-- **Rebuilt tile** — a tile with no base ADT or a base with span < 1 yd, written from the height field.
+- **Rebuilt tile** — a tile with no base ADT or a base with span < 1 yd, written from the height field
+  with full chunk coverage.
 
 ## Curation and provenance
 

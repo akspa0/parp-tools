@@ -17,10 +17,11 @@ the operator's local **ComfyUI** instance — estimates a 257×257 height field 
 fused with the WDL lattice as a hard
 geometric prior (545 anchors restored exactly) and, where a curated donor exists, with a donor
 residual; the v50/v60 curation gates reject bad donors and bad reconstructions with named reasons;
-and a new C# **contiguous region writer** writes whole regions of at least 4×4 chunks (never isolated
-3×3 pastes), feathers the seam against preserved terrain, bakes MCCV from the minimap so every tile is
-coloured, and preserves real base terrain byte-for-byte. Every run emits a per-tile manifest
-(source, model, confidence, curation result, region id, hashes) and is byte-deterministic across two
+and a new C# **chunk writer** writes **every chunk of every tile** (no empty chunks, no 3×3 pastes),
+pasting one chunk at a time from donor patches identified by MCAL/MCLY mask imagery, the albedo minimap
+and MPRR, blends the perimeter band toward the neighbouring chunk, bakes MCCV from the minimap so every
+tile is coloured, and preserves real base terrain byte-for-byte. Every run emits a per-tile manifest
+(source, model, confidence, curation result, chunk counts, hashes) and is byte-deterministic across two
 runs.
 
 The rejected copy/paste lanes (`brush-fill --same-tile`, `brush-apply --from-datastore`,
@@ -41,11 +42,12 @@ bounding-box expansion are the only pieces reused, and only as inputs to the new
 | "It's obvious that we need this minimap to wdl helper first, or minimap to heightmap with accurate segmentation to remove objects and inpaint the regions omitted by that operation." | **Amendment A2 (2026-12-14):** Phase 2a is the minimap→17×17 WDL helper; Phase 2b is the segmented, inpainted 257×257 field. Segmentation is SAM 3.1; inpainting and mask feathering run as ComfyUI workflows (research R14). |
 | "Why not use lots of comfyui tooling to help us along the way?" | Amendment A2 §3: every image operation with a verified ComfyUI node (mask grow, blur, composite, inpaint, scale) runs as a workflow; Python keeps only the numeric height math and artifact IO. |
 | "You can use comfyui directly on this machine to run depthanything, and a proper workflow." | Verified 2026-12-14: ComfyUI `0.48.0` on `localhost:8199`, `DepthAnythingV2Preprocessor` with `vitg/vitl/vitb/vits` (default `vitl`, `resolution` 512), and `SAMLoader`/`SAMDetectorCombined` with `sam3.1_multiplex_fp16.safetensors`. Workflow JSONs are versioned in the repo and hashed into the model identity (research R1, R13). |
-| "Fix the writer so it stops producing isolated 3x3 chunk pastes with empty surroundings." | Phase 4 replaces the paste path with `ContiguousRegionWriter` + a region planner that refuses regions smaller than 4×4 chunks (FR-003, SC-001). |
+| "Fix the writer so it stops producing isolated 3x3 chunk pastes with empty surroundings." | **Amendment A3 (2026-12-14):** Phase 4 writes all 256 chunks per tile (`missing_chunks == 0`) and pastes per chunk; the 3×3 block paste is gone (FR-003, SC-001; ADR 317 D12–D13). |
 | "The output must be contiguous, smooth, textured and MCCV-coloured." | Phase 4 seam feathering (FR-007) + Phase 5 MCCV bake and texture carry (FR-006, SC-002). |
 | "Must not mar the real landscape we already have." | Phase 5 preservation rule: a base tile with terrain span ≥ 1 yd is byte-copied, never rewritten (FR-004). |
 | "Build a prior ADT mesh and then patch it with donor data and then smooth that data out so it sorta links back to the original WDL data." | Phase 3 prior fusion: WDL lattice → `refine_heightmap` → optional `donor_residual` → `restore_anchors` (research R3). |
-| "Contiguous meshes, not fruitcake 9-chunk pastes." | Region planner grows 4-connected regions and forbids isolated output (FR-003); the writer writes the whole region, not matched members. |
+| "Contiguous meshes, not fruitcake 9-chunk pastes." | Full chunk coverage (D12) + per-chunk paste (D13) + perimeter blend (F4 option B); the 4×4 rule is a donor-identification rule, not an output rule. |
+| "I expect one chunk for every chunk, no missing chunks… we need to identify patches of 4x4 or more… guided by MCAL/MCLY mask image data… use minimap processed via albedo… or use the MPRR to guide us to these detail areas." | **Amendment A3 (2026-12-14):** `ChunkAssignment` (256 rows/tile) + `DonorPatch` (≥4×4, detail-class matched); `detail.py` derives `detail_class` from MCAL/MCLY masks, albedo variance and MPRR (research R15; ADR 317 D12–D14). |
 | "Use the 3.0.1 builds we have in the zarr archive." | Donor residual source order: `original_development` self-donor, then 0.5.3, then 3.0.1 revisions (research R3, R6). |
 | "Use SAM31 to segment things based on if it thinks they are objects obscuring the ground beneath, and then we will have something that resembles a basic detector for objects?" | **Amendment A1 (2026-12-14):** Phase 2b object-occlusion lane — SAM 3.1 masks objects out of the depth fit, inpaints the ground beneath, and emits an instance list as the first-pass detector (research R13). |
 
@@ -182,7 +184,8 @@ wow-viewer/data-harvester/
 │   ├── calibration.py      # per-tile affine depth→yards fit against WDL anchors
 │   ├── prior.py            # WDL prior + donor residual + anchor restore (FR-002/FR-007)
 │   ├── curation.py         # v50/v60 gate wrapper, named reasons (FR-005)
-│   ├── regions.py          # contiguous ≥4×4 region planner (FR-003)
+│   ├── detail.py           # detail_class from MCAL/MCLY/albedo/MPRR (A3, R15)
+│   ├── regions.py          # chunk assignment + ≥4×4 donor patches (A3, FR-003)
 │   ├── corpus.py           # paired minimap→height corpus for training/eval
 │   ├── evaluate.py         # MAE / seam / colour gates (SC-001…SC-005)
 │   └── cli.py              # argparse: pair, estimate, curate, plan-regions, evaluate
@@ -223,17 +226,19 @@ into ≤10-step task groups.
    (`wdl_normal_refiner.solve_native_height`), and `calibration.py` fits `z = a·d + b` per tile against
    the 545 anchors (per-build profile when anchors are flat). Gate: on tiles with real terrain,
    estimated height MAE ≤ 8 yd after calibration; low-confidence tiles are flagged, not guessed.
-3. **Prior fusion and curation.** `prior.py` builds the WDL prior lattice (`refine_heightmap`), adds
-   an optional curated donor residual (`donor_residual` → `compose_transfer`), and hard-restores the
-   545 anchors (`restore_anchors`). `curation.py` runs the v50/v60 gates on every donor and every
-   rebuilt tile and records a named reason on rejection. Gate: a known-bad donor (non-finite heights,
-   height-normal mismatch) is rejected with a named reason; a known-good donor passes; anchor max
-   error is 0.
-4. **Contiguous region writer.** `regions.py` grows 4-connected regions of ≥4×4 chunks from seed
-   chunks and refuses isolated output; `ContiguousRegionWriter` writes the whole region from the
-   257×257 field, feathers the outer ring with the existing Coons math, and preserves non-written
-   chunks byte-for-byte. Gate: 0 isolated 3×3 regions; every written region ≥4×4 chunks; shared-edge
-   heights and normals agree; `adt validate` passes.
+3. **Prior fusion, detail classification and curation.** `prior.py` builds the WDL prior lattice
+   (`refine_heightmap`), adds an optional curated donor residual (`donor_residual` →
+   `compose_transfer`), and hard-restores the 545 anchors (`restore_anchors`). `detail.py` derives a
+   per-chunk `detail_class` from MCAL/MCLY mask imagery, the albedo minimap and MPRR. `curation.py`
+   runs the v50/v60 gates on every donor and every rebuilt tile and records a named reason on
+   rejection. Gate: a known-bad donor is rejected with a named reason; a known-good donor passes;
+   anchor max error is 0; every chunk has a `detail_class`.
+4. **Chunk assignment and writer.** `regions.py` discovers ≥4×4-chunk donor patches whose
+   `detail_class` matches the target, then assigns **every chunk** of every tile a source
+   (`donor`/`estimate`/`prior`/`preserved`). `ContiguousRegionWriter` writes all 256 chunks per tile,
+   pastes per chunk, blends the last 8 cells of each chunk edge toward its neighbour, and preserves
+   real tiles byte-for-byte. Gate: `missing_chunks == 0`; every donor chunk cites a ≥4×4 patch with a
+   matching detail class; chunk-edge heights and normals agree; `adt validate` passes.
 5. **Colour and preservation.** `ContiguousRegionWriter` bakes MCCV from the minimap
    (`MccvMinimapBaker.BakeTileFile`, `MccvBrightnessMode.Full`) on every written and preserved tile,
    and carries donor MCLY/MCAL/MTEX where a curated donor supplied them. Real base tiles (span ≥ 1 yd)
@@ -320,13 +325,49 @@ for ComfyUI tooling to be used wherever it helps.
 
 **Out of scope.** Training a learned estimator; the donor residual stays optional (ADR 317 F7).
 
+## Amendment A3 — Full chunk coverage, per-chunk paste, detail-guided donor patches (2026-12-14)
+
+**Why.** The operator corrected the contiguity model: "I expect one chunk for every chunk, no missing
+chunks… we currently lose a ton of data because you copy and paste not a single chunk at a time, but
+9… I don't think I said 4x4, I meant that we need to identify patches of 4x4 or more, since we seem
+unable to do terrain-cell-level mesh matching so we can find proper donors guided by MCAL/MCLY mask
+image data… use minimap processed via albedo… or use the MPRR to guide us to these detail areas."
+
+So the 4×4 rule is a **donor-identification** rule, not an output rule. The output rule is **full chunk
+coverage**: every chunk of every tile is written.
+
+**Inputs.** Research R15; [`data-model.md`](data-model.md) §7 (`ChunkAssignment`, `DonorPatch`), §8
+(`WrittenTile`); [`contracts/region-plan.md`](contracts/region-plan.md); ADR 317 D12–D14.
+
+**Technical approach.**
+
+1. **`detail.py`** derives a per-chunk `detail_class` (0 flat/void, 1 low, 2 medium, 3 high) from
+   MCAL/MCLY mask imagery (layer count, alpha variance, distinct texture ids), the albedo-processed
+   minimap (shadow-stripped luminance variance) and MPRR regions.
+2. **`regions.py`** discovers donor patches of ≥4×4 chunks whose `detail_class` matches the target's,
+   then assigns **every chunk** of every tile a source: `donor` (with per-chunk D4 transform and Z
+   fit), `estimate`, `prior`, or `preserved`.
+3. **`ContiguousRegionWriter`** writes all 256 chunks per tile, pastes one chunk at a time, and blends
+   the last 8 cells of each chunk edge toward the neighbouring chunk (F4 option B).
+4. **Manifest** records `chunks_written`, `missing_chunks`, `donor_chunks`, `estimate_chunks`,
+   `prior_chunks` per tile.
+
+**Gates.**
+
+- `missing_chunks == 0` on every rebuilt tile; `donor_chunks + estimate_chunks + prior_chunks == 256`.
+- Every `donor` chunk cites a `DonorPatch` with `min_extent_chunks >= 4` and a matching `detail_class`.
+- Chunk-edge max error 0 after the perimeter blend; `adt validate` passes; MCCV present.
+
+**Out of scope.** Cell-level mesh matching (the reason the patch rule exists); a learned detail
+classifier (the signals are analytic for P1).
+
 ## FR Traceability
 
 | FR | Requirement (abbreviated) | Plan / design home | Acceptance |
 |---|---|---|---|
 | **FR-001** | Pair every development minimap with its real ADT and record the pairing | Phase 1; [`contracts/pairing.md`](contracts/pairing.md); [`data-model.md`](data-model.md) §2–§3 | `pairing.parquet` covers 100% of minimaps; span check matches |
 | **FR-002** | Estimate a 257×257 height field from a minimap with a depth model | Phase 2; research R1, R2; [`contracts/height-estimate.md`](contracts/height-estimate.md) | MAE ≤ 8 yd on real tiles; low-confidence flagged |
-| **FR-003** | Write contiguous regions ≥4×4 chunks; never isolated 3×3 pastes | Phase 4; research R4, R5; [`contracts/region-plan.md`](contracts/region-plan.md) | 0 isolated regions; every region ≥4×4; `adt validate` |
+| **FR-003** | Write contiguous regions ≥4×4 chunks; never isolated 3×3 pastes | Phase 4; research R4, R5, R15; [`contracts/region-plan.md`](contracts/region-plan.md); ADR 317 D12–D14 | `missing_chunks == 0` on every rebuilt tile; every donor chunk cites a ≥4×4 patch; `adt validate` |
 | **FR-004** | Preserve real base terrain byte-for-byte; only fill missing data | Phase 5; research R6 | Preserved tiles SHA-256 identical to base |
 | **FR-005** | Apply v50/v60 curation gates; reject bad data with a named reason | Phase 3; research R7 | Known-bad donor rejected with reason; 0 silent drops |
 | **FR-006** | Bake MCCV from the minimap so every output tile is coloured | Phase 5; research R8 | 100% of output tiles carry MCCV; 0 gray tiles |
