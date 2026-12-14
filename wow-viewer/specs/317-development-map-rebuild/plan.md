@@ -65,12 +65,19 @@ MCCV bake and the thin CLI verb.
 
 **Primary Dependencies**:
 
-- **ComfyUI HTTP API** (no new Python dependency) — the depth and segmentation lanes call the
-  operator's local server through the existing
+- **ComfyUI HTTP API** (no new Python dependency) — the depth and image-op lanes call the operator's
+  local server through the existing
   [`ComfyUIOrchestrator`](../../data-harvester/src/harvester/v60/comfyui_orchestrator.py)
   (`check_health`, `get_object_info`, `upload_image`, prompt/history). Verified nodes:
-  `DepthAnythingV2Preprocessor` (comfyui_controlnet_aux) and `SAMLoader` + `SAMDetectorCombined`
-  (Impact Pack, SAM 3.1 checkpoint). GPU inference is operator-owned (research R1, R13).
+  `DepthAnythingV2Preprocessor` (comfyui_controlnet_aux), `SAMLoader` + `SAMDetectorCombined` (Impact
+  Pack, SAM 3.1 checkpoint), and the mask/inpaint set. GPU inference is operator-owned (research R1,
+  R13, R14).
+- **Local VLM** (OpenAI-compatible HTTP, no new dependency) — `http://localhost:8090/v1`, model
+  `qwen4-35b-a3b-deckard-q4-k-m`, used two-stage (meta-prompt → system prompt → task answer) for
+  terrain description, object concept prompts, detail classification and the visual gate (research R16,
+  ADR 317 D15).
+- **SAM 3.1 text encoder** — Python-side SAM 3.1 with the operator's checkpoint, driven by the VLM's
+  concept prompts; ComfyUI `SAMDetectorCombined` is the fallback (research R16, ADR 317 D16).
 - `torch`, `transformers` — offline/test fallback only (`DepthAnythingForDepthEstimation`); already
   present in the data-harvester environment (Spec 089/v23 lane).
 - `numpy` ≥2.0, `pyarrow` ≥24, `Pillow` — arrays, Parquet ledgers, minimap PNG decode.
@@ -180,7 +187,8 @@ wow-viewer/data-harvester/
 │   ├── wdl_helper.py       # minimap → 17×17 WDL estimate + score (A2, Phase 2a)
 │   ├── depth_model.py      # fused estimator: analytic normals + depth prior (FR-002, R14)
 │   ├── inpaint.py          # ComfyUI inpaint/mask-feather workflows (A2, R14)
-│   ├── objects.py          # SAM 3.1 object-occlusion masks + instance list (A1)
+│   ├── vlm.py              # two-stage VLM client (meta-prompt → system prompt) (A4, R16)
+│   ├── objects.py          # SAM 3.1 text-prompted masks + instance list (A1/A4, R16)
 │   ├── calibration.py      # per-tile affine depth→yards fit against WDL anchors
 │   ├── prior.py            # WDL prior + donor residual + anchor restore (FR-002/FR-007)
 │   ├── curation.py         # v50/v60 gate wrapper, named reasons (FR-005)
@@ -360,6 +368,36 @@ coverage**: every chunk of every tile is written.
 
 **Out of scope.** Cell-level mesh matching (the reason the patch rule exists); a learned detail
 classifier (the signals are analytic for P1).
+
+## Amendment A4 — Local VLM two-stage prompting, SAM 3.1 text encoder, VLM visual gate (2026-12-14)
+
+**Why.** The operator asked for the local VLM to do the visual analysis, with a two-stage prompt
+(interrogate the model for the optimal system prompt, then use it), and for SAM 3.1's **text encoder**
+to be targeted so the segmentation is clean.
+
+**Inputs.** Research R16; [`data-model.md`](data-model.md) §6 (`ObjectMask`), §10 (`ModelIdentity`);
+[`contracts/objects.md`](contracts/objects.md); ADR 317 D15–D16, F5/F8.
+
+**Technical approach.**
+
+1. **`vlm.py`** — OpenAI-compatible client for `--vlm-url` (default `http://localhost:8090/v1`, model
+   `qwen4-35b-a3b-deckard-q4-k-m`). Every task runs two-stage: a meta-prompt returns the optimal system
+   prompt, which is cached and hashed; the task call then returns structured JSON.
+2. **`objects.py`** — SAM 3.1 with its **text encoder** in Python, using the VLM's concept prompts
+   ("building", "tree", "rock", "doodad", …). Fallback: ComfyUI `SAMDetectorCombined` with a
+   center/point hint, recorded as `sam_path: "comfyui-fallback"`.
+3. **Detail classification** — the VLM's structured answer feeds `detail_class` alongside the analytic
+   MCAL/MCLY/albedo/MPRR signals (A3).
+4. **Visual gate** — `inspect adt render` hillshade vs the minimap: numeric SSIM/gradient correlation
+   plus a VLM verdict (`contiguous`, `patchwork`, `cliff`, `gray`, `confidence`).
+
+**Gates.**
+
+- The generated system prompt is recorded and hashed; a prompt change is a new hash.
+- `sam_path` is recorded per tile; a missing SAM3 path is `object_mask: "unavailable"`, never fabricated.
+- The visual gate records both the numeric score and the VLM verdict; the operator owns SC-006.
+
+**Out of scope.** Fine-tuning the VLM or SAM 3.1; a learned detail classifier.
 
 ## FR Traceability
 

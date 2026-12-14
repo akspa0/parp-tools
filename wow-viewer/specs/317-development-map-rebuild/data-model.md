@@ -116,6 +116,9 @@ The SAM 3.1 lane output, one per tile.
 | `mask_256` | float32[256,256] | soft mask in `[0,1]`; `1` = object obscuring ground |
 | `instances` | list of `ObjectInstance` | may be empty |
 | `model_key` | string | SAM 3.1 identity (§10) |
+| `sam_path` | enum | `sam3-text` \| `comfyui-fallback` \| `unavailable` |
+| `concept_prompts` | list<string> | the VLM-generated text prompts used by the SAM3 text encoder |
+| `system_prompt_sha256` | hex string | hash of the VLM-generated system prompt (D15) |
 | `masked_fraction` | float | `mean(mask_256)`; `> 0.5` → `mask_implausible` |
 | `status` | enum | `present` \| `unavailable` |
 
@@ -226,7 +229,7 @@ Used for both the depth model and SAM 3.1.
 | Field | Type | Rule |
 |---|---|---|
 | `model_key` | string | `model@revision#finetune_run`; `#` part empty for a frozen checkpoint |
-| `family` | enum | `depthanything-v2-comfyui` \| `depthanything-v2-inprocess` \| `sam-3.1-comfyui` |
+| `family` | enum | `depthanything-v2-comfyui` \| `depthanything-v2-inprocess` \| `sam-3.1-text` \| `sam-3.1-comfyui` \| `vlm-qwen4` |
 | `checkpoint_sha256` | hex string | hash of the checkpoint file |
 | `workflow_sha256` | hex string? | required for a ComfyUI family; hash of the workflow JSON |
 | `node_class` | string? | required for a ComfyUI family (`DepthAnythingV2Preprocessor`, `SAMLoader`) |

@@ -369,6 +369,38 @@ matching (rejected: ignores alpha/brush structure).
 
 ---
 
+## R16 — Local VLM two-stage prompting and SAM 3.1 text-prompted segmentation
+
+**Decision (operator, 2026-12-14).** Visual analysis runs on the operator's local VLM, and every call is
+two-stage:
+
+1. **Meta-prompt** — ask the model for the optimal system prompt for the task (terrain description,
+   object detection, detail classification, visual QA).
+2. **Task call** — use the generated system prompt plus the minimap (or the rendered hillshade) to get
+   a structured JSON answer.
+
+The generated system prompt is cached per task and hashed into the run manifest (ADR 317 D15).
+
+**Verified endpoint.** `http://localhost:8090/v1` (OpenAI-compatible), model
+`qwen4-35b-a3b-deckard-q4-k-m`. Runtime argument `--vlm-url`; never a source constant.
+
+**SAM 3.1 text encoder.** No ComfyUI node exposes SAM3 text prompting (probed 2026-12-14: no
+`SAM3TextPrompt`/`SAM3Segment`; `ImpactSAM3VideoDetectorSEGS` requires a `BBOX_DETECTOR` and no
+Ultralytics/GroundingDINO provider is installed). The text-encoder path is therefore **Python-side
+SAM 3.1** with `j:\fresh\models\sam3.1\sam3.1_multiplex_fp16.safetensors`, driven by the VLM's concept
+prompts. ComfyUI `SAMDetectorCombined` (center/point hint) is the fallback, recorded as
+`sam_path: "comfyui-fallback"` (ADR 317 D16).
+
+**Visual gate.** `inspect adt render` hillshade vs the minimap: numeric SSIM/gradient correlation plus a
+VLM structured verdict (`contiguous`, `patchwork`, `cliff`, `gray`, `confidence`). Recorded per tile;
+the operator owns final acceptance (ADR 317 F8).
+
+**Alternatives considered.** Florence2 open-vocabulary detection (available, but it is a detector, not
+SAM3's text encoder); dense point grid into SAM (slow, many masks); analytic shadow/edge mask only (not
+a detector).
+
+---
+
 ## Open items (resolved by implementation, not by this pass)
 
 1. **Relative-depth scale on shaded relief.** The ComfyUI preprocessor emits a normalized relative

@@ -171,12 +171,33 @@ These produce a per-chunk `detail_class`; donor patches are required to match th
 class, and high-detail chunks get the strictest match. **Consequence:** the matcher stops treating all
 chunks as interchangeable and stops relying on a single WDL-shape score.
 
-### F5 — What provides SAM's prompts?
+### F5 — RESOLVED 2026-12-14: the local VLM writes the prompts; SAM 3.1's text encoder segments
 
-`SAMDetectorCombined` needs a detector (`segm_detector_opt`) or a detection hint. Options: a
-GroundingDINO/YOLO detector node; a dense point grid (slow, many masks); the existing
-`v60/sam_minimap_sieve` + `object_marker` pipeline; or skip SAM for P1 and use the analytic
-shadow/edge mask.
+Operator: "use our local vlm to do visual analysis. we like to interrogate the model first, to have it
+give us the optimal system prompt for the task, and then use the system prompt it generates for the
+task… Also, make sure you target SAM31's text encoder and any prompt guidance for the model."
+
+Verified 2026-12-14: the VLM is live at `http://localhost:8090/v1` (OpenAI-compatible, model
+`qwen4-35b-a3b-deckard-q4-k-m`). No ComfyUI node exposes SAM3 text prompting (probed: no
+`SAM3TextPrompt`/`SAM3Segment`; `ImpactSAM3VideoDetectorSEGS` needs a `BBOX_DETECTOR`, and no
+Ultralytics/GroundingDINO provider is installed). So the text-encoder path is **Python-side SAM 3.1**
+with the checkpoint at `j:\fresh\models\sam3.1\sam3.1_multiplex_fp16.safetensors`, driven by the VLM's
+concept prompts. ComfyUI `SAMDetectorCombined` (point/center hint) is the fallback.
+
+### D15 — Two-stage VLM prompting
+
+Every VLM call is two-stage: (1) a **meta-prompt** asks the model for the optimal system prompt for the
+task; (2) that system prompt plus the image produces the structured answer. The generated system prompt
+is cached per task and hashed into the run manifest. **Consequence:** the prompt is reproducible and
+auditable; a prompt change is a new hash, not a silent drift.
+
+### D16 — SAM 3.1 text-prompted segmentation in Python
+
+`objects.py` calls SAM 3.1 with its **text encoder** using the VLM's concept prompts (e.g. "building",
+"tree", "rock", "doodad"), producing the object mask and instance list. If the Python SAM3 path is
+unavailable, it falls back to ComfyUI `SAMDetectorCombined` with a center/point hint and records
+`sam_path: "comfyui-fallback"`. **Consequence:** mask quality depends on the concept prompts, so they
+are part of the recorded provenance.
 
 ### F6 — Which preservation invariant is binding?
 
@@ -190,11 +211,13 @@ The operator rejected donor copy five times. The plan keeps a curated donor resi
 P1 is meant to prove the converter, the residual should be deferred until minimap+WDL alone produces an
 acceptable tile. Otherwise a bad P1 result is ambiguous: converter or donor?
 
-### F8 — What is the visual gate?
+### F8 — RESOLVED 2026-12-14: the VLM is the visual judge, plus a numeric SSIM gate
 
-Every structural gate passed on all five rejected outputs. A render-similarity gate is available:
-`inspect adt render` produces a hillshade PNG; compare it to the minimap (SSIM or gradient
-correlation). Options: add it as a hard gate; add it as a report only; rely on the operator.
+Operator: use the local VLM for visual analysis. The visual gate is two-part: (1) numeric —
+`inspect adt render` hillshade vs the minimap, SSIM/gradient correlation; (2) VLM — the same two-stage
+prompting asks the model to compare the rendered tile to the minimap and return a structured verdict
+(`contiguous`, `patchwork`, `cliff`, `gray`, `confidence`). Both are recorded per tile; the operator
+still owns final acceptance (SC-006).
 
 ## Consequences
 

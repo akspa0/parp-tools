@@ -83,6 +83,17 @@ at a time**; the â‰¥4Ã—4 rule is a **donor-identification** rule (patches
 minimap and MPRR. Perimeter blend = last 8 cells toward the neighbour. `data-model.md` Â§7 is now
 `ChunkAssignment` + `DonorPatch`; `contracts/region-plan.md` rewritten; tasks T023â€“T028 updated.
 
+**Spec 317 Amendment A4 landed 2026-12-14** â€” operator directive recorded in
+[ADR 317](../docs/architecture/adr-317-development-rebuild-2026-12-14.md) D15â€“D16 and
+[research R16](317-development-map-rebuild/research.md): the local VLM (`http://localhost:8090/v1`,
+`qwen4-35b-a3b-deckard-q4-k-m`) runs **two-stage** prompting (meta-prompt â†’ cached, hashed system
+prompt â†’ structured JSON) for terrain description, object concept prompts, detail classification and
+the visual gate; SAM 3.1 is driven by its **text encoder** in Python using those concept prompts
+(ComfyUI `SAMDetectorCombined` is the recorded fallback); the visual gate is `inspect adt render`
+SSIM/gradient correlation plus a VLM `visual_qa` verdict. New
+[`contracts/objects.md`](317-development-map-rebuild/contracts/objects.md); tasks T016/T043 updated.
+No open forks remain.
+
 **Spec 316 Phase 11 (A12 signal right-sizing) landed 2026-12-13** â€”
 [receipt](316-multi-era-donor-harvest/evidence/phase11-a12-signal-rightsizing-2026-12-13.md).
 T050â€“T053/T055/T056: 33 required / 6 derived-optional / 26 deferred registry split,

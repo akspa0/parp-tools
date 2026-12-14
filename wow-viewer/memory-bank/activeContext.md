@@ -54,7 +54,14 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   agree), not an output rule. `detail_class` comes from MCAL/MCLY masks, the albedo minimap and MPRR.
   Perimeter blend = last 8 cells toward the neighbour (F4 option B). Recorded in ADR 317 D12–D14,
   research R15, `data-model.md` §7 (`ChunkAssignment`/`DonorPatch`), `contracts/region-plan.md`, plan
-  Amendment A3, tasks T023–T028. **Still open:** F5 (SAM prompt source), F8 (visual gate).
+  Amendment A3, tasks T023–T028. **Amendment A4 (operator directive):** the local VLM
+  (`http://localhost:8090/v1`, `qwen4-35b-a3b-deckard-q4-k-m`) runs **two-stage** prompting (meta-prompt
+  → cached, hashed system prompt → structured JSON) for terrain description, object concept prompts,
+  detail classification and the visual gate; SAM 3.1 is driven by its **text encoder** in Python using
+  those concept prompts (ComfyUI `SAMDetectorCombined` is the recorded fallback); the visual gate is
+  `inspect adt render` SSIM/gradient correlation plus a VLM `visual_qa` verdict. Recorded in ADR 317
+  D15–D16/F5/F8, research R16, `contracts/objects.md`, plan Amendment A4, tasks T016/T043.
+  **No open forks remain**; the next step is implementation (T001–T011).
   [Plan](../specs/317-development-map-rebuild/plan.md) · [research](../specs/317-development-map-rebuild/research.md) ·
   [data-model](../specs/317-development-map-rebuild/data-model.md) · [contracts](../specs/317-development-map-rebuild/contracts/) ·
   [quickstart](../specs/317-development-map-rebuild/quickstart.md) ·

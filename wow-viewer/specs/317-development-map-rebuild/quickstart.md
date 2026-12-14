@@ -28,11 +28,15 @@ Inputs (all explicit; none is a source default):
 ```powershell
 Invoke-RestMethod http://localhost:8199/system_stats | ConvertTo-Json -Depth 3
 # comfyui_version 0.48.0, cuda:0 RTX 4070 Ti SUPER, models root J:\fresh\models
+
+Invoke-RestMethod http://localhost:8090/v1/models | ConvertTo-Json -Depth 3
+# model qwen4-35b-a3b-deckard-q4-k-m (OpenAI-compatible VLM)
 ```
 
 The depth node is `DepthAnythingV2Preprocessor` (`ckpt_name` default `depth_anything_v2_vitl.pth`,
 `resolution` default 512). The segmentation nodes are `SAMLoader` (choose
-`sam3.1\sam3.1_multiplex_fp16.safetensors`) and `SAMDetectorCombined`.
+`sam3.1\sam3.1_multiplex_fp16.safetensors`) and `SAMDetectorCombined`; the primary segmentation path is
+Python-side SAM 3.1 with its **text encoder**, driven by the VLM's concept prompts.
 
 ## 1. Pair minimaps to tiles (FR-001)
 
@@ -53,12 +57,18 @@ Expect `paired` = tiles with both a minimap and an ADT, `minimap_only` = the res
 ```powershell
 uv run python scripts/v317_rebuild.py objects `
   --minimap-dir <minimaps> `
+  --vlm-url http://localhost:8090/v1 `
+  --vlm-model qwen4-35b-a3b-deckard-q4-k-m `
+  --sam-checkpoint J:\fresh\models\sam3.1\sam3.1_multiplex_fp16.safetensors `
   --comfyui-url http://localhost:8199 `
-  --workflow workflows/sam31_objects.json `
-  --sam-model "sam3.1\sam3.1_multiplex_fp16.safetensors" `
   --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\objects `
   --apply
 ```
+
+The VLM runs two-stage: it first returns the optimal system prompt for the task (cached in
+`prompts.json` and hashed), then answers with structured JSON. The concept prompts it produces drive
+SAM 3.1's text encoder; if the Python SAM3 path is unavailable the lane falls back to ComfyUI
+`SAMDetectorCombined` and records `sam_path: "comfyui-fallback"`.
 
 Skip this step to run unmasked; the manifest then records `object_mask: "unavailable"`.
 
