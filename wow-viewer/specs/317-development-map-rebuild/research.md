@@ -7,6 +7,10 @@ on the operator's disk; nothing is invented. Open items are named at the end.
 
 ## R1 — Depth model: DepthAnything-v2 through the local ComfyUI server
 
+**Amended 2026-12-14 (operator decision C).** DepthAnything is the **low-frequency prior** in a fused
+estimator; the primary estimator is analytic shape-from-shading (R14). Everything below still holds for
+the depth half.
+
 **Decision.** Run DepthAnything-v2 through the operator's **ComfyUI** server, not in-process. The
 server is live on this machine (verified 2026-12-14: ComfyUI `0.48.0`, RTX 4070 Ti SUPER, models root
 `J:\fresh\models`, `--port 8199`). The node is `DepthAnythingV2Preprocessor` from
@@ -298,6 +302,43 @@ never fabricates a mask. A CPU smoke path uses a tiny synthetic mask fixture in 
 **Alternatives considered.** A learned object-mask U-Net (`real_object_mask_model`) as the primary
 (rejected for P1: it needs training; it stays the P3 refinement); thresholding bright minimap pixels
 (rejected: roofs and snow both read bright, so it is not a detector).
+
+---
+
+## R14 — Fused estimator: analytic normals primary, depth prior, ComfyUI inpainting
+
+**Decision (operator, 2026-12-14, option C).** The height estimator is a fusion:
+
+1. **Albedo/shadow strip** the minimap (`v60/minimap_shadow_stripper.MinimapShadowStripper`,
+   `multiscale_laplacian_inpaint`) so lighting is not mistaken for geometry.
+2. **Analytic normals** from the stripped image with the known light direction
+   (`v60/minimap_lighting_solver.solve_minimap_lighting`, `render_synthetic_shadow`,
+   `compute_photometric_mae`). The light direction is solved per build from minimap/height pairs on
+   real tiles and stored as a calibration profile.
+3. **Depth prior** from ComfyUI `DepthAnythingV2Preprocessor` (R1), used only for the low-frequency
+   shape the analytic normals cannot recover from one lit image.
+4. **Integrate** normals to height with the WDL anchors as hard constraints
+   (`v60/wdl_normal_refiner.solve_native_height`, `refine_native_height`), then `restore_anchors`.
+
+**Rationale.** A minimap is a lit hillshade. DepthAnything was trained on photographs and reads baked
+lighting as geometry; the analytic solver uses the actual light direction. Fusing them keeps the
+deterministic, physically-grounded half as the primary signal and the learned model as a coarse prior.
+
+**ComfyUI-first image operations (operator directive, verified nodes).** Mask growth, feathering,
+compositing and inpainting run as ComfyUI workflows where a node exists: `GrowMask`, `MaskToImage`,
+`ImageToMask`, `ImageCompositeMasked`, `ImageBlur`, `ImageSharpen`, `ImageScale`, `ImagePadForOutpaint`,
+`ImageInvert`, `ImageBlend`, `ImageBatch`, `ImageCrop`, `ImageStitch`, `ImageGrid`, `SolidMask`,
+`ImageColorToMask`, `ImageQuantize`, `VAEEncodeForInpaint`, `InpaintModelConditioning`,
+`SetLatentNoiseMask`, `KSampler`, `DifferentialDiffusion`. Python keeps the numeric height math and the
+artifact IO.
+
+**Minimap→WDL helper first (operator directive).** Before the 257×257 field, estimate the **17×17 WDL**
+from the minimap and score it against the real WDL on the 976 real tiles. It is cheap, fast, and proves
+the estimator before segmentation and inpainting exist. A bad helper result stops the full field.
+
+**Alternatives considered.** Depth-only (rejected: reads lighting as geometry); analytic-only
+(rejected: cannot recover the coarse shape); depth-first with analytic fallback (rejected: the fallback
+would fire on most tiles).
 
 ---
 

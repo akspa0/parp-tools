@@ -62,6 +62,23 @@ uv run python scripts/v317_rebuild.py objects `
 
 Skip this step to run unmasked; the manifest then records `object_mask: "unavailable"`.
 
+## 2a. Minimap→WDL helper (Amendment A2, run this first)
+
+```powershell
+uv run python scripts/v317_rebuild.py estimate `
+  --pairing I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\pairing\pairing.parquet `
+  --minimap-dir <minimaps> `
+  --comfyui-url http://localhost:8199 `
+  --workflow workflows/depthanything_v2.json `
+  --stage wdl `
+  --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\wdl-estimate `
+  --apply
+```
+
+This writes `wdl-estimate.parquet` (per-tile 17×17 estimate + MAE against the real WDL + relief
+bucket). **Do not run 2b until this report exists.** A bad coarse MAE means the estimator is wrong, not
+the writer.
+
 ## 3. Estimate heights (FR-002)
 
 ```powershell

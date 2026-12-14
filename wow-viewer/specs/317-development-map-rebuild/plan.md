@@ -11,9 +11,10 @@ pass). Planning artifacts: [`research.md`](research.md), [`data-model.md`](data-
 ## Summary
 
 Rebuild the development map from its own minimaps instead of pasting donor chunks. Every development
-minimap tile is paired with its real ADT tile where one exists; DepthAnything-v2, served by the
-operator's local **ComfyUI** instance, estimates a 257×257 height field per tile; the field is fused
-with the WDL lattice as a hard
+minimap tile is paired with its real ADT tile where one exists; a **fused estimator** — analytic
+shape-from-shading normals as the primary signal plus a DepthAnything-v2 low-frequency prior served by
+the operator's local **ComfyUI** instance — estimates a 257×257 height field per tile; the field is
+fused with the WDL lattice as a hard
 geometric prior (545 anchors restored exactly) and, where a curated donor exists, with a donor
 residual; the v50/v60 curation gates reject bad donors and bad reconstructions with named reasons;
 and a new C# **contiguous region writer** writes whole regions of at least 4×4 chunks (never isolated
@@ -37,6 +38,8 @@ bounding-box expansion are the only pieces reused, and only as inputs to the new
 | "Pair every minimap to its real tile." | Phase 1 pairing ledger, FR-001, [`contracts/pairing.md`](contracts/pairing.md). |
 | "Use the v50/v60 dataset curation tooling to filter bad data." | Phase 3 wraps the existing gates (`mismatch_detector`, `v16_curation`, `v50/verify_v18`, `v25` buckets) behind one `curation.py` with named reasons (research R7, FR-005). |
 | "Rebuild the map from a minimap image tile with a depth model (DepthAnything, models under `j:\fresh\models\`)." | Phase 2 `depth_model.py` calls the ComfyUI `DepthAnythingV2Preprocessor` node through `ComfyUIOrchestrator`; the endpoint (`--comfyui-url`) and checkpoint name are runtime arguments, never source constants (research R1, R10). |
+| "It's obvious that we need this minimap to wdl helper first, or minimap to heightmap with accurate segmentation to remove objects and inpaint the regions omitted by that operation." | **Amendment A2 (2026-12-14):** Phase 2a is the minimap→17×17 WDL helper; Phase 2b is the segmented, inpainted 257×257 field. Segmentation is SAM 3.1; inpainting and mask feathering run as ComfyUI workflows (research R14). |
+| "Why not use lots of comfyui tooling to help us along the way?" | Amendment A2 §3: every image operation with a verified ComfyUI node (mask grow, blur, composite, inpaint, scale) runs as a workflow; Python keeps only the numeric height math and artifact IO. |
 | "You can use comfyui directly on this machine to run depthanything, and a proper workflow." | Verified 2026-12-14: ComfyUI `0.48.0` on `localhost:8199`, `DepthAnythingV2Preprocessor` with `vitg/vitl/vitb/vits` (default `vitl`, `resolution` 512), and `SAMLoader`/`SAMDetectorCombined` with `sam3.1_multiplex_fp16.safetensors`. Workflow JSONs are versioned in the repo and hashed into the model identity (research R1, R13). |
 | "Fix the writer so it stops producing isolated 3x3 chunk pastes with empty surroundings." | Phase 4 replaces the paste path with `ContiguousRegionWriter` + a region planner that refuses regions smaller than 4×4 chunks (FR-003, SC-001). |
 | "The output must be contiguous, smooth, textured and MCCV-coloured." | Phase 4 seam feathering (FR-007) + Phase 5 MCCV bake and texture carry (FR-006, SC-002). |
@@ -172,7 +175,9 @@ wow-viewer/data-harvester/
 │   ├── __init__.py
 │   ├── pairing.py          # minimap ↔ ADT pairing ledger (FR-001)
 │   ├── comfy.py            # ComfyUI client wrapper + workflow loading (R1, R13)
-│   ├── depth_model.py      # DepthAnything-v2 via ComfyUI + model identity (FR-002)
+│   ├── wdl_helper.py       # minimap → 17×17 WDL estimate + score (A2, Phase 2a)
+│   ├── depth_model.py      # fused estimator: analytic normals + depth prior (FR-002, R14)
+│   ├── inpaint.py          # ComfyUI inpaint/mask-feather workflows (A2, R14)
 │   ├── objects.py          # SAM 3.1 object-occlusion masks + instance list (A1)
 │   ├── calibration.py      # per-tile affine depth→yards fit against WDL anchors
 │   ├── prior.py            # WDL prior + donor residual + anchor restore (FR-002/FR-007)
@@ -209,10 +214,14 @@ into ≤10-step task groups.
    SHA-256 in `pairing.parquet`. `corpus.py` emits paired `(minimap_rgb, height_257, wdl_outer_17,
    wdl_inner_16)` rows for tiles with real terrain. Gate: 100% of minimaps have a pairing row; every
    row's `has_real_terrain` matches an independent span measurement.
-2. **Height estimation.** `depth_model.py` submits each minimap to the ComfyUI
-   `DepthAnythingV2Preprocessor` workflow, decodes the returned depth image to float, resamples to
-   257×257, and `calibration.py` fits `z = a·d + b` per tile against the 545 WDL anchors (falling back
-   to a per-build calibration profile when anchors are flat). Gate: on tiles with real terrain,
+2. **Height estimation (two sub-phases, Amendment A2).**
+   **2a — minimap→WDL helper.** `wdl_helper.py` estimates the 17×17 WDL lattice from the minimap and
+   scores it against the real WDL on the 976 real tiles. Gate: coarse MAE recorded per tile and per
+   relief bucket; a bad 2a result stops 2b.
+   **2b — full height field.** `depth_model.py` fuses analytic shape-from-shading normals
+   (`minimap_lighting_solver`) with the ComfyUI depth prior, integrates to 257×257 with the WDL anchors
+   (`wdl_normal_refiner.solve_native_height`), and `calibration.py` fits `z = a·d + b` per tile against
+   the 545 anchors (per-build profile when anchors are flat). Gate: on tiles with real terrain,
    estimated height MAE ≤ 8 yd after calibration; low-confidence tiles are flagged, not guessed.
 3. **Prior fusion and curation.** `prior.py` builds the WDL prior lattice (`refine_heightmap`), adds
    an optional curated donor residual (`donor_residual` → `compose_transfer`), and hard-restores the
@@ -274,6 +283,42 @@ by-product. This is an additive amendment; it does not change FR-001…FR-009.
 
 **Out of scope.** Training a learned object-mask model (`real_object_mask_model`) and synthesising
 MDDF/MODF placements from the detector; both are P3.
+
+## Amendment A2 — Fused estimator, minimap→WDL helper, ComfyUI-first image ops (2026-12-14)
+
+**Why.** The operator confirmed the minimaps are the only full record of the map (so the MAE gate is
+honest) and chose a **fused** estimator: analytic shape-from-shading normals as the primary signal,
+DepthAnything as the low-frequency prior. The operator also asked for the minimap→WDL helper first, and
+for ComfyUI tooling to be used wherever it helps.
+
+**Inputs.** Research R14; [`data-model.md`](data-model.md) §4 (`HeightEstimate`),
+[`contracts/height-estimate.md`](contracts/height-estimate.md); ADR 317 D9–D11.
+
+**Technical approach.**
+
+1. **Phase 2a — minimap→WDL helper.** `wdl_helper.py` estimates the 17×17 outer lattice from the
+   minimap (analytic normals integrated at coarse resolution, depth prior as the low-frequency term)
+   and scores it against the real WDL on the 976 real tiles. Output: `wdl-estimate.parquet` with
+   per-tile MAE and a relief bucket. Gate: the coarse MAE is recorded and a bad result stops 2b.
+2. **Phase 2b — full height field.** `depth_model.py` fuses the analytic normals with the ComfyUI depth
+   prior, integrates to 257×257 with the WDL anchors (`wdl_normal_refiner.solve_native_height`), and
+   calibrates per tile. The light direction is solved per build and stored as a calibration profile.
+3. **ComfyUI-first image ops.** `inpaint.py` runs mask growth (`GrowMask`), feathering (`ImageBlur`),
+   compositing (`ImageCompositeMasked`) and inpainting (`VAEEncodeForInpaint` /
+   `InpaintModelConditioning` / `SetLatentNoiseMask` / `KSampler`) as versioned workflows. Python keeps
+   the numeric height math and the artifact IO.
+4. **Segmentation.** SAM 3.1 (`SAMLoader` + `SAMDetectorCombined`) supplies the object mask; the
+   inpainted region is filled from the surrounding terrain so the height stays consistent with
+   adjacent tiles.
+
+**Gates.**
+
+- 2a: coarse WDL MAE recorded per tile and per relief bucket; no 2b run without a 2a report.
+- 2b: height MAE ≤ 8 yd on real tiles; anchor max error 0; 0 non-finite.
+- Inpaint: the masked region's height is within the surrounding terrain's local range (no fabricated
+  hill or pit); the mask is never fabricated when SAM is unavailable.
+
+**Out of scope.** Training a learned estimator; the donor residual stays optional (ADR 317 F7).
 
 ## FR Traceability
 

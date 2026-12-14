@@ -35,12 +35,21 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Live lanes
 
-- **Spec 317 development map rebuild — plan + tasks landed · 2026-12-14.**
+- **Spec 317 development map rebuild — plan + tasks + ADR landed · 2026-12-14.**
   **ComfyUI verified live** (`localhost:8199`, ComfyUI 0.48.0, RTX 4070 Ti SUPER, models root
   `J:\fresh\models`): `DepthAnythingV2Preprocessor` (`vitg/vitl/vitb/vits`, default `vitl`,
-  `resolution` 512) and `SAMLoader`/`SAMDetectorCombined` with
-  `sam3.1\sam3.1_multiplex_fp16.safetensors`. Depth and segmentation run through
-  `ComfyUIOrchestrator`; workflow JSONs are versioned and hashed into the model identity.
+  `resolution` 512), `SAMLoader`/`SAMDetectorCombined` with `sam3.1\sam3.1_multiplex_fp16.safetensors`,
+  and the full image/mask/inpaint node set (`GrowMask`, `ImageBlur`, `ImageCompositeMasked`,
+  `VAEEncodeForInpaint`, `InpaintModelConditioning`, `SetLatentNoiseMask`, `KSampler`).
+  **Amendment A2 (operator decisions):** the minimaps are the authored record (MAE gate is honest);
+  the estimator is **fused** — analytic shape-from-shading normals primary, DepthAnything low-frequency
+  prior; the **minimap→17×17 WDL helper ships first** (Phase 2a) before the 257×257 field (Phase 2b);
+  mask grow/feather/composite/inpaint run as ComfyUI workflows. Recorded in
+  [ADR 317](../docs/architecture/adr-317-development-rebuild-2026-12-14.md) D9–D11 and
+  [research R14](../specs/317-development-map-rebuild/research.md); glossary at
+  [`glossary-317-development-rebuild-2026-12-14.md`](../docs/architecture/glossary-317-development-rebuild-2026-12-14.md).
+  **Open forks that still gate Phase 4:** F3 (is ≥4×4 the right contiguity invariant?), F4 (full-edge
+  match to a preserved neighbour), F5 (SAM prompt source), F8 (visual gate).
   [Plan](../specs/317-development-map-rebuild/plan.md) · [research](../specs/317-development-map-rebuild/research.md) ·
   [data-model](../specs/317-development-map-rebuild/data-model.md) · [contracts](../specs/317-development-map-rebuild/contracts/) ·
   [quickstart](../specs/317-development-map-rebuild/quickstart.md) ·

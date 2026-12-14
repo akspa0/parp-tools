@@ -30,9 +30,14 @@
 
 ## 3. Estimation rules
 
-1. **Observation is the minimap only.** The depth model reads `minimap_rgb`; it never reads the real
+1. **Observation is the minimap only.** The estimator reads `minimap_rgb`; it never reads the real
    ADT height (that is the evaluation target).
-2. **Depth arrives from ComfyUI as an image.** The workflow returns a normalized relative-depth
+2. **The estimator is fused (Amendment A2).** Analytic shape-from-shading normals
+   (`minimap_lighting_solver`) are the primary signal; the ComfyUI depth map is the low-frequency
+   prior. Normals are integrated to height with the WDL anchors (`wdl_normal_refiner.solve_native_height`).
+3. **Two stages.** `--stage wdl` writes only the 17×17 estimate + MAE (`wdl-estimate.parquet`); the
+   default `--stage height` writes the 257×257 field. A `height` run without a `wdl` report is refused.
+4. **Depth arrives from ComfyUI as an image.** The workflow returns a normalized relative-depth
    `IMAGE`; the lane decodes it to float32, resamples to 257×257, and records the workflow SHA-256 and
    `ckpt_name` in the model identity. A ComfyUI error or timeout is `depth_unavailable`, never a
    zero-filled field.

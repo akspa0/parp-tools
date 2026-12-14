@@ -72,27 +72,56 @@ deterministic half of the pipeline; the estimator's reproducibility is a separat
 `development-whole-tile-reconstruct` and `development-swath-reconstruct` stay as failure evidence. The
 new writer is a separate file. **Consequence:** no copy/paste semantics leak into the converter.
 
+### D9 — Fused estimator: analytic shape-from-shading primary, DepthAnything as the low-frequency prior
+
+**Operator decision 2026-12-14 (Fork F2, option C).** The estimator is a fusion, not a single model:
+
+1. **Analytic normals** from the minimap using the known light direction
+   (`v60/minimap_lighting_solver.solve_minimap_lighting`), after albedo/shadow stripping
+   (`v60/minimap_shadow_stripper`).
+2. **DepthAnything-v2** through ComfyUI as the low-frequency prior (the coarse shape a single lit image
+   cannot recover analytically).
+3. **Integration** of the normals to height with the WDL anchors as hard constraints
+   (`v60/wdl_normal_refiner.solve_native_height`), then `restore_anchors`.
+
+**Consequence:** the estimator is deterministic except for the depth prior, which is cached (D7). The
+analytic half needs the minimap's light direction; if it is unknown, it is solved per build from the
+minimap/height pairs on real tiles and recorded as a calibration profile.
+
+### D10 — The minimap→WDL helper ships before the full height field
+
+**Operator decision 2026-12-14.** The first deliverable is a **minimap → 17×17 WDL** helper: estimate
+the coarse lattice from the minimap and score it against the real WDL on the 976 real tiles. It is
+cheap, fast, and validates the estimator before the 257×257 field, segmentation and inpainting exist.
+**Consequence:** Phase 2 splits into 2a (WDL helper) and 2b (full height field). A bad 2a result stops
+2b before any ADT is written.
+
+### D11 — ComfyUI-first for every image operation that has a node
+
+**Operator directive 2026-12-14:** "why not use lots of comfyui tooling to help us along the way?"
+Verified available on `localhost:8199`: `GrowMask`, `MaskToImage`, `ImageToMask`, `ImageCompositeMasked`,
+`ImageBlur`, `ImageSharpen`, `ImageScale`, `ImagePadForOutpaint`, `ImageInvert`, `ImageBlend`,
+`ImageBatch`, `ImageCrop`, `ImageStitch`, `ImageGrid`, `SolidMask`, `ImageColorToMask`, `ImageQuantize`,
+`VAEEncodeForInpaint`, `InpaintModelConditioning`, `SetLatentNoiseMask`, `KSampler`,
+`DifferentialDiffusion`. **Consequence:** mask growth, feathering, compositing and inpainting run as
+ComfyUI workflows where a node exists; Python keeps only the numeric height math (calibration,
+integration, anchor restore) and the artifact IO.
+
 ## Open forks (need operator decision)
 
-### F1 — Are the development minimaps authored or synthesized?
+### F1 — RESOLVED 2026-12-14: the minimaps are authored, not synthesized
 
-If they are the client's authored BLPs, the MAE gate is honest. If they were synthesized from the real
-ADT (`v316/minimaps.synthesize_minimap`), then for the 976 real tiles the "observation" is derived from
-the answer, and MAE ≤ 8 yd proves nothing. **This gates the entire evaluation design.**
+Operator: "the development minimaps are our only full record of what exists in that map." They are the
+authored client record, not a `v316/minimaps.synthesize_minimap` derivative. **Consequence:** the MAE
+gate is honest — the minimap is an independent observation of the real tile, so scoring the estimate
+against the real ADT is not circular.
 
-### F2 — Depth model vs analytic shape-from-shading
+### F2 — RESOLVED 2026-12-14: option C, fused estimator
 
-A minimap is a **lit hillshade**, not a photograph. DepthAnything was trained on photographs and will
-read baked lighting as geometry. The repo already has the analytic alternative:
-`v60/minimap_lighting_solver.solve_minimap_lighting` (known light direction → normals),
-`v60/minimap_shadow_stripper` (albedo removal), and `v60/wdl_normal_refiner.solve_native_height`
-(normals → height with anchors). Options:
-
-- **A.** DepthAnything only (current plan).
-- **B.** Shape-from-shading only (analytic, deterministic, no GPU).
-- **C.** Both, fused: analytic normals as the primary, DepthAnything as a low-frequency prior.
-- **D.** DepthAnything first, analytic as the fallback when the depth map's gradient disagrees with
-  the minimap's luminance gradient.
+Operator chose **C**: analytic shape-from-shading normals as the primary estimator, DepthAnything as the
+low-frequency prior. Recorded as D9. Rejected: A (depth only — reads baked lighting as geometry),
+B (analytic only — cannot recover the coarse shape from one lit image), D (depth first with analytic
+fallback — the fallback would fire on most tiles).
 
 ### F3 — Is "≥4×4 chunks" the right contiguity invariant?
 
@@ -136,11 +165,14 @@ correlation). Options: add it as a hard gate; add it as a report only; rely on t
 
 ## Consequences
 
-- The plan's Phase 2 is not safe to implement until F1 and F2 are answered; T013 as written assumes
-  option A.
-- The plan's Phase 4 is not safe to implement until F3 and F4 are answered; the current writer cannot
-  satisfy a full-edge match.
-- The plan's Phase 5 MCCV bake may double-count lighting (minimap shading baked into a lighting
-  multiplier). This is not yet a fork because the operator accepted the same bake in the museum/merge
-  lanes, but it should be watched in the first visual review.
-- The determinism claim is narrowed to the writer (D7), which is the honest scope.
+- **Phase 2 is now two phases.** 2a is the minimap→WDL helper (D10); 2b is the full height field with
+  segmentation and inpainting (D9, D11). 2a must pass before 2b starts.
+- **Phase 4 is still blocked on F3 and F4.** The current writer cannot satisfy a full-edge match to a
+  preserved neighbour; the 4×4 minimum may still produce an island.
+- **Phase 5 MCCV bake may double-count lighting** (minimap shading baked into a lighting multiplier).
+  The operator accepted the same bake in the museum/merge lanes, but it should be watched in the first
+  visual review; `minimap_shadow_stripper` is the fallback if it looks wrong.
+- **The determinism claim is narrowed to the writer** (D7), which is the honest scope.
+- **The donor residual is still in scope** (F7 unresolved), but it is now clearly secondary: the
+  operator's stated first need is the minimap→WDL helper, then the segmented/inpainted height field.
+- **The visual gate is still missing** (F8). Every structural gate passed on all five rejected outputs.
