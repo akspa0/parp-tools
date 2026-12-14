@@ -1,0 +1,262 @@
+# Tasks: 317 — Development Map Rebuild from Minimaps
+
+**Input**: Design documents from `specs/317-development-map-rebuild/`
+
+**Prerequisites**: [`plan.md`](plan.md), [`spec.md`](spec.md), [`research.md`](research.md),
+[`data-model.md`](data-model.md), [`contracts/`](contracts/), [`quickstart.md`](quickstart.md)
+
+**Tests**: Included only where a gate needs a runnable check (writer, planner, curation, determinism).
+Every `[x]` still requires a §9.2 receipt under `evidence/` with files, exact commands + exit status,
+and a criterion→evidence table. Builds and unit tests never prove runtime, visual or client behaviour.
+
+**Organization**: Tasks are grouped by user story so each story is independently implementable and
+testable. US1 and US2 are both P1; US1 writes whole tiles (16×16 chunks, trivially ≥4×4), US2 adds
+partial regions, swaths and seam feathering.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: can run in parallel (different files, no dependency on an incomplete task)
+- **[Story]**: US1 / US2 / US3 / US4
+- Every task names an exact file path
+
+## Path Conventions
+
+- Python: `wow-viewer/data-harvester/src/harvester/v317/`, CLI `wow-viewer/data-harvester/scripts/v317_rebuild.py`, tests `wow-viewer/data-harvester/tests/v317/`
+- C#: `wow-viewer/src/core/WowViewer.Core.IO/Maps/`, verb `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/`
+- Receipts: `wow-viewer/specs/317-development-map-rebuild/evidence/`
+
+---
+
+## Phase 1: Setup (Shared Infrastructure)
+
+**Purpose**: Package, CLI and test scaffolding; no behaviour yet.
+
+- [ ] T001 Create the `harvester.v317` package skeleton with `__init__.py` and `cli.py` (argparse verbs `pair`, `objects`, `estimate`, `curate`, `plan-regions`, `corpus`, `evaluate`; dry-run default, `--apply` required for writes) in `wow-viewer/data-harvester/src/harvester/v317/`
+- [ ] T002 [P] Add the thin CLI wrapper `wow-viewer/data-harvester/scripts/v317_rebuild.py` that dispatches to `harvester.v317.cli` and maps exit codes 0/1/2/3 per [`contracts/cli.md`](contracts/cli.md) §3
+- [ ] T003 [P] Create `wow-viewer/data-harvester/tests/v317/conftest.py` with synthetic fixtures: a 256×256 minimap PNG, a 257×257 float32 height field, a 17×17/16×16 WDL anchor pair, and a blank LK ADT
+- [ ] T004 [P] Add `RegionPlan.cs` and `ContiguousRegionWriter.cs` skeletons in `wow-viewer/src/core/WowViewer.Core.IO/Maps/` (public types, no behaviour) and confirm they compile into `WowViewer.Core.IO`
+- [ ] T005 [P] Add `DevelopmentRebuildSupport.cs` in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/` with argument parsing per [`contracts/cli.md`](contracts/cli.md) §2 and a one-line dispatch in `Program.cs`
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: Shared IO, identity, manifest and gate harness that every story uses.
+
+**⚠️ CRITICAL**: No user story work can begin until this phase is complete.
+
+- [ ] T006 Implement `heightio.py` — canonical little-endian float32 NPZ read/write, `sha256` over canonical bytes, and the `height-index.parquet` schema in `wow-viewer/data-harvester/src/harvester/v317/heightio.py` (cites `data-model.md` §4 `HeightEstimate.height_257`, `HeightEstimate.sha256`)
+- [ ] T007 [P] Implement `model_identity.py` — `model_key`, `family`, `checkpoint_sha256`, and the fine-tune fields in `wow-viewer/data-harvester/src/harvester/v317/model_identity.py` (cites `data-model.md` §10 `ModelIdentity.model_key`, `ModelIdentity.dataset_digest`, `ModelIdentity.adapter_sha256`)
+- [ ] T008 [P] Implement `manifest.py` — `run.json` header + `manifest.parquet` writer/reader with the exact columns in `wow-viewer/data-harvester/src/harvester/v317/manifest.py` (cites `data-model.md` §9 `RebuildManifest`; [`contracts/rebuild-manifest.md`](contracts/rebuild-manifest.md) §2–§3)
+- [ ] T009 [P] Implement `curation.py` — one wrapper over `mismatch_detector`, `v16_curation`, `v50/verify_v18` and the `v25`/`spec103` bucket helpers, emitting `CurationRecord` with a non-empty `reason` on any non-accepted verdict, in `wow-viewer/data-harvester/src/harvester/v317/curation.py` (cites `data-model.md` §5 `CurationRecord.verdict`, `CurationRecord.reason`, `CurationRecord.difficulty_bucket`, `CurationRecord.relief_class`)
+- [ ] T010 [P] Implement `evaluate.py` — the gate harness that reads a manifest and reports SC-001…SC-005 with named failures, in `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` (cites `data-model.md` §12 invariants 1–5)
+- [ ] T011 [P] Add `pytest` coverage for T006–T010 in `wow-viewer/data-harvester/tests/v317/test_heightio.py`, `test_model_identity.py`, `test_manifest.py`, `test_curation.py`, `test_evaluate.py`
+
+**Checkpoint**: Foundation ready — US1 can start.
+
+---
+
+## Phase 3: User Story 1 — Rebuild a tile from its minimap (Priority: P1) 🎯 MVP
+
+**Goal**: A development tile with a minimap and no real ADT is rebuilt as a non-flat, MCCV-coloured
+tile whose height follows the minimap; a tile with real terrain is preserved byte-for-byte.
+
+**Independent Test**: Run the pipeline on one blank tile and one real tile. The blank tile is non-flat
+and coloured; the real tile's output hash equals its base hash.
+
+### Implementation for User Story 1
+
+- [ ] T012 [US1] Implement `pairing.py` — enumerate `development_{x}_{y}.png`, pair with the base ADT, measure `terrain_span_yd`, write `pairing.parquet` + summary, in `wow-viewer/data-harvester/src/harvester/v317/pairing.py` (cites `data-model.md` §2 `MinimapTile.sha256`, §3 `TilePairing.has_real_terrain`, `TilePairing.terrain_span_yd`, `TilePairing.status`, `TilePairing.reason`; [`contracts/pairing.md`](contracts/pairing.md) §2–§4)
+- [ ] T013 [P] [US1] Implement `depth_model.py` — load the DepthAnything-v2 checkpoint from `--model-root`, run inference on the minimap, resample to 257×257, emit `height_257` + `confidence_257`, in `wow-viewer/data-harvester/src/harvester/v317/depth_model.py` (cites `data-model.md` §4 `HeightEstimate.confidence_257`, `HeightEstimate.model_key`; [`contracts/height-estimate.md`](contracts/height-estimate.md) §2–§3)
+- [ ] T014 [P] [US1] Implement `calibration.py` — least-squares `z = a·d + b` against the 545 WDL anchors with a per-build profile fallback when the anchor span is < 1 yd, in `wow-viewer/data-harvester/src/harvester/v317/calibration.py` (cites `data-model.md` §4 `HeightEstimate.calibration`)
+- [ ] T015 [US1] Implement `prior.py` — `refine_heightmap` → optional `donor_residual`/`compose_transfer` → `restore_anchors`, reusing `harvester.v60.wdl_refiner` and `harvester.v60.wdl_mesh_refiner`, in `wow-viewer/data-harvester/src/harvester/v317/prior.py` (cites `data-model.md` §4 `HeightEstimate.calibration.anchor_max_error`; research R3)
+- [ ] T016 [US1] Implement `objects.py` — SAM 3.1 masks + instance list via `SamMinimapSieve`/`ComfyUIOrchestrator`, with `mask_implausible` when `masked_fraction > 0.5`, in `wow-viewer/data-harvester/src/harvester/v317/objects.py` (cites `data-model.md` §6 `ObjectMask.mask_256`, `ObjectMask.masked_fraction`, `ObjectMask.status`, `ObjectInstance.bbox`, `ObjectInstance.confidence`; research R13)
+- [ ] T017 [US1] Wire mask consumption into the depth fit — exclude masked cells, inpaint with `multiscale_laplacian_inpaint`, record `masked_fraction`, in `wow-viewer/data-harvester/src/harvester/v317/depth_model.py` (cites `data-model.md` §4 `HeightEstimate.masked_fraction`; [`contracts/height-estimate.md`](contracts/height-estimate.md) §4)
+- [ ] T018 [US1] Implement `ContiguousRegionWriter` whole-tile write — write all 256 chunks from `height_257`, recompute MCNR from heights, leave non-written chunks byte-identical, in `wow-viewer/src/core/WowViewer.Core.IO/Maps/ContiguousRegionWriter.cs` (cites `data-model.md` §8 `WrittenRegion.chunks_written`, `WrittenRegion.seam_max_error_yd`; [`contracts/region-plan.md`](contracts/region-plan.md) §5.1, §5.3, §5.4)
+- [ ] T019 [US1] Add MCCV bake (`MccvMinimapBaker.BakeTileFile`, `MccvBrightnessMode.Full`) and the preservation rule (span ≥ 1 yd → byte-copy) to `ContiguousRegionWriter.cs` (cites `data-model.md` §8 `RebuildTileRecord.mccv`, `RebuildTileRecord.base_sha256`, `RebuildTileRecord.adt_sha256`; FR-004/FR-006)
+- [ ] T020 [US1] Wire the `development-rebuild` verb end to end — read pairing + height + regions, call the writer, emit `run.json` + `manifest.parquet`, in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentRebuildSupport.cs` (cites `data-model.md` §9 `RebuildManifest`; [`contracts/rebuild-manifest.md`](contracts/rebuild-manifest.md) §4)
+- [ ] T021 [US1] Add tests: pairing span/status, calibration anchor fit, prior anchor restore, mask exclusion, whole-tile write + preservation, in `wow-viewer/data-harvester/tests/v317/test_pairing.py`, `test_calibration.py`, `test_prior.py`, `test_objects.py` and `wow-viewer/tests/WowViewer.Core.Tests/ContiguousRegionWriterTests.cs`
+- [ ] T022 [US1] Bounded real proof: one blank tile + one real tile through `pair` → `estimate` → `curate` → `development-rebuild`; record MAE, MCCV presence, preserved hash equality, `adt validate`; write `evidence/us1-bounded-2026-12-14.md`
+
+**Checkpoint**: US1 is independently functional and testable.
+
+---
+
+## Phase 4: User Story 2 — Contiguous regions, not 3×3 patchwork (Priority: P1)
+
+**Goal**: Every written region is ≥4×4 chunks and 4-connected; seams against preserved terrain are
+manifold; no written chunk is surrounded by empty chunks.
+
+**Independent Test**: Run the planner + writer on a bounded tile set. Assert every written region is
+≥4×4 chunks, 0 isolated regions, and shared-edge heights/normals agree.
+
+### Implementation for User Story 2
+
+- [ ] T023 [US2] Implement `regions.py` — 4-connected growth from confident seeds, ≥4×4-chunk minimum, `merge`/`drop` for undersized regions, deterministic numbering, in `wow-viewer/data-harvester/src/harvester/v317/regions.py` (cites `data-model.md` §7 `RegionPlan.chunk_mask`, `RegionPlan.min_extent_chunks`, `RegionPlan.action`, `RegionPlan.seed`)
+- [ ] T024 [US2] Add multi-tile swath grouping (same donor translation) and `seam_edges` emission to `regions.py` (cites `data-model.md` §7 `RegionPlan.tiles`, `RegionPlan.seam_edges`, `RegionPlan.source`)
+- [ ] T025 [US2] Implement the Coons seam feather in `ContiguousRegionWriter.cs` — written chunks fixed, non-written ring rebuilt from four edge deltas, no cascade (cites `data-model.md` §8 `WrittenRegion.seam_max_error_yd`; [`contracts/region-plan.md`](contracts/region-plan.md) §5.2)
+- [ ] T026 [US2] Add the isolation gate to `evaluate.py` — fail on any written region < 4×4 chunks or any written chunk with no written 4-neighbour, in `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` (SC-001)
+- [ ] T027 [US2] Add tests: planner minimum extent, 4-connectivity, merge/drop, seam manifold on a shared edge, no-isolated gate, in `wow-viewer/data-harvester/tests/v317/test_regions.py` and `wow-viewer/tests/WowViewer.Core.Tests/ContiguousRegionWriterTests.cs`
+- [ ] T028 [US2] Bounded real proof: a partial region inside a real tile plus a two-tile swath; record region extents, seam max error, `adt validate`, determinism; write `evidence/us2-regions-2026-12-14.md`
+
+**Checkpoint**: US1 and US2 both work independently.
+
+---
+
+## Phase 5: User Story 3 — Curation gates filter bad data (Priority: P2)
+
+**Goal**: Bad donors and bad reconstructions are rejected with a named reason and never written; the
+manifest records the bucket and mismatch findings.
+
+**Independent Test**: Feed a known-bad donor (non-finite heights, height-normal mismatch) — rejected
+with a named reason. Feed a known-good donor — accepted.
+
+### Implementation for User Story 3
+
+- [ ] T029 [US3] Extend `curation.py` to the donor side — run the gates on every donor tile before it
+  can supply a residual, and record `subject` as `donor:<build>/<map>/<x>_<y>`, in
+  `wow-viewer/data-harvester/src/harvester/v317/curation.py` (cites `data-model.md` §5
+  `CurationRecord.subject`, `CurationRecord.gates`, `CurationRecord.verdict`)
+- [ ] T030 [US3] Add the 0-silent-drop gate — every non-written tile has a `CurationRecord` or a
+  `TilePairing.reason`, in `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` (cites
+  `data-model.md` §12 invariant 2; SC-004)
+- [ ] T031 [US3] Add curation columns to the manifest writer and assert non-empty `curation_reason`
+  when the verdict is not `accepted`, in `wow-viewer/data-harvester/src/harvester/v317/manifest.py`
+  (cites `data-model.md` §9 `RebuildManifest` rows; [`contracts/rebuild-manifest.md`](contracts/rebuild-manifest.md) §4.2)
+- [ ] T032 [US3] Add tests: known-bad donor rejected with a named reason, known-good donor accepted,
+  gate-unavailable path, 0-silent-drop gate, in
+  `wow-viewer/data-harvester/tests/v317/test_curation.py`
+- [ ] T033 [US3] Receipt: run the curation lane on a real donor set and record accept/reject counts
+  with reasons; write `evidence/us3-curation-2026-12-14.md`
+
+**Checkpoint**: US1–US3 independently functional.
+
+---
+
+## Phase 6: User Story 4 — Brush database and visual minimap model (Priority: P3)
+
+**Goal**: A known brush/paste library and a minimap→brush classifier that can drive a rebuild from
+the minimap alone.
+
+**Independent Test**: Given a minimap tile, the model returns detected brush identities with
+confidence; a rebuild using them matches the real tile within the agreed MAE.
+
+**Note**: Deferred until US1–US3 are accepted. Do not start before the P1/P2 gates pass.
+
+- [ ] T034 [US4] Build the brush/paste library from `harvester.v316.pastes` and
+  `harvester.v316.minimap_atlas`, emitting `BrushRecord` rows, in
+  `wow-viewer/data-harvester/src/harvester/v317/brushes.py` (cites `data-model.md` §11
+  `BrushRecord.brush_id`, `BrushRecord.transform`, `BrushRecord.members`)
+- [ ] T035 [US4] Prepare the minimap→brush classifier training command (operator-owned GPU run) and
+  the corpus export, in `wow-viewer/data-harvester/src/harvester/v317/brushes.py` and
+  `wow-viewer/specs/317-development-map-rebuild/quickstart.md` §9
+- [ ] T036 [US4] Add the brush-driven rebuild evaluation (detected brushes → MAE) to
+  `wow-viewer/data-harvester/src/harvester/v317/evaluate.py`
+- [ ] T037 [US4] Receipt: detected-brush precision/recall and rebuild MAE on a bounded tile set; write
+  `evidence/us4-brushes-2026-12-14.md`
+
+**Checkpoint**: All four stories independently functional.
+
+---
+
+## Phase 7: Polish & Cross-Cutting Concerns
+
+**Purpose**: Determinism, runbook, governance sync.
+
+- [ ] T038 Add the two-run determinism gate (per-file SHA-256 + manifest row equality) to
+  `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` and the C# verb (FR-009; cites
+  `data-model.md` §12 invariant 5)
+- [ ] T039 [P] Validate [`quickstart.md`](quickstart.md) end to end on a bounded tile set and correct
+  any command that does not run as written
+- [ ] T040 [P] Frozen-file and boundary check: no reader/writer diffs, no `WorldScene`/`ViewerApp`
+  members, no source file above ~2,000 lines, no machine-local path in source/tests/docs; record the
+  result in `wow-viewer/specs/317-development-map-rebuild/evidence/frozen-check-2026-12-14.md`
+- [ ] T041 [P] Spec-sync pass: update [`specs/STATUS.md`](../STATUS.md) and
+  [`memory-bank/activeContext.md`](../../memory-bank/activeContext.md) with the landed phases and
+  receipts; record any divergence as a dated amendment note
+- [ ] T042 Operator proof: full 1,496-tile rebuild + viewer acceptance (SC-006); write
+  `evidence/operator-proof-2026-12-14.md` with the operator's verdict
+
+---
+
+## Dependencies & Execution Order
+
+### Phase Dependencies
+
+- **Setup (Phase 1)**: no dependencies.
+- **Foundational (Phase 2)**: depends on Setup; **blocks all user stories**.
+- **US1 (Phase 3)**: depends on Foundational.
+- **US2 (Phase 4)**: depends on Foundational; integrates with US1's writer but is independently
+  testable (planner + seam gates).
+- **US3 (Phase 5)**: depends on Foundational; the donor-side gates are independent of US1/US2 output.
+- **US4 (Phase 6)**: depends on US1–US3 being accepted (it consumes the paired corpus and the
+  curation verdicts).
+- **Polish (Phase 7)**: depends on the desired stories.
+
+### User Story Dependencies
+
+- **US1 (P1)**: no story dependency.
+- **US2 (P1)**: no hard dependency on US1; shares `ContiguousRegionWriter.cs` (T018/T019 before
+  T025).
+- **US3 (P2)**: no story dependency; shares `curation.py` (T009 before T029).
+- **US4 (P3)**: depends on US1 (corpus) and US3 (curation verdicts).
+
+### Within Each Story
+
+- Models/IO before services; services before the CLI wiring; core before integration.
+- Tests are written with the implementation they gate, and must fail before the fix lands.
+- A story is complete only with its receipt.
+
+### Parallel Opportunities
+
+- Setup: T002, T003, T004, T005 in parallel after T001.
+- Foundational: T007, T008, T009, T010, T011 in parallel after T006.
+- US1: T013 and T014 in parallel; T016 after T013; T018/T019 sequential (same file).
+- US2: T023 and T024 sequential (same file); T025 after T019.
+- US3: T029–T031 sequential (shared files); T032 after T031.
+- Polish: T039, T040, T041 in parallel.
+
+---
+
+## Parallel Example: User Story 1
+
+```text
+# After T012 (pairing) lands:
+T013  depth_model.py        (Python, independent file)
+T014  calibration.py        (Python, independent file)
+
+# After T013:
+T016  objects.py            (Python, independent file)
+T017  mask consumption      (depth_model.py — after T013)
+
+# After T017:
+T018  ContiguousRegionWriter.cs (C#)
+T019  MCCV + preservation       (same file — after T018)
+```
+
+---
+
+## Implementation Strategy
+
+### MVP First (US1 only)
+
+1. Phase 1 (T001–T005) → Phase 2 (T006–T011).
+2. Phase 3 (T012–T022): pairing → estimate → curate → whole-tile write → MCCV → manifest.
+3. **STOP and VALIDATE**: one blank tile + one real tile; MAE, MCCV, preservation, `adt validate`.
+4. Operator reviews the bounded output before US2 starts.
+
+### Incremental Delivery
+
+1. US1 → bounded proof → operator review.
+2. US2 → region/seam proof → operator review.
+3. US3 → curation proof.
+4. US4 (P3) only after P1/P2 acceptance.
+5. Polish → determinism → full-map operator proof.
+
+### Notes
+
+- `[P]` means different files and no dependency on an incomplete task.
+- Every `[x]` needs a §9.2 receipt; a green build is not a receipt.
+- The rejected verbs (`development-whole-tile-reconstruct`, `development-swath-reconstruct`) are not
+  extended; their receipts stay as failure evidence.
+- Operator-owned: SAM 3.1 GPU runs, depth-model fine-tuning, the full-map rebuild, viewer acceptance.
