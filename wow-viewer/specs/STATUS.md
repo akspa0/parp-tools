@@ -94,6 +94,13 @@ SSIM/gradient correlation plus a VLM `visual_qa` verdict. New
 [`contracts/objects.md`](317-development-map-rebuild/contracts/objects.md); tasks T016/T043 updated.
 No open forks remain.
 
+**Spec 317 Phase 1 foundations landed 2026-12-14 (T001â€“T011)** â€”
+[receipt](317-development-map-rebuild/evidence/phase1-foundations-2026-12-14.md): `harvester.v317`
+package (`heightio`, `model_identity`, `manifest`, `curation`, `evaluate`, `cli`), `scripts/v317_rebuild.py`,
+C# `RegionPlan`/`ContiguousRegionWriter` surface + `development-rebuild` verb. Verified: `pytest
+tests/v317` 36/36, ruff clean, tool build 0 errors, `RegionPlan` 6/6. Next: T012 pairing, then T013
+(Phase 2a WDL helper + fused estimator).
+
 **Spec 316 Phase 11 (A12 signal right-sizing) landed 2026-12-13** â€”
 [receipt](316-multi-era-donor-harvest/evidence/phase11-a12-signal-rightsizing-2026-12-13.md).
 T050â€“T053/T055/T056: 33 required / 6 derived-optional / 26 deferred registry split,

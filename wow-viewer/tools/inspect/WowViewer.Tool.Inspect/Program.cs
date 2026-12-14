@@ -69,6 +69,9 @@ switch (area)
 	case "development-swath-reconstruct":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentSwathReconstructSupport.Run(tail);
 		break;
+	case "development-rebuild":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentRebuildSupport.Run(tail);
+		break;
 	case "brush-match":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushMatchSupport.Run(tail);
 		break;

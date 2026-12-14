@@ -17,7 +17,7 @@ verb, `evaluate.py`.
 | Curation records | `--curation` | `curation.parquet` |
 | Detail signals | `--detail` | MCAL/MCLY masks, albedo minimap, MPRR (R15) |
 | Base ADT directory | `--base-dir` | for the preservation test |
-| Output | `--out` | `assignments.parquet` + `patches.parquet` |
+| Output | `--out` | `assignments.parquet` + `patches.parquet` + `region-plan.json` (the C# mirror) |
 
 ## 2. `assignments.parquet` schema (one row per chunk)
 
@@ -47,6 +47,28 @@ verb, `evaluate.py`.
 | `albedo_variance` | float32 | shadow-stripped luminance variance |
 | `mprr_regions` | int32 | MPRR regions intersecting the patch |
 | `mae_yd` | float32 | patch-level fit error |
+
+## 3b. `region-plan.json` (C# mirror)
+
+The C# writer reads a JSON mirror so it needs no Parquet schema coupling:
+
+```json
+{
+  "assignments": [
+    {"tile_x": 0, "tile_y": 0, "chunk": 0, "source": "donor",
+     "donor_ref": "3_0_1_8303/Azeroth/1_1/0", "transform": "identity",
+     "z_scale": 1.0, "z_offset": 0.0, "detail_class": 2, "confidence": 0.9,
+     "patch_id": "patch/run/0"}
+  ],
+  "patches": [
+    {"patch_id": "patch/run/0", "tile_x": 0, "tile_y": 0,
+     "chunk_mask_base64": "<32 bytes>", "min_extent_chunks": 4,
+     "detail_class": 2, "mae_yd": 1.5}
+  ]
+}
+```
+
+`ContiguousRegionWriter.ValidatePlan` enforces the same rules as §4 on this mirror.
 
 ## 4. Assignment rules
 

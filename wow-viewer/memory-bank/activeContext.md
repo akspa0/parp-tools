@@ -61,7 +61,12 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   those concept prompts (ComfyUI `SAMDetectorCombined` is the recorded fallback); the visual gate is
   `inspect adt render` SSIM/gradient correlation plus a VLM `visual_qa` verdict. Recorded in ADR 317
   D15–D16/F5/F8, research R16, `contracts/objects.md`, plan Amendment A4, tasks T016/T043.
-  **No open forks remain**; the next step is implementation (T001–T011).
+  **No open forks remain.** **T001–T011 landed 2026-12-14** —
+  [receipt](../specs/317-development-map-rebuild/evidence/phase1-foundations-2026-12-14.md):
+  `harvester.v317` package (`heightio`, `model_identity`, `manifest`, `curation`, `evaluate`, `cli`),
+  `scripts/v317_rebuild.py`, 36 pytest tests, C# `RegionPlan`/`ContiguousRegionWriter` surface +
+  `development-rebuild` verb, `RegionPlan` 6/6, tool build 0 errors, ruff clean. **Next bounded step:**
+  T012 pairing, then T013 (Phase 2a WDL helper + fused estimator).
   [Plan](../specs/317-development-map-rebuild/plan.md) · [research](../specs/317-development-map-rebuild/research.md) ·
   [data-model](../specs/317-development-map-rebuild/data-model.md) · [contracts](../specs/317-development-map-rebuild/contracts/) ·
   [quickstart](../specs/317-development-map-rebuild/quickstart.md) ·

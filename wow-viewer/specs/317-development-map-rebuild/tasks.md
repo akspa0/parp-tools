@@ -31,11 +31,11 @@ partial regions, swaths and seam feathering.
 
 **Purpose**: Package, CLI and test scaffolding; no behaviour yet.
 
-- [ ] T001 Create the `harvester.v317` package skeleton with `__init__.py` and `cli.py` (argparse verbs `pair`, `objects`, `estimate`, `curate`, `plan-regions`, `corpus`, `evaluate`; `--comfyui-url` default `http://localhost:8199`; `--vlm-url` default `http://localhost:8090/v1`; dry-run default, `--apply` required for writes) in `wow-viewer/data-harvester/src/harvester/v317/`
-- [ ] T002 [P] Add the thin CLI wrapper `wow-viewer/data-harvester/scripts/v317_rebuild.py` that dispatches to `harvester.v317.cli` and maps exit codes 0/1/2/3 per [`contracts/cli.md`](contracts/cli.md) §3
-- [ ] T003 [P] Create `wow-viewer/data-harvester/tests/v317/conftest.py` with synthetic fixtures: a 256×256 minimap PNG, a 257×257 float32 height field, a 17×17/16×16 WDL anchor pair, and a blank LK ADT
-- [ ] T004 [P] Add `RegionPlan.cs` and `ContiguousRegionWriter.cs` skeletons in `wow-viewer/src/core/WowViewer.Core.IO/Maps/` (public types, no behaviour) and confirm they compile into `WowViewer.Core.IO`
-- [ ] T005 [P] Add `DevelopmentRebuildSupport.cs` in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/` with argument parsing per [`contracts/cli.md`](contracts/cli.md) §2 and a one-line dispatch in `Program.cs`
+- [x] T001 Create the `harvester.v317` package skeleton with `__init__.py` and `cli.py` (argparse verbs `pair`, `objects`, `estimate`, `curate`, `plan-regions`, `corpus`, `evaluate`; `--comfyui-url` default `http://localhost:8199`; `--vlm-url` default `http://localhost:8090/v1`; dry-run default, `--apply` required for writes) in `wow-viewer/data-harvester/src/harvester/v317/`
+- [x] T002 [P] Add the thin CLI wrapper `wow-viewer/data-harvester/scripts/v317_rebuild.py` that dispatches to `harvester.v317.cli` and maps exit codes 0/1/2/3 per [`contracts/cli.md`](contracts/cli.md) §3
+- [x] T003 [P] Create `wow-viewer/data-harvester/tests/v317/conftest.py` with synthetic fixtures: a 256×256 minimap PNG, a 257×257 float32 height field, a 17×17/16×16 WDL anchor pair, and a blank LK ADT
+- [x] T004 [P] Add `RegionPlan.cs` and `ContiguousRegionWriter.cs` skeletons in `wow-viewer/src/core/WowViewer.Core.IO/Maps/` (public types, no behaviour) and confirm they compile into `WowViewer.Core.IO`
+- [x] T005 [P] Add `DevelopmentRebuildSupport.cs` in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/` with argument parsing per [`contracts/cli.md`](contracts/cli.md) §2 and a one-line dispatch in `Program.cs`
 
 ---
 
@@ -45,14 +45,17 @@ partial regions, swaths and seam feathering.
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T006 Implement `heightio.py` — canonical little-endian float32 NPZ read/write, `sha256` over canonical bytes, and the `height-index.parquet` schema in `wow-viewer/data-harvester/src/harvester/v317/heightio.py` (cites `data-model.md` §4 `HeightEstimate.height_257`, `HeightEstimate.sha256`)
-- [ ] T007 [P] Implement `model_identity.py` — `model_key`, `family`, `checkpoint_sha256`, and the fine-tune fields in `wow-viewer/data-harvester/src/harvester/v317/model_identity.py` (cites `data-model.md` §10 `ModelIdentity.model_key`, `ModelIdentity.dataset_digest`, `ModelIdentity.adapter_sha256`)
-- [ ] T008 [P] Implement `manifest.py` — `run.json` header + `manifest.parquet` writer/reader with the exact columns in `wow-viewer/data-harvester/src/harvester/v317/manifest.py` (cites `data-model.md` §9 `RebuildManifest`; [`contracts/rebuild-manifest.md`](contracts/rebuild-manifest.md) §2–§3)
-- [ ] T009 [P] Implement `curation.py` — one wrapper over `mismatch_detector`, `v16_curation`, `v50/verify_v18` and the `v25`/`spec103` bucket helpers, emitting `CurationRecord` with a non-empty `reason` on any non-accepted verdict, in `wow-viewer/data-harvester/src/harvester/v317/curation.py` (cites `data-model.md` §5 `CurationRecord.verdict`, `CurationRecord.reason`, `CurationRecord.difficulty_bucket`, `CurationRecord.relief_class`)
-- [ ] T010 [P] Implement `evaluate.py` — the gate harness that reads a manifest and reports SC-001…SC-005 with named failures, in `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` (cites `data-model.md` §12 invariants 1–5)
-- [ ] T011 [P] Add `pytest` coverage for T006–T010 in `wow-viewer/data-harvester/tests/v317/test_heightio.py`, `test_model_identity.py`, `test_manifest.py`, `test_curation.py`, `test_evaluate.py`
+- [x] T006 Implement `heightio.py` — canonical little-endian float32 NPZ read/write, `sha256` over canonical bytes, and the `height-index.parquet` schema in `wow-viewer/data-harvester/src/harvester/v317/heightio.py` (cites `data-model.md` §4 `HeightEstimate.height_257`, `HeightEstimate.sha256`)
+- [x] T007 [P] Implement `model_identity.py` — `model_key`, `family`, `checkpoint_sha256`, and the fine-tune fields in `wow-viewer/data-harvester/src/harvester/v317/model_identity.py` (cites `data-model.md` §10 `ModelIdentity.model_key`, `ModelIdentity.dataset_digest`, `ModelIdentity.adapter_sha256`)
+- [x] T008 [P] Implement `manifest.py` — `run.json` header + `manifest.parquet` writer/reader with the exact columns in `wow-viewer/data-harvester/src/harvester/v317/manifest.py` (cites `data-model.md` §9 `RebuildManifest`; [`contracts/rebuild-manifest.md`](contracts/rebuild-manifest.md) §2–§3)
+- [x] T009 [P] Implement `curation.py` — one wrapper over `mismatch_detector`, `v16_curation`, `v50/verify_v18` and the `v25`/`spec103` bucket helpers, emitting `CurationRecord` with a non-empty `reason` on any non-accepted verdict, in `wow-viewer/data-harvester/src/harvester/v317/curation.py` (cites `data-model.md` §5 `CurationRecord.verdict`, `CurationRecord.reason`, `CurationRecord.difficulty_bucket`, `CurationRecord.relief_class`)
+- [x] T010 [P] Implement `evaluate.py` — the gate harness that reads a manifest and reports SC-001…SC-005 with named failures, in `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` (cites `data-model.md` §12 invariants 1–5)
+- [x] T011 [P] Add `pytest` coverage for T006–T010 in `wow-viewer/data-harvester/tests/v317/test_heightio.py`, `test_model_identity.py`, `test_manifest.py`, `test_curation.py`, `test_evaluate.py`
 
 **Checkpoint**: Foundation ready — US1 can start.
+
+**Receipt (T001–T011):** [`evidence/phase1-foundations-2026-12-14.md`](evidence/phase1-foundations-2026-12-14.md) —
+`pytest tests/v317` 36/36, ruff clean, tool build 0 errors, `RegionPlan` 6/6.
 
 ---
 
