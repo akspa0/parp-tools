@@ -17,6 +17,7 @@ from .curation import curate_height_field, write_curation
 from .evaluate import evaluate_manifest, write_report
 from .heightio import read_height_index, read_height_npz
 from .manifest import read_manifest
+from .pairing import build_pairing
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -37,7 +38,14 @@ def _not_implemented(verb: str, task: str) -> int:
 
 
 def _cmd_pair(args: argparse.Namespace) -> int:
-    return _not_implemented("pair", "T012")
+    summary = build_pairing(
+        args.minimap_dir,
+        args.inventory,
+        args.out,
+        apply=args.apply,
+    )
+    _emit(summary)
+    return EXIT_OK
 
 
 def _cmd_objects(args: argparse.Namespace) -> int:
@@ -99,8 +107,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     pair = sub.add_parser("pair", help="pair minimaps to tiles (FR-001)")
     pair.add_argument("--minimap-dir", required=True)
-    pair.add_argument("--base-dir", required=True)
-    pair.add_argument("--wdl", required=True)
+    pair.add_argument(
+        "--inventory",
+        required=True,
+        help="tile-inventory.json from development-tile-inventory",
+    )
     pair.add_argument("--out", required=True)
     pair.add_argument("--apply", action="store_true")
     pair.set_defaults(func=_cmd_pair)

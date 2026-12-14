@@ -69,6 +69,9 @@ switch (area)
 	case "development-swath-reconstruct":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentSwathReconstructSupport.Run(tail);
 		break;
+	case "development-tile-inventory":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentTileInventorySupport.Run(tail);
+		break;
 	case "development-rebuild":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentRebuildSupport.Run(tail);
 		break;

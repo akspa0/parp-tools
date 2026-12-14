@@ -45,6 +45,7 @@ from .model_identity import (
     file_sha256,
     model_key_for,
 )
+from .pairing import PairingError, PairingRow, build_pairing, read_pairing, write_pairing
 
 __all__ = [
     "CHUNKS",
@@ -61,8 +62,11 @@ __all__ = [
     "ModelFamily",
     "ModelIdentity",
     "ModelIdentityError",
+    "PairingError",
+    "PairingRow",
     "RunHeader",
     "array_sha256",
+    "build_pairing",
     "canonical_bytes",
     "curate_donor",
     "curate_height_field",
@@ -73,6 +77,7 @@ __all__ = [
     "read_height_index",
     "read_height_npz",
     "read_manifest",
+    "read_pairing",
     "read_run_json",
     "validate_height",
     "validate_manifest",
@@ -80,6 +85,7 @@ __all__ = [
     "write_height_index",
     "write_height_npz",
     "write_manifest",
+    "write_pairing",
     "write_report",
     "write_run_json",
 ]

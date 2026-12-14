@@ -71,7 +71,7 @@ output hash equals its base hash.
 
 ### Implementation for User Story 1
 
-- [ ] T012 [US1] Implement `pairing.py` — enumerate `development_{x}_{y}.png`, pair with the base ADT, measure `terrain_span_yd`, write `pairing.parquet` + summary, in `wow-viewer/data-harvester/src/harvester/v317/pairing.py` (cites `data-model.md` §2 `MinimapTile.sha256`, §3 `TilePairing.has_real_terrain`, `TilePairing.terrain_span_yd`, `TilePairing.status`, `TilePairing.reason`; [`contracts/pairing.md`](contracts/pairing.md) §2–§4)
+- [x] T012 [US1] Implement `pairing.py` — enumerate `development_{x}_{y}.png`, pair with the base ADT, measure `terrain_span_yd`, write `pairing.parquet` + summary, in `wow-viewer/data-harvester/src/harvester/v317/pairing.py` (cites `data-model.md` §2 `MinimapTile.sha256`, §3 `TilePairing.has_real_terrain`, `TilePairing.terrain_span_yd`, `TilePairing.status`, `TilePairing.reason`; [`contracts/pairing.md`](contracts/pairing.md) §2–§4)
 - [ ] T013 [P] [US1] Implement `comfy.py` + `wdl_helper.py` + `depth_model.py` — a thin wrapper over `ComfyUIOrchestrator` (health check, upload, prompt, history, image fetch), the versioned workflow `wow-viewer/data-harvester/workflows/depthanything_v2.json` (`DepthAnythingV2Preprocessor`, `ckpt_name` default `depth_anything_v2_vitl.pth`, `resolution` 512), the **Phase 2a** minimap→17×17 WDL estimate + score against the real WDL, and the **Phase 2b** fused estimator (analytic normals from `minimap_lighting_solver` + depth prior, integrated with `wdl_normal_refiner.solve_native_height`) → 257×257 `height_257` + `confidence_257`, in `wow-viewer/data-harvester/src/harvester/v317/comfy.py`, `wdl_helper.py` and `depth_model.py` (cites `data-model.md` §4 `HeightEstimate.confidence_257`, `HeightEstimate.model_key`, §10 `ModelIdentity.workflow_sha256`, `ModelIdentity.node_class`; [`contracts/height-estimate.md`](contracts/height-estimate.md) §2–§3; research R14; ADR 317 D9–D10)
 - [ ] T014 [P] [US1] Implement `calibration.py` — least-squares `z = a·d + b` against the 545 WDL anchors with a per-build profile fallback when the anchor span is < 1 yd, in `wow-viewer/data-harvester/src/harvester/v317/calibration.py` (cites `data-model.md` §4 `HeightEstimate.calibration`)
 - [ ] T015 [US1] Implement `prior.py` — `refine_heightmap` → optional `donor_residual`/`compose_transfer` → `restore_anchors`, reusing `harvester.v60.wdl_refiner` and `harvester.v60.wdl_mesh_refiner`, in `wow-viewer/data-harvester/src/harvester/v317/prior.py` (cites `data-model.md` §4 `HeightEstimate.calibration.anchor_max_error`; research R3)
@@ -82,6 +82,10 @@ output hash equals its base hash.
 - [ ] T020 [US1] Wire the `development-rebuild` verb end to end — read pairing + height + regions, call the writer, emit `run.json` + `manifest.parquet`, in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentRebuildSupport.cs` (cites `data-model.md` §9 `RebuildManifest`; [`contracts/rebuild-manifest.md`](contracts/rebuild-manifest.md) §4)
 - [ ] T021 [US1] Add tests: pairing span/status, calibration anchor fit, prior anchor restore, mask exclusion, whole-tile write + preservation, in `wow-viewer/data-harvester/tests/v317/test_pairing.py`, `test_calibration.py`, `test_prior.py`, `test_objects.py` and `wow-viewer/tests/WowViewer.Core.Tests/ContiguousRegionWriterTests.cs`
 - [ ] T022 [US1] Bounded real proof: one blank tile + one real tile through `pair` → `estimate` → `curate` → `development-rebuild`; record MAE, MCCV presence, preserved hash equality, `adt validate`; write `evidence/us1-bounded-2026-12-14.md`
+
+**Receipt (T012):** [`evidence/t012-pairing-2026-12-14.md`](evidence/t012-pairing-2026-12-14.md) —
+`pytest tests/v317` 41/41, ruff clean, tool build 0 errors; synthetic minimap + inventory only, the
+first real pairing run is operator-owned.
 
 **Checkpoint**: US1 is independently functional and testable.
 

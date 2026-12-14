@@ -8,9 +8,17 @@
 | Input | CLI argument | Rule |
 |---|---|---|
 | Minimap directory | `--minimap-dir` | contains `development_{tile_x}_{tile_y}.png` |
-| Base ADT directory | `--base-dir` | contains `development_{tile_x}_{tile_y}.adt` (may be sparse) |
-| WDL | `--wdl` | the development WDL; supplies the 545 anchors per tile |
+| Tile inventory | `--inventory` | `tile-inventory.json` from `inspect development-tile-inventory` (C# reads the ADT/WDL) |
 | Output | `--out` | `pairing.parquet` + `pairing-summary.json` |
+
+The C# verb is the format authority:
+
+```text
+inspect development-tile-inventory --base-dir <development-adt-dir> --wdl <development.wdl> --out <tile-inventory.json>
+```
+
+It emits `{tileX, tileY, adtPath, adtSha256, terrainSpanYd, wdlOuter17, wdlInner16}` per tile, so no
+ADT/WDL parsing is duplicated in Python.
 
 ## 2. Output schema (`pairing.parquet`)
 

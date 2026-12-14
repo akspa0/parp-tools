@@ -98,8 +98,13 @@ No open forks remain.
 [receipt](317-development-map-rebuild/evidence/phase1-foundations-2026-12-14.md): `harvester.v317`
 package (`heightio`, `model_identity`, `manifest`, `curation`, `evaluate`, `cli`), `scripts/v317_rebuild.py`,
 C# `RegionPlan`/`ContiguousRegionWriter` surface + `development-rebuild` verb. Verified: `pytest
-tests/v317` 36/36, ruff clean, tool build 0 errors, `RegionPlan` 6/6. Next: T012 pairing, then T013
-(Phase 2a WDL helper + fused estimator).
+tests/v317` 36/36, ruff clean, tool build 0 errors, `RegionPlan` 6/6.
+
+**Spec 317 T012 pairing landed 2026-12-14** â€”
+[receipt](317-development-map-rebuild/evidence/t012-pairing-2026-12-14.md): C#
+`development-tile-inventory` (ADT span + hash + WDL anchors) + Python `pairing.py` ledger
+(`paired`/`minimap_only`/`adt_only`, measured `has_real_terrain`). Verified: `pytest tests/v317` 41/41,
+ruff clean, tool build 0 errors. Next: T013 (Phase 2a WDL helper + fused estimator).
 
 **Spec 316 Phase 11 (A12 signal right-sizing) landed 2026-12-13** â€”
 [receipt](316-multi-era-donor-harvest/evidence/phase11-a12-signal-rightsizing-2026-12-13.md).
