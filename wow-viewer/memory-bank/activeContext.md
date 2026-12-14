@@ -69,7 +69,11 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   2026-12-14** — [receipt](../specs/317-development-map-rebuild/evidence/t012-pairing-2026-12-14.md):
   C# `development-tile-inventory` (ADT span + hash + WDL anchors) + Python `pairing.py` ledger
   (`paired`/`minimap_only`/`adt_only`, measured `has_real_terrain`); `pytest tests/v317` 41/41.
-  **Next bounded step:** T013 — Phase 2a minimap→17×17 WDL helper, then the fused estimator.
+  **T013 landed 2026-12-14** — [receipt](../specs/317-development-map-rebuild/evidence/t013-comfy-wdl-helper-2026-12-14.md):
+  `comfy.py` + `workflows/depthanything_v2.json` + `wdl_helper.py` (Phase 2a) + `depth_model.py`
+  (Phase 2b fused estimator); `pytest tests/v317` 56/56 and a live ComfyUI depth run
+  `(512, 512) float32 0.0 1.0`. **Next bounded step:** T013b — wire `estimate --stage height` to write
+  `height/<x>_<y>.npz` per tile, then T014 calibration and T015 prior fusion.
   [Plan](../specs/317-development-map-rebuild/plan.md) · [research](../specs/317-development-map-rebuild/research.md) ·
   [data-model](../specs/317-development-map-rebuild/data-model.md) · [contracts](../specs/317-development-map-rebuild/contracts/) ·
   [quickstart](../specs/317-development-map-rebuild/quickstart.md) ·

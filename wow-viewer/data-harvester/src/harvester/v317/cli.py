@@ -53,7 +53,26 @@ def _cmd_objects(args: argparse.Namespace) -> int:
 
 
 def _cmd_estimate(args: argparse.Namespace) -> int:
-    return _not_implemented("estimate", "T013")
+    from .comfy import ComfyClient, load_workflow
+    from .wdl_helper import run_wdl_stage
+
+    if args.stage != "wdl":
+        return _not_implemented("estimate --stage height", "T013b")
+    client = ComfyClient(args.comfyui_url)
+    workflow = load_workflow(args.workflow)
+    summary = run_wdl_stage(
+        args.pairing,
+        args.minimap_dir,
+        client,
+        workflow,
+        ckpt_name=args.ckpt_name,
+        resolution=args.resolution,
+        out_dir=args.out,
+        apply=args.apply,
+        limit=args.limit,
+    )
+    _emit(summary)
+    return EXIT_OK if summary["failed"] == 0 else EXIT_FAILED
 
 
 def _cmd_plan_regions(args: argparse.Namespace) -> int:
@@ -135,6 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
     estimate.add_argument("--ckpt-name", default="depth_anything_v2_vitl.pth")
     estimate.add_argument("--resolution", type=int, default=512)
     estimate.add_argument("--stage", choices=("wdl", "height"), default="height")
+    estimate.add_argument("--limit", type=int, default=None)
     estimate.add_argument("--out", required=True)
     estimate.add_argument("--apply", action="store_true")
     estimate.set_defaults(func=_cmd_estimate)

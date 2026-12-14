@@ -104,7 +104,13 @@ tests/v317` 36/36, ruff clean, tool build 0 errors, `RegionPlan` 6/6.
 [receipt](317-development-map-rebuild/evidence/t012-pairing-2026-12-14.md): C#
 `development-tile-inventory` (ADT span + hash + WDL anchors) + Python `pairing.py` ledger
 (`paired`/`minimap_only`/`adt_only`, measured `has_real_terrain`). Verified: `pytest tests/v317` 41/41,
-ruff clean, tool build 0 errors. Next: T013 (Phase 2a WDL helper + fused estimator).
+ruff clean, tool build 0 errors.
+
+**Spec 317 T013 landed 2026-12-14** â€”
+[receipt](317-development-map-rebuild/evidence/t013-comfy-wdl-helper-2026-12-14.md): `comfy.py` +
+`workflows/depthanything_v2.json` + `wdl_helper.py` (Phase 2a) + `depth_model.py` (Phase 2b fused
+estimator). Verified: `pytest tests/v317` 56/56, ruff clean, live ComfyUI depth run
+`(512, 512) float32 0.0 1.0`. Next: T013b (`estimate --stage height` per-tile loop), then T014/T015.
 
 **Spec 316 Phase 11 (A12 signal right-sizing) landed 2026-12-13** â€”
 [receipt](316-multi-era-donor-harvest/evidence/phase11-a12-signal-rightsizing-2026-12-13.md).
