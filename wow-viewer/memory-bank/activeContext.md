@@ -1,6 +1,7 @@
 # Active Context — wow-viewer
 
 **Updated 2026-12-15.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
+**Spec 318 (WDL→ADT refiner, v7 successor) — source/evidence level landed 2026-12-15 on branch `318-wdl-refiner-v7`.** [Spec](../specs/318-wdl-refiner-v7/spec.md) · [plan](../specs/318-wdl-refiner-v7/plan.md) · [tasks](../specs/318-wdl-refiner-v7/tasks.md) · [bounded proof](../specs/318-wdl-refiner-v7/evidence/bounded-proof-2026-12-15.md). Clean corpus builder, v7-lineage U-Net (residual on WDL fan, anchors exact, Laplacian spike gate), inference NPZ contract, `development-refiner-apply` writer (predicted height is terrain, donor height + MCLY/MCAL/MTEX applied), evaluation gates. Verified: pytest 12/12, ruff clean, tool build 0 errors, focused dotnet 4/4, 5-tile corpus smoke (4 written, 1 named rejection), 1-epoch CPU train smoke. **No real model trained** — operator owns GPU training; no real inference/rebuild/validate proof, no viewer verdict. Depth prior optional; no depth maps regenerated. Next: operator runs `v318_train.py` on the full corpus, then agent runs bounded inference→rebuild→validate→evaluate.
 **Spec 317 Amendment A5b landed 2026-12-15** — [receipt](../specs/317-development-map-rebuild/evidence/museum-anchored-2026-12-15.md):
 the operator rejected the A5 output as "too excited, bumpy" (the `highpass(8)+blur(2)` filter kept the
 1–2 chunk-scale depth noise). The residual is now `highpass(8)` → `DetrendPlane` → `GaussianBlur(12)`

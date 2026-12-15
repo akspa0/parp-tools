@@ -23,6 +23,8 @@ GRID = 257
 NET_SIZE = 256
 CELL = 16
 HALF_CELL = 8
+Outer = 17
+Inner = 16
 
 
 @dataclass(frozen=True)

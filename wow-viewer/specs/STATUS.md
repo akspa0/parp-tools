@@ -1,5 +1,7 @@
 ﻿# Spec Status Router
 
+**Spec 318 (WDL→ADT refiner, v7 successor) — source/evidence level landed 2026-12-15 on branch `318-wdl-refiner-v7`.** [Spec](318-wdl-refiner-v7/spec.md) · [plan](318-wdl-refiner-v7/plan.md) · [tasks](318-wdl-refiner-v7/tasks.md) · [bounded proof](318-wdl-refiner-v7/evidence/bounded-proof-2026-12-15.md). Clean corpus builder, v7-lineage U-Net, inference NPZ contract, `development-refiner-apply` writer with donor height/textures, evaluation gates. Verified: pytest 12/12, ruff clean, tool build 0 errors, focused dotnet 4/4. **No real model trained** (operator-owned GPU); no real inference/rebuild/validate proof, no viewer verdict. Depth prior optional; no depth maps regenerated.
+
 **Reconciled 2026-12-07.** Only unimplemented or partially implemented work is registered here.
 Completed specs are in [`archived/README.md`](archived/README.md); the 2026-09-23 full audit is in
 [`archived/reconciliation-2026-09-23/README.md`](archived/reconciliation-2026-09-23/README.md).

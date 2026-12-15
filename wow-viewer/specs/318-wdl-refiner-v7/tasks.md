@@ -62,15 +62,15 @@
 **Goal**: Evaluate the predicted height field against the Museum and WDL anchors with the full gate set.
 **Independent Test**: Run the evaluation on a bounded tile set; the report contains MAE, roughness, seam, detail agreement, anchor error, spike Laplacian and visual gate.
 
-- [ ] T026 [P] [US5] Implement `EvaluationReport` rows and group summaries in `wow-viewer/data-harvester/src/harvester/v318/evaluate.py` citing `data-model.md` `EvaluationReport`.
-- [ ] T027 [US5] Wire `v318_evaluate.py` CLI (`--height-dir`, `--rebuilt-dir`, `--museum-dir`, `--out`, `--apply`) per [quickstart.md](quickstart.md) §5.
-- [ ] T028 [US5] Add a `test_evaluate.py` test in `wow-viewer/data-harvester/tests/v318/` for the gate report on a synthetic pair.
+- [x] T026 [P] [US5] Implement `EvaluationReport` rows and group summaries in `wow-viewer/data-harvester/src/harvester/v318/evaluate.py` citing `data-model.md` `EvaluationReport`.
+- [x] T027 [US5] Wire `v318_evaluate.py` CLI (`--height-dir`, `--rebuilt-dir`, `--museum-dir`, `--out`, `--apply`) per [quickstart.md](quickstart.md) §5.
+- [x] T028 [US5] Add a `test_evaluate.py` test in `wow-viewer/data-harvester/tests/v318/` for the gate report on a synthetic pair.
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T029 Run `uv run pytest tests/v318 -q`, `uv run ruff check src/harvester/v318 tests/v318 scripts/v318_*`, focused `dotnet test` and `dotnet build` of `WowViewer.Tool.Inspect`; record exit codes in a spec evidence file.
-- [ ] T030 Run a bounded real proof (no GPU, no depth regeneration): corpus → inference → rebuild → `adt validate` → evaluation; write `wow-viewer/specs/318-wdl-refiner-v7/evidence/bounded-proof.md` with the gate table and the operator-owned viewer verdict.
-- [ ] T031 Update `wow-viewer/specs/STATUS.md`, `wow-viewer/memory-bank/activeContext.md` and `wow-viewer/memory-bank/progress.md` with the landed tasks and the operator-owned next step.
+- [x] T029 Run `uv run pytest tests/v318 -q`, `uv run ruff check src/harvester/v318 tests/v318 scripts/v318_*`, focused `dotnet test` and `dotnet build` of `WowViewer.Tool.Inspect`; record exit codes in a spec evidence file.
+- [x] T030 Run a bounded real proof (no GPU, no depth regeneration): corpus → inference → rebuild → `adt validate` → evaluation; write `wow-viewer/specs/318-wdl-refiner-v7/evidence/bounded-proof.md` with the gate table and the operator-owned viewer verdict.
+- [x] T031 Update `wow-viewer/specs/STATUS.md`, `wow-viewer/memory-bank/activeContext.md` and `wow-viewer/memory-bank/progress.md` with the landed tasks and the operator-owned next step.
 
 ## Dependencies
 
@@ -89,6 +89,8 @@
 ## Implementation Strategy
 
 MVP = US1 + US2 (clean corpus and model). Then US3 (inference + rebuild) delivers the first operator-reviewable output. US4 restores donor tiles/textures; US5 adds the gates. No depth GPU run at any stage.
+
+
 
 
 
