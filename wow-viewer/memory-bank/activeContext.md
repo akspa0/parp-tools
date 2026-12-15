@@ -968,6 +968,17 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Next bounded action
 
+**Spec 317 — Museum A/B analysis + micro-lattice guide (fresh chat, operator request 2026-12-15).**
+Handoff: [`evidence/handoff-2026-12-15-museum-ab-analysis.md`](../specs/317-development-map-rebuild/evidence/handoff-2026-12-15-museum-ab-analysis.md).
+State: 1,337 rebuilt tiles in `output/exports/development-rebuild/v317-lk/` (264 preserved + 1,073
+rebuilt), `adt validate 1337/1337`, determinism 1,337/1,337, 10/10 evaluate checks; depth cache at
+`output/tmp/v317-real/height-fixed/depth-cache/` so **no more depth GPU runs are needed**. Next:
+A/B the rebuilt tiles against `test_data/WoWMuseum/335-dev/World/Maps/development` (height MAE/RMS,
+neighbour seam continuity, roughness vs Museum, detail-class agreement), use Museum as a
+low-frequency guide/micro-lattice, decide which tiles should not be regenerated at all, and
+investigate why donor patch discovery yields only 6 multi-chunk patches (64,988 donor chunks of
+342,272 assignments). T042 viewer verdict remains operator-owned.
+
 **Spec 315's next step is operator-owned.** The engineering lane is at a clean stopping point:
 US1, US2, US2b and US3-P7 all have receipts, and the non-vacuous transfer proof now exists on 10
 tiles that had no base ADT. **Next bounded step:** operator runs the G5 viewer proof against
