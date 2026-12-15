@@ -131,7 +131,7 @@ namespace WowViewer.Core.IO.Lk
             }
         }
 
-        private static bool IsHeaderlessSubchunkStream(byte[] data)
+        internal static bool IsHeaderlessSubchunkStream(byte[] data)
         {
             if (data == null || data.Length < 8)
                 return false;

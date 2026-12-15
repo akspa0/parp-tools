@@ -36,6 +36,7 @@ internal static class DevelopmentTileInventorySupport
         {
             WdlSummary wdl = WdlSummaryReader.Read(wdlPath!);
             var tiles = new List<TileInventoryRow>();
+            var seen = new HashSet<(int X, int Y)>();
             foreach (string path in Directory.EnumerateFiles(baseDir!, "development_*_*.adt", SearchOption.TopDirectoryOnly))
             {
                 if (!TryParseTile(Path.GetFileNameWithoutExtension(path), out int tileX, out int tileY))
@@ -58,6 +59,7 @@ internal static class DevelopmentTileInventorySupport
                     inner = summary.InnerHeights.Select(static value => (float)value).ToArray();
                 }
 
+                seen.Add((tileX, tileY));
                 tiles.Add(new TileInventoryRow(
                     tileX,
                     tileY,
@@ -66,6 +68,22 @@ internal static class DevelopmentTileInventorySupport
                     max - min,
                     outer,
                     inner));
+            }
+
+            // Every WDL tile without a base ADT is still rebuildable from its minimap: emit it with
+            // null ADT fields and its WDL anchors so the estimator can process the whole map.
+            foreach (WdlTileSummary summary in wdl.Tiles)
+            {
+                if (seen.Contains((summary.TileX, summary.TileY)))
+                    continue;
+                tiles.Add(new TileInventoryRow(
+                    summary.TileX,
+                    summary.TileY,
+                    null,
+                    null,
+                    0f,
+                    summary.OuterHeights.Select(static value => (float)value).ToArray(),
+                    summary.InnerHeights.Select(static value => (float)value).ToArray()));
             }
 
             tiles.Sort(static (left, right) =>
@@ -158,8 +176,8 @@ internal static class DevelopmentTileInventorySupport
     private sealed record TileInventoryRow(
         int TileX,
         int TileY,
-        string AdtPath,
-        string AdtSha256,
+        string? AdtPath,
+        string? AdtSha256,
         float TerrainSpanYd,
         float[]? WdlOuter17,
         float[]? WdlInner16);

@@ -40,8 +40,37 @@ def test_determinism_identical_passes(manifest_row):
     assert report.ok
 
 
+def test_determinism_detects_row_drift(manifest_row):
+    first = [manifest_row(0, 0, confidence=0.8)]
+    second = [manifest_row(0, 0, confidence=0.9)]
+    report = evaluate_manifest(first, second_rows=second)
+    assert not report.ok
+    assert any("row_differs" in check.detail for check in report.failures())
+
+
 def test_report_writes_json_and_markdown(tmp_path, manifest_row):
     report = evaluate_manifest([manifest_row()])
     write_report(tmp_path / "evaluation.json", report)
     assert (tmp_path / "evaluation.json").is_file()
     assert (tmp_path / "evaluation.md").is_file()
+
+
+def test_no_silent_drop_passes_when_every_tile_is_explained(manifest_row):
+    rows = [
+        manifest_row(0, 0, action="rebuilt"),
+        manifest_row(1, 0, action="skipped", chunks_written=0, estimate_chunks=0, mccv=False),
+        manifest_row(2, 0, action="skipped", chunks_written=0, estimate_chunks=0, mccv=False),
+    ]
+    curation = [{"subject": "tile:1_0", "verdict": "rejected", "reason": "bad"}]
+    pairing = [{"tile_x": 2, "tile_y": 0, "reason": "no_adt"}]
+    report = evaluate_manifest(rows, curation_rows=curation, pairing_rows=pairing)
+    assert any(check.name == "no_silent_drop" and check.ok for check in report.checks)
+
+
+def test_no_silent_drop_fails_on_unexplained_tile(manifest_row):
+    rows = [
+        manifest_row(0, 0, action="skipped", chunks_written=0, estimate_chunks=0, mccv=False)
+    ]
+    report = evaluate_manifest(rows, curation_rows=[], pairing_rows=[])
+    assert not report.ok
+    assert any(check.name == "no_silent_drop" and not check.ok for check in report.checks)

@@ -50,6 +50,21 @@ def test_repo_workflow_loads_and_uses_the_verified_node():
     assert "SaveImage" in classes
 
 
+def test_qwen_image_2_1_inpaint_workflow_loads():
+    path = Path(__file__).resolve().parents[2] / "workflows" / "qwen_image_2_1_inpaint.json"
+    workflow = load_workflow(path)
+    classes = {node["class_type"] for node in workflow.values()}
+    assert "TextEncodeQwenImage21" in classes
+    assert "QwenImage21Cache" in classes
+    assert "ImageCompositeMasked" in classes
+    assert "qwen_image_2.1_int8_convrot.safetensors" in str(workflow)
+    assert "qwen_image_edit" not in str(workflow)
+    filled = substitute(workflow, {"image": "a.png", "mask": "m.png", "prompt": "fill"})
+    assert filled["4"]["inputs"]["image"] == "a.png"
+    assert filled["5"]["inputs"]["image"] == "m.png"
+    assert filled["9"]["inputs"]["prompt"] == "fill"
+
+
 def test_unreachable_endpoint_raises_comfy_unavailable():
     client = ComfyClient("http://localhost:1", timeout=1.0)
     with pytest.raises(ComfyUnavailableError):

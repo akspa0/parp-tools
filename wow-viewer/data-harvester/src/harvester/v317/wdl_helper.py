@@ -117,7 +117,8 @@ def run_wdl_stage(
     rows = read_pairing(pairing_path)
     records: list[dict[str, Any]] = []
     for row in rows:
-        if row.get("status") != "paired" or not row.get("wdl_outer_17"):
+        # A minimap-only tile (no base ADT) is still scored against its WDL anchors.
+        if not row.get("wdl_outer_17"):
             continue
         if limit is not None and len(records) >= limit:
             break

@@ -32,6 +32,13 @@ internal static class ExtractMinimapTilesCommand
         byte[]? wdtBytes = catalog.ReadFile($"World\\Maps\\{map}\\{map}.wdt");
         if (wdtBytes is null)
         {
+            // The development map ships its WDT loose while its minimaps live in the MPQ.
+            string looseWdt = Path.Combine(clientRoot, "World", "Maps", map, $"{map}.wdt");
+            if (File.Exists(looseWdt))
+                wdtBytes = File.ReadAllBytes(looseWdt);
+        }
+        if (wdtBytes is null)
+        {
             Console.Error.WriteLine($"Error: Could not read World\\Maps\\{map}\\{map}.wdt");
             return;
         }

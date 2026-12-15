@@ -147,3 +147,46 @@ class ComfyClient:
             raise ComfyUnavailableError("depth workflow produced no image")
         rgb = run.images[0].astype(np.float32) / 255.0
         return np.ascontiguousarray(rgb.mean(axis=2), dtype=np.float32)
+
+    def inpaint(
+        self,
+        image_path: str | Path,
+        mask_path: str | Path,
+        workflow: dict[str, Any],
+        *,
+        prompt: str,
+        timeout: float | None = None,
+    ) -> np.ndarray:
+        """Run an edit-model inpaint workflow and return the composited RGB image.
+
+        The workflow uploads both the image and the mask, edits the image with the
+        edit model, and composites the result back through the mask
+        (``ImageCompositeMasked``). The first output image is returned as ``HxWx3``
+        uint8-valued float32.
+        """
+        try:
+            values = {
+                "image": self._orchestrator.upload_image(image_path),
+                "mask": self._orchestrator.upload_image(mask_path),
+                "prompt": prompt,
+            }
+        except (ComfyUIConnectionError, FileNotFoundError) as error:
+            raise ComfyUnavailableError(str(error)) from error
+        prompt_graph = substitute(workflow, values)
+        try:
+            prompt_id = self._orchestrator.queue_prompt(prompt_graph)
+            history = self._orchestrator.wait_for_completion(
+                prompt_id, timeout_seconds=timeout or self.timeout
+            )
+        except (ComfyUIConnectionError, ComfyUIError, TimeoutError) as error:
+            raise ComfyUnavailableError(str(error)) from error
+
+        for node_output in (history.get("outputs") or {}).values():
+            for image in node_output.get("images", []) or []:
+                raw = self._orchestrator.get_output_image(
+                    image["filename"],
+                    image.get("subfolder", ""),
+                    image.get("type", "output"),
+                )
+                return np.asarray(Image.open(io.BytesIO(raw)).convert("RGB"), dtype=np.float32)
+        raise ComfyUnavailableError("inpaint workflow produced no image")

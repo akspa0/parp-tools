@@ -73,15 +73,15 @@ output hash equals its base hash.
 
 - [x] T012 [US1] Implement `pairing.py` — enumerate `development_{x}_{y}.png`, pair with the base ADT, measure `terrain_span_yd`, write `pairing.parquet` + summary, in `wow-viewer/data-harvester/src/harvester/v317/pairing.py` (cites `data-model.md` §2 `MinimapTile.sha256`, §3 `TilePairing.has_real_terrain`, `TilePairing.terrain_span_yd`, `TilePairing.status`, `TilePairing.reason`; [`contracts/pairing.md`](contracts/pairing.md) §2–§4)
 - [x] T013 [P] [US1] Implement `comfy.py` + `wdl_helper.py` + `depth_model.py` — a thin wrapper over `ComfyUIOrchestrator` (health check, upload, prompt, history, image fetch), the versioned workflow `wow-viewer/data-harvester/workflows/depthanything_v2.json` (`DepthAnythingV2Preprocessor`, `ckpt_name` default `depth_anything_v2_vitl.pth`, `resolution` 512), the **Phase 2a** minimap→17×17 WDL estimate + score against the real WDL, and the **Phase 2b** fused estimator (analytic normals from `minimap_lighting_solver` + depth prior, integrated with `wdl_normal_refiner.solve_native_height`) → 257×257 `height_257` + `confidence_257`, in `wow-viewer/data-harvester/src/harvester/v317/comfy.py`, `wdl_helper.py` and `depth_model.py` (cites `data-model.md` §4 `HeightEstimate.confidence_257`, `HeightEstimate.model_key`, §10 `ModelIdentity.workflow_sha256`, `ModelIdentity.node_class`; [`contracts/height-estimate.md`](contracts/height-estimate.md) §2–§3; research R14; ADR 317 D9–D10)
-- [ ] T014 [P] [US1] Implement `calibration.py` — least-squares `z = a·d + b` against the 545 WDL anchors with a per-build profile fallback when the anchor span is < 1 yd, in `wow-viewer/data-harvester/src/harvester/v317/calibration.py` (cites `data-model.md` §4 `HeightEstimate.calibration`)
-- [ ] T015 [US1] Implement `prior.py` — `refine_heightmap` → optional `donor_residual`/`compose_transfer` → `restore_anchors`, reusing `harvester.v60.wdl_refiner` and `harvester.v60.wdl_mesh_refiner`, in `wow-viewer/data-harvester/src/harvester/v317/prior.py` (cites `data-model.md` §4 `HeightEstimate.calibration.anchor_max_error`; research R3)
-- [ ] T016 [US1] Implement `vlm.py` + `objects.py` — the two-stage VLM client (`--vlm-url` default `http://localhost:8090/v1`, model `qwen4-35b-a3b-deckard-q4-k-m`; meta-prompt → cached system prompt → structured JSON) and SAM 3.1 **text-prompted** segmentation using the VLM's concept prompts, with the ComfyUI `SAMLoader`/`SAMDetectorCombined` fallback recorded as `sam_path`, and `mask_implausible` when `masked_fraction > 0.5`, in `wow-viewer/data-harvester/src/harvester/v317/vlm.py` and `objects.py` (cites `data-model.md` §6 `ObjectMask.mask_256`, `ObjectMask.sam_path`, `ObjectMask.concept_prompts`, `ObjectMask.system_prompt_sha256`, `ObjectMask.masked_fraction`, `ObjectMask.status`, `ObjectInstance.bbox`, `ObjectInstance.confidence`; [`contracts/objects.md`](contracts/objects.md); research R13, R16; ADR 317 D15–D16)
-- [ ] T017 [US1] Wire mask consumption into the depth fit — exclude masked cells, inpaint through the ComfyUI workflow in `inpaint.py` (`GrowMask` → `ImageBlur` → `ImageCompositeMasked` → `VAEEncodeForInpaint`/`InpaintModelConditioning`), fall back to `multiscale_laplacian_inpaint` when ComfyUI is unavailable, and record `masked_fraction`, in `wow-viewer/data-harvester/src/harvester/v317/inpaint.py` and `depth_model.py` (cites `data-model.md` §4 `HeightEstimate.masked_fraction`; [`contracts/height-estimate.md`](contracts/height-estimate.md) §4; research R14; ADR 317 D11)
-- [ ] T018 [US1] Implement `ContiguousRegionWriter` whole-tile write — write all 256 chunks from `height_257`, recompute MCNR from heights, leave non-written chunks byte-identical, in `wow-viewer/src/core/WowViewer.Core.IO/Maps/ContiguousRegionWriter.cs` (cites `data-model.md` §8 `WrittenRegion.chunks_written`, `WrittenRegion.seam_max_error_yd`; [`contracts/region-plan.md`](contracts/region-plan.md) §5.1, §5.3, §5.4)
-- [ ] T019 [US1] Add MCCV bake (`MccvMinimapBaker.BakeTileFile`, `MccvBrightnessMode.Full`) and the preservation rule (span ≥ 1 yd → byte-copy) to `ContiguousRegionWriter.cs` (cites `data-model.md` §8 `RebuildTileRecord.mccv`, `RebuildTileRecord.base_sha256`, `RebuildTileRecord.adt_sha256`; FR-004/FR-006)
-- [ ] T020 [US1] Wire the `development-rebuild` verb end to end — read pairing + height + regions, call the writer, emit `run.json` + `manifest.parquet`, in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentRebuildSupport.cs` (cites `data-model.md` §9 `RebuildManifest`; [`contracts/rebuild-manifest.md`](contracts/rebuild-manifest.md) §4)
-- [ ] T021 [US1] Add tests: pairing span/status, calibration anchor fit, prior anchor restore, mask exclusion, whole-tile write + preservation, in `wow-viewer/data-harvester/tests/v317/test_pairing.py`, `test_calibration.py`, `test_prior.py`, `test_objects.py` and `wow-viewer/tests/WowViewer.Core.Tests/ContiguousRegionWriterTests.cs`
-- [ ] T022 [US1] Bounded real proof: one blank tile + one real tile through `pair` → `estimate` → `curate` → `development-rebuild`; record MAE, MCCV presence, preserved hash equality, `adt validate`; write `evidence/us1-bounded-2026-12-14.md`
+- [x] T014 [P] [US1] Implement `calibration.py` — least-squares `z = a·d + b` against the 545 WDL anchors with a per-build profile fallback when the anchor span is < 1 yd, in `wow-viewer/data-harvester/src/harvester/v317/calibration.py` (cites `data-model.md` §4 `HeightEstimate.calibration`)
+- [x] T015 [US1] Implement `prior.py` — `refine_heightmap` → optional `donor_residual`/`compose_transfer` → `restore_anchors`, reusing `harvester.v60.wdl_refiner` and `harvester.v60.wdl_mesh_refiner`, in `wow-viewer/data-harvester/src/harvester/v317/prior.py` (cites `data-model.md` §4 `HeightEstimate.calibration.anchor_max_error`; research R3)
+- [ ] T016 [US1] Implement `vlm.py` + `objects.py` — the two-stage VLM client (`--vlm-url` default `http://localhost:8090/v1`, model `qwen4-35b-a3b-deckard-q4-k-m`; meta-prompt → cached system prompt → structured JSON) and SAM 3.1 **text-prompted** segmentation using the VLM's concept prompts, with the ComfyUI `SAMLoader`/`SAMDetectorCombined` fallback recorded as `sam_path`, and `mask_implausible` when `masked_fraction > 0.5`, in `wow-viewer/data-harvester/src/harvester/v317/vlm.py` and `objects.py` (cites `data-model.md` §6 `ObjectMask.mask_256`, `ObjectMask.sam_path`, `ObjectMask.concept_prompts`, `ObjectMask.system_prompt_sha256`, `ObjectMask.masked_fraction`, `ObjectMask.status`, `ObjectInstance.bbox`, `ObjectInstance.confidence`; [`contracts/objects.md`](contracts/objects.md); research R13, R16; ADR 317 D15–D16) — **partial 2026-12-14:** `objects.py` mask IO + `masked_fraction` + `mask_implausible` gate landed; `vlm.py` and SAM 3.1 text-prompted segmentation remain operator-owned (live VLM + checkpoint).
+- [ ] T017 [US1] Wire mask consumption into the depth fit — exclude masked cells, inpaint through the ComfyUI workflow in `inpaint.py` (`GrowMask` → `ImageBlur` → `ImageCompositeMasked` → `VAEEncodeForInpaint`/`InpaintModelConditioning`), fall back to `multiscale_laplacian_inpaint` when ComfyUI is unavailable, and record `masked_fraction`, in `wow-viewer/data-harvester/src/harvester/v317/inpaint.py` and `depth_model.py` (cites `data-model.md` §4 `HeightEstimate.masked_fraction`; [`contracts/height-estimate.md`](contracts/height-estimate.md) §4; research R14; ADR 317 D11) — **partial 2026-12-14:** mask consumption + `multiscale_laplacian_inpaint` fallback + `masked_fraction` landed; the inpaint workflow is `workflows/qwen_image_2_1_inpaint.json` (**qwen-image-2.1**, `TextEncodeQwenImage21` + `QwenImage21Cache` + `ImageCompositeMasked`), not qwen-image-edit. First live GPU run operator-owned.
+- [x] T018 [US1] Implement `ContiguousRegionWriter` whole-tile write — write all 256 chunks from `height_257`, recompute MCNR from heights, leave non-written chunks byte-identical, in `wow-viewer/src/core/WowViewer.Core.IO/Maps/ContiguousRegionWriter.cs` (cites `data-model.md` §8 `WrittenRegion.chunks_written`, `WrittenRegion.seam_max_error_yd`; [`contracts/region-plan.md`](contracts/region-plan.md) §5.1, §5.3, §5.4)
+- [x] T019 [US1] Add MCCV bake (`MccvMinimapBaker.BakeTileFile`, `MccvBrightnessMode.Full`) and the preservation rule (span ≥ 1 yd → byte-copy) to `ContiguousRegionWriter.cs` (cites `data-model.md` §8 `RebuildTileRecord.mccv`, `RebuildTileRecord.base_sha256`, `RebuildTileRecord.adt_sha256`; FR-004/FR-006)
+- [x] T020 [US1] Wire the `development-rebuild` verb end to end — read pairing + height + regions, call the writer, emit `run.json` + `manifest.parquet`, in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentRebuildSupport.cs` (cites `data-model.md` §9 `RebuildManifest`; [`contracts/rebuild-manifest.md`](contracts/rebuild-manifest.md) §4)
+- [x] T021 [US1] Add tests: pairing span/status, calibration anchor fit, prior anchor restore, mask exclusion, whole-tile write + preservation, in `wow-viewer/data-harvester/tests/v317/test_pairing.py`, `test_calibration.py`, `test_prior.py`, `test_objects.py` and `wow-viewer/tests/WowViewer.Core.Tests/ContiguousRegionWriterTests.cs`
+- [x] T022 [US1] Bounded real proof: one blank tile + one real tile through `pair` → `estimate` → `curate` → `development-rebuild`; record MAE, MCCV presence, preserved hash equality, `adt validate`; write `evidence/us1-bounded-2026-12-14.md`
 
 **Receipt (T012):** [`evidence/t012-pairing-2026-12-14.md`](evidence/t012-pairing-2026-12-14.md) —
 `pytest tests/v317` 41/41, ruff clean, tool build 0 errors; synthetic minimap + inventory only, the
@@ -90,6 +90,43 @@ first real pairing run is operator-owned.
 **Receipt (T013):** [`evidence/t013-comfy-wdl-helper-2026-12-14.md`](evidence/t013-comfy-wdl-helper-2026-12-14.md) —
 `pytest tests/v317` 56/56, ruff clean, live ComfyUI depth run `(512, 512) float32 0.0 1.0`; the
 `--stage height` CLI loop is T013b and the first real minimap→WDL score is T022 (operator-owned).
+
+**Receipt (T013b + T014 + T015):** [`evidence/t013b-t014-t015-height-stage-2026-12-14.md`](evidence/t013b-t014-t015-height-stage-2026-12-14.md) —
+`pytest tests/v317` 71/71, ruff clean; `estimate --stage height` writes `height/<x>_<y>.npz` +
+`height-index.parquet` and refuses a run without `wdl-estimate.parquet`; per-tile affine calibration
+(`anchors`/`profile`) and the fan/donor prior with exact anchor restore are unit-tested. No real-tile
+MAE, no ADT written, mask consumption is T017.
+
+**Receipt (T016 partial + T017 partial):** [`evidence/t016-t017-mask-consumption-2026-12-14.md`](evidence/t016-t017-mask-consumption-2026-12-14.md) —
+`pytest tests/v317` 87/87, ruff clean; `objects.py` mask IO + `masked_fraction` + `mask_implausible`
+gate, `inpaint.py` ComfyUI hook + `multiscale_laplacian_inpaint` fallback, and mask consumption in
+`run_height_stage` (minimap inpainted before depth; real `mask_256` written, `masked_fraction`
+recorded). The inpaint workflow is `workflows/qwen_image_2_1_inpaint.json` (**qwen-image-2.1**,
+`TextEncodeQwenImage21` + `QwenImage21Cache` + `ImageCompositeMasked`). `vlm.py` and SAM 3.1
+text-prompted segmentation remain operator-owned; the first live GPU inpaint is operator-owned.
+
+**Receipt (T018 + T019):** [`evidence/t018-t019-writer-2026-12-14.md`](evidence/t018-t019-writer-2026-12-14.md) —
+`dotnet test` focused 10/10 (6 `RegionPlan` + 4 `ContiguousRegionWriter`), tool build 0 errors;
+`HeightNpzReader` reads the Python `height_257` NPZ; `WriteTile` byte-copies a preserved tile and
+writes all 256 chunks + bakes MCCV for a rebuilt tile. Bounded real run: `0_0: rebuilt chunks=256
+missing=0 mccv=True`, `adt validate` `passed=1 FAILED=0` (256 MCNK). No perimeter blend (T025), no
+donor textures (T025), no viewer proof.
+
+**Receipt (T020):** [`evidence/t020-manifest-2026-12-14.md`](evidence/t020-manifest-2026-12-14.md) —
+`dotnet test` focused 14/14 (6 `RegionPlan` + 4 `ContiguousRegionWriter` + 4
+`DevelopmentRebuildManifest`), tool build 0 errors; `development-rebuild` now copies
+`development.wdt`/`development.wdl` and writes `run.json` + `manifest.parquet` (contract §3 columns).
+Bounded real run output: `development_0_0.adt`, `development.wdt`, `development.wdl`,
+`manifest.parquet`, `run.json`; manifest read-back `rows 1`, `action=rebuilt`, `chunks_written=256`,
+`mccv=True`. Curation/mask columns are defaults (`accepted`/`unavailable`) until those ledgers are
+wired; no determinism gate (T038), no viewer proof.
+
+**Receipt (T021 + T022):** [`evidence/us1-bounded-2026-12-14.md`](evidence/us1-bounded-2026-12-14.md) —
+US1 tests landed across the slices (`pytest tests/v317` 87/87, focused `dotnet test` 14/14). Bounded
+real pipeline on a real tile: `pair` 2/2 → WDL `mae_mean 15.17 yd` → height `ok 2 / anchor_max_error
+0.0` → `curate` 2 accepted → `development-rebuild` `0_0: rebuilt chunks=256 mccv=True` → `adt
+validate passed=1 FAILED=0`; preserved run `adt_sha256 == base_sha256`. The minimap is synthesized,
+so the `0_0` MAE (24.77 yd) is not a real-tile accuracy claim; the blank-tile case is unit-proven.
 
 **Checkpoint**: US1 is independently functional and testable.
 
@@ -107,12 +144,12 @@ chunk-edge heights/normals agree.
 
 ### Implementation for User Story 2
 
-- [ ] T023 [US2] Implement `detail.py` — per-chunk `detail_class` (0–3) from MCAL/MCLY mask imagery (layer count, alpha variance, distinct texture ids), the albedo-processed minimap (shadow-stripped luminance variance) and MPRR regions, in `wow-viewer/data-harvester/src/harvester/v317/detail.py` (cites `data-model.md` §7 `ChunkAssignment.detail_class`, §7.2 `DonorPatch.detail_class`, `DonorPatch.evidence`; research R15; ADR 317 D14)
-- [ ] T024 [US2] Implement `regions.py` — discover ≥4×4-chunk donor patches whose `detail_class` matches the target, then assign **every chunk** of every tile a source (`donor`/`estimate`/`prior`/`preserved`) with per-chunk D4 transform and Z fit, in `wow-viewer/data-harvester/src/harvester/v317/regions.py` (cites `data-model.md` §7.1 `ChunkAssignment.source`, `ChunkAssignment.donor_ref`, `ChunkAssignment.transform`, `ChunkAssignment.z_scale`, `ChunkAssignment.patch_id`, §7.2 `DonorPatch.min_extent_chunks`, `DonorPatch.chunk_mask`; ADR 317 D12–D13)
-- [ ] T025 [US2] Implement the per-chunk writer and perimeter blend in `ContiguousRegionWriter.cs` — write all 256 chunks, paste one chunk at a time, blend the last 8 cells of each chunk edge toward its neighbour, recompute MCNR (cites `data-model.md` §8 `WrittenTile.chunks_written`, `WrittenTile.missing_chunks`, `WrittenTile.seam_max_error_yd`; [`contracts/region-plan.md`](contracts/region-plan.md) §5.1–§5.4)
-- [ ] T026 [US2] Add the coverage and patch gates to `evaluate.py` — fail on `missing_chunks != 0`, on a `donor` chunk without a ≥4×4 patch, or on a `detail_class` mismatch, in `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` (SC-001; ADR 317 D12–D13)
-- [ ] T027 [US2] Add tests: detail classification, patch discovery ≥4×4, full 256-chunk assignment, per-chunk paste, perimeter blend manifold, coverage gate, in `wow-viewer/data-harvester/tests/v317/test_detail.py`, `test_regions.py` and `wow-viewer/tests/WowViewer.Core.Tests/ContiguousRegionWriterTests.cs`
-- [ ] T028 [US2] Bounded real proof: a tile with a real base plus a blank tile, full chunk coverage, donor patches with matching detail class, chunk-edge max error, `adt validate`, determinism; write `evidence/us2-chunk-coverage-2026-12-14.md`
+- [x] T023 [US2] Implement `detail.py` — per-chunk `detail_class` (0–3) from MCAL/MCLY mask imagery (layer count, alpha variance, distinct texture ids), the albedo-processed minimap (shadow-stripped luminance variance) and MPRR regions, in `wow-viewer/data-harvester/src/harvester/v317/detail.py` (cites `data-model.md` §7 `ChunkAssignment.detail_class`, §7.2 `DonorPatch.detail_class`, `DonorPatch.evidence`; research R15; ADR 317 D14) — **landed 2026-12-14:** [receipt](evidence/us2-detail-regions-2026-12-14.md); shadow-stripped minimap + optional MCAL/MCLY/MPRR evidence, `detail.parquet` ledger, `detail` CLI verb.
+- [x] T024 [US2] Implement `regions.py` — discover ≥4×4-chunk donor patches whose `detail_class` matches the target, then assign **every chunk** of every tile a source (`donor`/`estimate`/`prior`/`preserved`) with per-chunk D4 transform and Z fit, in `wow-viewer/data-harvester/src/harvester/v317/regions.py` (cites `data-model.md` §7.1 `ChunkAssignment.source`, `ChunkAssignment.donor_ref`, `ChunkAssignment.transform`, `ChunkAssignment.z_scale`, `ChunkAssignment.patch_id`, §7.2 `DonorPatch.min_extent_chunks`, `DonorPatch.chunk_mask`; ADR 317 D12–D13) — **landed 2026-12-14:** [receipt](evidence/us2-detail-regions-2026-12-14.md); 4-connected ≥4×4 patch discovery, full 256-chunk assignment, per-chunk Z fit, `assignments.parquet` + `patches.parquet` + `region-plan.json`, `plan-regions` CLI wired.
+- [x] T025 [US2] Implement the per-chunk writer and perimeter blend in `ContiguousRegionWriter.cs` — write all 256 chunks, paste one chunk at a time, blend the last 8 cells of each chunk edge toward its neighbour, recompute MCNR (cites `data-model.md` §8 `WrittenTile.chunks_written`, `WrittenTile.missing_chunks`, `WrittenTile.seam_max_error_yd`; [`contracts/region-plan.md`](contracts/region-plan.md) §5.1–§5.4) — **landed 2026-12-14:** [receipt](evidence/us2-writer-blend-gates-2026-12-14.md); `BuildChunkLattice` (donor 17×17 paste with D4 transform + Z fit) + `ApplyPerimeterBlend` (last 8 cells toward the shared edge) + `DonorHeightProvider` hook; `WriteTile` writes the blended lattice through `PatchTileTerrainFromHeight257`. **2026-12-14 format fix:** `WriteTile` normalises a Cataclysm split base to a monolithic LK v18 ADT first (`TryConvertSplitBaseToLk` → `CataclysmSplitToLkConverter` → `LkAdtWriter.Build`), emits no split siblings (`DeleteSplitSiblings`) and sets `base_sha256` to the LK-normalised base — every output is one valid LK ADT ([receipt](evidence/us2-real-pipeline-2026-12-14.md)).
+- [x] T026 [US2] Add the coverage and patch gates to `evaluate.py` — fail on `missing_chunks != 0`, on a `donor` chunk without a ≥4×4 patch, or on a `detail_class` mismatch, in `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` (SC-001; ADR 317 D12–D13) — **landed 2026-12-14:** [receipt](evidence/us2-writer-blend-gates-2026-12-14.md); `evaluate_region_plan` (`assignment_coverage`, `patch_extent`, `detail_agreement`), wired into the `evaluate` verb via `--assignments`/`--patches`.
+- [x] T027 [US2] Add tests: detail classification, patch discovery ≥4×4, full 256-chunk assignment, per-chunk paste, perimeter blend manifold, coverage gate, in `wow-viewer/data-harvester/tests/v317/test_detail.py`, `test_regions.py` and `wow-viewer/tests/WowViewer.Core.Tests/ContiguousRegionWriterTests.cs` — **landed 2026-12-14:** `test_detail.py` (8) + `test_regions.py` (10) ([receipt](evidence/us2-detail-regions-2026-12-14.md)), `test_region_gates.py` (6) + 3 writer tests ([receipt](evidence/us2-writer-blend-gates-2026-12-14.md)), plus 2 split-base→LK writer tests ([receipt](evidence/us2-real-pipeline-2026-12-14.md)); `pytest tests/v317` 122/122, focused `dotnet test` 28/28.
+- [x] T028 [US2] Bounded real proof: a tile with a real base plus a blank tile, full chunk coverage, donor patches with matching detail class, chunk-edge max error, `adt validate`, determinism; write `evidence/us2-chunk-coverage-2026-12-14.md` — **landed 2026-12-14:** bounded proof [receipt](evidence/us2-us3-bounded-2026-12-14.md) (real LK base + real donor, 223 donor / 33 estimate chunks, `chunks=256 missing=0 mccv=True`, `adt validate FAILED=0`, two-run SHA-256 identical, all 10 checks pass) and **whole-corpus** [receipt](evidence/us2-real-pipeline-2026-12-14.md): real `original_development` base + 2,132 real minimaps + real archive donor → 1,444 tiles written (271 preserved + 1,173 rebuilt, 0 failures), **1,444/1,444 valid monolithic LK ADTs (`MCIN`, 0 split siblings)**, `adt validate files=1444 passed=1444 FAILED=0`, two runs 1,444/1,444 byte-identical, all 10 evaluate checks pass.
 
 **Checkpoint**: US1 and US2 both work independently.
 
@@ -128,21 +165,21 @@ with a named reason. Feed a known-good donor — accepted.
 
 ### Implementation for User Story 3
 
-- [ ] T029 [US3] Extend `curation.py` to the donor side — run the gates on every donor tile before it
+- [x] T029 [US3] Extend `curation.py` to the donor side — run the gates on every donor tile before it
   can supply a residual, and record `subject` as `donor:<build>/<map>/<x>_<y>`, in
   `wow-viewer/data-harvester/src/harvester/v317/curation.py` (cites `data-model.md` §5
-  `CurationRecord.subject`, `CurationRecord.gates`, `CurationRecord.verdict`)
-- [ ] T030 [US3] Add the 0-silent-drop gate — every non-written tile has a `CurationRecord` or a
+  `CurationRecord.subject`, `CurationRecord.gates`, `CurationRecord.verdict`) — **landed 2026-12-14:** [receipt](evidence/us2-us3-bounded-2026-12-14.md); `curate_donors` + `curate-donors` CLI verb.
+- [x] T030 [US3] Add the 0-silent-drop gate — every non-written tile has a `CurationRecord` or a
   `TilePairing.reason`, in `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` (cites
-  `data-model.md` §12 invariant 2; SC-004)
-- [ ] T031 [US3] Add curation columns to the manifest writer and assert non-empty `curation_reason`
+  `data-model.md` §12 invariant 2; SC-004) — **landed 2026-12-14:** [receipt](evidence/us2-us3-bounded-2026-12-14.md); `_check_no_silent_drop` + `evaluate_manifest(curation_rows=, pairing_rows=)`.
+- [x] T031 [US3] Add curation columns to the manifest writer and assert non-empty `curation_reason`
   when the verdict is not `accepted`, in `wow-viewer/data-harvester/src/harvester/v317/manifest.py`
-  (cites `data-model.md` §9 `RebuildManifest` rows; [`contracts/rebuild-manifest.md`](contracts/rebuild-manifest.md) §4.2)
-- [ ] T032 [US3] Add tests: known-bad donor rejected with a named reason, known-good donor accepted,
+  (cites `data-model.md` §9 `RebuildManifest` rows; [`contracts/rebuild-manifest.md`](contracts/rebuild-manifest.md) §4.2) — **landed 2026-12-14:** [receipt](evidence/us2-us3-bounded-2026-12-14.md); the C# `DevelopmentRebuildManifest` now writes `missing_chunks`/`donor_chunks`/`estimate_chunks`/`prior_chunks`, and the Python validator already asserts a non-empty reason on a non-accepted verdict.
+- [x] T032 [US3] Add tests: known-bad donor rejected with a named reason, known-good donor accepted,
   gate-unavailable path, 0-silent-drop gate, in
-  `wow-viewer/data-harvester/tests/v317/test_curation.py`
-- [ ] T033 [US3] Receipt: run the curation lane on a real donor set and record accept/reject counts
-  with reasons; write `evidence/us3-curation-2026-12-14.md`
+  `wow-viewer/data-harvester/tests/v317/test_curation.py` — **landed 2026-12-14:** [receipt](evidence/us2-us3-bounded-2026-12-14.md); +2 curation tests, +2 evaluate tests.
+- [x] T033 [US3] Receipt: run the curation lane on a real donor set and record accept/reject counts
+  with reasons; write `evidence/us3-curation-2026-12-14.md` — **landed 2026-12-14:** [receipt](evidence/us2-us3-bounded-2026-12-14.md); `curate` 1 accepted / 0 rejected, `curate-donors` 1 accepted / 0 rejected.
 
 **Checkpoint**: US1–US3 independently functional.
 
@@ -178,25 +215,25 @@ confidence; a rebuild using them matches the real tile within the agreed MAE.
 
 **Purpose**: Determinism, runbook, governance sync.
 
-- [ ] T038 Add the two-run determinism gate (per-file SHA-256 + manifest row equality) to
+- [x] T038 Add the two-run determinism gate (per-file SHA-256 + manifest row equality) to
   `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` and the C# verb (FR-009; cites
-  `data-model.md` §12 invariant 5)
-- [ ] T039 [P] Validate [`quickstart.md`](quickstart.md) end to end on a bounded tile set and correct
-  any command that does not run as written
-- [ ] T040 [P] Frozen-file and boundary check: no reader/writer diffs, no `WorldScene`/`ViewerApp`
+  `data-model.md` §12 invariant 5) — **landed 2026-12-14:** [receipt](evidence/polish-2026-12-14.md); `_check_determinism` compares the full row signature, not just `adt_sha256`.
+- [x] T039 [P] Validate [`quickstart.md`](quickstart.md) end to end on a bounded tile set and correct
+  any command that does not run as written — **landed 2026-12-14:** [receipt](evidence/polish-2026-12-14.md); §1/§4/§5/§6/§7 corrected to the actual CLI.
+- [x] T040 [P] Frozen-file and boundary check: no reader/writer diffs, no `WorldScene`/`ViewerApp`
   members, no source file above ~2,000 lines, no machine-local path in source/tests/docs; record the
-  result in `wow-viewer/specs/317-development-map-rebuild/evidence/frozen-check-2026-12-14.md`
-- [ ] T041 [P] Spec-sync pass: update [`specs/STATUS.md`](../STATUS.md) and
+  result in `wow-viewer/specs/317-development-map-rebuild/evidence/frozen-check-2026-12-14.md` — **landed 2026-12-14:** [frozen check](evidence/frozen-check-2026-12-14.md); all clean.
+- [x] T041 [P] Spec-sync pass: update [`specs/STATUS.md`](../STATUS.md) and
   [`memory-bank/activeContext.md`](../../memory-bank/activeContext.md) with the landed phases and
-  receipts; record any divergence as a dated amendment note
+  receipts; record any divergence as a dated amendment note — **landed 2026-12-14:** [receipt](evidence/polish-2026-12-14.md); STATUS/activeContext/progress updated.
 - [ ] T042 Operator proof: full 1,496-tile rebuild + viewer acceptance (SC-006); write
   `evidence/operator-proof-2026-12-14.md` with the operator's verdict
-- [ ] T043 Add the visual gate to `evaluate.py` — `inspect adt render` hillshade vs the minimap
+- [x] T043 Add the visual gate to `evaluate.py` — `inspect adt render` hillshade vs the minimap
   (SSIM + gradient correlation) plus the VLM `visual_qa` verdict (`contiguous`, `patchwork`, `cliff`,
   `gray`, `confidence`), recorded per tile, in
   `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` (cites `data-model.md` §6
   `ObjectMask.system_prompt_sha256`; [`contracts/objects.md`](contracts/objects.md) §5; research R16;
-  ADR 317 F8)
+  ADR 317 F8) — **landed 2026-12-14:** [receipt](evidence/polish-2026-12-14.md); `ssim`/`gradient_correlation`/`visual_gate`/`evaluate_visual` + `evaluate --render-dir/--minimap-dir/--vlm-verdicts`.
 
 ---
 

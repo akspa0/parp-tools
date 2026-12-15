@@ -40,11 +40,17 @@ Python-side SAM 3.1 with its **text encoder**, driven by the VLM's concept promp
 
 ## 1. Pair minimaps to tiles (FR-001)
 
+The ADT/WDL facts come from the C# `development-tile-inventory` verb (no format parsing in Python):
+
 ```powershell
+dotnet run --project I:\parp\parp-tools\wow-viewer\tools\inspect\WowViewer.Tool.Inspect `
+  -- development-tile-inventory `
+  --base-dir <development> `
+  --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\tile-inventory.json
+
 uv run python scripts/v317_rebuild.py pair `
   --minimap-dir <minimaps> `
-  --base-dir <development> `
-  --wdl <development.wdl> `
+  --inventory I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\tile-inventory.json `
   --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\pairing `
   --apply
 ```
@@ -111,37 +117,56 @@ Bounded smoke path: add `--limit 4`. Higher-detail retry: `--ckpt-name depth_any
 
 ```powershell
 uv run python scripts/v317_rebuild.py curate `
-  --pairing I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\pairing\pairing.parquet `
   --height-index I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\height\height-index.parquet `
+  --height-dir I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\height `
   --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\curation `
   --apply
 ```
 
-## 5. Plan contiguous regions (FR-003)
+Donor-side curation (before a donor can supply a residual):
 
 ```powershell
+uv run python scripts/v317_rebuild.py curate-donors `
+  --donors <donors.json> `
+  --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\curation `
+  --apply
+```
+
+## 5. Detail classes + chunk assignment (FR-003, A3)
+
+```powershell
+uv run python scripts/v317_rebuild.py detail `
+  --minimap-dir <minimaps> `
+  --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\detail `
+  --apply
+
 uv run python scripts/v317_rebuild.py plan-regions `
   --height-index I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\height\height-index.parquet `
   --height-dir I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\height `
   --curation I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\curation\curation.parquet `
   --base-dir <development> `
+  --detail I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\detail\detail.parquet `
+  --pairing I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\pairing\pairing.parquet `
+  --donors <donors.json> `
+  --run-id run-001 `
   --out I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\regions `
   --apply
 ```
 
-Expect `min_extent_chunks >= 4` for every `action == write` row and zero `drop`ped regions that were
-the only region on a tile.
+Writes `assignments.parquet` (256 rows/tile), `patches.parquet` (≥4×4 donor patches) and
+`region-plan.json` (the C# mirror). Expect `missing_chunks == 0` on every tile and every `donor` row
+citing a patch with `min_extent_chunks >= 4` and a matching `detail_class`.
 
 ## 6. Write the map (C#)
 
 ```powershell
 dotnet run --project I:\parp\parp-tools\wow-viewer\tools\inspect\WowViewer.Tool.Inspect `
   -- development-rebuild `
-  --pairing I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\pairing\pairing.parquet `
-  --height-dir I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\height `
-  --regions I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\regions\regions.parquet `
+  --plan-json I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\regions\region-plan.json `
   --base-dir <development> `
   --minimap-dir <minimaps> `
+  --height-dir I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\height `
+  --donors <donors.json> `
   --out I:\parp\parp-tools\wow-viewer\output\exports\development-rebuild\run-001 `
   --manifest I:\parp\parp-tools\wow-viewer\output\exports\development-rebuild\run-001\manifest.parquet `
   --apply
@@ -154,13 +179,16 @@ Bounded first: add `--tiles 0_3,2_3,3_3,3_4,22_14,23_14,38_14,39_14`.
 ```powershell
 uv run python scripts/v317_rebuild.py evaluate `
   --manifest I:\parp\parp-tools\wow-viewer\output\exports\development-rebuild\run-001\manifest.parquet `
-  --base-dir <development> `
+  --assignments I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\regions\assignments.parquet `
+  --patches I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\regions\patches.parquet `
+  --curation I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\curation\curation.parquet `
+  --pairing I:\parp\parp-tools\wow-viewer\output\datasets\development-rebuild\pairing\pairing.parquet `
   --out I:\parp\parp-tools\wow-viewer\output\exports\development-rebuild\run-001\evaluation `
   --apply
 ```
 
-The report must show: 0 isolated regions, every region ≥4×4, 100% MCCV, preserved tiles hash-equal to
-base, MAE ≤ 8 yd on real tiles, 0 silent drops.
+The report must show: `missing_chunks == 0`, every donor chunk ≥4×4 with a matching `detail_class`,
+100% MCCV, preserved tiles hash-equal to base, 0 silent drops.
 
 ## 8. Determinism gate (FR-009)
 

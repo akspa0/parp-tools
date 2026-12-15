@@ -82,3 +82,32 @@ def test_relief_classes():
     assert relief_class_for(flat) == "flat"
     assert relief_class_for(flat + 10.0) == "flat"
     assert relief_class_for(flat + np.linspace(0, 100, 257)[None, :]) == "medium"
+
+
+def test_curate_donors_runs_every_donor(height_field):
+    from harvester.v317.curation import curate_donors
+
+    donors = [
+        {"build": "3_0_1_8303", "map": "Azeroth", "tile_x": 1, "tile_y": 2, "height_257": height_field},
+        {"build": "3_0_1_8303", "map": "Azeroth", "tile_x": 3, "tile_y": 4, "height_257": None},
+    ]
+    records = curate_donors(donors)
+    assert [record.subject for record in records] == [
+        "donor:3_0_1_8303/Azeroth/1_2",
+        "donor:3_0_1_8303/Azeroth/3_4",
+    ]
+    assert records[0].verdict is CurationVerdict.ACCEPTED
+    assert records[1].verdict is CurationVerdict.UNAVAILABLE
+    assert records[1].reason == "height_absent"
+
+
+def test_curate_donors_rejects_bad_donor(height_field):
+    from harvester.v317.curation import curate_donors
+
+    broken = height_field.copy()
+    broken[0, 0] = np.inf
+    records = curate_donors(
+        [{"build": "3_0_1_8303", "map": "Azeroth", "tile_x": 1, "tile_y": 2, "height_257": broken}]
+    )
+    assert records[0].verdict is CurationVerdict.REJECTED
+    assert records[0].reason == "non_finite_height"

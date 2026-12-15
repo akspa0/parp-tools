@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using WowViewer.Core.IO.Maps;
 
 namespace WowViewer.Tool.Inspect;
@@ -14,7 +16,8 @@ internal static class DevelopmentRebuildSupport
 {
     private const string Usage =
         "development-rebuild --plan-json <region-plan.json> --base-dir <development-adt-dir> " +
-        "--minimap-dir <dir> --out <output-dir> [--manifest <manifest.parquet>] " +
+        "--minimap-dir <dir> --height-dir <height-dir> --out <output-dir> " +
+        "[--manifest <manifest.parquet>] [--model-key <key>] [--donors <donors.json>] " +
         "[--tiles x_y,...] [--apply]";
 
     internal sealed record Options(
@@ -23,6 +26,9 @@ internal static class DevelopmentRebuildSupport
         string MinimapDir,
         string OutDir,
         string? Manifest,
+        string? HeightDir,
+        string ModelKey,
+        string? Donors,
         IReadOnlyList<(int X, int Y)>? Tiles,
         bool Apply);
 
@@ -35,6 +41,7 @@ internal static class DevelopmentRebuildSupport
             return 2;
         }
 
+        DateTime startedUtc = DateTime.UtcNow;
         try
         {
             RegionPlan plan = RegionPlan.Load(options!.PlanJson);
@@ -75,18 +82,22 @@ internal static class DevelopmentRebuildSupport
             }
 
             var writeOptions = new RebuildWriteOptions(
-                options.BaseDir, options.MinimapDir, options.OutDir, options.Manifest);
-            int written = 0;
+                options.BaseDir, options.MinimapDir, options.OutDir, options.Manifest, options.HeightDir,
+                LoadDonorProvider(options.Donors));
+            var results = new List<TileWriteResult>();
             foreach ((int x, int y) in tiles)
             {
                 TileWriteResult result = ContiguousRegionWriter.WriteTile(plan, x, y, writeOptions);
-                written++;
+                results.Add(result);
                 Console.WriteLine(
                     $"  {x}_{y}: {result.Action} chunks={result.ChunksWritten} " +
                     $"missing={result.MissingChunks} mccv={result.Mccv}");
             }
 
-            Console.WriteLine($"development-rebuild: written={written}");
+            CopyMapContainers(options.BaseDir, options.OutDir);
+            WriteManifest(plan, results, options, startedUtc);
+
+            Console.WriteLine($"development-rebuild: written={results.Count}");
             return 0;
         }
         catch (NotSupportedException ex)
@@ -102,6 +113,85 @@ internal static class DevelopmentRebuildSupport
         }
     }
 
+    private static void CopyMapContainers(string baseDir, string outDir)
+    {
+        foreach (string name in new[] { "development.wdt", "development.wdl" })
+        {
+            string source = Path.Combine(baseDir, name);
+            if (File.Exists(source))
+                File.Copy(source, Path.Combine(outDir, name), overwrite: true);
+        }
+    }
+
+    private static void WriteManifest(
+        RegionPlan plan,
+        IReadOnlyList<TileWriteResult> results,
+        Options options,
+        DateTime startedUtc)
+    {
+        var rows = new List<RebuildManifestRow>(results.Count);
+        foreach (TileWriteResult result in results)
+        {
+            List<ChunkAssignment> assignments = plan.Assignments
+                .Where(a => a.TileX == result.TileX && a.TileY == result.TileY)
+                .ToList();
+            float confidence = assignments.Count == 0
+                ? 0f
+                : assignments.Average(a => a.Confidence);
+            string source = result.Action == "preserved"
+                ? "base"
+                : result.DonorChunks > 0 ? "donor"
+                : result.EstimateChunks > 0 ? "depth"
+                : "prior";
+            rows.Add(new RebuildManifestRow(
+                result.TileX, result.TileY, result.Action, null, source,
+                options.ModelKey, confidence, "accepted", "", "unavailable",
+                result.ChunksWritten, result.MissingChunks, result.DonorChunks,
+                result.EstimateChunks, result.PriorChunks, result.SeamMaxErrorYd, result.Mccv,
+                result.Textures, result.AdtSha256, result.BaseSha256));
+        }
+
+        string manifestPath = string.IsNullOrWhiteSpace(options.Manifest)
+            ? Path.Combine(options.OutDir, "manifest.parquet")
+            : options.Manifest!;
+        DevelopmentRebuildManifest.WriteManifestParquet(manifestPath, rows);
+
+        var counts = new Dictionary<string, int>
+        {
+            ["paired"] = results.Count,
+            ["estimated"] = results.Count,
+            ["curated"] = results.Count,
+            ["regions"] = 0,
+            ["written"] = results.Count(r => r.Action == "rebuilt"),
+            ["preserved"] = results.Count(r => r.Action == "preserved"),
+            ["skipped"] = results.Count(r => r.Action == "skipped"),
+            ["rejected"] = 0,
+        };
+        var header = new RebuildRunHeader(
+            DevelopmentRebuildManifest.NewRunId(),
+            startedUtc.ToString("O"),
+            DateTime.UtcNow.ToString("O"),
+            DevelopmentRebuildManifest.DirectoryFingerprint(options.MinimapDir),
+            DevelopmentRebuildManifest.DirectoryFingerprint(options.BaseDir),
+            "",
+            options.ModelKey,
+            null,
+            typeof(DevelopmentRebuildSupport).Assembly.GetName().Version?.ToString() ?? "unknown",
+            new Dictionary<string, string>
+            {
+                ["plan_json"] = options.PlanJson,
+                ["base_dir"] = options.BaseDir,
+                ["minimap_dir"] = options.MinimapDir,
+                ["height_dir"] = options.HeightDir ?? "",
+                ["out"] = options.OutDir,
+                ["tiles"] = options.Tiles is null
+                    ? ""
+                    : string.Join(",", options.Tiles.Select(t => $"{t.X}_{t.Y}")),
+            },
+            counts);
+        DevelopmentRebuildManifest.WriteRunJson(Path.Combine(options.OutDir, "run.json"), header);
+    }
+
     internal static bool TryParseArgs(string[] args, out Options? options, out string? error)
     {
         options = null;
@@ -111,6 +201,9 @@ internal static class DevelopmentRebuildSupport
         string? minimapDir = null;
         string? outDir = null;
         string? manifest = null;
+        string? heightDir = null;
+        string? donors = null;
+        string modelKey = "depthanything-v2-comfyui@depth_anything_v2_vitl";
         List<(int X, int Y)>? tiles = null;
         bool apply = false;
 
@@ -134,6 +227,15 @@ internal static class DevelopmentRebuildSupport
                 case "--manifest":
                     manifest = Next(args, ref i);
                     break;
+                case "--height-dir":
+                    heightDir = Next(args, ref i);
+                    break;
+                case "--donors":
+                    donors = Next(args, ref i);
+                    break;
+                case "--model-key":
+                    modelKey = Next(args, ref i) ?? modelKey;
+                    break;
                 case "--tiles":
                     tiles = ParseTiles(Next(args, ref i));
                     break;
@@ -153,8 +255,59 @@ internal static class DevelopmentRebuildSupport
             return false;
         }
 
-        options = new Options(planJson!, baseDir!, minimapDir!, outDir!, manifest, tiles, apply);
+        options = new Options(
+            planJson!, baseDir!, minimapDir!, outDir!, manifest, heightDir, modelKey, donors, tiles,
+            apply);
         return true;
+    }
+
+    private sealed record DonorLedgerDto(
+        [property: JsonPropertyName("donors")] List<DonorDto> Donors);
+
+    private sealed record DonorDto(
+        [property: JsonPropertyName("build")] string Build,
+        [property: JsonPropertyName("map")] string Map,
+        [property: JsonPropertyName("tile_x")] int TileX,
+        [property: JsonPropertyName("tile_y")] int TileY,
+        [property: JsonPropertyName("height")] List<List<float>>? Height);
+
+    /// <summary>
+    /// Load the donor ledger JSON and return a provider that maps a donor assignment's tile ref
+    /// (<c>build/map/x_y</c>) to its 257x257 height field. A missing ledger or field returns null,
+    /// so the writer falls back to the target estimate for that chunk.
+    /// </summary>
+    private static DonorHeightProvider? LoadDonorProvider(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+        DonorLedgerDto? ledger = JsonSerializer.Deserialize<DonorLedgerDto>(File.ReadAllText(path));
+        if (ledger?.Donors is null)
+            return null;
+        var fields = new Dictionary<string, float[,]>(StringComparer.Ordinal);
+        foreach (DonorDto donor in ledger.Donors)
+        {
+            if (donor.Height is null || donor.Height.Count != 257)
+                continue;
+            var field = new float[257, 257];
+            for (int y = 0; y < 257; y++)
+            {
+                List<float> row = donor.Height[y];
+                if (row.Count != 257)
+                    continue;
+                for (int x = 0; x < 257; x++)
+                    field[y, x] = row[x];
+            }
+            fields[$"{donor.Build}/{donor.Map}/{donor.TileX}_{donor.TileY}"] = field;
+        }
+        return assignment =>
+        {
+            string? donorRef = assignment.DonorRef;
+            if (string.IsNullOrWhiteSpace(donorRef))
+                return null;
+            int slash = donorRef.LastIndexOf('/');
+            string tileRef = slash < 0 ? donorRef : donorRef[..slash];
+            return fields.TryGetValue(tileRef, out float[,]? field) ? field : null;
+        };
     }
 
     private static string? Next(string[] args, ref int index)

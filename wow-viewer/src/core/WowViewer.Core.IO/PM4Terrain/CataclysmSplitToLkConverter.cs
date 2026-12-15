@@ -50,7 +50,12 @@ public static class CataclysmSplitToLkConverter
         // Terrain base via the proven split->LK merge. tex0Bytes is passed so MCCV carried only by
         // the texture companion is preserved; obj0Bytes is deliberately NOT passed here because
         // objects are rebuilt below through AdtPlacementReader (which resolves MMID/MWID XIDs).
-        LkAdtData baseAdt = LkAdtReader.Read(rootBytes, tex0Bytes, null, family.TileX, family.TileY);
+        // A headerless _tex0 MCNK (Cata+/MoP split layout: sub-chunks start at offset 0, no 128-byte
+        // header) cannot go through LkAdtReader's header-based MCNK read - garbage header fields
+        // overflow offsets on real tiles (development_1_0). Its layers/alpha/shadow are rebuilt
+        // from AdtTextureReader below anyway, so the merge is skipped for that layout.
+        byte[]? tex0ForMerge = tex0Bytes is null || HasHeaderlessMcnk(tex0Bytes) ? null : tex0Bytes;
+        LkAdtData baseAdt = LkAdtReader.Read(rootBytes, tex0ForMerge, null, family.TileX, family.TileY);
 
         // Objects from _obj0: name tables, placements and per-chunk MCRF refs by position.
         if (!string.IsNullOrWhiteSpace(family.Obj0Path) && File.Exists(family.Obj0Path))
@@ -115,6 +120,32 @@ public static class CataclysmSplitToLkConverter
 
     private static byte[]? ReadOptional(string? path)
         => !string.IsNullOrWhiteSpace(path) && File.Exists(path) ? File.ReadAllBytes(path) : null;
+
+    /// <summary>
+    /// True when any top-level MCNK payload in the buffer is a headerless sub-chunk stream (its
+    /// first bytes are a sub-chunk FourCC such as MCLY/MCAL/MCSH instead of an MCNK header).
+    /// </summary>
+    private static bool HasHeaderlessMcnk(byte[] bytes)
+    {
+        int pos = 0;
+        while (pos + 8 <= bytes.Length)
+        {
+            string tag = System.Text.Encoding.ASCII.GetString(bytes, pos, 4);
+            int size = BitConverter.ToInt32(bytes, pos + 4);
+            if (size < 0 || pos + 8 + size > bytes.Length)
+                return false;
+            if (tag is "MCNK" or "KNCM")
+            {
+                // Detection needs the first eight bytes only (FourCC + declared size).
+                byte[] head = new byte[Math.Min(size, 8)];
+                Buffer.BlockCopy(bytes, pos + 8, head, 0, head.Length);
+                if (WowViewer.Core.IO.Lk.Mcnk.IsHeaderlessSubchunkStream(head))
+                    return true;
+            }
+            pos += 8 + size;
+        }
+        return false;
+    }
 
     /// <summary>
     /// Rebuilds each chunk's MCLY/MCAL/MCSH from the decoded Cataclysm texture file. Every chunk in

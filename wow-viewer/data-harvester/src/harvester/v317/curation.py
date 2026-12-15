@@ -14,7 +14,7 @@ gate is recorded ``unavailable`` and does not block the subject.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -208,6 +208,46 @@ def curate_donor(
 ) -> CurationRecord:
     subject = f"donor:{build}/{map_name}/{tile_x}_{tile_y}"
     return curate_height_field(height, subject=subject, normals=normals, flags=flags)
+
+
+def curate_donors(
+    donors: Iterable[dict[str, Any]],
+    *,
+    normals_by_subject: Mapping[str, Any] | None = None,
+    flags_by_subject: Mapping[str, dict[str, Any]] | None = None,
+) -> list[CurationRecord]:
+    """Run the gates on every donor tile before it can supply a residual (T029).
+
+    A donor without a height field is recorded ``unavailable`` with a named reason, never
+    silently skipped.
+    """
+    normals_by_subject = normals_by_subject or {}
+    flags_by_subject = flags_by_subject or {}
+    records: list[CurationRecord] = []
+    for donor in donors:
+        subject = (
+            f"donor:{donor['build']}/{donor['map']}/"
+            f"{int(donor['tile_x'])}_{int(donor['tile_y'])}"
+        )
+        height = donor.get("height_257")
+        if height is None:
+            record = CurationRecord(
+                subject=subject,
+                verdict=CurationVerdict.UNAVAILABLE,
+                reason="height_absent",
+            )
+            validate_record(record)
+            records.append(record)
+            continue
+        records.append(
+            curate_height_field(
+                height,
+                subject=subject,
+                normals=normals_by_subject.get(subject),
+                flags=flags_by_subject.get(subject),
+            )
+        )
+    return records
 
 
 def validate_record(record: CurationRecord) -> None:

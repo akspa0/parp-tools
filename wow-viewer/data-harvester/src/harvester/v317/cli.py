@@ -13,11 +13,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .curation import curate_height_field, write_curation
-from .evaluate import evaluate_manifest, write_report
+from .curation import curate_donors, curate_height_field, read_curation, write_curation
+from .detail import build_detail
+from .evaluate import evaluate_manifest, evaluate_region_plan, write_report
 from .heightio import read_height_index, read_height_npz
 from .manifest import read_manifest
-from .pairing import build_pairing
+from .pairing import build_pairing, read_pairing
+from .regions import build_region_plan, load_donors
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -54,33 +56,106 @@ def _cmd_objects(args: argparse.Namespace) -> int:
 
 def _cmd_estimate(args: argparse.Namespace) -> int:
     from .comfy import ComfyClient, load_workflow
-    from .wdl_helper import run_wdl_stage
 
-    if args.stage != "wdl":
-        return _not_implemented("estimate --stage height", "T013b")
     client = ComfyClient(args.comfyui_url)
     workflow = load_workflow(args.workflow)
-    summary = run_wdl_stage(
-        args.pairing,
-        args.minimap_dir,
-        client,
-        workflow,
-        ckpt_name=args.ckpt_name,
-        resolution=args.resolution,
-        out_dir=args.out,
-        apply=args.apply,
-        limit=args.limit,
-    )
+    if args.stage == "wdl":
+        from .wdl_helper import run_wdl_stage
+
+        summary = run_wdl_stage(
+            args.pairing,
+            args.minimap_dir,
+            client,
+            workflow,
+            ckpt_name=args.ckpt_name,
+            resolution=args.resolution,
+            out_dir=args.out,
+            apply=args.apply,
+            limit=args.limit,
+        )
+    else:
+        from .estimate import HeightStageError, run_height_stage
+        from .inpaint import DEFAULT_INPAINT_PROMPT
+
+        inpaint_workflow = (
+            load_workflow(args.inpaint_workflow) if args.inpaint_workflow else None
+        )
+        try:
+            summary = run_height_stage(
+                args.pairing,
+                args.minimap_dir,
+                client,
+                workflow,
+                ckpt_name=args.ckpt_name,
+                resolution=args.resolution,
+                out_dir=args.out,
+                apply=args.apply,
+                limit=args.limit,
+                workers=args.workers,
+                object_masks_dir=args.object_masks or None,
+                inpaint_workflow=inpaint_workflow,
+                inpaint_prompt=args.inpaint_prompt or DEFAULT_INPAINT_PROMPT,
+            )
+        except HeightStageError as error:
+            print(f"estimate: {error}", file=sys.stderr)
+            return EXIT_USAGE
     _emit(summary)
     return EXIT_OK if summary["failed"] == 0 else EXIT_FAILED
 
 
+def _cmd_detail(args: argparse.Namespace) -> int:
+    summary = build_detail(args.minimap_dir, args.out, apply=args.apply)
+    _emit(summary)
+    return EXIT_OK
+
+
 def _cmd_plan_regions(args: argparse.Namespace) -> int:
-    return _not_implemented("plan-regions", "T024")
+    donors = load_donors(args.donors) if args.donors else None
+    summary = build_region_plan(
+        args.height_index,
+        args.height_dir,
+        args.curation,
+        args.out,
+        apply=args.apply,
+        base_dir=args.base_dir,
+        pairing_path=args.pairing or None,
+        detail_path=args.detail or None,
+        donors=donors,
+        run_id=args.run_id,
+    )
+    _emit(summary)
+    return EXIT_OK if not summary["skipped"] else EXIT_FAILED
 
 
 def _cmd_corpus(args: argparse.Namespace) -> int:
     return _not_implemented("corpus", "T035")
+
+
+def _cmd_curate_donors(args: argparse.Namespace) -> int:
+    donors = load_donors(args.donors)
+    records = curate_donors(
+        [
+            {
+                "build": donor.build,
+                "map": donor.map_name,
+                "tile_x": donor.tile_x,
+                "tile_y": donor.tile_y,
+                "height_257": donor.height_257,
+            }
+            for donor in donors
+        ]
+    )
+    summary = {
+        "donors": len(records),
+        "accepted": sum(1 for record in records if str(record.verdict) == "accepted"),
+        "rejected": sum(1 for record in records if str(record.verdict) == "rejected"),
+        "unavailable": sum(1 for record in records if str(record.verdict) == "unavailable"),
+        "dry_run": not args.apply,
+    }
+    if args.apply:
+        write_curation(Path(args.out) / "donor-curation.parquet", records)
+    _emit(summary)
+    return EXIT_OK if summary["rejected"] == 0 else EXIT_FAILED
 
 
 def _cmd_curate(args: argparse.Namespace) -> int:
@@ -113,7 +188,30 @@ def _cmd_curate(args: argparse.Namespace) -> int:
 def _cmd_evaluate(args: argparse.Namespace) -> int:
     rows = read_manifest(args.manifest)
     second = read_manifest(args.second_manifest) if args.second_manifest else None
-    report = evaluate_manifest(rows, second_rows=second)
+    curation = read_curation(args.curation) if args.curation else None
+    pairing = read_pairing(args.pairing) if args.pairing else None
+    report = evaluate_manifest(
+        rows, second_rows=second, curation_rows=curation, pairing_rows=pairing
+    )
+    if args.assignments and args.patches:
+        from .regions import read_assignments, read_patches
+
+        plan_report = evaluate_region_plan(
+            read_assignments(args.assignments), read_patches(args.patches)
+        )
+        report.checks.extend(plan_report.checks)
+    if args.render_dir and args.minimap_dir:
+        from .evaluate import evaluate_visual
+
+        vlm = (
+            json.loads(Path(args.vlm_verdicts).read_text(encoding="utf-8"))
+            if args.vlm_verdicts
+            else None
+        )
+        visual_report = evaluate_visual(
+            rows, args.render_dir, args.minimap_dir, vlm_verdicts=vlm
+        )
+        report.checks.extend(visual_report.checks)
     if args.apply:
         write_report(Path(args.out) / "evaluation.json", report)
     _emit(report.to_dict())
@@ -151,10 +249,15 @@ def build_parser() -> argparse.ArgumentParser:
     estimate.add_argument("--object-masks", default="")
     estimate.add_argument("--comfyui-url", default=DEFAULT_COMFYUI_URL)
     estimate.add_argument("--workflow", default="workflows/depthanything_v2.json")
+    estimate.add_argument(
+        "--inpaint-workflow", default="workflows/qwen_image_2_1_inpaint.json"
+    )
+    estimate.add_argument("--inpaint-prompt", default="")
     estimate.add_argument("--ckpt-name", default="depth_anything_v2_vitl.pth")
     estimate.add_argument("--resolution", type=int, default=512)
     estimate.add_argument("--stage", choices=("wdl", "height"), default="height")
     estimate.add_argument("--limit", type=int, default=None)
+    estimate.add_argument("--workers", type=int, default=8)
     estimate.add_argument("--out", required=True)
     estimate.add_argument("--apply", action="store_true")
     estimate.set_defaults(func=_cmd_estimate)
@@ -166,12 +269,27 @@ def build_parser() -> argparse.ArgumentParser:
     curate.add_argument("--apply", action="store_true")
     curate.set_defaults(func=_cmd_curate)
 
+    curate_donors = sub.add_parser("curate-donors", help="donor-side curation gates (FR-005)")
+    curate_donors.add_argument("--donors", required=True)
+    curate_donors.add_argument("--out", required=True)
+    curate_donors.add_argument("--apply", action="store_true")
+    curate_donors.set_defaults(func=_cmd_curate_donors)
+
+    detail = sub.add_parser("detail", help="per-chunk detail class (FR-003, A3)")
+    detail.add_argument("--minimap-dir", required=True)
+    detail.add_argument("--out", required=True)
+    detail.add_argument("--apply", action="store_true")
+    detail.set_defaults(func=_cmd_detail)
+
     regions = sub.add_parser("plan-regions", help="chunk assignment + donor patches (FR-003)")
     regions.add_argument("--height-index", required=True)
     regions.add_argument("--height-dir", required=True)
     regions.add_argument("--curation", required=True)
     regions.add_argument("--base-dir", required=True)
     regions.add_argument("--detail", default="")
+    regions.add_argument("--pairing", default="")
+    regions.add_argument("--donors", default="")
+    regions.add_argument("--run-id", default="run")
     regions.add_argument("--out", required=True)
     regions.add_argument("--apply", action="store_true")
     regions.set_defaults(func=_cmd_plan_regions)
@@ -186,6 +304,13 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate = sub.add_parser("evaluate", help="SC-001..SC-005 gates")
     evaluate.add_argument("--manifest", required=True)
     evaluate.add_argument("--second-manifest", default="")
+    evaluate.add_argument("--assignments", default="")
+    evaluate.add_argument("--patches", default="")
+    evaluate.add_argument("--curation", default="")
+    evaluate.add_argument("--pairing", default="")
+    evaluate.add_argument("--render-dir", default="")
+    evaluate.add_argument("--minimap-dir", default="")
+    evaluate.add_argument("--vlm-verdicts", default="")
     evaluate.add_argument("--out", required=True)
     evaluate.add_argument("--apply", action="store_true")
     evaluate.set_defaults(func=_cmd_evaluate)

@@ -20,6 +20,7 @@ from harvester.v60.wdl_normal_refiner import (
 )
 from harvester.v60.wdl_refiner import refine_heightmap
 
+from .calibration import fit_calibration
 from .heightio import GRID
 
 DEPTH_PRIOR_WEIGHT = 0.25
@@ -87,8 +88,15 @@ def fuse_height(
     depth_prior: Any,
     outer: Any,
     inner: Any,
+    *,
+    calibration: dict[str, Any] | None = None,
 ) -> FusedHeight:
-    """Fuse analytic normals with the depth prior and solve the anchored height field."""
+    """Fuse analytic normals with the depth prior and solve the anchored height field.
+
+    ``depth_prior`` is already in yards (the caller applies the per-tile affine
+    calibration first). ``calibration`` is the record to carry into the output;
+    its ``anchor_max_error`` is overwritten with the solved value.
+    """
     normal_field = np.asarray(normals, dtype=np.float64)
     if normal_field.shape != (GRID, GRID, 3):
         raise EstimatorError(f"normals must be ({GRID}, {GRID}, 3), got {normal_field.shape}")
@@ -114,13 +122,9 @@ def fuse_height(
     relief = float(fan.max() - fan.min())
     residual = np.abs(height.astype(np.float64) - fan)
     confidence = np.clip(1.0 - residual / (relief + 1e-6), 0.0, 1.0).astype(np.float32)
-    calibration = {
-        "kind": "anchors",
-        "a": 1.0,
-        "b": 0.0,
-        "anchor_max_error": float(result.anchor_max_error_yd),
-    }
-    return FusedHeight(height, confidence, float(result.anchor_max_error_yd), calibration)
+    record = dict(calibration) if calibration else {"kind": "anchors", "a": 1.0, "b": 0.0}
+    record["anchor_max_error"] = float(result.anchor_max_error_yd)
+    return FusedHeight(height, confidence, float(result.anchor_max_error_yd), record)
 
 
 def estimate_tile(
@@ -129,7 +133,15 @@ def estimate_tile(
     outer: Any,
     inner: Any,
 ) -> FusedHeight:
-    """Full Phase 2b estimate for one tile."""
+    """Full Phase 2b estimate for one tile.
+
+    The relative depth map is calibrated to yards against the 545 WDL anchors
+    before it becomes the low-frequency prior (contracts/height-estimate.md §3.4).
+    Object-mask inpainting happens upstream in ``run_height_stage`` so the depth
+    map is estimated from the cleaned minimap.
+    """
     normals = minimap_normals_257(minimap_rgb)
     prior = depth_prior_257(depth_map)
-    return fuse_height(normals, prior, outer, inner)
+    calibration = fit_calibration(prior, outer, inner)
+    calibrated = calibration.apply(prior)
+    return fuse_height(normals, calibrated, outer, inner, calibration=calibration.to_dict())

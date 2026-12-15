@@ -121,10 +121,11 @@ def build_pairing(
         tile_x, tile_y = key
         minimap = minimaps.get(key)
         adt = inventory.get(key)
+        adt_present = adt is not None and bool(adt.get("adtPath"))
         minimap_sha = file_sha256(minimap) if minimap is not None else None
         span = float(adt["terrainSpanYd"]) if adt is not None else 0.0
-        has_real = span >= MIN_REAL_TERRAIN_SPAN_YD
-        if minimap is not None and adt is not None:
+        has_real = adt_present and span >= MIN_REAL_TERRAIN_SPAN_YD
+        if minimap is not None and adt_present:
             status, reason = PAIRED, None
         elif minimap is not None:
             status, reason = MINIMAP_ONLY, "no_adt"
@@ -136,8 +137,8 @@ def build_pairing(
                 tile_y=tile_y,
                 minimap_path=minimap.name if minimap is not None else None,
                 minimap_sha256=minimap_sha,
-                adt_path=str(adt["adtPath"]) if adt is not None else None,
-                adt_sha256=str(adt["adtSha256"]) if adt is not None else None,
+                adt_path=str(adt["adtPath"]) if adt_present else None,
+                adt_sha256=str(adt["adtSha256"]) if adt_present else None,
                 has_real_terrain=has_real,
                 terrain_span_yd=span,
                 wdl_outer_17=list(adt["wdlOuter17"]) if adt and adt.get("wdlOuter17") else None,

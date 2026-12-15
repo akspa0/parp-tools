@@ -72,8 +72,77 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
   **T013 landed 2026-12-14** — [receipt](../specs/317-development-map-rebuild/evidence/t013-comfy-wdl-helper-2026-12-14.md):
   `comfy.py` + `workflows/depthanything_v2.json` + `wdl_helper.py` (Phase 2a) + `depth_model.py`
   (Phase 2b fused estimator); `pytest tests/v317` 56/56 and a live ComfyUI depth run
-  `(512, 512) float32 0.0 1.0`. **Next bounded step:** T013b — wire `estimate --stage height` to write
-  `height/<x>_<y>.npz` per tile, then T014 calibration and T015 prior fusion.
+  `(512, 512) float32 0.0 1.0`. **T013b + T014 + T015 landed 2026-12-14** —
+  [receipt](../specs/317-development-map-rebuild/evidence/t013b-t014-t015-height-stage-2026-12-14.md):
+  `estimate --stage height` writes `height/<x>_<y>.npz` + `height-index.parquet` and refuses a run
+  without `wdl-estimate.parquet`; `calibration.py` fits `z = a·d + b` against the 545 WDL anchors with
+  a `profile` fallback; `prior.py` does `refine_heightmap` → optional donor residual → exact
+  `restore_anchors`. `pytest tests/v317` 71/71, ruff clean. **T016/T017 partial landed 2026-12-14** —
+  [receipt](../specs/317-development-map-rebuild/evidence/t016-t017-mask-consumption-2026-12-14.md):
+  `objects.py` mask IO + `masked_fraction` + `mask_implausible` gate, `inpaint.py` ComfyUI hook +
+  `multiscale_laplacian_inpaint` fallback, and mask consumption in `run_height_stage` (minimap
+  inpainted before depth; real `mask_256` written, `masked_fraction` recorded). The inpaint workflow is
+  `workflows/qwen_image_2_1_inpaint.json` — **qwen-image-2.1** (`TextEncodeQwenImage21` +
+  `QwenImage21Cache` + `ImageCompositeMasked`), not qwen-image-edit. `pytest tests/v317` 87/87, ruff
+  clean. **Live smoke 2026-12-14:** qwen-image-2.1 inpaint on a real 256×256 minimap returned
+  `path: comfyui` (composite diff inside mask 8.276 vs outside 0.652), and the end-to-end height stage
+  ran `ok 1 / failed 0`, `anchor_max_error 0.0`, `height_257 (257,257)` range `-26.32…171.59` yd,
+  `calibration_kind anchors`, `masked_fraction 0.25` (`scripts/v317_inpaint_smoke.py`,
+  `scripts/v317_height_smoke.py`; artifacts under `output/tmp/`). **T018/T019 landed 2026-12-14** —
+  [receipt](../specs/317-development-map-rebuild/evidence/t018-t019-writer-2026-12-14.md): new
+  `HeightNpzReader` reads the Python `height_257` NPZ; `ContiguousRegionWriter.WriteTile` byte-copies a
+  preserved tile and writes all 256 chunks + bakes MCCV for a rebuilt tile; `development-rebuild`
+  gained `--height-dir`. Focused `dotnet test` 10/10, tool build 0 errors; bounded real run
+  `0_0: rebuilt chunks=256 missing=0 mccv=True`, `adt validate passed=1 FAILED=0` (256 MCNK).
+  **T020 landed 2026-12-14** — [receipt](../specs/317-development-map-rebuild/evidence/t020-manifest-2026-12-14.md):
+  `development-rebuild` copies `development.wdt`/`development.wdl` and writes `run.json` +
+  `manifest.parquet` (contract §3 columns); focused `dotnet test` 14/14, tool build 0 errors; real
+  output has all five files and the manifest reads back `rows 1`, `action=rebuilt`,
+  `chunks_written=256`, `mccv=True`. Curation/mask columns are defaults (`accepted`/`unavailable`)
+  until those ledgers are wired. **T021/T022 landed 2026-12-14** —
+  [receipt](../specs/317-development-map-rebuild/evidence/us1-bounded-2026-12-14.md): US1 tests across
+  the slices (`pytest tests/v317` 87/87, focused `dotnet test` 14/14); bounded real pipeline on a real
+  tile: `pair` 2/2 → WDL `mae_mean 15.17 yd` → height `ok 2 / anchor_max_error 0.0` → `curate` 2
+  accepted → `development-rebuild` `0_0: rebuilt chunks=256 mccv=True` → `adt validate passed=1
+  FAILED=0`; preserved run `adt_sha256 == base_sha256`. The minimap is synthesized, so the `0_0` MAE
+  (24.77 yd) is not a real-tile accuracy claim; the blank-tile case is unit-proven. **T023/T024 landed
+  2026-12-14** — [receipt](../specs/317-development-map-rebuild/evidence/us2-detail-regions-2026-12-14.md):
+  `detail.py` (shadow-stripped minimap + optional MCAL/MCLY/MPRR evidence → per-chunk `detail_class`
+  0–3, `detail.parquet`, `detail` verb) and `regions.py` (4-connected ≥4×4 donor-patch discovery,
+  full 256-chunk assignment, per-chunk Z fit, `assignments.parquet` + `patches.parquet` +
+  `region-plan.json`, `plan-regions` verb). **T025/T026 landed 2026-12-14** —
+  [receipt](../specs/317-development-map-rebuild/evidence/us2-writer-blend-gates-2026-12-14.md):
+  `ContiguousRegionWriter` now builds a per-chunk lattice (donor 17×17 paste with D4 transform + Z fit)
+  and applies the last-8-cell perimeter blend before the proven MCVT/MCNR writer; `evaluate.py` gained
+  `evaluate_region_plan` (coverage, patch extent, detail agreement) wired into the `evaluate` verb.
+  `pytest tests/v317` 111/111, focused `dotnet test` 13/13, tool build 0 errors, ruff clean. **T028 +
+  US3 (T029–T033) landed 2026-12-14** — [receipt](../specs/317-development-map-rebuild/evidence/us2-us3-bounded-2026-12-14.md):
+  bounded real pipeline on a real LK base + a synthetic self-donor ledger (223 donor / 33 estimate
+  chunks, 2 patches): `chunks=256 missing=0 mccv=True`, `adt validate FAILED=0`, two-run SHA-256
+  identical, all 10 evaluate checks pass; `curate_donors` + `curate-donors` verb, `_check_no_silent_drop`,
+  and the C# manifest now writes `missing_chunks`/`donor_chunks`/`estimate_chunks`/`prior_chunks`.
+  `pytest tests/v317` 115/115, ruff clean, tool + test builds 0 errors. **Polish (T038–T041, T043)
+  landed 2026-12-14** — [receipt](../specs/317-development-map-rebuild/evidence/polish-2026-12-14.md):
+  determinism now compares the full manifest row signature; the quickstart §1/§4/§5/§6/§7 is corrected
+  to the actual CLI; the frozen check is clean (no reader/writer diff, max file 501 lines, no
+  machine-local paths); the visual gate (`ssim`/`gradient_correlation`/`visual_gate`/`evaluate_visual`)
+  is wired into `evaluate --render-dir/--minimap-dir/--vlm-verdicts`. **Whole-corpus real-data pipeline
+  + valid-LK fix 2026-12-14** — [receipt](../specs/317-development-map-rebuild/evidence/us2-real-pipeline-2026-12-14.md):
+  base is the real **`test_data/original_development/World/Maps/development`** map (466 root ADTs +
+  `_tex0`/`_obj0` split siblings, 1,496 tiles with WDL, 271 real terrain), 2,132 real minimaps from the
+  3.3.5 client MPQ, real pairing (362 paired + 1,770 minimap-only), live ComfyUI depth (1,496 tiles,
+  1,489 ok / 7 failed, WDL MAE 33.24 yd mean / 355.58 max), real height (`anchor_max_error 0.0`,
+  1,489 ok), curation 1,444 accepted / 45 rejected, detail 2,132 tiles, real archive donor
+  (`0_5_3_3368/Azeroth/0_0`), plan 1,444 tiles / 72,348 donor / 227,940 estimate / 69,376 preserved /
+  6 patches, rebuild **1,444 tiles (271 preserved + 1,173 rebuilt, 0 failures)**.
+  **`WriteTile` now normalises a Cataclysm split base to a monolithic LK v18 ADT before patching**
+  (`CataclysmSplitToLkConverter` → `LkAdtWriter`, `HasHeaderlessMcnk` guard for headerless `_tex0`
+  MCNKs, no split siblings emitted), so **1,444/1,444 outputs are valid LK ADTs (`MCIN`) with 0
+  siblings**; `adt validate files=1444 passed=1444 FAILED=0`, all 10 evaluate checks pass, two-run
+  determinism 1,444/1,444 identical. `pytest tests/v317` 122/122, ruff clean, focused `dotnet test`
+  28/28. **Remaining:** T042 (viewer acceptance, operator-owned) and US4 (T034–T037 brush library +
+  visual minimap model, P3). The WDL MAE (33.24 yd) is far above the 8 yd SC-003 threshold — a real
+  measurement, not a pass. No viewer proof.
   [Plan](../specs/317-development-map-rebuild/plan.md) · [research](../specs/317-development-map-rebuild/research.md) ·
   [data-model](../specs/317-development-map-rebuild/data-model.md) · [contracts](../specs/317-development-map-rebuild/contracts/) ·
   [quickstart](../specs/317-development-map-rebuild/quickstart.md) ·
