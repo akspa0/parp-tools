@@ -12,7 +12,7 @@
 
 - [x] T004 Implement `TrainingSample` and `WdlLattice` validation in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` citing `data-model.md` `TrainingSample.tile_id`, `TrainingSample.source_digest`, `TrainingSample.wdl_outer_17`, `TrainingSample.wdl_inner_16`, `TrainingSample.target_height_257`, `TrainingSample.rejection_reason`.
 - [x] T005 Implement `DepthPrior` attach-by-hash and `absent` state in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` citing `data-model.md` `DepthPrior` and `TrainingSample.depth_status`; no depth regeneration, per [research.md](research.md) R1.
-- [ ] T006 Implement `ModelIdentity` record and `HeightField` validation (finite, world bounds, anchors exact, Laplacian bound) in `wow-viewer/data-harvester/src/harvester/v318/model.py` citing `data-model.md` `ModelIdentity` and `HeightField`.
+- [x] T006 Implement `ModelIdentity` record and `HeightField` validation (finite, world bounds, anchors exact, Laplacian bound) in `wow-viewer/data-harvester/src/harvester/v318/model.py` citing `data-model.md` `ModelIdentity` and `HeightField`.
 - [ ] T007 Implement `DonorPatch` and `TextureLayer` records in `wow-viewer/src/core/WowViewer.Core.IO/Maps/DevelopmentRefinerApplySupport.cs` (new) citing `data-model.md` `DonorPatch` and `TextureLayer`.
 
 ## Phase 3: User Story 1 — Clean paired corpus (Priority: P1)
@@ -30,11 +30,11 @@
 **Goal**: Train a v7-lineage model at native resolution that predicts the height field (or a residual on the WDL fan) from clean signals.
 **Independent Test**: Train on a bounded corpus; the predicted height field is finite, anchors are exact, and the Laplacian spike gate passes.
 
-- [ ] T012 [P] [US2] Implement the v7-lineage U-Net in `wow-viewer/data-harvester/src/harvester/v318/model.py` with input channels (WDL lattice, minimap, normal, optional depth, masks) and 257×257 residual output per [research.md](research.md) R2/R4/R5.
-- [ ] T013 [P] [US2] Implement the loss (height L1 + gradient + edge + anchor + Laplacian spike gate) in `wow-viewer/data-harvester/src/harvester/v318/loss.py` per [research.md](research.md) R9.
-- [ ] T014 [US2] Implement the dataset/loader with named rejection reasons in `wow-viewer/data-harvester/src/harvester/v318/dataset.py` citing `data-model.md` `TrainingSample.rejection_reason`.
-- [ ] T015 [US2] Wire `v318_train.py` CLI (`--corpus`, `--out`, `--epochs`, `--batch-size`) per [quickstart.md](quickstart.md) §2; training is operator-owned, the script only prepares and runs when the operator invokes it.
-- [ ] T016 [US2] Add `test_model.py` tests for output shape, finite values, anchor preservation and Laplacian bound in `wow-viewer/data-harvester/tests/v318/test_model.py`.
+- [x] T012 [P] [US2] Implement the v7-lineage U-Net in `wow-viewer/data-harvester/src/harvester/v318/model.py` with input channels (WDL lattice, minimap, normal, optional depth, masks) and 257×257 residual output per [research.md](research.md) R2/R4/R5.
+- [x] T013 [P] [US2] Implement the loss (height L1 + gradient + edge + anchor + Laplacian spike gate) in `wow-viewer/data-harvester/src/harvester/v318/loss.py` per [research.md](research.md) R9.
+- [x] T014 [US2] Implement the dataset/loader with named rejection reasons in `wow-viewer/data-harvester/src/harvester/v318/dataset.py` citing `data-model.md` `TrainingSample.rejection_reason`.
+- [x] T015 [US2] Wire `v318_train.py` CLI (`--corpus`, `--out`, `--epochs`, `--batch-size`) per [quickstart.md](quickstart.md) §2; training is operator-owned, the script only prepares and runs when the operator invokes it.
+- [x] T016 [US2] Add `test_model.py` tests for output shape, finite values, anchor preservation and Laplacian bound in `wow-viewer/data-harvester/tests/v318/test_model.py`.
 
 ## Phase 5: User Story 3 — Inference and integration (Priority: P2)
 
@@ -89,5 +89,6 @@
 ## Implementation Strategy
 
 MVP = US1 + US2 (clean corpus and model). Then US3 (inference + rebuild) delivers the first operator-reviewable output. US4 restores donor tiles/textures; US5 adds the gates. No depth GPU run at any stage.
+
 
 
