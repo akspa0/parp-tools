@@ -1,4 +1,8 @@
-"""Batch inference to 257x257 NPZ (T017)."""
+"""Batch inference to 257x257 NPZ (T017).
+
+Supports PyTorch checkpoints and ONNX models via ONNX Runtime (CUDA EP with CPU
+fallback). The ONNX path uses Microsoft's onnxruntime-gpu libraries.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +16,15 @@ import pyarrow.parquet as pq
 import torch
 from PIL import Image
 
-from .model import GRID, model_identity, predict_residual, validate_height_field
+from .model import (
+    GRID,
+    build_input,
+    model_identity,
+    predict_residual,
+    restore_anchors,
+    validate_height_field,
+)
+from .onnx_export import OnnxRefiner
 
 
 def build_dev_sample(
@@ -41,14 +53,27 @@ def build_dev_sample(
 
 
 def infer_tile(
-    model: torch.nn.Module,
+    model: torch.nn.Module | OnnxRefiner,
     sample: dict[str, Any],
     out_path: Path,
     *,
     apply: bool = False,
 ) -> dict[str, Any]:
     """Run one tile and write the NPZ contract. Returns the metadata record."""
-    height, confidence, residual = predict_residual(model, sample)
+    if isinstance(model, OnnxRefiner):
+        x = build_input(sample)[None, ...]
+        residual256, conf_logit = model.predict(x)
+        residual = np.pad(residual256[0, 0], ((0, 1), (0, 1)), mode="edge").astype(np.float32)
+        confidence = np.pad(
+            1.0 / (1.0 + np.exp(-conf_logit[0, 0])), ((0, 1), (0, 1)), mode="edge"
+        ).astype(np.float32)
+        from harvester.v60.wdl_refiner import refine_heightmap
+        outer = np.asarray(sample["signal_wdl_outer_17"], dtype=np.float64)
+        inner = np.asarray(sample["signal_wdl_inner_16"], dtype=np.float64)
+        fan = np.asarray(refine_heightmap(outer, inner), dtype=np.float32)
+        height = restore_anchors(fan + residual, outer, inner)
+    else:
+        height, confidence, residual = predict_residual(model, sample)
     outer = sample["signal_wdl_outer_17"]
     inner = sample["signal_wdl_inner_16"]
     failure = validate_height_field(height, outer, inner)
@@ -78,7 +103,7 @@ def infer_tile(
 
 
 def infer_batch(
-    model: torch.nn.Module,
+    model: torch.nn.Module | OnnxRefiner,
     height_index: Path,
     minimap_dir: Path,
     wdl_estimate: Path,

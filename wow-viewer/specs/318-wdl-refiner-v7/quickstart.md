@@ -15,14 +15,21 @@ uv run python scripts/v318_build_corpus.py --archive ../output/zarr/donor-archiv
 
 ## 2. Train (operator-owned)
 
+The default model is ~30.5M parameters (`RefinerConfig.base=76`). Training runs on CUDA when
+available (`--device auto|cpu|cuda`) and exports the best checkpoint to ONNX at the end.
+
 ```powershell
-uv run python scripts/v318_train.py --corpus ../output/tmp/v318/corpus --out ../models/v318 --epochs 500 --batch-size 4
+uv run python scripts/v318_train.py --corpus ../output/tmp/v318/corpus --out ../models/v318 --epochs 500 --batch-size 4 --device auto --onnx-out ../models/v318/model.onnx
 ```
+
+ONNX Runtime inference uses Microsoft's `onnxruntime-gpu` with CUDAExecutionProvider and
+CPUExecutionProvider fallback. `onnxruntime-training` has no Python 3.14 wheel, so training stays in
+PyTorch (torch 2.12+cu130 already uses CUDA/cuDNN); ONNX is the deployment/interchange format.
 
 ## 3. Inference
 
 ```powershell
-uv run python scripts/v318_infer.py --model ../models/v318/best.pt --height-index ../output/tmp/v317-real/height-fixed/height-index.parquet --out ../output/tmp/v318/height --apply
+uv run python scripts/v318_infer.py --model ../models/v318/model.onnx --height-index ../output/tmp/v317-real/height-fixed/height-index.parquet --minimap-dir ../output/tmp/v317-real/minimaps-fixed --wdl-estimate ../output/tmp/v317-real/height-fixed/wdl-estimate.parquet --out ../output/tmp/v318/height --apply
 ```
 
 ## 4. Rebuild with donor tiles and textures

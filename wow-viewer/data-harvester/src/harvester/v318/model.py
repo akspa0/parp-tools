@@ -30,7 +30,7 @@ Inner = 16
 @dataclass(frozen=True)
 class RefinerConfig:
     in_channels: int = IN_CHANNELS
-    base: int = 32
+    base: int = 76  # ~30.5M parameters; v7 was deliberately oversized
     levels: int = 4
 
 

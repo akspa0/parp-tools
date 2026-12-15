@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Batch inference for the v318 refiner (T018)."""
+"""Batch inference for the v318 refiner (T018).
+
+Accepts a PyTorch checkpoint (.pt) or an ONNX model (.onnx). ONNX models run
+through ONNX Runtime with CUDA EP and CPU fallback.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +15,7 @@ import torch
 
 from harvester.v318.infer import infer_batch
 from harvester.v318.model import RefinerConfig, RefinerUNet
+from harvester.v318.onnx_export import OnnxRefiner
 
 
 def main() -> int:
@@ -25,9 +30,12 @@ def main() -> int:
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
 
-    checkpoint = torch.load(args.model, map_location="cpu", weights_only=False)
-    model = RefinerUNet(RefinerConfig())
-    model.load_state_dict(checkpoint["model"])
+    if args.model.suffix == ".onnx":
+        model = OnnxRefiner(args.model)
+    else:
+        checkpoint = torch.load(args.model, map_location="cpu", weights_only=False)
+        model = RefinerUNet(RefinerConfig())
+        model.load_state_dict(checkpoint["model"])
     records = infer_batch(
         model, args.height_index, args.minimap_dir, args.wdl_estimate, args.out,
         depth_dir=args.depth_dir, apply=args.apply, max_tiles=args.max_tiles,
