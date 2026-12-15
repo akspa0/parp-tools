@@ -100,6 +100,49 @@ public static class DonorBrushTextureTransfer
         return textured;
     }
 
+    /// <summary>
+    /// Applies donor textures to one already-written tile by chunk index. Returns the number of
+    /// chunks textured. A chunk whose donor texture cannot be resolved keeps its base texturing.
+    /// </summary>
+    public static int ApplyTile(string path, IReadOnlyDictionary<int, DonorChunkTexture> textures)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(textures);
+        if (!File.Exists(path)) return 0;
+        LkAdtData adt = LkAdtReader.Read(File.ReadAllBytes(path), null, null, 0, 0);
+        if (adt.Chunks.Count != 256) return 0;
+        if (adt.Chunks[0].Heights.Length != 145 || adt.Chunks[0].Normals.Length != 448) return 0;
+
+        var names = new List<string>(adt.TextureNames);
+        var chunks = adt.Chunks.ToArray();
+        int applied = 0;
+        foreach ((int index, DonorChunkTexture texture) in textures)
+        {
+            if ((uint)index >= (uint)chunks.Length || texture.Layers.Count == 0) continue;
+            var remapped = new List<LkMclyEntry>(texture.Layers.Count);
+            foreach (LkMclyEntry layer in texture.Layers)
+            {
+                int donorId = (int)layer.TextureId;
+                string name = donorId >= 0 && donorId < texture.TextureNames.Count
+                    ? texture.TextureNames[donorId] : string.Empty;
+                remapped.Add(layer with { TextureId = (uint)MergeName(names, name) });
+            }
+            chunks[index] = WithTexture(chunks[index], remapped, texture.AlphaData);
+            applied++;
+        }
+        if (applied == 0) return 0;
+        var rebuilt = new LkAdtData
+        {
+            MapName = adt.MapName, TileX = adt.TileX, TileY = adt.TileY,
+            TextureNames = names, ModelNames = adt.ModelNames,
+            WorldModelNames = adt.WorldModelNames, ModelPlacements = adt.ModelPlacements,
+            WorldModelPlacements = adt.WorldModelPlacements, Chunks = chunks,
+            MhdrFlags = adt.MhdrFlags, MfboFlightBounds = adt.MfboFlightBounds,
+        };
+        File.WriteAllBytes(path, LkAdtWriter.Build(rebuilt));
+        return applied;
+    }
+
     private static int MergeName(List<string> names, string name)
     {
         if (string.IsNullOrEmpty(name)) return 0;

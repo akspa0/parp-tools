@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Text.Json;
 using WowViewer.Core.IO.Maps;
 using WowViewer.Core.IO.PM4Terrain;
+using WowViewer.Core.Maps;
 
 namespace WowViewer.Tool.Inspect;
 
@@ -25,6 +27,17 @@ internal static class DevelopmentRefinerApplySupport
         string? DonorTextures,
         IReadOnlyList<(int X, int Y)>? Tiles,
         bool Apply);
+
+    /// <summary>One donor chunk's texture payload from the manifest.</summary>
+    internal sealed record TextureLayer(
+        int TileX, int TileY, int Chunk,
+        IReadOnlyList<string> TexturePaths, uint Flags, string? AlphaBase64, string SourceDigest,
+        string? HeightNpz = null);
+
+    /// <summary>One donor patch assignment from the manifest.</summary>
+    internal sealed record DonorPatch(
+        int TileX, int TileY, int ChunkX, int ChunkY,
+        string DonorTileId, string HeightSource, string TextureSource, string Transform, float ZFit);
 
     public static int Run(string[] args)
     {
@@ -57,7 +70,10 @@ internal static class DevelopmentRefinerApplySupport
                 return 0;
             }
             Directory.CreateDirectory(options.OutDir);
-            int written = 0, failed = 0;
+            var donorTextures = options.DonorTextures is null
+                ? new Dictionary<(int X, int Y), Dictionary<int, TextureLayer>>()
+                : ReadDonorTextures(options.DonorTextures);
+            int written = 0, failed = 0, textured = 0;
             foreach ((int x, int y) in tiles)
             {
                 string heightPath = Path.Combine(options.HeightDir, $"{x}_{y}.npz");
@@ -68,6 +84,11 @@ internal static class DevelopmentRefinerApplySupport
                     continue;
                 }
                 float[,] height = HeightNpzReader.ReadHeight257(heightPath);
+                if (options.DonorTextures is not null &&
+                    donorTextures.TryGetValue((x, y), out Dictionary<int, TextureLayer>? heightLayers))
+                {
+                    ApplyDonorHeights(height, heightLayers, options.DonorTextures);
+                }
                 string basePath = Path.Combine(options.BaseDir, $"development_{x}_{y}.adt");
                 if (!File.Exists(basePath))
                 {
@@ -86,10 +107,30 @@ internal static class DevelopmentRefinerApplySupport
                     File.Copy(staged, outPath, overwrite: true);
                 if (File.Exists(staged))
                     File.Delete(staged);
+                if (donorTextures.TryGetValue((x, y), out Dictionary<int, TextureLayer>? layers) && layers.Count > 0)
+                {
+                    var payload = new Dictionary<int, DonorBrushTextureTransfer.DonorChunkTexture>();
+                    foreach ((int chunk, TextureLayer layer) in layers)
+                    {
+                        if (layer.TexturePaths.Count == 0)
+                        {
+                            Console.WriteLine($"  {x}_{y} chunk {chunk}: texture_missing (recorded, not fabricated)");
+                            continue;
+                        }
+                        var names = new List<string>(layer.TexturePaths);
+                        var mcly = new List<LkMclyEntry>();
+                        for (int i = 0; i < names.Count; i++)
+                            mcly.Add(new LkMclyEntry((uint)i, layer.Flags, 0, 0));
+                        byte[]? alpha = string.IsNullOrEmpty(layer.AlphaBase64)
+                            ? null : Convert.FromBase64String(layer.AlphaBase64);
+                        payload[chunk] = new DonorBrushTextureTransfer.DonorChunkTexture(mcly, alpha, names);
+                    }
+                    textured += DonorBrushTextureTransfer.ApplyTile(outPath, payload);
+                }
                 written++;
-                Console.WriteLine($"  {x}_{y}: written chunks=256 mccv={bake.Baked}");
+                Console.WriteLine($"  {x}_{y}: written chunks=256 mccv={bake.Baked} donor_textured={textured}");
             }
-            Console.WriteLine($"development-refiner-apply: written={written} failed={failed}");
+            Console.WriteLine($"development-refiner-apply: written={written} failed={failed} donor_textured={textured}");
             return failed == 0 ? 0 : 1;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -130,6 +171,56 @@ internal static class DevelopmentRefinerApplySupport
         }
         options = new Options(planJson!, baseDir!, heightDir!, minimapDir!, outDir!, donorTextures, tiles, apply);
         return true;
+    }
+
+    internal static Dictionary<(int X, int Y), Dictionary<int, TextureLayer>> ReadDonorTextures(string path)
+    {
+        var result = new Dictionary<(int X, int Y), Dictionary<int, TextureLayer>>();
+        if (!File.Exists(path)) return result;
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
+        if (!doc.RootElement.TryGetProperty("layers", out JsonElement layers)) return result;
+        foreach (JsonElement item in layers.EnumerateArray())
+        {
+            int tx = item.GetProperty("tile_x").GetInt32();
+            int ty = item.GetProperty("tile_y").GetInt32();
+            int chunk = item.GetProperty("chunk").GetInt32();
+            var paths = item.TryGetProperty("texture_paths", out JsonElement p)
+                ? p.EnumerateArray().Select(e => e.GetString() ?? string.Empty).ToList()
+                : new List<string>();
+            uint flags = item.TryGetProperty("flags", out JsonElement f) ? f.GetUInt32() : 0u;
+            string? alpha = item.TryGetProperty("alpha_base64", out JsonElement a) ? a.GetString() : null;
+            string digest = item.TryGetProperty("source_digest", out JsonElement d) ? d.GetString() ?? "" : "";
+            string? heightNpz = item.TryGetProperty("height_npz", out JsonElement h) ? h.GetString() : null;
+            if (!result.TryGetValue((tx, ty), out Dictionary<int, TextureLayer>? byChunk))
+            {
+                byChunk = new Dictionary<int, TextureLayer>();
+                result[(tx, ty)] = byChunk;
+            }
+            byChunk[chunk] = new TextureLayer(tx, ty, chunk, paths, flags, alpha, digest, heightNpz);
+        }
+        return result;
+    }
+
+    /// <summary>Overrides the 17x17 window of each donor chunk from its donor height NPZ.</summary>
+    internal static void ApplyDonorHeights(
+        float[,] lattice,
+        IReadOnlyDictionary<int, TextureLayer> layers,
+        string manifestPath)
+    {
+        string manifestDir = Path.GetDirectoryName(Path.GetFullPath(manifestPath)) ?? ".";
+        foreach ((int chunk, TextureLayer layer) in layers)
+        {
+            if (string.IsNullOrWhiteSpace(layer.HeightNpz)) continue;
+            string path = Path.IsPathRooted(layer.HeightNpz)
+                ? layer.HeightNpz : Path.Combine(manifestDir, layer.HeightNpz);
+            if (!File.Exists(path)) continue;
+            float[,] donor = HeightNpzReader.ReadHeight257(path);
+            int cx = (chunk % 16) * 16;
+            int cy = (chunk / 16) * 16;
+            for (int dy = 0; dy <= 16; dy++)
+            for (int dx = 0; dx <= 16; dx++)
+                lattice[cy + dy, cx + dx] = donor[cy + dy, cx + dx];
+        }
     }
 
     private static string? Next(string[] args, ref int index) =>

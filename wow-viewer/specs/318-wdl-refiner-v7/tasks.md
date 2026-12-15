@@ -13,7 +13,7 @@
 - [x] T004 Implement `TrainingSample` and `WdlLattice` validation in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` citing `data-model.md` `TrainingSample.tile_id`, `TrainingSample.source_digest`, `TrainingSample.wdl_outer_17`, `TrainingSample.wdl_inner_16`, `TrainingSample.target_height_257`, `TrainingSample.rejection_reason`.
 - [x] T005 Implement `DepthPrior` attach-by-hash and `absent` state in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` citing `data-model.md` `DepthPrior` and `TrainingSample.depth_status`; no depth regeneration, per [research.md](research.md) R1.
 - [x] T006 Implement `ModelIdentity` record and `HeightField` validation (finite, world bounds, anchors exact, Laplacian bound) in `wow-viewer/data-harvester/src/harvester/v318/model.py` citing `data-model.md` `ModelIdentity` and `HeightField`.
-- [ ] T007 Implement `DonorPatch` and `TextureLayer` records in `wow-viewer/src/core/WowViewer.Core.IO/Maps/DevelopmentRefinerApplySupport.cs` (new) citing `data-model.md` `DonorPatch` and `TextureLayer`.
+- [x] T007 Implement `DonorPatch` and `TextureLayer` records in `wow-viewer/src/core/WowViewer.Core.IO/Maps/DevelopmentRefinerApplySupport.cs` (new) citing `data-model.md` `DonorPatch` and `TextureLayer`.
 
 ## Phase 3: User Story 1 — Clean paired corpus (Priority: P1)
 
@@ -53,9 +53,9 @@
 **Goal**: Apply donor height and donor MCLY/MCAL/MTEX to donor chunks where the plan says donor.
 **Independent Test**: Rebuild a bounded tile set with donor assignments; donor chunks carry donor height and donor textures, and missing textures are recorded.
 
-- [ ] T023 [P] [US4] Implement the donor-texture manifest reader in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentRefinerApplySupport.cs` citing `data-model.md` `TextureLayer.texture_paths`, `TextureLayer.layer_flags`, `TextureLayer.alpha_map`, `TextureLayer.source_digest`.
-- [ ] T024 [US4] Apply donor height and donor MCLY/MCAL/MTEX to donor chunks in `DevelopmentRefinerApplySupport.cs` citing `data-model.md` `DonorPatch.chunk_rect`, `DonorPatch.donor_tile_id`, `DonorPatch.height_source`, `DonorPatch.texture_source`, `DonorPatch.transform`, `DonorPatch.z_fit`; record missing textures with a named reason per [research.md](research.md) R7.
-- [ ] T025 [US4] Add a `DevelopmentRefinerApplyTests.cs` test that a donor chunk carries the donor texture set and a missing texture is recorded, not fabricated.
+- [x] T023 [P] [US4] Implement the donor-texture manifest reader in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentRefinerApplySupport.cs` citing `data-model.md` `TextureLayer.texture_paths`, `TextureLayer.layer_flags`, `TextureLayer.alpha_map`, `TextureLayer.source_digest`.
+- [x] T024 [US4] Apply donor height and donor MCLY/MCAL/MTEX to donor chunks in `DevelopmentRefinerApplySupport.cs` citing `data-model.md` `DonorPatch.chunk_rect`, `DonorPatch.donor_tile_id`, `DonorPatch.height_source`, `DonorPatch.texture_source`, `DonorPatch.transform`, `DonorPatch.z_fit`; record missing textures with a named reason per [research.md](research.md) R7.
+- [x] T025 [US4] Add a `DevelopmentRefinerApplyTests.cs` test that a donor chunk carries the donor texture set and a missing texture is recorded, not fabricated.
 
 ## Phase 7: User Story 5 — Evaluation gates (Priority: P3)
 
@@ -89,6 +89,9 @@
 ## Implementation Strategy
 
 MVP = US1 + US2 (clean corpus and model). Then US3 (inference + rebuild) delivers the first operator-reviewable output. US4 restores donor tiles/textures; US5 adds the gates. No depth GPU run at any stage.
+
+
+
 
 
 
