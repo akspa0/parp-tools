@@ -94,7 +94,7 @@ internal static class DevelopmentRebuildSupport
                     $"missing={result.MissingChunks} mccv={result.Mccv}");
             }
 
-            CopyMapContainers(options.BaseDir, options.OutDir);
+            CopyMapContainers(options.BaseDir, options.OutDir, results);
             WriteManifest(plan, results, options, startedUtc);
 
             Console.WriteLine($"development-rebuild: written={results.Count}");
@@ -113,14 +113,19 @@ internal static class DevelopmentRebuildSupport
         }
     }
 
-    private static void CopyMapContainers(string baseDir, string outDir)
+    private static void CopyMapContainers(string baseDir, string outDir, IReadOnlyList<TileWriteResult> results)
     {
-        foreach (string name in new[] { "development.wdt", "development.wdl" })
-        {
-            string source = Path.Combine(baseDir, name);
-            if (File.Exists(source))
-                File.Copy(source, Path.Combine(outDir, name), overwrite: true);
-        }
+        // The WDL is the real overview (it is not regenerated). The WDT is written fresh so it marks
+        // exactly the tiles this run produced: the base WDT only lists the tiles the source had.
+        string wdl = Path.Combine(baseDir, "development.wdl");
+        if (File.Exists(wdl))
+            File.Copy(wdl, Path.Combine(outDir, "development.wdl"), overwrite: true);
+
+        var tileKeys = results.Select(static r => (r.TileX, r.TileY)).ToHashSet();
+        LkWdtWriter.Write(
+            Path.Combine(outDir, "development.wdt"),
+            tileKeys,
+            new LkWdtWriteOptions { HasMccv = true, HasBigAlpha = true });
     }
 
     private static void WriteManifest(

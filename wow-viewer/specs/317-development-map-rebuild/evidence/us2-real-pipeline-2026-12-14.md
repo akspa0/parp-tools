@@ -21,6 +21,7 @@
 | File | Change |
 |---|---|
 | `src/core/WowViewer.Core.IO/Maps/ContiguousRegionWriter.cs` | `WriteTile` normalises a split base to monolithic LK before any terrain write (`TryConvertSplitBaseToLk`, `IsMonolithicLk`), emits no split siblings (`DeleteSplitSiblings`), and records the LK-normalised base SHA. New `TryConvertSplitBaseToLk` + `IsMonolithicLk` (`MCIN`/`NICM` detection). |
+| `tools/inspect/WowViewer.Tool.Inspect/DevelopmentRebuildSupport.cs` | `CopyMapContainers` now copies the WDL and **writes a fresh LK WDT** marking exactly the tiles the run produced (`HasMccv`, `HasBigAlpha`) instead of copying the base WDT, which only listed the source tiles. |
 | `src/core/WowViewer.Core.IO/PM4Terrain/CataclysmSplitToLkConverter.cs` | skips the raw `_tex0` merge into `LkAdtReader` when the `_tex0` carries headerless MCNKs (`HasHeaderlessMcnk`); alpha/shadow still come from `AdtTextureReader` (Cataclysm400). |
 | `src/core/WowViewer.Core.IO/Lk/Mcnk.cs` | `IsHeaderlessSubchunkStream` is `internal` so the converter can reuse the headerless-layout detection (visibility only, no logic change). |
 | `tests/WowViewer.Core.Tests/ContiguousRegionWriterTests.cs` | `SplitBaseIsConvertedToMonolithicLkBeforeWriting` (real `original_development/development_1_0` split family → LK `MVER`/`MCIN`, no siblings), `MonolithicLkBaseIsNotConverted`. |
@@ -71,6 +72,32 @@ patching/MCCV, so each output tile is one monolithic LK file.
 | Determinism | two runs → **1,444 tiles byte-identical**, manifest rows equal |
 | 0 silent drops (SC-004) | `no_silent_drop` ok; 45 rejected tiles named `curation:rejected` |
 | Colour (SC-002) | `colour` ok; 1,173 rebuilt tiles carry MCCV, preserved tiles byte-identical to their LK-normalised base (no MCCV) |
+
+## Viewer-ready folder (T042 hand-off)
+
+`output/exports/development-rebuild/v317-lk/` is the folder to load in WoWViewer:
+
+```text
+v317-lk/
+  manifest.parquet
+  World/Maps/development/
+    development.wdt          LK WDT, MPHD flags 0x6 (MCCV + big alpha), MAIN HasAdt = 1,444 tiles
+    development.wdl          real overview (copied from original_development)
+    development_<x>_<y>.adt  1,444 monolithic LK v18 ADTs
+    run.json
+```
+
+Verified: 1,444 ADTs, `MAIN hasadt 1444`, `adt validate files=1444 passed=1444 FAILED=0`, and all
+1,444 files are byte-identical to the earlier `out-all-lk` run (two-run determinism holds on the
+export copy as well).
+
+```powershell
+dotnet run --project I:\parp\parp-tools\wow-viewer\src\viewer\WoWViewer\WoWViewer.csproj -c Debug -- `
+  --game-path I:\parp\parp-tools\wow-viewer\test_data\WoWMuseum\335-dev `
+  --build "3.3.5.12340" `
+  --loose-map-overlay I:\parp\parp-tools\wow-viewer\output\exports\development-rebuild\v317-lk `
+  --world "World\Maps\development\development.wdt"
+```
 
 ## Atlas (T042 support)
 
