@@ -5,8 +5,8 @@
 ## Phase 1: Setup
 
 - [x] T001 Create `wow-viewer/data-harvester/src/harvester/v318/` package with `__init__.py` and module stubs (`corpus.py`, `model.py`, `dataset.py`, `loss.py`, `infer.py`, `evaluate.py`) per [plan.md](plan.md) Project Structure.
-- [ ] T002 Create `wow-viewer/data-harvester/tests/v318/` with `test_corpus.py`, `test_model.py`, `test_infer.py` and `wow-viewer/tests/WowViewer.Core.Tests/DevelopmentRefinerApplyTests.cs` per [plan.md](plan.md).
-- [ ] T003 Create `wow-viewer/data-harvester/scripts/v318_build_corpus.py`, `v318_train.py`, `v318_infer.py`, `v318_evaluate.py` per [quickstart.md](quickstart.md).
+- [x] T002 Create `wow-viewer/data-harvester/tests/v318/` with `test_corpus.py`, `test_model.py`, `test_infer.py` and `wow-viewer/tests/WowViewer.Core.Tests/DevelopmentRefinerApplyTests.cs` per [plan.md](plan.md).
+- [x] T003 Create `wow-viewer/data-harvester/scripts/v318_build_corpus.py`, `v318_train.py`, `v318_infer.py`, `v318_evaluate.py` per [quickstart.md](quickstart.md).
 
 ## Phase 2: Foundational (blocking prerequisites)
 
@@ -89,6 +89,7 @@
 ## Implementation Strategy
 
 MVP = US1 + US2 (clean corpus and model). Then US3 (inference + rebuild) delivers the first operator-reviewable output. US4 restores donor tiles/textures; US5 adds the gates. No depth GPU run at any stage.
+
 
 
 
