@@ -16,7 +16,8 @@ public sealed record RebuildWriteOptions(
     string OutDir,
     string? ManifestPath,
     string? HeightDir = null,
-    DonorHeightProvider? DonorHeight = null);
+    DonorHeightProvider? DonorHeight = null,
+    MuseumResidualContext? Residual = null);
 
 /// <summary>Per-tile writer record (Spec 317 data-model section 8).</summary>
 public sealed record TileWriteResult(
@@ -205,9 +206,9 @@ public static class ContiguousRegionWriter
     /// fourCC root plus <c>_tex0</c>/<c>_obj0</c> siblings) is converted to LK before any terrain
     /// write, and no split siblings are ever emitted. A tile whose 256 assignments are all
     /// <see cref="ChunkSource.Preserved"/> is byte-copied from that LK base (FR-004). Otherwise the
-    /// per-chunk lattice is built (donor chunks pasted with their transform + Z fit), the perimeter
-    /// blend is applied, and the proven MCVT/MCNR writer writes all 256 chunks; MCCV is baked at
-    /// <see cref="MccvBrightnessMode.Full"/> (T018/T019/T025).
+    /// terrain field is the Museum-anchored smooth residual (Amendment A5, T045/T046) when a Museum
+    /// ADT exists, else the target height field; the proven MCVT/MCNR writer writes all 256 chunks
+    /// and MCCV is baked at <see cref="MccvBrightnessMode.Full"/>.
     /// </summary>
     public static TileWriteResult WriteTile(
         RegionPlan plan,
@@ -273,8 +274,12 @@ public static class ContiguousRegionWriter
                 throw new FileNotFoundException($"height field not found: {heightPath}", heightPath);
             float[,] targetHeight257 = HeightNpzReader.ReadHeight257(heightPath);
 
-            float[,] lattice = BuildChunkLattice(plan, tileX, tileY, targetHeight257, options.DonorHeight);
-            ApplyPerimeterBlend(lattice);
+            // Amendment A5: the Museum ADT is the base and the v317 field is a smooth residual with
+            // cross-tile continuity; the per-chunk donor paste and 8-cell perimeter blend are no
+            // longer on the output path. A tile without a Museum ADT keeps the target field.
+            float[,] lattice = options.Residual is not null && options.Residual.HasMuseum(tileX, tileY)
+                ? options.Residual.Build(tileX, tileY)
+                : targetHeight257;
 
             var warnings = new List<string>();
             string staged = outPath + ".terrain.tmp";

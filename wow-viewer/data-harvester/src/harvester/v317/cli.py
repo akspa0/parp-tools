@@ -215,6 +215,16 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
             rows, args.render_dir, args.minimap_dir, vlm_verdicts=vlm
         )
         report.checks.extend(visual_report.checks)
+    if args.ab:
+        from .evaluate import evaluate_ab
+
+        ab_report = json.loads(Path(args.ab).read_text(encoding="utf-8"))
+        ab_baseline = (
+            json.loads(Path(args.ab_baseline).read_text(encoding="utf-8"))
+            if args.ab_baseline
+            else None
+        )
+        report.checks.extend(evaluate_ab(ab_report, baseline=ab_baseline).checks)
     if args.apply:
         write_report(Path(args.out) / "evaluation.json", report)
     _emit(report.to_dict())
@@ -314,6 +324,8 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--render-dir", default="")
     evaluate.add_argument("--minimap-dir", default="")
     evaluate.add_argument("--vlm-verdicts", default="")
+    evaluate.add_argument("--ab", default="", help="development-ab JSON report (Amendment A5)")
+    evaluate.add_argument("--ab-baseline", default="", help="baseline development-ab JSON report")
     evaluate.add_argument("--out", required=True)
     evaluate.add_argument("--apply", action="store_true")
     evaluate.set_defaults(func=_cmd_evaluate)

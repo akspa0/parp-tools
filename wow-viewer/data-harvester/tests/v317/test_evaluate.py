@@ -74,3 +74,47 @@ def test_no_silent_drop_fails_on_unexplained_tile(manifest_row):
     report = evaluate_manifest(rows, curation_rows=[], pairing_rows=[])
     assert not report.ok
     assert any(check.name == "no_silent_drop" and not check.ok for check in report.checks)
+
+
+def _ab_group(**overrides):
+    group = {
+        "heightMaeMeanYd": 4.74,
+        "rebuiltSeamMeanAbsDelta": 0.01,
+        "rebuiltBoundaryRatioMean": 1.76,
+        "anchorMaxErrorMaxYd": 0.0,
+        "roughnessRatio": 4.27,
+        "rebuiltBoundaryCurvatureMean": 1.69,
+    }
+    group.update(overrides)
+    return {"rebuilt": group}
+
+
+def test_evaluate_ab_passes_on_good_report():
+    from harvester.v317.evaluate import evaluate_ab
+
+    report = evaluate_ab(_ab_group())
+    assert report.ok, report.to_dict()
+
+
+def test_evaluate_ab_fails_on_bad_mae():
+    from harvester.v317.evaluate import evaluate_ab
+
+    report = evaluate_ab(_ab_group(heightMaeMeanYd=12.0))
+    assert not report.ok
+    assert any(check.name == "ab_mae" for check in report.failures())
+
+
+def test_evaluate_ab_compares_to_baseline():
+    from harvester.v317.evaluate import evaluate_ab
+
+    baseline = _ab_group(
+        heightMaeMeanYd=7.15,
+        rebuiltSeamMeanAbsDelta=16.23,
+        roughnessRatio=6.52,
+        rebuiltBoundaryCurvatureMean=4.31,
+    )
+    report = evaluate_ab(_ab_group(), baseline=baseline)
+    assert report.ok, report.to_dict()
+    worse = evaluate_ab(_ab_group(heightMaeMeanYd=9.0), baseline=baseline)
+    assert not worse.ok
+    assert any(check.name == "ab_mae_vs_baseline" for check in worse.failures())

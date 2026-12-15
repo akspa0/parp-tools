@@ -199,6 +199,54 @@ unavailable, it falls back to ComfyUI `SAMDetectorCombined` with a center/point 
 `sam_path: "comfyui-fallback"`. **Consequence:** mask quality depends on the concept prompts, so they
 are part of the recorded provenance.
 
+### D17 — Museum terrain is the base surface (2026-12-15)
+
+The operator rejected the per-chunk paste output as a "minecraft" patchwork and directed: "compare our
+outputs with existing Museum terrain, and find some way to enhance the Museum terrain with our
+results." For every tile with a Museum ADT, the output starts from the Museum's MCVT/MCNR/BaseHeight —
+the authored, coherent reference. Tiles without a Museum ADT keep the existing base path.
+**Consequence:** the Museum is no longer an unused reference; it is the geometric base.
+
+### D18 — Our result is a smooth residual with cross-tile continuity, not a per-chunk paste (2026-12-15)
+
+`ContiguousRegionWriter.BuildChunkLattice` pastes each donor chunk's 17×17 window one at a time and
+`ApplyPerimeterBlend` only blends 8 cells inside each chunk, so every chunk stays a plate with a soft
+rim; the target height field is also per-tile with no cross-tile constraint. The output path is
+replaced: `R = H_v317 − H_museum` (or a low-frequency correction) is smoothed with a global continuous
+operator and applied as one continuous 257×257 field per tile, solved on the tile-neighbourhood graph
+with shared-edge constraints so adjacent tiles agree on their common edge, then WDL anchors are
+restored exactly. D13's per-chunk paste is superseded for the output path; donor data, if used, enters
+only as a smooth residual field. **Consequence:** no chunk-boundary discontinuity by construction.
+
+### D19 — A/B against the Museum is the acceptance evidence (2026-12-15)
+
+The enhancement is measured against the Museum ADTs on the same tiles: height MAE/RMS, neighbour seam
+continuity (edge delta between adjacent tiles), roughness/curvature statistics, per-chunk detail-class
+agreement, and coverage. The A/B metrics are the evidence that the enhancement is an improvement; the
+operator still owns final acceptance (SC-006).
+
+### D20 — The minimap method is merged with the PM4/WL*/objects reconstruction (2026-12-15)
+
+The operator asked whether the minimap method was merged with the other reconstruction methods and
+expects all the objects, a copy of the PM4 and WL* data, and verification that the transposition/merge
+and resolution match the low-res data. The A5 output carries the base's objects/textures and the
+Museum-anchored terrain, but not the PM4 (MPRR/MPRL/liquid) or WL* (`.wlw`/`.wlm`/`.wll`) data. The
+minimap terrain is merged with the existing `UnifiedMergeService` 28-field precedence: objects from
+the base `_obj0`, the Museum and the PM4 MPRL; PM4 MPRR/MPRL/liquid; WL* liquid; with per-tile
+provenance and no silent drop.
+
+### D21 — Low-res data is the verification authority (2026-12-15)
+
+The merge is verified against the low-res data we already have: the WDL 17×17 anchors, the PM4 MPRR
+resolution and the minimap 256×256. A transposition or resolution mismatch is a named failure, not a
+silent pass.
+
+### D22 — The terrain stays the A5 smooth residual (2026-12-15)
+
+The A6 merge does not change the terrain authority: the Museum-anchored smooth residual (A5) remains
+the terrain, and the A5 A/B gates still apply. The PM4 MPRR is a verification/overlay, not a terrain
+replacement.
+
 ### F6 — Which preservation invariant is binding?
 
 Tile-level byte identity (current) or chunk-payload identity inside a partially written tile? The
@@ -234,3 +282,6 @@ still owns final acceptance (SC-006).
 - **The donor residual is still in scope** (F7 unresolved), but it is now clearly secondary: the
   operator's stated first need is the minimap→WDL helper, then the segmented/inpainted height field.
 - **The visual gate is still missing** (F8). Every structural gate passed on all five rejected outputs.
+- **The output path is Museum-anchored and smooth (D17–D19).** The per-chunk paste (D13) and the
+  8-cell perimeter blend (F4 option B) are superseded for the output path; the A/B harness against the
+  Museum is the acceptance evidence.

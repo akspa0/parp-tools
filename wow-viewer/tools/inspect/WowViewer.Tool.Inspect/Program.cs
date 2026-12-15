@@ -78,6 +78,12 @@ switch (area)
 	case "development-atlas":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentAtlasSupport.Run(tail);
 		break;
+	case "development-ab":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentAbSupport.Run(tail);
+		break;
+	case "development-merge":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentMergeSupport.Run(tail);
+		break;
 	case "brush-match":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushMatchSupport.Run(tail);
 		break;

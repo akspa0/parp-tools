@@ -1,6 +1,21 @@
 # Active Context — wow-viewer
 
-**Updated 2026-12-14.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
+**Updated 2026-12-15.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
+**Spec 317 Amendment A5 landed 2026-12-15** — [receipt](../specs/317-development-map-rebuild/evidence/museum-anchored-2026-12-15.md):
+Museum-anchored smooth residual rebuild (no per-chunk pastes). Whole corpus 1,337 tiles (264 preserved +
+1,073 rebuilt), `adt validate` 1,337/1,337, determinism 1,337/1,337, all 14 evaluate checks pass; rebuilt
+group MAE 3.89 yd (old 7.15), seams 2.21 yd (old 16.23, Museum 2.20), roughness ratio 3.49 (old 6.52),
+anchor 0.0000. **Spec 317 Amendment A6 landed 2026-12-15** —
+[receipt](../specs/317-development-map-rebuild/evidence/minimap-pm4-wl-merge-2026-12-15.md):
+`MinimapMergeService` + `development-merge` merge the A5 terrain with the objects (base + Museum
+placements, 75,278 MDDF / 3,366 MODF, dedup, unique IDs re-keyed), the PM4 data (616 `.pm4` copied,
+176,284 MPRL / 16,868,832 MPRR, 25 tiles MH2O filled) and the WL* liquid files (70 copied), and verify
+the low-res data (WDL 17×17, MPRR 512×512 full coverage on 476/476 tiles, minimap 256×256, MCCV 1,109
+tiles). Whole corpus **1,337 tiles, 0 failed**, `adt validate` 1,337/1,337, determinism 1,337/1,337,
+all 14 evaluate checks pass, A/B identical to A5. The three whole-map atlases under
+`output/exports/atlas/v317-lk/` were regenerated from the merged output (colour 1,337/1,109 drawn,
+height 1,337/1,337, minimap 2,132/2,132). **Open:** operator viewer verdict (T042) on
+`output/exports/development-rebuild/v317-lk-museum-merged/`.
 **STOP — development reconstruction attempts all rejected 2026-12-14.** Read
 [`handoff-2026-12-14-reconstruction-failures.md`](handoff-2026-12-14-reconstruction-failures.md)
 first. The operator wants a learned/structured minimap→ADT converter with a WDL prior and donor
@@ -968,16 +983,19 @@ Full pre-consolidation detail: [`archive/2026-12-05-pre-harness-consolidation-ac
 
 ## Next bounded action
 
-**Spec 317 — Museum A/B analysis + micro-lattice guide (fresh chat, operator request 2026-12-15).**
-Handoff: [`evidence/handoff-2026-12-15-museum-ab-analysis.md`](../specs/317-development-map-rebuild/evidence/handoff-2026-12-15-museum-ab-analysis.md).
-State: 1,337 rebuilt tiles in `output/exports/development-rebuild/v317-lk/` (264 preserved + 1,073
-rebuilt), `adt validate 1337/1337`, determinism 1,337/1,337, 10/10 evaluate checks; depth cache at
+**Spec 317 — A5 + A6 landed 2026-12-15; operator viewer verdict (T042) is the next step.**
+Receipts: [`museum-anchored-2026-12-15.md`](../specs/317-development-map-rebuild/evidence/museum-anchored-2026-12-15.md)
+(A5, Museum-anchored smooth residual) and
+[`minimap-pm4-wl-merge-2026-12-15.md`](../specs/317-development-map-rebuild/evidence/minimap-pm4-wl-merge-2026-12-15.md)
+(A6, minimap + PM4 + WL* + objects merge). State: 1,337 tiles in
+`output/exports/development-rebuild/v317-lk-museum-merged/` (264 preserved + 1,073 rebuilt),
+`adt validate 1337/1337`, determinism 1,337/1,337, all 14 evaluate checks pass, rebuilt MAE 3.89 yd,
+seams 2.21 yd (Museum 2.20), roughness ratio 3.49, anchor 0.0000. Depth cache at
 `output/tmp/v317-real/height-fixed/depth-cache/` so **no more depth GPU runs are needed**. Next:
-A/B the rebuilt tiles against `test_data/WoWMuseum/335-dev/World/Maps/development` (height MAE/RMS,
-neighbour seam continuity, roughness vs Museum, detail-class agreement), use Museum as a
-low-frequency guide/micro-lattice, decide which tiles should not be regenerated at all, and
-investigate why donor patch discovery yields only 6 multi-chunk patches (64,988 donor chunks of
-342,272 assignments). T042 viewer verdict remains operator-owned.
+operator opens `v317-lk-museum-merged/` in the viewer (T042) and judges coherence; the 966
+Museum-only tiles have no rebuilt counterpart, and the detail-class agreement (0.663) is a
+height-based proxy. The earlier Museum A/B handoff is
+[`evidence/handoff-2026-12-15-museum-ab-analysis.md`](../specs/317-development-map-rebuild/evidence/handoff-2026-12-15-museum-ab-analysis.md).
 
 **Spec 315's next step is operator-owned.** The engineering lane is at a clean stopping point:
 US1, US2, US2b and US3-P7 all have receipts, and the non-vacuous transfer proof now exists on 10

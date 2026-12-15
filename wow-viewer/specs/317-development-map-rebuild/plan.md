@@ -48,6 +48,7 @@ bounding-box expansion are the only pieces reused, and only as inputs to the new
 | "Build a prior ADT mesh and then patch it with donor data and then smooth that data out so it sorta links back to the original WDL data." | Phase 3 prior fusion: WDL lattice → `refine_heightmap` → optional `donor_residual` → `restore_anchors` (research R3). |
 | "Contiguous meshes, not fruitcake 9-chunk pastes." | Full chunk coverage (D12) + per-chunk paste (D13) + perimeter blend (F4 option B); the 4×4 rule is a donor-identification rule, not an output rule. |
 | "I expect one chunk for every chunk, no missing chunks… we need to identify patches of 4x4 or more… guided by MCAL/MCLY mask image data… use minimap processed via albedo… or use the MPRR to guide us to these detail areas." | **Amendment A3 (2026-12-14):** `ChunkAssignment` (256 rows/tile) + `DonorPatch` (≥4×4, detail-class matched); `detail.py` derives `detail_class` from MCAL/MCLY masks, albedo variance and MPRR (research R15; ADR 317 D12–D14). |
+| "We need to compare our outputs with existing Museum terrain, and find some way to enhance the Museum terrain with our results, without introducing the horrific chunk-only patchwork… not smooth, not evenly adjusted to fit together like jigsaw pieces." | **Amendment A5 (2026-12-15):** Museum terrain is the base surface; our height field is a smooth residual with cross-tile continuity, not per-chunk pastes (research R17; ADR 317 D17–D19). |
 | "Use the 3.0.1 builds we have in the zarr archive." | Donor residual source order: `original_development` self-donor, then 0.5.3, then 3.0.1 revisions (research R3, R6). |
 | "Use SAM31 to segment things based on if it thinks they are objects obscuring the ground beneath, and then we will have something that resembles a basic detector for objects?" | **Amendment A1 (2026-12-14):** Phase 2b object-occlusion lane — SAM 3.1 masks objects out of the depth fit, inpaints the ground beneath, and emits an instance list as the first-pass detector (research R13). |
 
@@ -399,6 +400,100 @@ to be targeted so the segmentation is clean.
 
 **Out of scope.** Fine-tuning the VLM or SAM 3.1; a learned detail classifier.
 
+## Amendment A5 — Museum-anchored smooth enhancement, no per-chunk pastes (2026-12-15)
+
+**Why.** The operator rejected the rebuilt output as a single-chunk paste patchwork: "it's around 70%
+right, maybe, but it's all janky looking, still, not smooth, not evenly adjusted to fit together like
+jigsaw pieces… We are not doing multi-chunk pastes, only single chunk, which means that everything gets
+pasted in the horrible 1-chunk way, causing minecraft to be built out of 3d terrain." The operator's
+direction: "compare our outputs with existing Museum terrain, and find some way to enhance the Museum
+terrain with our results, without introducing the horrific chunk-only patchwork."
+
+**Root cause (measured in code).** `ContiguousRegionWriter.BuildChunkLattice` pastes each donor
+chunk's 17×17 window one at a time in chunk order (the later chunk wins the shared edge);
+`ApplyPerimeterBlend` only blends the last 8 cells *inside* each chunk toward that chunk's own edge, so
+the shared edge itself is unchanged and every chunk remains a plate with a soft rim. The target height
+field is estimated and calibrated per tile with no cross-tile continuity constraint, and the Museum
+terrain is not used at all. The patchwork is therefore structural, not a tuning defect.
+
+**Inputs.** Research R17; ADR 317 D17–D19; the Museum ADTs at
+`wow-viewer/test_data/WoWMuseum/335-dev/World/Maps/development/`; the existing v317 height fields and
+depth cache (`output/tmp/v317-real/height-fixed/`); `MuseumPm4MapMerger.ReadDevelopmentAdtHeight257`
+and `PatchTileTerrainFromHeight257`.
+
+**Technical approach.**
+
+1. **A/B harness first.** Compare the current rebuilt tiles against the Museum ADTs on the same tile:
+   height MAE/RMS, neighbour seam continuity (edge delta between adjacent tiles), roughness/curvature
+   statistics, per-chunk detail-class agreement, and coverage. This is the baseline the enhancement
+   must beat.
+2. **Museum is the base.** For every tile with a Museum ADT, the output starts from the Museum's
+   MCVT/MCNR/BaseHeight (the authored, coherent reference). Tiles without a Museum ADT keep the
+   existing base path.
+3. **Our result is a smooth residual, not a paste.** Compute `R = H_v317 − H_museum` (or a
+   low-frequency correction), smooth it with a global continuous operator (Gaussian/Laplacian or a
+   low-order spline), and apply it as one continuous 257×257 field per tile. No per-chunk donor
+   pastes; D13's per-chunk paste is superseded for the output path. Donor data, if used, enters only
+   as a smooth residual field.
+4. **Cross-tile continuity.** Solve the residual on the tile-neighbourhood graph with shared-edge
+   constraints so adjacent tiles agree on their common edge (jigsaw fit), then restore the WDL
+   anchors exactly.
+5. **Writer.** Write all 256 chunks through the proven `PatchTileTerrainFromHeight257`; keep the MCCV
+   bake. `BuildChunkLattice`'s donor paste and the 8-cell perimeter blend are removed from the
+   output path.
+
+**Gates.**
+
+- No chunk-boundary discontinuity: the second difference across every chunk boundary is at or below
+  the Museum's own boundary statistics.
+- Tile-to-tile seam continuity: shared-edge delta between adjacent tiles ≤ threshold.
+- WDL anchor max error 0; `adt validate` passes; determinism; MCCV present.
+- A/B metrics improve against the current per-chunk output and against the Museum baseline.
+
+**Out of scope.** Per-chunk donor pastes (D13 superseded for output); the rejected copy/paste lanes;
+new GPU runs (the depth cache covers every minimap).
+
+## Amendment A6 — Minimap + PM4 + WL* + objects merge (2026-12-15)
+
+**Why.** The operator asked: "did we not merge the minimap method with the other methods of
+reconstruction we were doing? we expect all the objects, and a copy of the pm4's and WL* data to come
+along, to verify that things actually were properly transposed/merged and turned into appropriate
+resolution data that matches the expected low-res data we have, and remains smooth like the real
+terrain is, not blockly like minecraft."
+
+The A5 output carries the base's objects/textures (via `CataclysmSplitToLkConverter`) and the
+Museum-anchored terrain, but it does **not** merge the PM4 data (MPRR/MPRL/liquid) or the WL* liquid
+data (`.wlw`/`.wlm`/`.wll`), and it does not verify the transposition/resolution against the low-res
+data. The minimap method was built as a standalone terrain rebuild instead of being merged with the
+existing PM4/WL*/objects reconstruction pipeline.
+
+**Inputs.** Research R18; ADR 317 D20–D22; the existing `MuseumPm4MapMerger.Merge`,
+`UnifiedMergeService` (28-field precedence), `MixedSignalBaseBuilder`, `Pm4OnlyAdtCoverageExporter`,
+`LiquidHarvestLane`, `WlTerrainPrior`; the `original_development` map's 616 `.pm4` files and
+`.wlw`/`.wlm`/`.wll` liquid files; the Museum ADTs; the v317 height fields.
+
+**Technical approach.**
+
+1. **Terrain** stays the A5 Museum-anchored smooth residual (the minimap method).
+2. **Objects**: merge the base's `_obj0` placements, the Museum's placements and the PM4's MPRL
+   placements (deduplicated by position/model), with the model names (MMDX/MWMO). Reuse the
+   `UnifiedMergeService` 28-field precedence; no silent drop.
+3. **PM4**: merge the MPRR terrain leaves (as a verification/overlay), the MPRL placements and the
+   liquid (MH2O from PM4); copy the PM4 data (or a provenance/sidecar) into the output.
+4. **WL***: merge the `.wlw`/`.wlm`/`.wll` liquid data into the output (MH2O/MCLQ) or copy the WL*
+   files alongside; record the source per tile.
+5. **Verification**: the transposition/merge is correct — the low-res data matches (WDL 17×17
+   anchors, PM4 MPRR resolution, minimap 256×256) — and the terrain stays smooth (the A5 A/B gates).
+
+**Gates.**
+
+- Object counts match the sources (no silent drop); PM4/WL* provenance recorded per tile.
+- Low-res data matches: WDL anchor error, MPRR resolution, minimap resolution.
+- The A5 terrain A/B gates still pass (MAE, seam, boundary ratio, anchor, baseline comparison).
+- `adt validate` passes; determinism; MCCV present.
+
+**Out of scope.** New GPU runs; the rejected copy/paste lanes; a learned converter.
+
 ## FR Traceability
 
 | FR | Requirement (abbreviated) | Plan / design home | Acceptance |
@@ -413,6 +508,7 @@ to be targeted so the segmentation is clean.
 | **FR-008** | Record per-tile provenance in a run manifest | Phase 6; [`contracts/rebuild-manifest.md`](contracts/rebuild-manifest.md) | Manifest rows == output tiles; every row has source/model/confidence/curation |
 | **FR-009** | Deterministic: two runs produce byte-identical outputs | Phase 6; research R9 | Two-run SHA-256 identical |
 | **A1** (amendment) | SAM 3.1 masks objects obscuring the ground; emits a basic object detector | Phase 2b; research R13; [`data-model.md`](data-model.md) §6 | Mask precision recorded; masked pixels excluded from the height fit; instance list emitted |
+| **A5** (amendment) | Museum terrain is the base; our result is a smooth residual with cross-tile continuity, not per-chunk pastes | Phase 4; research R17; ADR 317 D17–D19 | A/B vs Museum: seam continuity and roughness improve; no chunk-boundary discontinuity; anchor error 0 |
 
 ## Complexity Tracking
 

@@ -18,7 +18,7 @@ internal static class DevelopmentRebuildSupport
         "development-rebuild --plan-json <region-plan.json> --base-dir <development-adt-dir> " +
         "--minimap-dir <dir> --height-dir <height-dir> --out <output-dir> " +
         "[--manifest <manifest.parquet>] [--model-key <key>] [--donors <donors.json>] " +
-        "[--tiles x_y,...] [--apply]";
+        "[--museum-dir <museum-adt-dir>] [--tiles x_y,...] [--apply]";
 
     internal sealed record Options(
         string PlanJson,
@@ -29,6 +29,7 @@ internal static class DevelopmentRebuildSupport
         string? HeightDir,
         string ModelKey,
         string? Donors,
+        string? MuseumDir,
         IReadOnlyList<(int X, int Y)>? Tiles,
         bool Apply);
 
@@ -81,9 +82,13 @@ internal static class DevelopmentRebuildSupport
                 return 0;
             }
 
+            MuseumResidualContext? residual = null;
+            if (!string.IsNullOrWhiteSpace(options.MuseumDir) && !string.IsNullOrWhiteSpace(options.HeightDir))
+                residual = new MuseumResidualContext(options.HeightDir!, options.MuseumDir!);
+
             var writeOptions = new RebuildWriteOptions(
                 options.BaseDir, options.MinimapDir, options.OutDir, options.Manifest, options.HeightDir,
-                LoadDonorProvider(options.Donors));
+                LoadDonorProvider(options.Donors), residual);
             var results = new List<TileWriteResult>();
             foreach ((int x, int y) in tiles)
             {
@@ -208,6 +213,7 @@ internal static class DevelopmentRebuildSupport
         string? manifest = null;
         string? heightDir = null;
         string? donors = null;
+        string? museumDir = null;
         string modelKey = "depthanything-v2-comfyui@depth_anything_v2_vitl";
         List<(int X, int Y)>? tiles = null;
         bool apply = false;
@@ -238,6 +244,9 @@ internal static class DevelopmentRebuildSupport
                 case "--donors":
                     donors = Next(args, ref i);
                     break;
+                case "--museum-dir":
+                    museumDir = Next(args, ref i);
+                    break;
                 case "--model-key":
                     modelKey = Next(args, ref i) ?? modelKey;
                     break;
@@ -261,8 +270,8 @@ internal static class DevelopmentRebuildSupport
         }
 
         options = new Options(
-            planJson!, baseDir!, minimapDir!, outDir!, manifest, heightDir, modelKey, donors, tiles,
-            apply);
+            planJson!, baseDir!, minimapDir!, outDir!, manifest, heightDir, modelKey, donors, museumDir,
+            tiles, apply);
         return true;
     }
 

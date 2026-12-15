@@ -401,6 +401,62 @@ a detector).
 
 ---
 
+## R17 — Museum-anchored smooth enhancement (operator directive, 2026-12-15)
+
+**Decision.** The operator rejected the per-chunk paste output as a "minecraft" patchwork and directed:
+"compare our outputs with existing Museum terrain, and find some way to enhance the Museum terrain with
+our results, without introducing the horrific chunk-only patchwork."
+
+**Measured root cause.** `ContiguousRegionWriter.BuildChunkLattice` pastes each donor chunk's 17×17
+window one at a time in chunk order (the later chunk wins the shared edge); `ApplyPerimeterBlend` only
+blends the last 8 cells *inside* each chunk toward that chunk's own edge, so the shared edge is
+unchanged and every chunk remains a plate with a soft rim. The target height field is estimated and
+calibrated per tile with no cross-tile continuity constraint, and the Museum terrain is not used at
+all. The patchwork is structural, not a tuning defect.
+
+**Approach.** (1) A/B the current rebuilt tiles against the Museum ADTs on the same tile: height
+MAE/RMS, neighbour seam continuity (edge delta between adjacent tiles), roughness/curvature statistics,
+per-chunk detail-class agreement, coverage. (2) Museum terrain is the base for every tile with a Museum
+ADT. (3) Our height field is a smooth residual `R = H_v317 − H_museum` (or a low-frequency correction),
+smoothed with a global continuous operator and applied as one continuous 257×257 field per tile — no
+per-chunk pastes. (4) Solve the residual on the tile-neighbourhood graph with shared-edge constraints
+so adjacent tiles agree on their common edge, then restore the WDL anchors exactly. (5) Write all 256
+chunks through the proven `PatchTileTerrainFromHeight257`; keep the MCCV bake.
+
+**Gates.** No chunk-boundary discontinuity (second difference across every chunk boundary at or below
+the Museum's own boundary statistics); tile-to-tile seam continuity; WDL anchor max error 0;
+`adt validate`; determinism; MCCV present; A/B metrics improve against the current per-chunk output and
+the Museum baseline.
+
+**Alternatives considered.** Keeping the per-chunk paste and only widening the perimeter blend (does
+not remove the shared-edge discontinuity or the per-tile independence); using the Museum as a
+low-frequency prior only (still leaves per-tile plates); a learned converter (deferred, operator-owned
+training).
+
+---
+
+## R18 — Minimap + PM4 + WL* + objects merge (operator directive, 2026-12-15)
+
+**Decision.** The operator asked whether the minimap method was merged with the other reconstruction
+methods and expects all the objects, a copy of the PM4 and WL* data, and verification that the
+transposition/merge and resolution match the low-res data.
+
+**Gap.** The A5 output carries the base's objects/textures (via `CataclysmSplitToLkConverter`) and the
+Museum-anchored terrain, but not the PM4 (MPRR/MPRL/liquid) or WL* (`.wlw`/`.wlm`/`.wll`) data, and it
+does not verify the transposition/resolution against the low-res data.
+
+**Approach.** Keep the A5 terrain; merge objects from the base `_obj0`, the Museum and the PM4 MPRL
+(deduplicated, with MMDX/MWMO names); merge PM4 MPRR/MPRL/liquid and WL* liquid; copy the PM4/WL*
+data or a provenance sidecar; verify the low-res data (WDL 17×17, PM4 MPRR, minimap 256×256) and the
+A5 A/B gates. Reuse `UnifiedMergeService`, `MuseumPm4MapMerger.Merge`, `MixedSignalBaseBuilder`,
+`Pm4OnlyAdtCoverageExporter`, `LiquidHarvestLane`, `WlTerrainPrior`.
+
+**Alternatives considered.** Terrain-only output (the A5 state — rejected by the operator); replacing
+the terrain with PM4 MPRR (rejected: the A5 terrain is the minimap method and the MPRR is a
+verification/overlay); a new merge service (rejected: the 28-field precedence already exists).
+
+---
+
 ## Open items (resolved by implementation, not by this pass)
 
 1. **Relative-depth scale on shaded relief.** The ComfyUI preprocessor emits a normalized relative

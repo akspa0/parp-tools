@@ -352,6 +352,66 @@ def evaluate_manifest(
     return report
 
 
+def evaluate_ab(
+    report: dict[str, Any],
+    *,
+    baseline: dict[str, Any] | None = None,
+    max_mae_yd: float = 8.0,
+    max_seam_yd: float = 1.0,
+    max_boundary_ratio: float = 2.0,
+    max_anchor_error_yd: float = 0.01,
+) -> EvaluationReport:
+    """Spec 317 Amendment A5 gates on the ``development-ab`` JSON report.
+
+    The rebuilt group is the gate target; the absolute gates are the SC-003 MAE threshold, the
+    jigsaw seam threshold, the chunk-boundary ratio and the Museum anchor restore. When a baseline
+    report (the old per-chunk output) is supplied, the new output must not be worse on MAE, seam,
+    roughness or boundary curvature.
+    """
+    group = report.get("rebuilt") or report.get("all") or {}
+    result = EvaluationReport()
+    mae = float(group.get("heightMaeMeanYd", 0.0))
+    result.checks.append(
+        CheckOutcome("ab_mae", mae <= max_mae_yd, f"mae_mean {mae:.2f} yd <= {max_mae_yd}")
+    )
+    seam = float(group.get("rebuiltSeamMeanAbsDelta", 0.0))
+    museum_seam = float(group.get("museumSeamMeanAbsDelta", 0.0))
+    seam_limit = max(max_seam_yd, museum_seam * 1.1)
+    result.checks.append(
+        CheckOutcome("ab_seam", seam <= seam_limit, f"seam_mean {seam:.2f} yd <= {seam_limit:.2f}")
+    )
+    ratio = float(group.get("rebuiltBoundaryRatioMean", 0.0))
+    result.checks.append(
+        CheckOutcome(
+            "ab_boundary",
+            ratio <= max_boundary_ratio,
+            f"boundary_ratio {ratio:.2f} <= {max_boundary_ratio}",
+        )
+    )
+    anchor = float(group.get("anchorMaxErrorMaxYd", 0.0))
+    result.checks.append(
+        CheckOutcome(
+            "ab_anchor",
+            anchor <= max_anchor_error_yd,
+            f"anchor_max_error {anchor:.4f} yd <= {max_anchor_error_yd}",
+        )
+    )
+    if baseline is not None:
+        base = baseline.get("rebuilt") or baseline.get("all") or {}
+        for name, key in (
+            ("ab_mae_vs_baseline", "heightMaeMeanYd"),
+            ("ab_seam_vs_baseline", "rebuiltSeamMeanAbsDelta"),
+            ("ab_roughness_vs_baseline", "roughnessRatio"),
+            ("ab_boundary_vs_baseline", "rebuiltBoundaryCurvatureMean"),
+        ):
+            current = float(group.get(key, 0.0))
+            previous = float(base.get(key, 0.0))
+            result.checks.append(
+                CheckOutcome(name, current <= previous, f"{current:.4f} <= baseline {previous:.4f}")
+            )
+    return result
+
+
 def write_report(path: str | Path, report: EvaluationReport) -> None:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)

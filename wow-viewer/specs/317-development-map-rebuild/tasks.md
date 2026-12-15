@@ -234,6 +234,63 @@ confidence; a rebuild using them matches the real tile within the agreed MAE.
   `wow-viewer/data-harvester/src/harvester/v317/evaluate.py` (cites `data-model.md` §6
   `ObjectMask.system_prompt_sha256`; [`contracts/objects.md`](contracts/objects.md) §5; research R16;
   ADR 317 F8) — **landed 2026-12-14:** [receipt](evidence/polish-2026-12-14.md); `ssim`/`gradient_correlation`/`visual_gate`/`evaluate_visual` + `evaluate --render-dir/--minimap-dir/--vlm-verdicts`.
+- [x] T044 [A5] A/B harness: compare the current rebuilt tiles against the Museum ADTs on the same
+  tile — height MAE/RMS, neighbour seam continuity (edge delta between adjacent tiles),
+  roughness/curvature statistics, per-chunk detail-class agreement, coverage — in
+  `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentAbSupport.cs` (new `development-ab`
+  verb; cites research R17; ADR 317 D19); write `evidence/museum-ab-2026-12-15.md` — **landed
+  2026-12-15:** [receipt](evidence/museum-ab-2026-12-15.md); rebuilt group 6.5× rougher than Museum,
+  seams 7.4× worse.
+- [x] T045 [A5] Museum base + smooth residual: read the Museum ADT terrain
+  (`MuseumPm4MapMerger.ReadDevelopmentAdtHeight257`), compute `R = H_v317 − H_museum` (or a
+  low-frequency correction), smooth with a global continuous operator, solve cross-tile shared-edge
+  continuity on the tile-neighbourhood graph, restore WDL anchors exactly, in
+  `wow-viewer/src/core/WowViewer.Core.IO/Maps/MuseumResidualField.cs` (cites research R17; ADR 317
+  D17–D18) — **landed 2026-12-15:** [receipt](evidence/museum-anchored-2026-12-15.md); high-pass
+  residual (`SigmaLowCells=8`, `SigmaCells=2`, `HaloCells=24`), world-coordinate shared edge, Museum
+  anchors restored (divergence: WDL anchors are 66 yd off the Museum on the worst tiles).
+- [x] T046 [A5] Writer: replace the per-chunk donor paste and 8-cell perimeter blend in
+  `ContiguousRegionWriter.WriteTile` with the smooth residual field; write all 256 chunks through
+  `PatchTileTerrainFromHeight257`; keep the MCCV bake; remove `BuildChunkLattice`'s donor paste from
+  the output path (cites research R17; ADR 317 D18) — **landed 2026-12-15:**
+  [receipt](evidence/museum-anchored-2026-12-15.md); `--museum-dir` wired.
+- [x] T047 [A5] Gates: chunk-boundary discontinuity (second difference across every chunk boundary at
+  or below the Museum's own boundary statistics), tile-to-tile seam continuity, WDL anchor max error
+  0, `adt validate`, determinism, MCCV present, and A/B improvement vs the current output and the
+  Museum baseline; wire into `evaluate.py` (cites research R17; ADR 317 D19) — **landed 2026-12-15:**
+  [receipt](evidence/museum-anchored-2026-12-15.md); `evaluate_ab` + `evaluate --ab/--ab-baseline`,
+  all 14 checks pass.
+- [x] T048 [A5] Bounded real proof + whole-corpus re-run (no GPU; depth cache covers every minimap);
+  write `evidence/museum-anchored-2026-12-15.md` with the A/B table and the operator-owned viewer
+  verdict — **landed 2026-12-15:** [receipt](evidence/museum-anchored-2026-12-15.md); 1,337 tiles
+  (264 preserved + 1,073 rebuilt), `adt validate` 1,337/1,337, determinism 1,337/1,337, MAE 3.89 yd,
+  seams 2.21 yd (Museum 2.20), anchor 0.0000; viewer verdict operator-owned.
+- [x] T049 [A6] Objects merge: base `_obj0` + Museum + PM4 MPRL placements (deduplicated, with
+  MMDX/MWMO names) through the `UnifiedMergeService` 28-field precedence; no silent drop; in
+  `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/` (cites research R18; ADR 317 D20) — **landed
+  2026-12-15:** [receipt](evidence/minimap-pm4-wl-merge-2026-12-15.md); `MinimapMergeService` merges
+  base + Museum placements (75,278 MDDF / 3,366 MODF, 0 count mismatches, 0 duplicate unique IDs);
+  divergences: MPRL is a ground-contact stream (no model name) so it is carried as the PM4 file +
+  MH2O + counts, and the merge is a direct dedup rather than the manifest-driven `UnifiedMergeService`.
+- [x] T050 [A6] PM4 merge: MPRR terrain leaves (verification/overlay), MPRL placements, MH2O liquid;
+  copy the PM4 data or a provenance sidecar into the output (cites research R18; ADR 317 D20) —
+  **landed 2026-12-15:** [receipt](evidence/minimap-pm4-wl-merge-2026-12-15.md); 616 `.pm4` copied,
+  176,284 MPRL / 16,868,832 MPRR blocks, 25 tiles MH2O filled from PM4, 476 tiles with PM4.
+- [x] T051 [A6] WL* merge: `.wlw`/`.wlm`/`.wll` liquid data into the output (MH2O/MCLQ) or copy the
+  WL* files alongside; record the source per tile (cites research R18; ADR 317 D20) — **landed
+  2026-12-15:** [receipt](evidence/minimap-pm4-wl-merge-2026-12-15.md); 70 WL* files copied
+  alongside, `map:70` recorded on every tile, full list on `merge-report.json`.
+- [x] T052 [A6] Low-res verification: WDL 17×17 anchors, PM4 MPRR resolution, minimap 256×256; a
+  transposition/resolution mismatch is a named failure (cites research R18; ADR 317 D21) — **landed
+  2026-12-15:** [receipt](evidence/minimap-pm4-wl-merge-2026-12-15.md); rebuilt Museum anchor 0.0000,
+  preserved base anchor 0.0000, WDL transposition gate 120 yd (max 84.54 rebuilt / 7.44 preserved),
+  MPRR 476/476 full 512×512 coverage, minimap 1,337/1,337 256×256, MCCV 1,109 tiles.
+- [x] T053 [A6] Bounded real proof + whole-corpus re-run; write
+  `evidence/minimap-pm4-wl-merge-2026-12-15.md` with the object/PM4/WL* counts, the low-res
+  verification and the A5 A/B gates — **landed 2026-12-15:**
+  [receipt](evidence/minimap-pm4-wl-merge-2026-12-15.md); bounded 4 tiles `failed=0`, whole corpus
+  1,337 tiles `failed=0`, `adt validate` 1,337/1,337, determinism 1,337/1,337, all 14 evaluate
+  checks pass, A/B identical to A5; viewer verdict operator-owned.
 
 ---
 
