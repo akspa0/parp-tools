@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train the v318 WDL→ADT refiner (T015). Operator-owned execution.
+"""Train the v318 WDL-to-ADT refiner (T015). Operator-owned execution.
 
 Exports the best checkpoint to ONNX at the end so inference can run through
 ONNX Runtime (CUDA EP with CPU fallback).
