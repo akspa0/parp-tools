@@ -75,6 +75,9 @@ switch (area)
 	case "development-rebuild":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentRebuildSupport.Run(tail);
 		break;
+	case "development-atlas":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentAtlasSupport.Run(tail);
+		break;
 	case "brush-match":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushMatchSupport.Run(tail);
 		break;

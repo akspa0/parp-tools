@@ -227,7 +227,7 @@ confidence; a rebuild using them matches the real tile within the agreed MAE.
   [`memory-bank/activeContext.md`](../../memory-bank/activeContext.md) with the landed phases and
   receipts; record any divergence as a dated amendment note — **landed 2026-12-14:** [receipt](evidence/polish-2026-12-14.md); STATUS/activeContext/progress updated.
 - [ ] T042 Operator proof: full 1,496-tile rebuild + viewer acceptance (SC-006); write
-  `evidence/operator-proof-2026-12-14.md` with the operator's verdict
+  `evidence/operator-proof-2026-12-14.md` with the operator's verdict — **support landed 2026-12-14:** `inspect development-atlas` renders colour (MCCV), height (hillshade) and minimap atlases for a rebuilt ADT directory (`output/exports/atlas/v317-lk/`); viewer acceptance and verdict remain operator-owned.
 - [x] T043 Add the visual gate to `evaluate.py` — `inspect adt render` hillshade vs the minimap
   (SSIM + gradient correlation) plus the VLM `visual_qa` verdict (`contiguous`, `patchwork`, `cliff`,
   `gray`, `confidence`), recorded per tile, in

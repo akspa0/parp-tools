@@ -72,6 +72,21 @@ patching/MCCV, so each output tile is one monolithic LK file.
 | 0 silent drops (SC-004) | `no_silent_drop` ok; 45 rejected tiles named `curation:rejected` |
 | Colour (SC-002) | `colour` ok; 1,173 rebuilt tiles carry MCCV, preserved tiles byte-identical to their LK-normalised base (no MCCV) |
 
+## Atlas (T042 support)
+
+`inspect development-atlas` (new `DevelopmentAtlasSupport.cs`) renders three whole-map 64x64
+atlases at 64 px per tile from the rebuilt output, so the result can be inspected at a glance:
+
+| Command | Output | Result |
+|---|---|---|
+| `development-atlas --input out-all-lk --mode colour --cell-size 64 --grid 64 --out .../atlas/v317-lk/development_v317_lk_colour.png` | MCCV vertex colours (the minimap bake) | `tiles=1444 drawn=1211 missing=233` (the 233 preserved tiles whose LK base carries no MCCV) |
+| `development-atlas --input out-all-lk --mode height --cell-size 64 --grid 64 --out .../development_v317_lk_height.png` | hillshaded 257x257 lattice, globally normalised | `tiles=1444 drawn=1444 missing=0` |
+| `development-atlas --minimap-dir .../minimaps --mode minimap --cell-size 64 --grid 64 --out .../development_v317_minimaps.png` | the real minimap PNGs (the rebuild's colour source) | `minimaps=2132 drawn=2132` |
+
+Sidecar JSON per atlas records the counts. The colour atlas (1,211 MCCV tiles) matches the minimap
+atlas tile-for-tile where both exist; the minimap atlas covers 2,132 painted tiles against the
+1,444 rebuilt tiles (the rest are outside the ADT/WDL inventory).
+
 ## Honest limits
 
 - The whole-corpus WDL MAE is **33.24 yd mean / 355.58 yd max**, far above the 8 yd SC-003
