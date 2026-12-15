@@ -46,7 +46,7 @@ internal static class ExtractMinimapTilesCommand
         using MemoryStream wdtStream = new(wdtBytes, writable: false);
         MapFileSummary wdtSummary = MapFileSummaryReader.Read(wdtStream, $"World\\Maps\\{map}\\{map}.wdt");
         var occupiedTiles = WdtTileIndexReader.ReadOccupiedTiles(wdtStream, wdtSummary);
-        Console.WriteLine($"Northrend.wdt has {occupiedTiles.Count} occupied tiles.");
+        Console.WriteLine($"{map}.wdt has {occupiedTiles.Count} occupied tiles.");
 
         Md5TranslateResolver.TryLoad(
             [clientRoot],
@@ -55,92 +55,51 @@ internal static class ExtractMinimapTilesCommand
             out Md5TranslateIndex? md5Index);
 
         Console.WriteLine($"md5translate loaded: {md5Index != null} ({md5Index?.PlainToHash.Count ?? 0} entries)");
-        if (md5Index is not null)
-        {
-            var sampleNorthrend = md5Index.PlainToHash
-                .Where(kvp => kvp.Key.Contains("northrend", StringComparison.OrdinalIgnoreCase))
-                .Take(5)
-                .ToList();
-            Console.WriteLine($"Sample Northrend md5 entries ({sampleNorthrend.Count}):");
-            foreach (var kvp in sampleNorthrend)
-            {
-                Console.WriteLine($"  Plain: '{kvp.Key}' -> Hash: '{kvp.Value}'");
-            }
-        }
 
         int extracted = 0;
+        int swappedFallback = 0;
 
         foreach (var tile in occupiedTiles)
         {
             int x = tile.TileX;
             int y = tile.TileY;
+            string mapLower = map.ToLowerInvariant();
 
-            string[] plainCandidates =
+            // Client minimap names follow the ADT tile order: map<X>_<Y>.blp is the same tile as
+            // <map>_<X>_<Y>.adt (verified against real ADT terrain: tile x_y correlates with
+            // map<x>_<y> at rot0, r = 0.63..0.97). The swapped order is a DIFFERENT tile's image, so
+            // it is only a last-resort fallback and is counted on the summary line.
+            string[] primaryCandidates =
+            [
+                $"Textures/Minimap/{map}/map{x:D2}_{y:D2}.blp",
+                $"Textures/Minimap/{mapLower}/map{x:D2}_{y:D2}.blp",
+                $"Textures/Minimap/{map}/map{x}_{y}.blp",
+                $"{map}/map{x:D2}_{y:D2}.blp",
+                $"{mapLower}/map{x:D2}_{y:D2}.blp",
+            ];
+            string[] fallbackCandidates =
             [
                 $"Textures/Minimap/{map}/map{y:D2}_{x:D2}.blp",
-                $"Textures/Minimap/{map}/map{x:D2}_{y:D2}.blp",
-                $"Textures/Minimap/{map.ToLowerInvariant()}/map{y:D2}_{x:D2}.blp",
-                $"Textures/Minimap/{map.ToLowerInvariant()}/map{x:D2}_{y:D2}.blp",
+                $"Textures/Minimap/{mapLower}/map{y:D2}_{x:D2}.blp",
                 $"Textures/Minimap/{map}/map{y}_{x}.blp",
-                $"Textures/Minimap/{map}/map{x}_{y}.blp",
                 $"{map}/map{y:D2}_{x:D2}.blp",
-                $"{map.ToLowerInvariant()}/map{y:D2}_{x:D2}.blp",
+                $"{mapLower}/map{y:D2}_{x:D2}.blp",
             ];
 
-            byte[]? blpBytes = null;
-            string? resolvedPath = null;
-
-            if (md5Index != null)
+            byte[]? blpBytes = Resolve(primaryCandidates, md5Index, catalog, out _);
+            bool swapped = false;
+            if (blpBytes is null)
             {
-                foreach (string plain in plainCandidates)
-                {
-                    foreach (string hash in md5Index.GetHashCandidates(plain))
-                    {
-                        string[] hashPaths =
-                        [
-                            hash,
-                            $"Textures\\Minimap\\{hash}",
-                            $"Textures\\Minimap\\{hash}.blp",
-                            $"{hash}.blp",
-                        ];
-
-                        foreach (string hp in hashPaths)
-                        {
-                            if (catalog.FileExists(hp))
-                            {
-                                blpBytes = catalog.ReadFile(hp);
-                                if (blpBytes is { Length: > 0 })
-                                {
-                                    resolvedPath = hp;
-                                    break;
-                                }
-                            }
-                        }
-                        if (blpBytes != null) break;
-                    }
-                    if (blpBytes != null) break;
-                }
+                blpBytes = Resolve(fallbackCandidates, md5Index, catalog, out _);
+                swapped = blpBytes is not null;
+                if (swapped)
+                    Console.Error.WriteLine($"[WARN] tile ({x},{y}): only the swapped-order minimap name exists; using it");
             }
-
-            if (blpBytes == null)
-            {
-                foreach (string cand in plainCandidates)
-                {
-                    string diskCand = cand.Replace('/', '\\');
-                    if (catalog.FileExists(diskCand))
-                    {
-                        blpBytes = catalog.ReadFile(diskCand);
-                        if (blpBytes is { Length: > 0 })
-                        {
-                            resolvedPath = diskCand;
-                            break;
-                        }
-                    }
-                }
-            }
-
             if (blpBytes is null)
                 continue;
+
+            if (swapped)
+                swappedFallback++;
 
             try
             {
@@ -163,7 +122,62 @@ internal static class ExtractMinimapTilesCommand
             }
         }
 
-        Console.WriteLine($"Extracted {extracted} minimap tile(s) for map '{map}'.");
+        Console.WriteLine(
+            $"Extracted {extracted} minimap tile(s) for map '{map}' (swapped-name fallback {swappedFallback}).");
+    }
+
+    private static byte[]? Resolve(
+        string[] plainCandidates,
+        Md5TranslateIndex? md5Index,
+        NativeMpqService catalog,
+        out string? resolvedPath)
+    {
+        resolvedPath = null;
+        if (md5Index != null)
+        {
+            foreach (string plain in plainCandidates)
+            {
+                foreach (string hash in md5Index.GetHashCandidates(plain))
+                {
+                    string[] hashPaths =
+                    [
+                        hash,
+                        $"Textures\\Minimap\\{hash}",
+                        $"Textures\\Minimap\\{hash}.blp",
+                        $"{hash}.blp",
+                    ];
+
+                    foreach (string hp in hashPaths)
+                    {
+                        if (catalog.FileExists(hp))
+                        {
+                            byte[]? bytes = catalog.ReadFile(hp);
+                            if (bytes is { Length: > 0 })
+                            {
+                                resolvedPath = hp;
+                                return bytes;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        foreach (string cand in plainCandidates)
+        {
+            string diskCand = cand.Replace('/', '\\');
+            if (catalog.FileExists(diskCand))
+            {
+                byte[]? bytes = catalog.ReadFile(diskCand);
+                if (bytes is { Length: > 0 })
+                {
+                    resolvedPath = diskCand;
+                    return bytes;
+                }
+            }
+        }
+
+        return null;
     }
 
     private static string? GetOption(string[] args, string longName, string shortName)

@@ -9,6 +9,7 @@ the caller can record ``depth_unavailable`` instead of fabricating a field.
 from __future__ import annotations
 
 import copy
+import hashlib
 import io
 import json
 import re
@@ -76,9 +77,16 @@ def substitute(workflow: dict[str, Any], mapping: dict[str, Any]) -> dict[str, A
 class ComfyClient:
     """Run a workflow and return its images."""
 
-    def __init__(self, base_url: str, *, timeout: float = 180.0) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        timeout: float = 180.0,
+        cache_dir: str | Path | None = None,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.cache_dir = Path(cache_dir) if cache_dir is not None else None
         self._orchestrator = ComfyUIOrchestrator(self.base_url)
 
     def health(self) -> dict[str, Any]:
@@ -136,7 +144,15 @@ class ComfyClient:
         resolution: int,
         timeout: float | None = None,
     ) -> np.ndarray:
-        """Run the depth workflow and return a float32 grayscale map in ``[0, 1]``."""
+        """Run the depth workflow and return a float32 grayscale map in ``[0, 1]``.
+
+        With ``cache_dir`` set, the map is cached by (minimap bytes, checkpoint, resolution,
+        workflow) so the WDL stage and the height stage - and any re-run - pay for the GPU once.
+        """
+        cache_path = self._depth_cache_path(minimap_path, workflow, ckpt_name, resolution)
+        if cache_path is not None and cache_path.exists():
+            return np.load(cache_path, allow_pickle=False)
+
         run = self.run(
             workflow,
             image_path=minimap_path,
@@ -146,7 +162,27 @@ class ComfyClient:
         if not run.images:
             raise ComfyUnavailableError("depth workflow produced no image")
         rgb = run.images[0].astype(np.float32) / 255.0
-        return np.ascontiguousarray(rgb.mean(axis=2), dtype=np.float32)
+        depth = np.ascontiguousarray(rgb.mean(axis=2), dtype=np.float32)
+        if cache_path is not None:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            np.save(cache_path, depth)
+        return depth
+
+    def _depth_cache_path(
+        self,
+        minimap_path: str | Path,
+        workflow: dict[str, Any],
+        ckpt_name: str,
+        resolution: int,
+    ) -> Path | None:
+        if self.cache_dir is None:
+            return None
+        digest = hashlib.sha256()
+        digest.update(Path(minimap_path).read_bytes())
+        digest.update(str(ckpt_name).encode("utf-8"))
+        digest.update(str(int(resolution)).encode("utf-8"))
+        digest.update(json.dumps(workflow, sort_keys=True).encode("utf-8"))
+        return self.cache_dir / f"{digest.hexdigest()[:32]}.npy"
 
     def inpaint(
         self,

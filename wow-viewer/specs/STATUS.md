@@ -205,6 +205,18 @@ siblings**; `adt validate files=1444 passed=1444 FAILED=0`, all 10 evaluate chec
 determinism 1,444/1,444 identical. The WDL MAE is far above the 8 yd SC-003 threshold — a real
 measurement, not a pass.
 
+**Spec 317 minimap orientation fix + corrected rebuild 2026-12-15** -
+[receipt](317-development-map-rebuild/evidence/us2-real-pipeline-2026-12-14.md): `extract-minimap-tiles`
+was resolving `map<y>_<x>.blp` first, so every extracted minimap held the transposed tile's image and
+the rebuilt MCCV showed another tile's minimap. Orientation probe on real ADT terrain: tile `x_y`
+matches client `map<x>_<y>.blp` at rot0 (r 0.63–0.97); WDL anchors are correctly oriented. Fixed the
+extractor (same-order first, swapped order only as a counted/warned fallback, 30 tiles), re-extracted
+2,132 minimaps and re-ran the pipeline: 1,337 tiles written (264 preserved + 1,073 rebuilt, 0
+failures), `adt validate files=1337 passed=1337 FAILED=0`, two-run determinism 1,337/1,337 identical,
+all 10 evaluate checks pass, WDL MAE 33.41 yd mean / 350.10 max. Added a depth cache
+(`ComfyClient(cache_dir=...)`, `<out>/depth-cache`) and batched the WDL stage so the GPU runs once per
+minimap. `pytest tests/v317` 123/123, ruff clean.
+
 **Spec 316 Phase 11 (A12 signal right-sizing) landed 2026-12-13** â€”
 [receipt](316-multi-era-donor-harvest/evidence/phase11-a12-signal-rightsizing-2026-12-13.md).
 T050â€“T053/T055/T056: 33 required / 6 derived-optional / 26 deferred registry split,

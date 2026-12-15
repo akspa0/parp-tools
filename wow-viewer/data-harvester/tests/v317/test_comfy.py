@@ -69,3 +69,28 @@ def test_unreachable_endpoint_raises_comfy_unavailable():
     client = ComfyClient("http://localhost:1", timeout=1.0)
     with pytest.raises(ComfyUnavailableError):
         client.health()
+
+
+def test_depth_map_cache_avoids_a_second_gpu_call(tmp_path):
+    import numpy as np
+    from PIL import Image
+
+    from harvester.v317.comfy import ComfyRun
+
+    minimap = tmp_path / "development_0_0.png"
+    Image.new("RGB", (8, 8), (10, 20, 30)).save(minimap)
+    workflow = {"1": {"class_type": "LoadImage", "inputs": {"image": "{{image}}"}}}
+    client = ComfyClient("http://localhost:1", cache_dir=tmp_path / "cache")
+    calls: list[object] = []
+
+    def fake_run(workflow, *, image_path=None, mapping=None, timeout=None):
+        calls.append(image_path)
+        return ComfyRun("prompt", [np.full((4, 4, 3), 128, dtype=np.uint8)])
+
+    client.run = fake_run  # type: ignore[method-assign]
+    first = client.depth_map(minimap, workflow, ckpt_name="c.pth", resolution=512)
+    second = client.depth_map(minimap, workflow, ckpt_name="c.pth", resolution=512)
+
+    assert len(calls) == 1
+    assert first.dtype == np.float32
+    assert np.array_equal(first, second)

@@ -8,6 +8,7 @@ MAE stops Phase 2b before any ADT is written (ADR 317 D10).
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -112,16 +113,20 @@ def run_wdl_stage(
     out_dir: str | Path,
     apply: bool,
     limit: int | None = None,
+    workers: int = 8,
 ) -> dict[str, Any]:
-    """Run the helper over every paired tile and write ``wdl-estimate.parquet``."""
+    """Run the helper over every paired tile and write ``wdl-estimate.parquet``.
+
+    Depth requests run concurrently (``workers``); fusion and the ledger write stay on the caller
+    thread. The output order is deterministic (sorted by tile) regardless of completion order.
+    """
     rows = read_pairing(pairing_path)
-    records: list[dict[str, Any]] = []
-    for row in rows:
-        # A minimap-only tile (no base ADT) is still scored against its WDL anchors.
-        if not row.get("wdl_outer_17"):
-            continue
-        if limit is not None and len(records) >= limit:
-            break
+    # A minimap-only tile (no base ADT) is still scored against its WDL anchors.
+    work = [row for row in rows if row.get("wdl_outer_17")]
+    if limit is not None:
+        work = work[:limit]
+
+    def run_one(row: dict[str, Any]) -> dict[str, Any]:
         try:
             depth = client.depth_map(
                 Path(minimap_dir) / str(row["minimap_path"]),
@@ -130,35 +135,48 @@ def run_wdl_stage(
                 resolution=resolution,
             )
         except ComfyUnavailableError as error:
-            records.append(
-                {
-                    "tile_x": int(row["tile_x"]),
-                    "tile_y": int(row["tile_y"]),
-                    "mae_yd": float("nan"),
-                    "a": 0.0,
-                    "b": 0.0,
-                    "kind": "unavailable",
-                    "relief_class": None,
-                    "status": "failed",
-                    "reason": f"depth_unavailable:{error}",
-                }
-            )
-            continue
-        anchors = np.asarray(row["wdl_outer_17"], dtype=np.float64).reshape(OUTER, OUTER)
-        estimate = estimate_wdl(depth, anchors)
-        records.append(
-            {
+            return {
                 "tile_x": int(row["tile_x"]),
                 "tile_y": int(row["tile_y"]),
-                "mae_yd": estimate.mae_yd,
-                "a": estimate.a,
-                "b": estimate.b,
-                "kind": estimate.kind,
-                "relief_class": relief_class_for(anchors),
-                "status": "ok",
-                "reason": None,
+                "mae_yd": float("nan"),
+                "a": 0.0,
+                "b": 0.0,
+                "kind": "unavailable",
+                "relief_class": None,
+                "status": "failed",
+                "reason": f"depth_unavailable:{error}",
             }
-        )
+        except Exception as error:  # noqa: BLE001 - name the tile failure, keep going
+            return {
+                "tile_x": int(row["tile_x"]),
+                "tile_y": int(row["tile_y"]),
+                "mae_yd": float("nan"),
+                "a": 0.0,
+                "b": 0.0,
+                "kind": "unavailable",
+                "relief_class": None,
+                "status": "failed",
+                "reason": f"error:{error}",
+            }
+        anchors = np.asarray(row["wdl_outer_17"], dtype=np.float64).reshape(OUTER, OUTER)
+        estimate = estimate_wdl(depth, anchors)
+        return {
+            "tile_x": int(row["tile_x"]),
+            "tile_y": int(row["tile_y"]),
+            "mae_yd": estimate.mae_yd,
+            "a": estimate.a,
+            "b": estimate.b,
+            "kind": estimate.kind,
+            "relief_class": relief_class_for(anchors),
+            "status": "ok",
+            "reason": None,
+        }
+
+    records: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        futures = [pool.submit(run_one, row) for row in work]
+        for future in as_completed(futures):
+            records.append(future.result())
 
     ok = [record for record in records if record["status"] == "ok"]
     summary = {

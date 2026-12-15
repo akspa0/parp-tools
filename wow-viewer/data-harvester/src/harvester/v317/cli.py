@@ -57,7 +57,9 @@ def _cmd_objects(args: argparse.Namespace) -> int:
 def _cmd_estimate(args: argparse.Namespace) -> int:
     from .comfy import ComfyClient, load_workflow
 
-    client = ComfyClient(args.comfyui_url)
+    # Depth maps are cached under the run's out dir: the WDL stage and the height stage share
+    # them, so the GPU runs once per minimap and a re-run costs nothing.
+    client = ComfyClient(args.comfyui_url, cache_dir=Path(args.out) / "depth-cache")
     workflow = load_workflow(args.workflow)
     if args.stage == "wdl":
         from .wdl_helper import run_wdl_stage
@@ -72,6 +74,7 @@ def _cmd_estimate(args: argparse.Namespace) -> int:
             out_dir=args.out,
             apply=args.apply,
             limit=args.limit,
+            workers=args.workers,
         )
     else:
         from .estimate import HeightStageError, run_height_stage
