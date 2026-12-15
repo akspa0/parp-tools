@@ -1,0 +1,91 @@
+# Tasks: WDL-to-ADT Height Refiner (v7 successor)
+
+**Feature**: `318-wdl-refiner-v7` | **Plan**: [plan.md](plan.md) | **Spec**: [spec.md](spec.md)
+
+## Phase 1: Setup
+
+- [ ] T001 Create `wow-viewer/data-harvester/src/harvester/v318/` package with `__init__.py` and module stubs (`corpus.py`, `model.py`, `dataset.py`, `loss.py`, `infer.py`, `evaluate.py`) per [plan.md](plan.md) Project Structure.
+- [ ] T002 Create `wow-viewer/data-harvester/tests/v318/` with `test_corpus.py`, `test_model.py`, `test_infer.py` and `wow-viewer/tests/WowViewer.Core.Tests/DevelopmentRefinerApplyTests.cs` per [plan.md](plan.md).
+- [ ] T003 Create `wow-viewer/data-harvester/scripts/v318_build_corpus.py`, `v318_train.py`, `v318_infer.py`, `v318_evaluate.py` per [quickstart.md](quickstart.md).
+
+## Phase 2: Foundational (blocking prerequisites)
+
+- [ ] T004 Implement `TrainingSample` and `WdlLattice` validation in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` citing `data-model.md` `TrainingSample.tile_id`, `TrainingSample.source_digest`, `TrainingSample.wdl_outer_17`, `TrainingSample.wdl_inner_16`, `TrainingSample.target_height_257`, `TrainingSample.rejection_reason`.
+- [ ] T005 Implement `DepthPrior` attach-by-hash and `absent` state in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` citing `data-model.md` `DepthPrior` and `TrainingSample.depth_status`; no depth regeneration, per [research.md](research.md) R1.
+- [ ] T006 Implement `ModelIdentity` record and `HeightField` validation (finite, world bounds, anchors exact, Laplacian bound) in `wow-viewer/data-harvester/src/harvester/v318/model.py` citing `data-model.md` `ModelIdentity` and `HeightField`.
+- [ ] T007 Implement `DonorPatch` and `TextureLayer` records in `wow-viewer/src/core/WowViewer.Core.IO/Maps/DevelopmentRefinerApplySupport.cs` (new) citing `data-model.md` `DonorPatch` and `TextureLayer`.
+
+## Phase 3: User Story 1 — Clean paired corpus (Priority: P1)
+
+**Goal**: Build a paired training corpus from the donor archive with clean signals and optional depth prior.
+**Independent Test**: Build the corpus for a bounded tile set; every sample has the required signals, a source identity and a named rejection reason when dropped.
+
+- [ ] T008 [P] [US1] Implement the donor-archive signal reader in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` for `height_257`, `normal_xyz`, `minimap_rgb`, `wdl_outer_17`, `wdl_inner_16`, `alpha_256`, `mcly_texture_ids`, `mddf`/`modf`, `mccv_rgb`, `liquid_*` per [contracts/corpus-sample.md](contracts/corpus-sample.md).
+- [ ] T009 [P] [US1] Implement the corpus manifest writer in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` with `depth_status` and `rejection_reason` per [contracts/corpus-sample.md](contracts/corpus-sample.md).
+- [ ] T010 [US1] Wire `v318_build_corpus.py` CLI (`--archive`, `--out`, `--depth-dir`, `--apply`) per [quickstart.md](quickstart.md) §1.
+- [ ] T011 [US1] Add `test_corpus.py` tests for a complete sample, an absent depth prior and a named rejection reason in `wow-viewer/data-harvester/tests/v318/test_corpus.py`.
+
+## Phase 4: User Story 2 — WDL→ADT refiner model (Priority: P1)
+
+**Goal**: Train a v7-lineage model at native resolution that predicts the height field (or a residual on the WDL fan) from clean signals.
+**Independent Test**: Train on a bounded corpus; the predicted height field is finite, anchors are exact, and the Laplacian spike gate passes.
+
+- [ ] T012 [P] [US2] Implement the v7-lineage U-Net in `wow-viewer/data-harvester/src/harvester/v318/model.py` with input channels (WDL lattice, minimap, normal, optional depth, masks) and 257×257 residual output per [research.md](research.md) R2/R4/R5.
+- [ ] T013 [P] [US2] Implement the loss (height L1 + gradient + edge + anchor + Laplacian spike gate) in `wow-viewer/data-harvester/src/harvester/v318/loss.py` per [research.md](research.md) R9.
+- [ ] T014 [US2] Implement the dataset/loader with named rejection reasons in `wow-viewer/data-harvester/src/harvester/v318/dataset.py` citing `data-model.md` `TrainingSample.rejection_reason`.
+- [ ] T015 [US2] Wire `v318_train.py` CLI (`--corpus`, `--out`, `--epochs`, `--batch-size`) per [quickstart.md](quickstart.md) §2; training is operator-owned, the script only prepares and runs when the operator invokes it.
+- [ ] T016 [US2] Add `test_model.py` tests for output shape, finite values, anchor preservation and Laplacian bound in `wow-viewer/data-harvester/tests/v318/test_model.py`.
+
+## Phase 5: User Story 3 — Inference and integration (Priority: P2)
+
+**Goal**: Run the model on development tiles and make the predicted height field the terrain in the rebuild.
+**Independent Test**: Run inference on a bounded tile set, rebuild, and confirm the output terrain matches the predicted field (not the Museum) and passes `adt validate`.
+
+- [ ] T017 [P] [US3] Implement batch inference in `wow-viewer/data-harvester/src/harvester/v318/infer.py` writing the NPZ contract per [contracts/model-output.md](contracts/model-output.md).
+- [ ] T018 [P] [US3] Wire `v318_infer.py` CLI (`--model`, `--height-index`, `--out`, `--apply`) per [quickstart.md](quickstart.md) §3.
+- [ ] T019 [US3] Implement `development-refiner-apply` in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentRefinerApplySupport.cs` so the predicted height field is the terrain (Museum never used as base), all 256 chunks written, MCCV baked, per [contracts/rebuild-integration.md](contracts/rebuild-integration.md) and [research.md](research.md) R6.
+- [ ] T020 [US3] Register the `development-refiner-apply` dispatch case in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/Program.cs`.
+- [ ] T021 [US3] Add `DevelopmentRefinerApplyTests.cs` tests for predicted-field-as-terrain, 256-chunk coverage and determinism in `wow-viewer/tests/WowViewer.Core.Tests/DevelopmentRefinerApplyTests.cs`.
+- [ ] T022 [US3] Add `test_infer.py` tests for NPZ shape, model identity and depth status in `wow-viewer/data-harvester/tests/v318/test_infer.py`.
+
+## Phase 6: User Story 4 — Donor tiles and textures (Priority: P2)
+
+**Goal**: Apply donor height and donor MCLY/MCAL/MTEX to donor chunks where the plan says donor.
+**Independent Test**: Rebuild a bounded tile set with donor assignments; donor chunks carry donor height and donor textures, and missing textures are recorded.
+
+- [ ] T023 [P] [US4] Implement the donor-texture manifest reader in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentRefinerApplySupport.cs` citing `data-model.md` `TextureLayer.texture_paths`, `TextureLayer.layer_flags`, `TextureLayer.alpha_map`, `TextureLayer.source_digest`.
+- [ ] T024 [US4] Apply donor height and donor MCLY/MCAL/MTEX to donor chunks in `DevelopmentRefinerApplySupport.cs` citing `data-model.md` `DonorPatch.chunk_rect`, `DonorPatch.donor_tile_id`, `DonorPatch.height_source`, `DonorPatch.texture_source`, `DonorPatch.transform`, `DonorPatch.z_fit`; record missing textures with a named reason per [research.md](research.md) R7.
+- [ ] T025 [US4] Add a `DevelopmentRefinerApplyTests.cs` test that a donor chunk carries the donor texture set and a missing texture is recorded, not fabricated.
+
+## Phase 7: User Story 5 — Evaluation gates (Priority: P3)
+
+**Goal**: Evaluate the predicted height field against the Museum and WDL anchors with the full gate set.
+**Independent Test**: Run the evaluation on a bounded tile set; the report contains MAE, roughness, seam, detail agreement, anchor error, spike Laplacian and visual gate.
+
+- [ ] T026 [P] [US5] Implement `EvaluationReport` rows and group summaries in `wow-viewer/data-harvester/src/harvester/v318/evaluate.py` citing `data-model.md` `EvaluationReport`.
+- [ ] T027 [US5] Wire `v318_evaluate.py` CLI (`--height-dir`, `--rebuilt-dir`, `--museum-dir`, `--out`, `--apply`) per [quickstart.md](quickstart.md) §5.
+- [ ] T028 [US5] Add a `test_evaluate.py` test in `wow-viewer/data-harvester/tests/v318/` for the gate report on a synthetic pair.
+
+## Phase 8: Polish & Cross-Cutting Concerns
+
+- [ ] T029 Run `uv run pytest tests/v318 -q`, `uv run ruff check src/harvester/v318 tests/v318 scripts/v318_*`, focused `dotnet test` and `dotnet build` of `WowViewer.Tool.Inspect`; record exit codes in a spec evidence file.
+- [ ] T030 Run a bounded real proof (no GPU, no depth regeneration): corpus → inference → rebuild → `adt validate` → evaluation; write `wow-viewer/specs/318-wdl-refiner-v7/evidence/bounded-proof.md` with the gate table and the operator-owned viewer verdict.
+- [ ] T031 Update `wow-viewer/specs/STATUS.md`, `wow-viewer/memory-bank/activeContext.md` and `wow-viewer/memory-bank/progress.md` with the landed tasks and the operator-owned next step.
+
+## Dependencies
+
+1. Setup (T001–T003) → Foundational (T004–T007) → US1 (T008–T011) → US2 (T012–T016) → US3 (T017–T022) → US4 (T023–T025) → US5 (T026–T028) → Polish (T029–T031).
+2. US1 and US2 are P1 and must land before US3; US4 depends on US3's writer; US5 depends on US3's output.
+3. Training (T015) and real-client proof are operator-owned; the agent prepares commands and does not run them.
+4. Depth prior is optional; no depth regeneration at any task.
+
+## Parallel Execution Examples
+
+- US1: T008 and T009 touch different functions in `corpus.py` and can run in parallel after T004–T005.
+- US2: T012 (`model.py`) and T013 (`loss.py`) are independent after T006.
+- US3: T017 (`infer.py`) and T019 (`DevelopmentRefinerApplySupport.cs`) are independent after US2.
+- US5: T026 (`evaluate.py`) is independent of US4.
+
+## Implementation Strategy
+
+MVP = US1 + US2 (clean corpus and model). Then US3 (inference + rebuild) delivers the first operator-reviewable output. US4 restores donor tiles/textures; US5 adds the gates. No depth GPU run at any stage.
