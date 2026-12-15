@@ -217,15 +217,18 @@ all 10 evaluate checks pass, WDL MAE 33.41 yd mean / 350.10 max. Added a depth c
 (`ComfyClient(cache_dir=...)`, `<out>/depth-cache`) and batched the WDL stage so the GPU runs once per
 minimap. `pytest tests/v317` 123/123, ruff clean.
 
-**Spec 317 Amendment A5 landed 2026-12-15** -
+**Spec 317 Amendment A5/A5b landed 2026-12-15** -
 [receipt](317-development-map-rebuild/evidence/museum-anchored-2026-12-15.md): Museum-anchored
 smooth residual rebuild (T044–T048). The per-chunk donor paste and 8-cell perimeter blend are
 removed from the output path; the Museum ADT terrain is the base and the v317 height field is a
-smooth high-pass residual with cross-tile continuity (`MuseumResidualField.cs`, `--museum-dir`).
-Whole corpus 1,337 tiles (264 preserved + 1,073 rebuilt), `adt validate` 1,337/1,337, determinism
-1,337/1,337, all 14 evaluate checks pass; rebuilt MAE 3.89 yd (old 7.15), seams 2.21 yd (old 16.23,
-Museum 2.20), roughness ratio 3.49 (old 6.52), anchor 0.0000. `pytest tests/v317` 126/126, focused
-`dotnet test` 15/15, ruff clean.
+smooth residual with cross-tile continuity (`MuseumResidualField.cs`, `--museum-dir`). **A5b:** the
+operator rejected the first A5 output as "too excited, bumpy" (the `highpass(8)+blur(2)` filter kept
+the 1–2 chunk-scale depth noise); the residual is now `highpass(8)` → `DetrendPlane` →
+`GaussianBlur(12)` with `HaloCells=48` (passband ~3–4 chunks). Whole corpus 1,337 tiles (264
+preserved + 1,073 rebuilt), `adt validate` 1,337/1,337, determinism 1,337/1,337, all 14 evaluate
+checks pass; rebuilt MAE **0.55 yd** (old 3.89), roughness ratio **1.15** (old 3.49), seams 2.26 yd
+(Museum 2.20), detail agreement **0.921** (old 0.663), anchor 0.0000. `pytest tests/v317` 126/126,
+focused `dotnet test` 19/19, ruff clean.
 
 **Spec 317 Amendment A6 landed 2026-12-15** -
 [receipt](317-development-map-rebuild/evidence/minimap-pm4-wl-merge-2026-12-15.md):
@@ -234,9 +237,8 @@ placements, 75,278 MDDF / 3,366 MODF, dedup, unique IDs re-keyed), the PM4 data 
 176,284 MPRL / 16,868,832 MPRR, 25 tiles MH2O filled) and the WL* liquid files (70 copied), and
 verify the low-res data (WDL 17×17, MPRR 512×512 full coverage on 476/476 tiles, minimap 256×256,
 MCCV 1,109 tiles). Whole corpus 1,337 tiles, 0 failed, `adt validate` 1,337/1,337, determinism
-1,337/1,337, all 14 evaluate checks pass, A/B identical to A5. `MinimapMergeServiceTests` 3/3.
-**Open:** operator viewer verdict (T042) on
-`output/exports/development-rebuild/v317-lk-museum-merged/`.
+1,337/1,337, all 14 evaluate checks pass. `MinimapMergeServiceTests` 3/3. **Open:** operator viewer
+verdict (T042) on `output/exports/development-rebuild/v317-lk-museum-smooth-merged/`.
 
 **Spec 316 Phase 11 (A12 signal right-sizing) landed 2026-12-13** â€”
 [receipt](316-multi-era-donor-harvest/evidence/phase11-a12-signal-rightsizing-2026-12-13.md).

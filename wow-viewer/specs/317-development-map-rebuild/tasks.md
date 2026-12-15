@@ -249,6 +249,9 @@ confidence; a rebuild using them matches the real tile within the agreed MAE.
   D17–D18) — **landed 2026-12-15:** [receipt](evidence/museum-anchored-2026-12-15.md); high-pass
   residual (`SigmaLowCells=8`, `SigmaCells=2`, `HaloCells=24`), world-coordinate shared edge, Museum
   anchors restored (divergence: WDL anchors are 66 yd off the Museum on the worst tiles).
+  **A5b (2026-12-15):** operator rejected the first output as "too excited, bumpy"; the residual is
+  now `highpass(8)` → `DetrendPlane` → `GaussianBlur(12)` with `HaloCells=48` (passband ~3–4 chunks),
+  CLI `--residual-sigma/--residual-sigma-low/--residual-weight/--residual-halo`.
 - [x] T046 [A5] Writer: replace the per-chunk donor paste and 8-cell perimeter blend in
   `ContiguousRegionWriter.WriteTile` with the smooth residual field; write all 256 chunks through
   `PatchTileTerrainFromHeight257`; keep the MCCV bake; remove `BuildChunkLattice`'s donor paste from
@@ -264,7 +267,10 @@ confidence; a rebuild using them matches the real tile within the agreed MAE.
   write `evidence/museum-anchored-2026-12-15.md` with the A/B table and the operator-owned viewer
   verdict — **landed 2026-12-15:** [receipt](evidence/museum-anchored-2026-12-15.md); 1,337 tiles
   (264 preserved + 1,073 rebuilt), `adt validate` 1,337/1,337, determinism 1,337/1,337, MAE 3.89 yd,
-  seams 2.21 yd (Museum 2.20), anchor 0.0000; viewer verdict operator-owned.
+  seams 2.21 yd (Museum 2.20), anchor 0.0000; viewer verdict operator-owned. **A5b re-run
+  2026-12-15:** `v317-lk-museum-smooth` + `development-merge` → `v317-lk-museum-smooth-merged`;
+  MAE **0.55 yd**, roughness ratio **1.15**, seams 2.26 yd, detail agreement **0.921**, anchor
+  0.0000, `adt validate` 1,337/1,337, determinism 1,337/1,337, all 14 evaluate checks pass.
 - [x] T049 [A6] Objects merge: base `_obj0` + Museum + PM4 MPRL placements (deduplicated, with
   MMDX/MWMO names) through the `UnifiedMergeService` 28-field precedence; no silent drop; in
   `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/` (cites research R18; ADR 317 D20) — **landed

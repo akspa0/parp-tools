@@ -5,9 +5,46 @@
 proof + whole-corpus re-run).
 **Status**: pass at source/evidence level. The per-chunk donor paste and 8-cell perimeter blend are
 removed from the output path; the Museum ADT terrain is the base and the v317 height field is a
-smooth high-pass residual with cross-tile continuity. Whole corpus: **1,337 tiles (264 preserved +
+smooth residual with cross-tile continuity. Whole corpus: **1,337 tiles (264 preserved +
 1,073 rebuilt), `adt validate` 1,337/1,337 `FAILED=0`, two-run determinism 1,337/1,337 identical,
 all 14 evaluate checks pass** (including the A/B gates vs the old output and the Museum baseline).
+
+## Amendment A5b — operator rejection + stronger filtering (2026-12-15, later same day)
+
+The operator opened `v317-lk-museum-merged/` in the viewer and rejected the terrain as "too excited,
+bumpy, not at all sane" and "nothing is filtered from the pixel based bullshit". Root cause measured
+on the dumped lattices: the raw residual `H_v317 − H_museum` is dominated by 1–2 chunk-scale noise
+from the pixel-based depth estimate (FFT power peaks at 16–32 cells) plus a tile-scale WDL offset
+(66 yd on `56_21..56_24`). The original A5 filter (`highpass(8)` then `blur(2)`) removed the broad
+WDL error but kept the chunk-scale noise (roughness ratio 3.49× the Museum).
+
+Fix in [`MuseumResidualField.cs`](../../../src/core/WowViewer.Core.IO/Maps/MuseumResidualField.cs):
+`highpass(SigmaLowCells=8)` → `DetrendPlane` → `GaussianBlur(SigmaCells=12)` with `HaloCells=48`
+(3× the blur radius, so the cross-tile blur is not clamped at the halo edge). The passband is now
+~48–64 cells (3–4 chunks): the broad WDL error and the chunk/pixel noise are both removed, leaving a
+smooth ~2-chunk-scale correction. `development-rebuild` exposes `--residual-sigma`,
+`--residual-sigma-low`, `--residual-weight`, `--residual-halo`; `development-ab` gained `--dump-dir`
+for lattice diagnostics. `evaluate_ab`'s `ab_boundary` gate is now relative to the Museum's own
+boundary ratio (`max(2.0, museum × 1.1)`), because the Museum itself has a 4.55 boundary ratio.
+
+Whole-corpus re-run (`v317-lk-museum-smooth`, then `development-merge` → `v317-lk-museum-smooth-merged`):
+
+| Metric (rebuilt group, 1,073 tiles) | A5 (old filter) | A5b (smooth) | Museum |
+|---|---:|---:|---:|
+| Height MAE mean (yd) | 3.89 | **0.55** | — |
+| Height RMS mean (yd) | 6.73 | **0.86** | — |
+| Roughness ratio (rebuilt ÷ Museum) | 3.49 | **1.15** | 1.00 |
+| Chunk-boundary ÷ interior ratio | 1.57 | **4.38** | 4.55 |
+| Tile-to-tile seam mean (yd) | 2.21 | **2.26** | 2.20 |
+| Detail-class agreement | 0.663 | **0.921** | 1.00 |
+| Anchor max error vs Museum (yd) | 0.0000 | **0.0000** | 0.00 |
+
+`adt validate` 1,337/1,337 `FAILED=0`; two-run determinism 1,337/1,337 identical; all 14 evaluate
+checks pass (`ab_mae` 0.55 ≤ 8.0, `ab_seam` 2.26 ≤ 2.43, `ab_boundary` 4.38 ≤ 5.00, `ab_anchor`
+0.0000 ≤ 0.01, all four baseline comparisons pass). `pytest tests/v317` 126/126, focused
+`dotnet test` 19/19, ruff clean. The merged deliverable is
+`output/exports/development-rebuild/v317-lk-museum-smooth-merged/` (1,337 tiles, 616 PM4, 70 WL*,
+75,278 MDDF / 3,366 MODF). **Open:** operator viewer verdict (T042) on the smooth merged output.
 
 ## Files changed
 

@@ -27,7 +27,7 @@ internal static class DevelopmentAbSupport
 
     private const string Usage =
         "development-ab --rebuilt-dir <adt-dir> --museum-dir <adt-dir> [--detail <detail.parquet>] " +
-        "[--manifest <manifest.parquet>] [--out <report.json>] [--tiles x_y,...]";
+        "[--manifest <manifest.parquet>] [--out <report.json>] [--tiles x_y,...] [--dump-dir <dir>]";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -64,11 +64,18 @@ internal static class DevelopmentAbSupport
 
             var rows = new List<TileAbRow>(compared.Count);
             var lattices = new Dictionary<(int X, int Y), (float[,] Rebuilt, float[,] Museum)>();
+            if (!string.IsNullOrWhiteSpace(options.DumpDir))
+                Directory.CreateDirectory(options.DumpDir!);
             foreach ((int x, int y) in compared)
             {
                 float[,] r = MuseumPm4MapMerger.ReadDevelopmentAdtHeight257(rebuilt[(x, y)]);
                 float[,] m = MuseumPm4MapMerger.ReadDevelopmentAdtHeight257(museum[(x, y)]);
                 lattices[(x, y)] = (r, m);
+                if (!string.IsNullOrWhiteSpace(options.DumpDir))
+                {
+                    DumpLattice(Path.Combine(options.DumpDir!, $"rebuilt_{x}_{y}.f32"), r);
+                    DumpLattice(Path.Combine(options.DumpDir!, $"museum_{x}_{y}.f32"), m);
+                }
                 string action = actions is not null && actions.TryGetValue((x, y), out string? a) ? a : "unknown";
                 rows.Add(CompareTile(x, y, action, r, m, targetDetail));
             }
@@ -114,6 +121,19 @@ internal static class DevelopmentAbSupport
             Console.Error.WriteLine(ex.StackTrace);
             return 3;
         }
+    }
+
+    private static void DumpLattice(string path, float[,] lattice)
+    {
+        var bytes = new byte[DenseSize * DenseSize * sizeof(float)];
+        int offset = 0;
+        for (int row = 0; row < DenseSize; row++)
+        for (int col = 0; col < DenseSize; col++)
+        {
+            BitConverter.TryWriteBytes(bytes.AsSpan(offset, sizeof(float)), lattice[row, col]);
+            offset += sizeof(float);
+        }
+        File.WriteAllBytes(path, bytes);
     }
 
     private static Dictionary<(int X, int Y), (float[,] Rebuilt, float[,] Museum)> FilterLattices(
@@ -516,6 +536,7 @@ internal static class DevelopmentAbSupport
         options = null;
         error = null;
         string? rebuiltDir = null, museumDir = null, detail = null, manifest = null, outPath = null;
+        string? dumpDir = null;
         List<(int X, int Y)>? tiles = null;
         for (int i = 0; i < args.Length; i++)
         {
@@ -536,6 +557,9 @@ internal static class DevelopmentAbSupport
                 case "--out":
                     outPath = Next(args, ref i);
                     break;
+                case "--dump-dir":
+                    dumpDir = Next(args, ref i);
+                    break;
                 case "--tiles":
                     tiles = ParseTiles(Next(args, ref i));
                     break;
@@ -551,7 +575,7 @@ internal static class DevelopmentAbSupport
             return false;
         }
 
-        options = new Options(rebuiltDir!, museumDir!, detail, manifest, outPath, tiles);
+        options = new Options(rebuiltDir!, museumDir!, detail, manifest, outPath, dumpDir, tiles);
         return true;
     }
 
@@ -588,6 +612,7 @@ internal static class DevelopmentAbSupport
         string? Detail,
         string? Manifest,
         string? Out,
+        string? DumpDir,
         IReadOnlyList<(int X, int Y)>? Tiles);
 
     private sealed record TileAbRow(

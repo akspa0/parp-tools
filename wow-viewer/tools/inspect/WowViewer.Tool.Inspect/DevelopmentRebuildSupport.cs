@@ -18,7 +18,8 @@ internal static class DevelopmentRebuildSupport
         "development-rebuild --plan-json <region-plan.json> --base-dir <development-adt-dir> " +
         "--minimap-dir <dir> --height-dir <height-dir> --out <output-dir> " +
         "[--manifest <manifest.parquet>] [--model-key <key>] [--donors <donors.json>] " +
-        "[--museum-dir <museum-adt-dir>] [--tiles x_y,...] [--apply]";
+        "[--museum-dir <museum-adt-dir>] [--residual-sigma <cells>] [--residual-sigma-low <cells>] " +
+        "[--residual-weight <w>] [--residual-halo <cells>] [--tiles x_y,...] [--apply]";
 
     internal sealed record Options(
         string PlanJson,
@@ -30,6 +31,10 @@ internal static class DevelopmentRebuildSupport
         string ModelKey,
         string? Donors,
         string? MuseumDir,
+        float ResidualSigma,
+        float ResidualSigmaLow,
+        float ResidualWeight,
+        int ResidualHalo,
         IReadOnlyList<(int X, int Y)>? Tiles,
         bool Apply);
 
@@ -84,7 +89,14 @@ internal static class DevelopmentRebuildSupport
 
             MuseumResidualContext? residual = null;
             if (!string.IsNullOrWhiteSpace(options.MuseumDir) && !string.IsNullOrWhiteSpace(options.HeightDir))
-                residual = new MuseumResidualContext(options.HeightDir!, options.MuseumDir!);
+            {
+                residual = new MuseumResidualContext(
+                    options.HeightDir!,
+                    options.MuseumDir!,
+                    new MuseumResidualOptions(
+                        options.ResidualSigma, options.ResidualSigmaLow, options.ResidualWeight,
+                        options.ResidualHalo));
+            }
 
             var writeOptions = new RebuildWriteOptions(
                 options.BaseDir, options.MinimapDir, options.OutDir, options.Manifest, options.HeightDir,
@@ -215,6 +227,10 @@ internal static class DevelopmentRebuildSupport
         string? donors = null;
         string? museumDir = null;
         string modelKey = "depthanything-v2-comfyui@depth_anything_v2_vitl";
+        float residualSigma = 12f;
+        float residualSigmaLow = 8f;
+        float residualWeight = 1f;
+        int residualHalo = 48;
         List<(int X, int Y)>? tiles = null;
         bool apply = false;
 
@@ -247,6 +263,34 @@ internal static class DevelopmentRebuildSupport
                 case "--museum-dir":
                     museumDir = Next(args, ref i);
                     break;
+                case "--residual-sigma":
+                    if (!float.TryParse(Next(args, ref i), NumberStyles.Float, CultureInfo.InvariantCulture, out residualSigma))
+                    {
+                        error = "invalid --residual-sigma";
+                        return false;
+                    }
+                    break;
+                case "--residual-sigma-low":
+                    if (!float.TryParse(Next(args, ref i), NumberStyles.Float, CultureInfo.InvariantCulture, out residualSigmaLow))
+                    {
+                        error = "invalid --residual-sigma-low";
+                        return false;
+                    }
+                    break;
+                case "--residual-weight":
+                    if (!float.TryParse(Next(args, ref i), NumberStyles.Float, CultureInfo.InvariantCulture, out residualWeight))
+                    {
+                        error = "invalid --residual-weight";
+                        return false;
+                    }
+                    break;
+                case "--residual-halo":
+                    if (!int.TryParse(Next(args, ref i), NumberStyles.Integer, CultureInfo.InvariantCulture, out residualHalo))
+                    {
+                        error = "invalid --residual-halo";
+                        return false;
+                    }
+                    break;
                 case "--model-key":
                     modelKey = Next(args, ref i) ?? modelKey;
                     break;
@@ -271,7 +315,7 @@ internal static class DevelopmentRebuildSupport
 
         options = new Options(
             planJson!, baseDir!, minimapDir!, outDir!, manifest, heightDir, modelKey, donors, museumDir,
-            tiles, apply);
+            residualSigma, residualSigmaLow, residualWeight, residualHalo, tiles, apply);
         return true;
     }
 

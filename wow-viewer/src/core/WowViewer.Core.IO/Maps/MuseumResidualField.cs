@@ -4,22 +4,23 @@ namespace WowViewer.Core.IO.Maps;
 
 /// <summary>Options for the Museum-anchored smooth residual field (Spec 317 Amendment A5).</summary>
 public sealed record MuseumResidualOptions(
-    float SigmaCells = 2f,
+    float SigmaCells = 12f,
     float SigmaLowCells = 8f,
     float Weight = 1f,
-    int HaloCells = 24);
+    int HaloCells = 48);
 
 /// <summary>
 /// Spec 317 Amendment A5: the Museum ADT terrain is the base surface and the v317 height field is
 /// applied as a smooth residual, not a per-chunk paste.
 /// <para>
-/// The residual <c>R = H_v317 - H_museum</c> contains a coarse/mid-frequency difference (the WDL
-/// overview can be tens of yards off the authored Museum terrain) plus the high-frequency detail our
-/// estimate adds. A downsampled Gaussian low-pass (<see cref="MuseumResidualOptions.SigmaLowCells"/>)
-/// is subtracted from <c>R</c>, so the coarse difference is removed and only the detail remains.
-/// The detail is blurred with a separable Gaussian over the padded 3x3-tile neighbourhood (so the
-/// blur crosses tile boundaries and adjacent tiles agree on their shared edge), added to the Museum
-/// base, and the Museum's own 545 anchor values are restored exactly.
+/// The raw residual <c>R = H_v317 - H_museum</c> has two unwanted components: a broad tile-scale
+/// difference (the WDL overview can be tens of yards off the Museum) and 1-2 chunk-scale noise from
+/// the pixel-based depth estimate (the power spectrum peaks at 16-32 cells). The field is therefore
+/// high-passed (<see cref="MuseumResidualOptions.SigmaLowCells"/>, default 8 cells) to remove the
+/// broad WDL error, plane-detrended to remove any constant/linear bias, and low-passed with a
+/// separable Gaussian (<see cref="MuseumResidualOptions.SigmaCells"/>, default 12 cells = 0.75
+/// chunk) so only a smooth ~2-chunk-scale correction survives. The smoothed residual is added to the
+/// Museum base and the Museum's own 545 anchor values are restored exactly.
 /// </para>
 /// </summary>
 public static class MuseumResidualField
@@ -31,7 +32,7 @@ public static class MuseumResidualField
     public const int HalfCell = 8;
 
     /// <summary>
-    /// Single-tile residual: <c>museum + weight * blur(highpass(target - museum))</c>, then the
+    /// Single-tile residual: <c>museum + weight * blur(detrend(target - museum))</c>, then the
     /// Museum's anchors are restored. No cross-tile halo; use
     /// <see cref="BuildTileWithNeighbours"/> for the map path.
     /// </summary>
@@ -49,7 +50,8 @@ public static class MuseumResidualField
             residual[y, x] = targetHeight257[y, x] - museumHeight257[y, x];
 
         float[,] detail = HighPass(residual, 0, opts.SigmaLowCells);
-        float[,] smoothed = GaussianBlur(detail, opts.SigmaCells);
+        float[,] detrended = DetrendPlane(detail);
+        float[,] smoothed = GaussianBlur(detrended, opts.SigmaCells);
         var result = new float[DenseSize, DenseSize];
         for (int y = 0; y < DenseSize; y++)
         for (int x = 0; x < DenseSize; x++)
@@ -60,10 +62,10 @@ public static class MuseumResidualField
 
     /// <summary>
     /// Cross-tile residual: the residual is sampled from the 3x3 tile neighbourhood into a padded
-    /// field (halo cells on every side), the quadratic coarse offset is removed, the detail is
-    /// blurred, and the centre 257x257 is added to the Museum base. Because the fit and the blur
-    /// see the neighbour tiles, the shared edge of two adjacent tiles is continuous (jigsaw fit).
-    /// Missing neighbours clamp to the current tile's edge.
+    /// field (halo cells on every side), the plane trend is removed, the residual is low-passed, and
+    /// the centre 257x257 is added to the Museum base. Because the detrend and the blur see the
+    /// neighbour tiles, the shared edge of two adjacent tiles is continuous (jigsaw fit). Missing
+    /// neighbours clamp to the current tile's edge.
     /// </summary>
     public static float[,] BuildTileWithNeighbours(
         int tileX,
@@ -101,7 +103,8 @@ public static class MuseumResidualField
         }
 
         float[,] detail = HighPass(padded, halo, opts.SigmaLowCells);
-        float[,] blurred = GaussianBlur(detail, opts.SigmaCells);
+        float[,] detrended = DetrendPlane(detail);
+        float[,] blurred = GaussianBlur(detrended, opts.SigmaCells);
         var result = new float[DenseSize, DenseSize];
         for (int y = 0; y < DenseSize; y++)
         for (int x = 0; x < DenseSize; x++)
@@ -127,6 +130,73 @@ public static class MuseumResidualField
             detail[y, x] = residual[y, x] - low[y, x];
         return detail;
     }
+
+    /// <summary>
+    /// Removes the constant and linear trend from a residual field with a least-squares plane
+    /// <c>z = a + b*x + c*y</c>. The tile-scale bias (the WDL overview can be tens of yards off the
+    /// Museum) is removed; the broad 2-4 chunk shape is kept for the low-pass.
+    /// </summary>
+    public static float[,] DetrendPlane(float[,] field)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        int height = field.GetLength(0);
+        int width = field.GetLength(1);
+        double n = (double)height * width;
+        double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, sz = 0, sxz = 0, syz = 0;
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            double z = field[y, x];
+            sx += x;
+            sy += y;
+            sxx += (double)x * x;
+            syy += (double)y * y;
+            sxy += (double)x * y;
+            sz += z;
+            sxz += x * z;
+            syz += y * z;
+        }
+
+        // Normal equations for [a, b, c]:
+        // [ n   sx  sy ] [a]   [ sz ]
+        // [ sx  sxx sxy] [b] = [sxz ]
+        // [ sy  sxy syy] [c]   [syz ]
+        double[,] m =
+        {
+            { n, sx, sy },
+            { sx, sxx, sxy },
+            { sy, sxy, syy },
+        };
+        double[] rhs = { sz, sxz, syz };
+        double[] coef = Solve3(m, rhs);
+
+        var result = new float[height, width];
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+            result[y, x] = (float)(field[y, x] - (coef[0] + (coef[1] * x) + (coef[2] * y)));
+        return result;
+    }
+
+    private static double[] Solve3(double[,] m, double[] rhs)
+    {
+        double det = Determinant3(m);
+        if (Math.Abs(det) < 1e-12)
+            return new[] { rhs[0] / Math.Max(1.0, m[0, 0]), 0.0, 0.0 };
+        var result = new double[3];
+        for (int col = 0; col < 3; col++)
+        {
+            var replaced = (double[,])m.Clone();
+            for (int row = 0; row < 3; row++)
+                replaced[row, col] = rhs[row];
+            result[col] = Determinant3(replaced) / det;
+        }
+        return result;
+    }
+
+    private static double Determinant3(double[,] m) =>
+        (m[0, 0] * ((m[1, 1] * m[2, 2]) - (m[1, 2] * m[2, 1])))
+        - (m[0, 1] * ((m[1, 0] * m[2, 2]) - (m[1, 2] * m[2, 0])))
+        + (m[0, 2] * ((m[1, 0] * m[2, 1]) - (m[1, 1] * m[2, 0])));
 
     /// <summary>Separable Gaussian blur with clamped edges. <paramref name="sigma"/> is in cells.</summary>
     public static float[,] GaussianBlur(float[,] field, float sigma)
@@ -310,13 +380,18 @@ public sealed class MuseumResidualContext
 {
     private readonly string _heightDir;
     private readonly string _museumDir;
+    private readonly MuseumResidualOptions _options;
     private readonly Dictionary<(int X, int Y), float[,]?> _targets = new();
     private readonly Dictionary<(int X, int Y), float[,]?> _museums = new();
 
-    public MuseumResidualContext(string heightDir, string museumDir)
+    public MuseumResidualContext(
+        string heightDir,
+        string museumDir,
+        MuseumResidualOptions? options = null)
     {
         _heightDir = heightDir;
         _museumDir = museumDir;
+        _options = options ?? new MuseumResidualOptions();
     }
 
     public float[,]? Target(int x, int y)
@@ -342,7 +417,7 @@ public sealed class MuseumResidualContext
     public bool HasMuseum(int x, int y) => Museum(x, y) is not null;
 
     /// <summary>
-    /// Builds the enhanced field for one tile: Museum base + smooth high-pass residual with
+    /// Builds the enhanced field for one tile: Museum base + smooth detrended low-pass residual with
     /// cross-tile halo and the Museum's anchors restored. A tile without a Museum ADT returns the
     /// target field unchanged.
     /// </summary>
@@ -353,6 +428,6 @@ public sealed class MuseumResidualContext
             throw new FileNotFoundException($"height field not found for tile {x}_{y}");
         if (Museum(x, y) is null)
             return target;
-        return MuseumResidualField.BuildTileWithNeighbours(x, y, Target, Museum, options);
+        return MuseumResidualField.BuildTileWithNeighbours(x, y, Target, Museum, options ?? _options);
     }
 }

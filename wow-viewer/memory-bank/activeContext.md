@@ -1,21 +1,22 @@
 # Active Context — wow-viewer
 
 **Updated 2026-12-15.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release: `v0.7.1` (`v0.7.2` prepared, awaiting tag/push).
-**Spec 317 Amendment A5 landed 2026-12-15** — [receipt](../specs/317-development-map-rebuild/evidence/museum-anchored-2026-12-15.md):
-Museum-anchored smooth residual rebuild (no per-chunk pastes). Whole corpus 1,337 tiles (264 preserved +
-1,073 rebuilt), `adt validate` 1,337/1,337, determinism 1,337/1,337, all 14 evaluate checks pass; rebuilt
-group MAE 3.89 yd (old 7.15), seams 2.21 yd (old 16.23, Museum 2.20), roughness ratio 3.49 (old 6.52),
-anchor 0.0000. **Spec 317 Amendment A6 landed 2026-12-15** —
+**Spec 317 Amendment A5b landed 2026-12-15** — [receipt](../specs/317-development-map-rebuild/evidence/museum-anchored-2026-12-15.md):
+the operator rejected the A5 output as "too excited, bumpy" (the `highpass(8)+blur(2)` filter kept the
+1–2 chunk-scale depth noise). The residual is now `highpass(8)` → `DetrendPlane` → `GaussianBlur(12)`
+with `HaloCells=48` (passband ~3–4 chunks). Whole corpus 1,337 tiles (264 preserved + 1,073 rebuilt),
+`adt validate` 1,337/1,337, determinism 1,337/1,337, all 14 evaluate checks pass; rebuilt group MAE
+**0.55 yd** (old 3.89), roughness ratio **1.15** (old 3.49), seams 2.26 yd (Museum 2.20), detail
+agreement **0.921** (old 0.663), anchor 0.0000. **Spec 317 Amendment A6 landed 2026-12-15** —
 [receipt](../specs/317-development-map-rebuild/evidence/minimap-pm4-wl-merge-2026-12-15.md):
 `MinimapMergeService` + `development-merge` merge the A5 terrain with the objects (base + Museum
 placements, 75,278 MDDF / 3,366 MODF, dedup, unique IDs re-keyed), the PM4 data (616 `.pm4` copied,
 176,284 MPRL / 16,868,832 MPRR, 25 tiles MH2O filled) and the WL* liquid files (70 copied), and verify
 the low-res data (WDL 17×17, MPRR 512×512 full coverage on 476/476 tiles, minimap 256×256, MCCV 1,109
 tiles). Whole corpus **1,337 tiles, 0 failed**, `adt validate` 1,337/1,337, determinism 1,337/1,337,
-all 14 evaluate checks pass, A/B identical to A5. The three whole-map atlases under
-`output/exports/atlas/v317-lk/` were regenerated from the merged output (colour 1,337/1,109 drawn,
-height 1,337/1,337, minimap 2,132/2,132). **Open:** operator viewer verdict (T042) on
-`output/exports/development-rebuild/v317-lk-museum-merged/`.
+all 14 evaluate checks pass. The smooth merged deliverable is
+`output/exports/development-rebuild/v317-lk-museum-smooth-merged/`. **Open:** operator viewer verdict
+(T042) on the smooth merged output.
 **STOP — development reconstruction attempts all rejected 2026-12-14.** Read
 [`handoff-2026-12-14-reconstruction-failures.md`](handoff-2026-12-14-reconstruction-failures.md)
 first. The operator wants a learned/structured minimap→ADT converter with a WDL prior and donor

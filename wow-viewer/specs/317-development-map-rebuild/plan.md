@@ -453,6 +453,15 @@ and `PatchTileTerrainFromHeight257`.
 **Out of scope.** Per-chunk donor pastes (D13 superseded for output); the rejected copy/paste lanes;
 new GPU runs (the depth cache covers every minimap).
 
+**A5b (2026-12-15, operator rejection).** The operator opened the A5 output in the viewer and
+rejected it as "too excited, bumpy, not at all sane" — the `highpass(8)+blur(2)` filter removed the
+broad WDL error but kept the 1–2 chunk-scale depth noise (roughness ratio 3.49× the Museum). The
+residual is now `highpass(SigmaLowCells=8)` → `DetrendPlane` → `GaussianBlur(SigmaCells=12)` with
+`HaloCells=48` (passband ~3–4 chunks). Whole-corpus re-run: rebuilt MAE **0.55 yd**, roughness ratio
+**1.15**, seams 2.26 yd (Museum 2.20), detail agreement **0.921**, anchor 0.0000; `adt validate`
+1,337/1,337, determinism 1,337/1,337, all 14 evaluate checks pass. Deliverable:
+`output/exports/development-rebuild/v317-lk-museum-smooth-merged/`.
+
 ## Amendment A6 — Minimap + PM4 + WL* + objects merge (2026-12-15)
 
 **Why.** The operator asked: "did we not merge the minimap method with the other methods of

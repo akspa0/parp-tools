@@ -4,14 +4,14 @@ namespace WowViewer.Core.Tests;
 
 /// <summary>
 /// Spec 317 Amendment A5 (T045): the Museum ADT terrain is the base and the v317 height field is a
-/// smooth high-pass residual with cross-tile continuity and the Museum's anchors restored.
+/// smooth detrended low-pass residual with cross-tile continuity and the Museum's anchors restored.
 /// </summary>
 public sealed class MuseumResidualFieldTests
 {
     private const int Size = MuseumResidualField.DenseSize;
 
     [Fact]
-    public void HighPassRemovesCoarseOffset()
+    public void DetrendRemovesCoarseOffset()
     {
         float[,] museum = BuildMuseumField();
         float[,] target = AddConstant(museum, 10f);
@@ -19,17 +19,17 @@ public sealed class MuseumResidualFieldTests
         float[,] result = MuseumResidualField.BuildTile(target, museum);
 
         // A constant residual is a coarse offset (the WDL overview can be tens of yards off the
-        // Museum); the quadratic high-pass removes it, so the output stays on the Museum base.
+        // Museum); the plane detrend removes it, so the output stays on the Museum base.
         for (int y = 40; y < Size - 40; y += 7)
         for (int x = 40; x < Size - 40; x += 7)
             Assert.InRange(result[y, x] - museum[y, x], -0.5f, 0.5f);
     }
 
     [Fact]
-    public void HighPassKeepsDetail()
+    public void LowPassKeepsBroadShape()
     {
         float[,] museum = BuildMuseumField();
-        float[,] target = AddDetail(museum, 2f);
+        float[,] target = AddBroadShape(museum, 10f);
 
         float[,] result = MuseumResidualField.BuildTile(target, museum);
 
@@ -37,14 +37,29 @@ public sealed class MuseumResidualFieldTests
         for (int y = 40; y < Size - 40; y += 7)
         for (int x = 40; x < Size - 40; x += 7)
             max = MathF.Max(max, MathF.Abs(result[y, x] - museum[y, x]));
-        Assert.True(max > 0.5f, $"expected the high-frequency detail to survive, max {max} yd");
+        Assert.True(max > 0.5f, $"expected the broad shape to survive, max {max} yd");
+    }
+
+    [Fact]
+    public void LowPassRemovesChunkScaleNoise()
+    {
+        float[,] museum = BuildMuseumField();
+        float[,] target = AddChunkScaleNoise(museum, 8f);
+
+        float[,] result = MuseumResidualField.BuildTile(target, museum);
+
+        float max = 0f;
+        for (int y = 40; y < Size - 40; y += 7)
+        for (int x = 40; x < Size - 40; x += 7)
+            max = MathF.Max(max, MathF.Abs(result[y, x] - museum[y, x]));
+        Assert.True(max < 0.5f, $"expected the chunk-scale noise to be filtered, max {max} yd");
     }
 
     [Fact]
     public void RestoreMuseumAnchorsIsExact()
     {
         float[,] museum = BuildMuseumField();
-        float[,] target = AddDetail(museum, 5f);
+        float[,] target = AddBroadShape(museum, 5f);
 
         float[,] result = MuseumResidualField.BuildTile(target, museum);
 
@@ -63,7 +78,7 @@ public sealed class MuseumResidualFieldTests
         float[,] museum0 = BuildMuseumField(0);
         float[,] museum1 = BuildMuseumField(Size - 1);
         float[,] target0 = AddConstant(museum0, 0f);
-        float[,] target1 = AddDetail(museum1, 20f);
+        float[,] target1 = AddBroadShape(museum1, 40f);
 
         float[,] withHalo0 = MuseumResidualField.BuildTileWithNeighbours(
             0, 0,
@@ -85,7 +100,7 @@ public sealed class MuseumResidualFieldTests
             noHaloDelta = MathF.Max(noHaloDelta, MathF.Abs(noHalo0[row, Size - 1] - noHalo1[row, 0]));
 
         Assert.True(haloDelta < 1f, $"halo shared-edge delta {haloDelta} yd");
-        Assert.True(noHaloDelta > 5f, $"no-halo shared-edge delta {noHaloDelta} yd");
+        Assert.True(noHaloDelta > 2f, $"no-halo shared-edge delta {noHaloDelta} yd");
     }
 
     [Fact]
@@ -107,7 +122,7 @@ public sealed class MuseumResidualFieldTests
     public void MissingNeighbourClampsToEdge()
     {
         float[,] museum = BuildMuseumField();
-        float[,] target = AddDetail(museum, 5f);
+        float[,] target = AddBroadShape(museum, 5f);
 
         float[,] result = MuseumResidualField.BuildTileWithNeighbours(
             0, 0,
@@ -144,7 +159,18 @@ public sealed class MuseumResidualFieldTests
         return result;
     }
 
-    private static float[,] AddDetail(float[,] field, float amplitude)
+    /// <summary>Broad shape: wavelength ~63 cells (4 chunks), survives the sigma=12 low-pass.</summary>
+    private static float[,] AddBroadShape(float[,] field, float amplitude)
+    {
+        var result = new float[Size, Size];
+        for (int y = 0; y < Size; y++)
+        for (int x = 0; x < Size; x++)
+            result[y, x] = field[y, x] + (amplitude * MathF.Cos(x * 0.1f) * MathF.Cos(y * 0.1f));
+        return result;
+    }
+
+    /// <summary>Chunk-scale noise: wavelength ~16 cells (1 chunk), removed by the sigma=12 low-pass.</summary>
+    private static float[,] AddChunkScaleNoise(float[,] field, float amplitude)
     {
         var result = new float[Size, Size];
         for (int y = 0; y < Size; y++)

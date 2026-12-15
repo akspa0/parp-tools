@@ -381,11 +381,13 @@ def evaluate_ab(
         CheckOutcome("ab_seam", seam <= seam_limit, f"seam_mean {seam:.2f} yd <= {seam_limit:.2f}")
     )
     ratio = float(group.get("rebuiltBoundaryRatioMean", 0.0))
+    museum_ratio = float(group.get("museumBoundaryRatioMean", 0.0))
+    boundary_limit = max(max_boundary_ratio, museum_ratio * 1.1)
     result.checks.append(
         CheckOutcome(
             "ab_boundary",
-            ratio <= max_boundary_ratio,
-            f"boundary_ratio {ratio:.2f} <= {max_boundary_ratio}",
+            ratio <= boundary_limit,
+            f"boundary_ratio {ratio:.2f} <= {boundary_limit:.2f} (museum {museum_ratio:.2f})",
         )
     )
     anchor = float(group.get("anchorMaxErrorMaxYd", 0.0))
