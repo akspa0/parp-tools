@@ -4,14 +4,14 @@
 
 ## Phase 1: Setup
 
-- [ ] T001 Create `wow-viewer/data-harvester/src/harvester/v318/` package with `__init__.py` and module stubs (`corpus.py`, `model.py`, `dataset.py`, `loss.py`, `infer.py`, `evaluate.py`) per [plan.md](plan.md) Project Structure.
+- [x] T001 Create `wow-viewer/data-harvester/src/harvester/v318/` package with `__init__.py` and module stubs (`corpus.py`, `model.py`, `dataset.py`, `loss.py`, `infer.py`, `evaluate.py`) per [plan.md](plan.md) Project Structure.
 - [ ] T002 Create `wow-viewer/data-harvester/tests/v318/` with `test_corpus.py`, `test_model.py`, `test_infer.py` and `wow-viewer/tests/WowViewer.Core.Tests/DevelopmentRefinerApplyTests.cs` per [plan.md](plan.md).
 - [ ] T003 Create `wow-viewer/data-harvester/scripts/v318_build_corpus.py`, `v318_train.py`, `v318_infer.py`, `v318_evaluate.py` per [quickstart.md](quickstart.md).
 
 ## Phase 2: Foundational (blocking prerequisites)
 
-- [ ] T004 Implement `TrainingSample` and `WdlLattice` validation in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` citing `data-model.md` `TrainingSample.tile_id`, `TrainingSample.source_digest`, `TrainingSample.wdl_outer_17`, `TrainingSample.wdl_inner_16`, `TrainingSample.target_height_257`, `TrainingSample.rejection_reason`.
-- [ ] T005 Implement `DepthPrior` attach-by-hash and `absent` state in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` citing `data-model.md` `DepthPrior` and `TrainingSample.depth_status`; no depth regeneration, per [research.md](research.md) R1.
+- [x] T004 Implement `TrainingSample` and `WdlLattice` validation in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` citing `data-model.md` `TrainingSample.tile_id`, `TrainingSample.source_digest`, `TrainingSample.wdl_outer_17`, `TrainingSample.wdl_inner_16`, `TrainingSample.target_height_257`, `TrainingSample.rejection_reason`.
+- [x] T005 Implement `DepthPrior` attach-by-hash and `absent` state in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` citing `data-model.md` `DepthPrior` and `TrainingSample.depth_status`; no depth regeneration, per [research.md](research.md) R1.
 - [ ] T006 Implement `ModelIdentity` record and `HeightField` validation (finite, world bounds, anchors exact, Laplacian bound) in `wow-viewer/data-harvester/src/harvester/v318/model.py` citing `data-model.md` `ModelIdentity` and `HeightField`.
 - [ ] T007 Implement `DonorPatch` and `TextureLayer` records in `wow-viewer/src/core/WowViewer.Core.IO/Maps/DevelopmentRefinerApplySupport.cs` (new) citing `data-model.md` `DonorPatch` and `TextureLayer`.
 
@@ -20,10 +20,10 @@
 **Goal**: Build a paired training corpus from the donor archive with clean signals and optional depth prior.
 **Independent Test**: Build the corpus for a bounded tile set; every sample has the required signals, a source identity and a named rejection reason when dropped.
 
-- [ ] T008 [P] [US1] Implement the donor-archive signal reader in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` for `height_257`, `normal_xyz`, `minimap_rgb`, `wdl_outer_17`, `wdl_inner_16`, `alpha_256`, `mcly_texture_ids`, `mddf`/`modf`, `mccv_rgb`, `liquid_*` per [contracts/corpus-sample.md](contracts/corpus-sample.md).
-- [ ] T009 [P] [US1] Implement the corpus manifest writer in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` with `depth_status` and `rejection_reason` per [contracts/corpus-sample.md](contracts/corpus-sample.md).
-- [ ] T010 [US1] Wire `v318_build_corpus.py` CLI (`--archive`, `--out`, `--depth-dir`, `--apply`) per [quickstart.md](quickstart.md) §1.
-- [ ] T011 [US1] Add `test_corpus.py` tests for a complete sample, an absent depth prior and a named rejection reason in `wow-viewer/data-harvester/tests/v318/test_corpus.py`.
+- [x] T008 [P] [US1] Implement the donor-archive signal reader in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` for `height_257`, `normal_xyz`, `minimap_rgb`, `wdl_outer_17`, `wdl_inner_16`, `alpha_256`, `mcly_texture_ids`, `mddf`/`modf`, `mccv_rgb`, `liquid_*` per [contracts/corpus-sample.md](contracts/corpus-sample.md).
+- [x] T009 [P] [US1] Implement the corpus manifest writer in `wow-viewer/data-harvester/src/harvester/v318/corpus.py` with `depth_status` and `rejection_reason` per [contracts/corpus-sample.md](contracts/corpus-sample.md).
+- [x] T010 [US1] Wire `v318_build_corpus.py` CLI (`--archive`, `--out`, `--depth-dir`, `--apply`) per [quickstart.md](quickstart.md) §1.
+- [x] T011 [US1] Add `test_corpus.py` tests for a complete sample, an absent depth prior and a named rejection reason in `wow-viewer/data-harvester/tests/v318/test_corpus.py`.
 
 ## Phase 4: User Story 2 — WDL→ADT refiner model (Priority: P1)
 
@@ -89,3 +89,5 @@
 ## Implementation Strategy
 
 MVP = US1 + US2 (clean corpus and model). Then US3 (inference + rebuild) delivers the first operator-reviewable output. US4 restores donor tiles/textures; US5 adds the gates. No depth GPU run at any stage.
+
+
