@@ -41,12 +41,12 @@
 **Goal**: Run the model on development tiles and make the predicted height field the terrain in the rebuild.
 **Independent Test**: Run inference on a bounded tile set, rebuild, and confirm the output terrain matches the predicted field (not the Museum) and passes `adt validate`.
 
-- [ ] T017 [P] [US3] Implement batch inference in `wow-viewer/data-harvester/src/harvester/v318/infer.py` writing the NPZ contract per [contracts/model-output.md](contracts/model-output.md).
-- [ ] T018 [P] [US3] Wire `v318_infer.py` CLI (`--model`, `--height-index`, `--out`, `--apply`) per [quickstart.md](quickstart.md) §3.
-- [ ] T019 [US3] Implement `development-refiner-apply` in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentRefinerApplySupport.cs` so the predicted height field is the terrain (Museum never used as base), all 256 chunks written, MCCV baked, per [contracts/rebuild-integration.md](contracts/rebuild-integration.md) and [research.md](research.md) R6.
-- [ ] T020 [US3] Register the `development-refiner-apply` dispatch case in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/Program.cs`.
-- [ ] T021 [US3] Add `DevelopmentRefinerApplyTests.cs` tests for predicted-field-as-terrain, 256-chunk coverage and determinism in `wow-viewer/tests/WowViewer.Core.Tests/DevelopmentRefinerApplyTests.cs`.
-- [ ] T022 [US3] Add `test_infer.py` tests for NPZ shape, model identity and depth status in `wow-viewer/data-harvester/tests/v318/test_infer.py`.
+- [x] T017 [P] [US3] Implement batch inference in `wow-viewer/data-harvester/src/harvester/v318/infer.py` writing the NPZ contract per [contracts/model-output.md](contracts/model-output.md).
+- [x] T018 [P] [US3] Wire `v318_infer.py` CLI (`--model`, `--height-index`, `--out`, `--apply`) per [quickstart.md](quickstart.md) §3.
+- [x] T019 [US3] Implement `development-refiner-apply` in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentRefinerApplySupport.cs` so the predicted height field is the terrain (Museum never used as base), all 256 chunks written, MCCV baked, per [contracts/rebuild-integration.md](contracts/rebuild-integration.md) and [research.md](research.md) R6.
+- [x] T020 [US3] Register the `development-refiner-apply` dispatch case in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/Program.cs`.
+- [x] T021 [US3] Add `DevelopmentRefinerApplyTests.cs` tests for predicted-field-as-terrain, 256-chunk coverage and determinism in `wow-viewer/tests/WowViewer.Core.Tests/DevelopmentRefinerApplyTests.cs`.
+- [x] T022 [US3] Add `test_infer.py` tests for NPZ shape, model identity and depth status in `wow-viewer/data-harvester/tests/v318/test_infer.py`.
 
 ## Phase 6: User Story 4 — Donor tiles and textures (Priority: P2)
 
@@ -89,6 +89,7 @@
 ## Implementation Strategy
 
 MVP = US1 + US2 (clean corpus and model). Then US3 (inference + rebuild) delivers the first operator-reviewable output. US4 restores donor tiles/textures; US5 adds the gates. No depth GPU run at any stage.
+
 
 
 

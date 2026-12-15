@@ -84,6 +84,9 @@ switch (area)
 	case "development-merge":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentMergeSupport.Run(tail);
 		break;
+	case "development-refiner-apply":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentRefinerApplySupport.Run(tail);
+		break;
 	case "brush-match":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushMatchSupport.Run(tail);
 		break;
