@@ -114,8 +114,9 @@
 - [x] T054 Build the 3.0.1 Northrend alpha atlas: 736 tiles, 4,634 patterns, 97,128 instances, 4,931 blocks, 2,760 macro (`output/zarr/donor-archive/pastes-alpha-3_0_1/`).
 - [x] T055 Merge into the cross-era alpha rosetta atlas: 11,514 patterns, 115,062 instances, 5,752 blocks, 3,419 macro (`output/zarr/donor-archive/pastes-alpha/`).
 - [x] T056 Render the top 16 non-full-tile macro blocks as a contact sheet (`output/tmp/v318/alpha_macro_contact.png`) via `scripts/v318_alpha_macro_contact.py`.
-- [ ] T057 Query the alpha atlas for the development map's blank tiles: match each target chunk's alpha-mask signature to donor patterns, rank donors, then apply donor residual transfer / normal refiner.
-- [ ] T058 Operator-owned: viewer verdict on the regenerated development map.
+- [x] T057 Query the alpha atlas for the development map's tiles: C# `inspect adt alpha-dump` (57 tiles with overlay alpha, all real-terrain), `v318_alpha_query.py` (32/57 tiles matched, 4,399/6,885 painted chunks, 24 donor tiles, 45 macro blocks), `v318_alpha_match_contact.py` comparison image. Evidence: `evidence/alpha-query-2026-12-16.md`.
+- [ ] T058 Apply the donor transfer on the matched tiles: for each target chunk whose alpha signature matches a donor pattern, take the donor chunk's height/normals (Z-fit to the target's WDL anchors) and write the 257×257 field; then the normal refiner for the 271 real-terrain tiles (missing chunks only).
+- [ ] T059 Operator-owned: viewer verdict on the regenerated development map.
 
 ## Dependencies
 
