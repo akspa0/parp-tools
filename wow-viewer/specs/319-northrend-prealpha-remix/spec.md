@@ -1,5 +1,28 @@
 # Feature Specification: Pre-Alpha Northrend Remix Map
 
+## Amendment A2 — operator verdict: per-chunk matching is nonsense; match swaths (2026-12-16)
+
+The operator's viewer verdict on the relocated 34-tile assembly: "this is really the only result
+that is actually correct in that whole thing... you still are not matching against parts of tiles
+and then placing just that part, or parts of swaths, and then just that paste. There's a lot of
+nonsense matches that are not matches to the minimaps nor what I think are matches by my eye."
+
+Measured evidence supports the verdict: 92% of the 16,510 scored chunks went to a single generic
+donor tile (Azeroth 25_56); 16,299 chunks were flagged `inconsistent_region`; 702 were contested
+(mcvt-vs-alpha disagreement); and the only correct output was the byte-exact whole-tile copy.
+The per-chunk exact-hash ledger is not a swath matcher.
+
+**Corrected approach**: match **contiguous multi-chunk swaths** (pastes) — a block of chunks whose
+alpha paint, height shape and minimap crop all agree with one donor block at one constant offset —
+and place **only the matched swath** into the target tile, leaving the rest as declared holes.
+The Spec 318 paste atlas (`v316/pastes.py`, `blocks.parquet`, `macro_blocks`) is the index to use;
+the operator's eye-verified swaths are the ground truth the matcher must reproduce. Per-chunk
+exact-hash hits are evidence only, never a placement decision on their own.
+
+This supersedes the US1 ledger's `ChunkVerdict` as the placement authority; it becomes a
+candidate source for swath discovery. US2's stitch plan must consume swath placements, not
+per-chunk votes.
+
 **Feature Branch**: `319-northrend-prealpha-remix`
 
 **Created**: 2026-12-16
