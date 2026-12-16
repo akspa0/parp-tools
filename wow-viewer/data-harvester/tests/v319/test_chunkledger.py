@@ -26,12 +26,16 @@ from harvester.v316.pastes import (
 from harvester.v319.chunkledger import (
     CHANNELS,
     LEDGER_SCHEMA,
+    VERDICT_SCHEMA,
+    ChunkVerdict,
     LedgerRow,
+    aggregate_verdicts,
     alpha_block,
     build_ledger,
     canonical_mcnr,
     dev_dump_tiles,
     dev_tiles,
+    flag_region_consistency,
     load_dev_alpha,
     load_dev_chunkdump,
     load_seeds,
@@ -496,7 +500,40 @@ def test_ledger_schema_matches_data_model() -> None:
     assert names == [
         "tile_x", "tile_y", "chunk_x", "chunk_y", "channel", "donor_rev", "donor_map",
         "donor_tile_x", "donor_tile_y", "donor_chunk_x", "donor_chunk_y", "score",
-        "exact", "rejected_reason",
+        "exact", "rejected_reason", "inconsistent_region",
+    ]
+
+
+def test_merge_atlases_unions_indexes_and_instances() -> None:
+    from harvester.v319.chunkledger import DonorAddress, PasteAtlas, merge_atlases
+
+    shared = DonorAddress(rev=REV_ID, map=DONOR_MAP, tile_x=1, tile_y=1, chunk=0)
+    primary = PasteAtlas(
+        by_mcvt={"mcvt-hash": ["p1"]},
+        by_mcnr={},
+        by_alpha={},
+        instances={"p1": [shared]},
+    )
+    extra = PasteAtlas(
+        by_mcvt={},
+        by_mcnr={"mcnr-hash": ["p2"]},
+        by_alpha={"alpha-hash": ["p1", "p3"]},
+        instances={"p1": [shared], "p3": [shared]},
+    )
+    merged = merge_atlases(primary, extra)
+    assert merged.by_mcvt == {"mcvt-hash": ["p1"]}
+    assert merged.by_mcnr == {"mcnr-hash": ["p2"]}
+    assert merged.by_alpha == {"alpha-hash": ["p1", "p3"]}
+    assert merged.instances["p1"] == [shared]  # deduplicated, deterministic
+    assert merged.instances["p3"] == [shared]
+
+
+def test_verdict_schema_matches_data_model() -> None:
+    names = [field.name for field in VERDICT_SCHEMA]
+    assert names == [
+        "tile_x", "tile_y", "chunk_x", "chunk_y", "verdict", "winner_rev", "winner_map",
+        "winner_tile_x", "winner_tile_y", "winner_chunk_x", "winner_chunk_y",
+        "consensus_ratio", "conflict_policy",
     ]
 
 
@@ -654,3 +691,233 @@ def test_dump_ledger_scores_and_rejects(
 
     for raw in rows:
         LedgerRow(**raw).validate()
+
+
+# -- verdict aggregation (T009) ------------------------------------------------
+
+
+def _scored_row(
+    tile: tuple[int, int],
+    chunk: int,
+    channel: str,
+    donor_tile: tuple[int, int],
+    donor_chunk: int,
+    *,
+    donor_map: str = DONOR_MAP,
+    rev: str = REV_ID,
+    score: float = 0.9,
+) -> LedgerRow:
+    return LedgerRow(
+        tile_x=tile[0], tile_y=tile[1], chunk_x=chunk % 16, chunk_y=chunk // 16,
+        channel=channel, donor_rev=rev, donor_map=donor_map,
+        donor_tile_x=donor_tile[0], donor_tile_y=donor_tile[1],
+        donor_chunk_x=donor_chunk % 16, donor_chunk_y=donor_chunk // 16,
+        score=score, exact=False, rejected_reason=None,
+    )
+
+
+def _rejected_row(tile: tuple[int, int], chunk: int, channel: str, reason: str) -> LedgerRow:
+    return LedgerRow(
+        tile_x=tile[0], tile_y=tile[1], chunk_x=chunk % 16, chunk_y=chunk // 16,
+        channel=channel, donor_rev=None, donor_map=None, donor_tile_x=None,
+        donor_tile_y=None, donor_chunk_x=None, donor_chunk_y=None, score=None,
+        exact=False, rejected_reason=reason,
+    )
+
+
+def test_aggregate_verdicts_agree_is_sourced() -> None:
+    rows = [
+        _scored_row(DEV_TILE, 5, "mcvt", DONOR_TILE, 5, score=1.0),
+        _scored_row(DEV_TILE, 5, "alpha", DONOR_TILE, 5, score=1.0),
+        _scored_row(DEV_TILE, 5, "mcnr", DONOR_TILE, 5, score=0.8),
+    ]
+    verdicts = aggregate_verdicts(rows)
+    assert len(verdicts) == 1
+    verdict = verdicts[0]
+    assert (verdict.tile_x, verdict.tile_y, verdict.chunk_x, verdict.chunk_y) == (
+        DEV_TILE[0], DEV_TILE[1], 5, 0
+    )
+    assert verdict.verdict == "sourced"
+    assert verdict.consensus_ratio == pytest.approx(1.0)
+    assert verdict.winner_rev == REV_ID
+    assert verdict.winner_map == DONOR_MAP
+    assert (verdict.winner_tile_x, verdict.winner_tile_y) == DONOR_TILE
+    assert (verdict.winner_chunk_x, verdict.winner_chunk_y) == (5, 0)
+    assert verdict.conflict_policy is None
+    verdict.validate()
+
+
+def test_aggregate_verdicts_disagree_is_contested() -> None:
+    """Two channels naming different donors: ratio 0.5 < gate → contested."""
+    rows = [
+        _scored_row(DEV_TILE, 5, "mcvt", DONOR_TILE, 5, score=0.9),
+        _scored_row(DEV_TILE, 5, "alpha", (9, 9), 2, score=0.7),
+    ]
+    verdict = aggregate_verdicts(rows)[0]
+    assert verdict.verdict == "contested"
+    assert verdict.consensus_ratio == pytest.approx(0.5)
+    # Winner is still reported (highest total score; deterministic tie-break).
+    assert (verdict.winner_tile_x, verdict.winner_tile_y) == DONOR_TILE
+    verdict.validate()
+
+
+def test_aggregate_verdicts_majority_agreement_is_sourced() -> None:
+    rows = [
+        _scored_row(DEV_TILE, 5, "mcvt", DONOR_TILE, 5),
+        _scored_row(DEV_TILE, 5, "alpha", DONOR_TILE, 5),
+        _scored_row(DEV_TILE, 5, "mcnr", (9, 9), 2),
+    ]
+    verdict = aggregate_verdicts(rows)[0]
+    assert verdict.verdict == "sourced"
+    assert verdict.consensus_ratio == pytest.approx(2 / 3)
+    assert (verdict.winner_tile_x, verdict.winner_tile_y) == DONOR_TILE
+    # A stricter gate turns the same majority into a contest.
+    contested = aggregate_verdicts(rows, consensus_gate=0.75)[0]
+    assert contested.verdict == "contested"
+    assert contested.consensus_ratio == pytest.approx(2 / 3)
+
+
+def test_aggregate_verdicts_no_candidate_is_hole() -> None:
+    rows = [
+        _rejected_row(DEV_TILE, 5, "mcvt", "degenerate"),
+        _rejected_row(DEV_TILE, 5, "alpha", "below_gate"),
+        _rejected_row(DEV_TILE, 5, "mcnr", "absent_signal:mcnr"),
+    ]
+    verdict = aggregate_verdicts(rows)[0]
+    assert verdict.verdict == "hole"
+    assert verdict.consensus_ratio == 0.0
+    assert verdict.winner_rev is None and verdict.winner_map is None
+    assert verdict.winner_tile_x is None and verdict.winner_chunk_x is None
+    verdict.validate()
+
+
+def test_consensus_ratio_bounds_and_deterministic_order() -> None:
+    rows: list[LedgerRow] = []
+    for chunk in range(8):
+        for index, channel in enumerate(CHANNELS):
+            if (chunk + index) % 2 == 0:
+                rows.append(_scored_row(DEV_TILE, chunk, channel, DONOR_TILE, chunk))
+            else:
+                rows.append(_rejected_row(DEV_TILE, chunk, channel, "below_gate"))
+    verdicts = aggregate_verdicts(rows)
+    assert len(verdicts) == 8
+    order = [(v.tile_x, v.tile_y, v.chunk_x, v.chunk_y) for v in verdicts]
+    assert order == sorted(order)  # sorted row order (determinism FR-6)
+    for verdict in verdicts:
+        assert 0.0 <= verdict.consensus_ratio <= 1.0
+        verdict.validate()
+
+
+def test_chunk_verdict_validation_rejects_bad_state() -> None:
+    base = {
+        "tile_x": 0, "tile_y": 0, "chunk_x": 0, "chunk_y": 0, "verdict": "sourced",
+        "winner_rev": REV_ID, "winner_map": DONOR_MAP, "winner_tile_x": 5,
+        "winner_tile_y": 5, "winner_chunk_x": 0, "winner_chunk_y": 0,
+        "consensus_ratio": 1.0, "conflict_policy": None,
+    }
+    with pytest.raises(ValueError, match="unknown verdict"):
+        ChunkVerdict(**{**base, "verdict": "maybe"}).validate()
+    with pytest.raises(ValueError, match="consensus_ratio"):
+        ChunkVerdict(**{**base, "consensus_ratio": 1.5}).validate()
+    with pytest.raises(ValueError, match="winning donor"):
+        ChunkVerdict(**{**base, "winner_rev": None}).validate()
+    with pytest.raises(ValueError, match="no winner"):
+        ChunkVerdict(**{**base, "verdict": "hole"}).validate()
+
+
+# -- region-consistency flags (T008) --------------------------------------------
+
+
+def test_region_consistency_flags_non_neighbouring_donors() -> None:
+    rows = [
+        _scored_row((2, 3), 0, "mcvt", (5, 5), 0),  # neighbour 1 adjacent → consistent
+        _scored_row((2, 3), 1, "mcvt", (5, 5), 1),  # neighbour 2 far → flagged
+        _scored_row((2, 3), 2, "mcvt", (9, 9), 0),  # neighbour 1 far → flagged
+        _scored_row((2, 3), 4, "mcvt", (5, 5), 3),  # no scored same-channel neighbour
+    ]
+    flagged = flag_region_consistency(rows, {(2, 3)})
+    by_chunk = {row.chunk_y * 16 + row.chunk_x: row for row in flagged}
+    assert by_chunk[0].inconsistent_region is False
+    assert by_chunk[1].inconsistent_region is True
+    assert by_chunk[2].inconsistent_region is True
+    assert by_chunk[4].inconsistent_region is False
+    # The flag never demotes a scored row to a rejection.
+    for row in flagged:
+        assert row.rejected_reason is None and row.score is not None
+
+
+def test_region_consistency_across_tile_border() -> None:
+    """Chunk 15 (x-edge) of tile (2,3) neighbours chunk 0 of tile (3,3)."""
+    rows = [
+        _scored_row((2, 3), 15, "mcvt", (5, 5), 15),  # donor global (95, 80)
+        _scored_row((3, 3), 0, "mcvt", (6, 5), 0),  # donor global (96, 80): adjacent
+        _scored_row((3, 3), 1, "mcvt", (5, 5), 0),  # donor global (80, 80): far
+    ]
+    flagged = flag_region_consistency(rows, {(2, 3), (3, 3)})
+    assert flagged[0].inconsistent_region is False  # consistent east neighbour
+    assert flagged[1].inconsistent_region is True  # west neighbour (row 2) is far
+    assert flagged[2].inconsistent_region is True
+    # Neighbour tile outside the run: no cross-border evidence, no flag.
+    lone = flag_region_consistency(rows, {(2, 3)})
+    assert all(row.inconsistent_region is False for row in lone)
+
+
+def test_region_consistency_flags_cross_map_and_cross_rev_donors() -> None:
+    rows = [
+        _scored_row((2, 3), 0, "mcvt", (5, 5), 0, donor_map="MapA"),
+        _scored_row((2, 3), 1, "mcvt", (5, 5), 1, donor_map="MapB"),
+        _scored_row((2, 3), 16, "mcvt", (5, 5), 0),
+        _scored_row((2, 3), 17, "mcvt", (5, 5), 1, rev="rev_other"),
+    ]
+    flagged = flag_region_consistency(rows, {(2, 3)})
+    by_chunk = {row.chunk_y * 16 + row.chunk_x: row for row in flagged}
+    assert by_chunk[0].inconsistent_region is True  # different donor map
+    assert by_chunk[1].inconsistent_region is True
+    assert by_chunk[16].inconsistent_region is True  # different revision
+    assert by_chunk[17].inconsistent_region is True
+
+
+def test_region_consistency_ignores_rejected_and_other_channel_rows() -> None:
+    rows = [
+        _scored_row((2, 3), 0, "mcvt", (9, 9), 0),
+        _rejected_row((2, 3), 1, "mcvt", "degenerate"),  # never votes, never flagged
+        _scored_row((2, 3), 1, "alpha", (5, 5), 1),  # other channel: not compared
+    ]
+    flagged = flag_region_consistency(rows, {(2, 3)})
+    assert all(row.inconsistent_region is False for row in flagged)
+
+
+# -- build_ledger verdict view integration (T009) --------------------------------
+
+
+def test_build_ledger_writes_verdicts_view(
+    fixture: dict[str, Path], tmp_path: Path
+) -> None:
+    out = tmp_path / "ledger.parquet"
+    summary = build_ledger(fixture["archive"], fixture["dev"], out, tiles=[DEV_TILE])
+    ledger_rows = _rows(out)
+    assert all(row["inconsistent_region"] is False for row in ledger_rows)
+
+    verdicts = _rows(out.parent / "chunk-verdicts.parquet")
+    assert len(verdicts) == 256
+    by_chunk = {row["chunk_y"] * 16 + row["chunk_x"]: row for row in verdicts}
+    # Chunk 5: all three channels exact-hit the same donor → sourced.
+    verdict5 = by_chunk[5]
+    assert verdict5["verdict"] == "sourced"
+    assert verdict5["consensus_ratio"] == pytest.approx(1.0)
+    assert (verdict5["winner_tile_x"], verdict5["winner_tile_y"]) == DONOR_TILE
+    # Chunk 8: mcvt below_gate; mcnr + alpha agree on donor chunk 5 → sourced.
+    verdict8 = by_chunk[8]
+    assert verdict8["verdict"] == "sourced"
+    assert verdict8["consensus_ratio"] == pytest.approx(1.0)
+    assert (verdict8["winner_chunk_x"], verdict8["winner_chunk_y"]) == (5, 0)
+    # Chunk 6: degenerate on every channel → hole.
+    verdict6 = by_chunk[6]
+    assert verdict6["verdict"] == "hole"
+    assert verdict6["winner_rev"] is None and verdict6["consensus_ratio"] == 0.0
+    # Chunk 7: no candidates without seeds → hole.
+    assert by_chunk[7]["verdict"] == "hole"
+    assert summary["verdicts"] == {"sourced": 2, "contested": 0, "hole": 254}
+    assert summary["inconsistent_region"] == 0
+    for raw in verdicts:
+        ChunkVerdict(**raw).validate()

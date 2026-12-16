@@ -23,7 +23,7 @@ import hashlib
 import json
 import math
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -75,6 +75,7 @@ LEDGER_SCHEMA = pa.schema(
         ("score", pa.float32()),
         ("exact", pa.bool_()),
         ("rejected_reason", pa.string()),
+        ("inconsistent_region", pa.bool_()),
     ]
 )
 
@@ -432,6 +433,24 @@ def load_atlas(atlas_dir: Path) -> PasteAtlas:
     )
 
 
+def merge_atlases(primary: PasteAtlas, extra: PasteAtlas) -> PasteAtlas:
+    """Union two atlases (e.g. the legacy mcvt/mcnr merged atlas + the
+    alpha-only atlas). Pattern ids are content hashes, so a shared id means the
+    same content: instance lists merge and de-duplicate deterministically.
+    """
+    instances: dict[str, list[DonorAddress]] = {}
+    for source in (primary, extra):
+        for pattern_id, addresses in source.instances.items():
+            merged = set(instances.get(pattern_id, [])) | set(addresses)
+            instances[pattern_id] = sorted(merged)
+    return PasteAtlas(
+        by_mcvt={**primary.by_mcvt, **extra.by_mcvt},
+        by_mcnr={**primary.by_mcnr, **extra.by_mcnr},
+        by_alpha={**primary.by_alpha, **extra.by_alpha},
+        instances=instances,
+    )
+
+
 # -- seeds (contracts/seeds.md, research R5) ----------------------------------
 
 
@@ -518,6 +537,9 @@ class LedgerRow:
     score: float | None
     exact: bool
     rejected_reason: str | None
+    #: T008: a flag, not a rejection — the stitch policy decides later
+    #: (data-model.md ``ChunkVerdict.verdict`` state transitions).
+    inconsistent_region: bool = False
 
     def validate(self) -> None:
         """A row is scored or rejected — never both, never neither."""
@@ -561,6 +583,69 @@ def _rejected(row: LedgerRow, reason: str) -> LedgerRow:
         exact=False,
         rejected_reason=reason,
     )
+
+
+# -- region consistency (T008) ------------------------------------------------
+
+
+def _donor_global(donor_tile: int, donor_chunk: int) -> int:
+    """Donor chunk position on the donor map's 16-chunk axis."""
+    return donor_tile * 16 + donor_chunk
+
+
+def flag_region_consistency(
+    rows: list[LedgerRow],
+    run_tiles: frozenset[tuple[int, int]] | set[tuple[int, int]],
+) -> list[LedgerRow]:
+    """Set ``inconsistent_region`` on scored rows whose same-channel scored
+    4-neighbours map to non-neighbouring donor chunks (T008).
+
+    The 4-neighbourhood spans a tile border only when the neighbour tile is in
+    the run. A neighbour's donor is *consistent* when it carries the same
+    ``(rev, map)`` and its donor chunk position is Manhattan-adjacent to this
+    row's donor position; anything else — a different donor map, a different
+    revision, or a same-map donor more than one donor-chunk step away — sets
+    the flag. The flag is informational (data-model.md ``ChunkVerdict.verdict``
+    state transitions): the stitch policy decides later, so a flagged row stays
+    scored. Rejected rows are never flagged.
+    """
+    scored: dict[tuple[int, int, int, str], tuple[str, str, int, int, int, int]] = {}
+    for row in rows:
+        if row.rejected_reason is not None or row.donor_rev is None:
+            continue
+        key = (row.tile_x, row.tile_y, row.chunk_y * 16 + row.chunk_x, row.channel)
+        scored[key] = (
+            row.donor_rev,
+            row.donor_map,
+            row.donor_tile_x,
+            row.donor_tile_y,
+            row.donor_chunk_x,
+            row.donor_chunk_y,
+        )
+    flagged: list[LedgerRow] = []
+    for row in rows:
+        if row.rejected_reason is None and row.donor_rev is not None:
+            gx = row.tile_x * 16 + row.chunk_x
+            gy = row.tile_y * 16 + row.chunk_y
+            for ngx, ngy in ((gx - 1, gy), (gx + 1, gy), (gx, gy - 1), (gx, gy + 1)):
+                ntile = (ngx // 16, ngy // 16)
+                if ntile not in run_tiles:
+                    continue
+                neighbour = scored.get((ntile[0], ntile[1], (ngy % 16) * 16 + ngx % 16, row.channel))
+                if neighbour is None:
+                    continue
+                n_rev, n_map, n_tx, n_ty, n_cx, n_cy = neighbour
+                if (n_rev, n_map) != (row.donor_rev, row.donor_map):
+                    inconsistent = True
+                else:
+                    dx = abs(_donor_global(n_tx, n_cx) - _donor_global(row.donor_tile_x, row.donor_chunk_x))
+                    dy = abs(_donor_global(n_ty, n_cy) - _donor_global(row.donor_tile_y, row.donor_chunk_y))
+                    inconsistent = dx + dy != 1
+                if inconsistent:
+                    row = replace(row, inconsistent_region=True)
+                    break
+        flagged.append(row)
+    return flagged
 
 
 # -- scoring -----------------------------------------------------------------
@@ -719,6 +804,152 @@ def query_chunk_channel(
     )
 
 
+# -- verdict aggregation (T009, data-model.md ``ChunkVerdict``) ----------------
+
+#: Verdict values, in emission order of the state transitions.
+VERDICT_VALUES = ("sourced", "contested", "hole")
+
+#: Default fraction of scored channels that must agree on one donor.
+CONSENSUS_GATE_DEFAULT = 0.6
+
+VERDICT_SCHEMA = pa.schema(
+    [
+        ("tile_x", pa.int32()),
+        ("tile_y", pa.int32()),
+        ("chunk_x", pa.int32()),
+        ("chunk_y", pa.int32()),
+        ("verdict", pa.string()),
+        ("winner_rev", pa.string()),
+        ("winner_map", pa.string()),
+        ("winner_tile_x", pa.int32()),
+        ("winner_tile_y", pa.int32()),
+        ("winner_chunk_x", pa.int32()),
+        ("winner_chunk_y", pa.int32()),
+        ("consensus_ratio", pa.float32()),
+        ("conflict_policy", pa.string()),
+    ]
+)
+
+
+@dataclass(frozen=True)
+class ChunkVerdict:
+    """One dev chunk's cross-channel verdict (data-model.md ``ChunkVerdict``).
+
+    ``consensus_ratio`` is the winning donor's channel votes divided by the
+    chunk's scored channel rows; ``conflict_policy`` stays unset here — US2's
+    stitch policy resolves ``contested`` chunks.
+    """
+
+    tile_x: int
+    tile_y: int
+    chunk_x: int
+    chunk_y: int
+    verdict: str
+    winner_rev: str | None
+    winner_map: str | None
+    winner_tile_x: int | None
+    winner_tile_y: int | None
+    winner_chunk_x: int | None
+    winner_chunk_y: int | None
+    consensus_ratio: float
+    conflict_policy: str | None = None
+
+    def validate(self) -> None:
+        if self.verdict not in VERDICT_VALUES:
+            raise ValueError(f"unknown verdict {self.verdict!r}")
+        if not math.isfinite(self.consensus_ratio) or not 0.0 <= self.consensus_ratio <= 1.0:
+            raise ValueError(f"consensus_ratio must be in [0, 1], got {self.consensus_ratio}")
+        if self.verdict == "hole":
+            if self.winner_rev is not None or self.consensus_ratio != 0.0:
+                raise ValueError("hole verdict carries no winner and ratio 0.0")
+        elif self.winner_rev is None:
+            raise ValueError(f"{self.verdict} verdict requires a winning donor")
+
+
+def aggregate_verdicts(
+    rows: list[LedgerRow],
+    *,
+    consensus_gate: float = CONSENSUS_GATE_DEFAULT,
+) -> list[ChunkVerdict]:
+    """Combine the channel rows of every dev chunk into one ``ChunkVerdict``.
+
+    ``sourced`` when the scored channels agree on one donor with
+    ``consensus_ratio >= consensus_gate``; ``contested`` when scored channels
+    disagree beyond the gate; ``hole`` when no channel produced a candidate.
+    Ties break on total score, then on the donor address (deterministic).
+    """
+    by_chunk: dict[tuple[int, int, int, int], list[LedgerRow]] = defaultdict(list)
+    for row in rows:
+        by_chunk[(row.tile_x, row.tile_y, row.chunk_x, row.chunk_y)].append(row)
+    verdicts: list[ChunkVerdict] = []
+    for key in sorted(by_chunk):
+        tile_x, tile_y, chunk_x, chunk_y = key
+        scored = [
+            row for row in by_chunk[key] if row.rejected_reason is None and row.donor_rev is not None
+        ]
+        if not scored:
+            verdicts.append(
+                ChunkVerdict(
+                    tile_x=tile_x,
+                    tile_y=tile_y,
+                    chunk_x=chunk_x,
+                    chunk_y=chunk_y,
+                    verdict="hole",
+                    winner_rev=None,
+                    winner_map=None,
+                    winner_tile_x=None,
+                    winner_tile_y=None,
+                    winner_chunk_x=None,
+                    winner_chunk_y=None,
+                    consensus_ratio=0.0,
+                )
+            )
+            continue
+        tally: dict[tuple[str, str, int, int, int, int], list[float]] = defaultdict(list)
+        for row in scored:
+            address = (
+                row.donor_rev,
+                row.donor_map,
+                row.donor_tile_x,
+                row.donor_tile_y,
+                row.donor_chunk_x,
+                row.donor_chunk_y,
+            )
+            tally[address].append(row.score)
+        ranked = sorted(tally.items(), key=lambda item: (-len(item[1]), -sum(item[1]), item[0]))
+        (rev, donor_map, d_tx, d_ty, d_cx, d_cy), votes = ranked[0]
+        ratio = len(votes) / len(scored)
+        verdicts.append(
+            ChunkVerdict(
+                tile_x=tile_x,
+                tile_y=tile_y,
+                chunk_x=chunk_x,
+                chunk_y=chunk_y,
+                verdict="sourced" if ratio >= consensus_gate else "contested",
+                winner_rev=rev,
+                winner_map=donor_map,
+                winner_tile_x=d_tx,
+                winner_tile_y=d_ty,
+                winner_chunk_x=d_cx,
+                winner_chunk_y=d_cy,
+                consensus_ratio=ratio,
+            )
+        )
+    for verdict in verdicts:
+        verdict.validate()
+    return verdicts
+
+
+def write_verdicts(verdicts: list[ChunkVerdict], out: Path | str) -> None:
+    """Write the ``ChunkVerdict`` view as a parquet (sorted row order)."""
+    out_path = Path(out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(
+        pa.Table.from_pylist([verdict.__dict__ for verdict in verdicts], schema=VERDICT_SCHEMA),
+        out_path,
+    )
+
+
 # -- ledger build -------------------------------------------------------------
 
 
@@ -731,20 +962,29 @@ def build_ledger(
     min_score: float = 0.5,
     tiles: list[tuple[int, int]] | None = None,
     atlas_dir: Path | str | None = None,
+    alpha_atlas_dir: Path | str | None = None,
     shortlist_cap: int = SHORTLIST_CAP,
     dev_chunkdump_dir: Path | str | None = None,
     dev_alpha_dir: Path | str | None = None,
+    consensus_gate: float = CONSENSUS_GATE_DEFAULT,
+    verdicts_out: Path | str | None = None,
 ) -> dict[str, Any]:
     """Build the per-chunk ledger over the development signals (US1).
 
     Dev source: either the Spec 316 zarr ``dev_signals`` dir or the T003a ADT
     dumps (``dev_chunkdump_dir`` + optional ``dev_alpha_dir``) — never both.
+    ``alpha_atlas_dir`` merges a second (alpha-only) atlas into the query
+    index. Also flags region-inconsistent rows (T008) and writes the
+    ``ChunkVerdict`` aggregation view (T009) next to the ledger —
+    ``verdicts_out`` overrides the default ``chunk-verdicts.parquet`` sibling.
     """
     root = Path(archive)
     use_dumps = dev_chunkdump_dir is not None
     if not use_dumps and dev_signals is None:
         raise ValueError("either dev_signals or dev_chunkdump_dir is required")
     atlas = load_atlas(Path(atlas_dir) if atlas_dir is not None else root / "pastes")
+    if alpha_atlas_dir is not None:
+        atlas = merge_atlases(atlas, load_atlas(Path(alpha_atlas_dir)))
     reader = DonorReader(root)
     seeds = load_seeds(Path(seeds_path) if seeds_path is not None else None)
     if tiles is not None:
@@ -779,6 +1019,7 @@ def build_ledger(
                     )
                 )
     validate_ledger_rows(rows)
+    rows = flag_region_consistency(rows, set(tile_list))
 
     out_path = Path(out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -787,10 +1028,18 @@ def build_ledger(
         out_path,
     )
 
+    verdicts = aggregate_verdicts(rows, consensus_gate=consensus_gate)
+    verdicts_path = (
+        Path(verdicts_out) if verdicts_out is not None else out_path.parent / "chunk-verdicts.parquet"
+    )
+    write_verdicts(verdicts, verdicts_path)
+
     rejected: dict[str, int] = defaultdict(int)
     scored = 0
     exact_hits = 0
+    inconsistent = 0
     per_channel: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    donor_maps: dict[str, int] = defaultdict(int)
     for row in rows:
         if row.rejected_reason is not None:
             rejected[row.rejected_reason] += 1
@@ -798,7 +1047,14 @@ def build_ledger(
         else:
             scored += 1
             exact_hits += int(row.exact)
+            inconsistent += int(row.inconsistent_region)
             per_channel[row.channel]["scored"] += 1
+            if row.donor_map:
+                donor_maps[row.donor_map] += 1
+    verdict_counts: dict[str, int] = defaultdict(int)
+    for verdict in verdicts:
+        verdict_counts[verdict.verdict] += 1
+    top_donor_maps = sorted(donor_maps.items(), key=lambda item: (-item[1], item[0]))[:10]
     return {
         "tiles": len(tile_list),
         "rows": len(rows),
@@ -808,4 +1064,9 @@ def build_ledger(
         "rejected": dict(sorted(rejected.items())),
         "per_channel": {channel: dict(sorted(per_channel[channel].items())) for channel in CHANNELS},
         "min_score": min_score,
+        "consensus_gate": consensus_gate,
+        "verdicts": {name: verdict_counts.get(name, 0) for name in VERDICT_VALUES},
+        "inconsistent_region": inconsistent,
+        "top_donor_maps": [[name, count] for name, count in top_donor_maps],
+        "verdicts_out": str(verdicts_path),
     }
