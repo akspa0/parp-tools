@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from harvester.v318.inversion import clean_minimap_luma, invert_shading
+from harvester.v318.inversion import clean_minimap_luma, infer_lighting, invert_shading
 
 
 def main() -> int:
@@ -26,8 +26,13 @@ def main() -> int:
     parser.add_argument("--object-mask", type=Path, default=None)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--iterations", type=int, default=300)
+    parser.add_argument("--tv-weight", type=float, default=0.002)
+    parser.add_argument("--fan-weight", type=float, default=0.0,
+                        help="WDL-fan attraction; raises smoothness, lowers photometric fit")
     parser.add_argument("--azimuth", type=float, default=45.0)
     parser.add_argument("--elevation", type=float, default=45.0)
+    parser.add_argument("--infer-lighting", action="store_true",
+                        help="grid-search azimuth/elevation before the final inversion")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
@@ -46,10 +51,17 @@ def main() -> int:
     if args.object_mask is not None and args.object_mask.exists():
         obj = np.asarray(Image.open(args.object_mask).convert("L")) > 127
     target = clean_minimap_luma(rgb, object_mask=obj)
+    az, el = args.azimuth, args.elevation
+    if args.infer_lighting:
+        choice = infer_lighting(
+            target, outer, inner, fan_weight=args.fan_weight, device=args.device
+        )
+        az, el = choice.azimuth_deg, choice.elevation_deg
     result = invert_shading(
         target, outer, inner,
-        azimuth_deg=args.azimuth, elevation_deg=args.elevation,
-        iterations=args.iterations, device=args.device,
+        azimuth_deg=az, elevation_deg=el,
+        iterations=args.iterations, tv_weight=args.tv_weight,
+        fan_weight=args.fan_weight, device=args.device,
     )
     record = {
         "tile": args.tile,

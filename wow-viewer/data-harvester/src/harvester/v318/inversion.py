@@ -44,6 +44,47 @@ class InversionResult:
     lighting: dict[str, float]
 
 
+@dataclass(frozen=True)
+class LightingChoice:
+    azimuth_deg: float
+    elevation_deg: float
+    photometric_mae: float
+    converged: bool
+
+
+def infer_lighting(
+    target_luma: np.ndarray,
+    outer: np.ndarray,
+    inner: np.ndarray,
+    *,
+    fan_weight: float = 0.02,
+    iterations: int = 120,
+    azimuths: tuple[float, ...] = (0, 45, 90, 135, 180, 225, 270, 315),
+    elevations: tuple[float, ...] = (25, 45, 65),
+    device: str = "auto",
+) -> LightingChoice:
+    """Pick the lighting that best explains the minimap shading.
+
+    This is a deterministic grid search over the known forward model, not a
+    learned estimate. It replaces the guessed 45/45 with a per-tile choice and
+    is the cheap stand-in for the C# MinimapShadingMatch / Light DBC path until
+    that provenance is wired into the corpus.
+    """
+    best: LightingChoice | None = None
+    for az in azimuths:
+        for el in elevations:
+            res = invert_shading(
+                target_luma, outer, inner,
+                azimuth_deg=az, elevation_deg=el,
+                iterations=iterations, fan_weight=fan_weight, device=device,
+            )
+            choice = LightingChoice(az, el, res.photometric_mae, res.converged)
+            if best is None or choice.photometric_mae < best.photometric_mae:
+                best = choice
+    assert best is not None
+    return best
+
+
 def clean_minimap_luma(
     minimap_rgb: np.ndarray,
     object_mask: np.ndarray | None = None,
@@ -87,6 +128,7 @@ def invert_shading(
     iterations: int = 300,
     lr: float = 0.02,
     tv_weight: float = 0.002,
+    fan_weight: float = 0.0,
     device: str = "auto",
 ) -> InversionResult:
     """Optimise a 257x257 height field whose hillshade matches ``target_luma``.
@@ -110,6 +152,7 @@ def invert_shading(
     t = torch.from_numpy(target).unsqueeze(0).unsqueeze(0).to(dev)
     h = torch.from_numpy(fan).unsqueeze(0).unsqueeze(0).to(dev).clone()
     h = torch.nn.Parameter(h)
+    fan_t = torch.from_numpy(fan).unsqueeze(0).unsqueeze(0).to(dev)
     light = sun_vector_torch(azimuth_deg, elevation_deg, device=torch.device(dev))
     opt = torch.optim.Adam([h], lr=lr)
     final_loss = float("inf")
@@ -119,7 +162,10 @@ def invert_shading(
         gain, ambient = fit_affine_shading_torch(shade, t)
         fitted = gain * shade + ambient
         data = torch.nn.functional.l1_loss(fitted, t)
-        loss = data + tv_weight * total_variation_loss(h)
+        # Fan attraction: the WDL fan is the smooth, anchored prior. Without it
+        # the inverse problem is underdetermined and the height grows rough.
+        fan_pull = torch.nn.functional.mse_loss(h, fan_t)
+        loss = data + tv_weight * total_variation_loss(h) + fan_weight * fan_pull
         loss.backward()
         opt.step()
         with torch.no_grad():
