@@ -8,10 +8,10 @@ module. Water tiles match on paint alone.
 
 A *swath* is a 4-connected block of chunks whose layer stacks match a donor
 block at one constant chunk offset. Equality is decided by
-:func:`chunk_paint_signature`, a lossless ordered tuple of
-``(texture_id, flags, alpha)`` per layer. ``alpha_map_offset`` and ``effect_id``
-are provenance fields, not paint, so they are deliberately excluded from the
-equality authority (but retained on :class:`NativeLayer` for round-tripping).
+:func:`chunk_paint_signature`, a lossless ordered tuple of ``(flags, alpha)``
+per layer (Amendment A4). Texture IDs, ``alpha_map_offset`` and ``effect_id``
+are provenance fields, not paint, so they are excluded from the equality
+authority (but retained on :class:`NativeLayer` for round-tripping).
 """
 
 from __future__ import annotations
@@ -183,13 +183,15 @@ def load_native_paint(path: Path | str) -> NativePaint:
     return NativePaint(tile_x=tile_x, tile_y=tile_y, chunks=tuple(chunks), source=source)
 
 
-def chunk_paint_signature(layer_stack: LayerStack) -> tuple[tuple[int, int, bytes], ...]:
-    """Lossless ordered paint authority: ``(texture_id, flags, alpha)`` per layer.
+def chunk_paint_signature(layer_stack: LayerStack) -> tuple[tuple[int, bytes], ...]:
+    """Lossless paint authority: ``(flags, alpha)`` per layer (Amendment A4).
 
-    No quantisation, no downsampling, no hashing. The 4096 alpha bytes are kept
-    verbatim, so equality of two signatures means byte-exact paint equality.
+    Texture IDs are build-specific MTEX indices and are **excluded** — they are
+    provenance only. No quantisation, no downsampling, no hashing: the 4096 alpha
+    bytes are kept verbatim, so equality means byte-exact alpha-pattern equality
+    across builds.
     """
-    return tuple((layer.texture_id, layer.flags, layer.alpha) for layer in layer_stack)
+    return tuple((layer.flags, layer.alpha) for layer in layer_stack)
 
 
 def alpha_mae(left: LayerStack, right: LayerStack) -> float:
@@ -209,29 +211,22 @@ def alpha_mae(left: LayerStack, right: LayerStack) -> float:
     return total / (len(left) * ALPHA_BYTES * 255)
 
 
-def texture_agreement(left: LayerStack, right: LayerStack) -> float:
-    """Fraction of layers whose texture_id matches at the same index.
+def layer_count_agreement(left: LayerStack, right: LayerStack) -> float:
+    """1.0 when the two stacks have the same layer count, else 0.0 (Amendment A4).
 
-    The denominator is ``max(len(left), len(right), 1)``; missing layers count
-    as disagreements. Two empty stacks agree completely (1.0).
+    Texture IDs are provenance only and never affect the score. Layer count is
+    part of the paint pattern (a 2-layer road differs from a 3-layer road).
     """
-    if not left and not right:
-        return 1.0
-    matches = sum(
-        1
-        for left_layer, right_layer in zip(left, right, strict=False)
-        if left_layer.texture_id == right_layer.texture_id
-    )
-    return matches / max(len(left), len(right), 1)
+    return 1.0 if len(left) == len(right) else 0.0
 
 
 def paint_score(left: LayerStack, right: LayerStack) -> tuple[float, float, float]:
-    """Return ``(score, texture_agreement, alpha_mae)``.
+    """Return ``(score, layer_count_agreement, alpha_mae)`` (Amendment A4).
 
-    The score formula is ``texture_agreement * (1.0 - alpha_mae)``: texture IDs
-    gate the paint, and byte-exact alpha with full texture agreement scores 1.0.
+    Score = ``layer_count_agreement * (1.0 - alpha_mae)``. Byte-exact alpha
+    patterns with the same layer count score 1.0 regardless of texture IDs.
     """
-    agreement = texture_agreement(left, right)
+    agreement = layer_count_agreement(left, right)
     mae = alpha_mae(left, right)
     return (agreement * (1.0 - mae), agreement, mae)
 
@@ -241,33 +236,34 @@ def _is_painted(layer_stack: LayerStack) -> bool:
 
 
 def _stack_from_signature(signature: tuple) -> LayerStack:
-    """Rebuild a comparable stack from a lossless signature.
+    """Rebuild a comparable stack from a lossless signature (Amendment A4).
 
-    ``alpha_map_offset`` and ``effect_id`` are not paint fields and are not in
-    the signature, so they are set to 0 here. This reference is the swath's seed
-    stack and is used for tolerance comparisons in :func:`query_native_swath`.
+    Texture IDs, ``alpha_map_offset`` and ``effect_id`` are provenance only and
+    are not in the signature, so they are set to 0 here. This reference is the
+    swath's seed stack for tolerance comparisons in :func:`query_native_swath`.
     """
     return tuple(
         NativeLayer(
-            texture_id=int(texture_id),
+            texture_id=0,
             flags=int(flags),
             alpha_map_offset=0,
             effect_id=0,
             alpha=bytes(alpha),
         )
-        for texture_id, flags, alpha in signature
+        for flags, alpha in signature
     )
 
 
 def _stacks_match(
     seed: LayerStack, candidate: LayerStack, alpha_mae_tolerance: float
 ) -> bool:
-    """Exact signature equality, or seed-anchored texture-ID + alpha MAE tolerance."""
+    """Exact alpha-pattern equality, or seed-anchored layer-count + alpha MAE tolerance.
+
+    Amendment A4: texture IDs are never compared.
+    """
     if alpha_mae_tolerance <= 0.0:
         return chunk_paint_signature(seed) == chunk_paint_signature(candidate)
-    if tuple(layer.texture_id for layer in seed) != tuple(
-        layer.texture_id for layer in candidate
-    ):
+    if len(seed) != len(candidate):
         return False
     return alpha_mae(seed, candidate) <= alpha_mae_tolerance
 

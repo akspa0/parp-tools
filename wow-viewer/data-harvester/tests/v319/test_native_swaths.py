@@ -19,10 +19,10 @@ from harvester.v319.native_swaths import (
     build_donor_paint_index,
     chunk_paint_signature,
     discover_native_swaths,
+    layer_count_agreement,
     load_native_paint,
     paint_score,
     query_native_swath,
-    texture_agreement,
 )
 
 
@@ -97,10 +97,11 @@ def test_binary_round_trip(tmp_path: Path) -> None:
 
     signature = chunk_paint_signature(loaded.chunks[3])
     assert len(signature) == 4
-    for layer_index, (texture_id, flags, alpha) in enumerate(signature):
-        assert texture_id == loaded.chunks[3][layer_index].texture_id
+    for layer_index, (flags, alpha) in enumerate(signature):
         assert flags == loaded.chunks[3][layer_index].flags
         assert alpha == loaded.chunks[3][layer_index].alpha
+    # Amendment A4: texture IDs are provenance only, never in the signature.
+    assert all(len(entry) == 2 for entry in signature)
 
 
 def test_no_resizing_invariant(tmp_path: Path) -> None:
@@ -129,21 +130,27 @@ def test_layer_stack_equality_and_scoring() -> None:
     same = (_layer(10, fill=7), _layer(11, fill=9))
     assert chunk_paint_signature(left) == chunk_paint_signature(same)
     assert alpha_mae(left, same) == 0.0
-    assert texture_agreement(left, same) == 1.0
+    assert layer_count_agreement(left, same) == 1.0
     assert paint_score(left, same) == (1.0, 1.0, 0.0)
 
+    # Amendment A4: texture IDs are provenance only — changing them must NOT
+    # change the signature, agreement or score.
     texture_changed = (_layer(99, fill=7), _layer(11, fill=9))
-    assert chunk_paint_signature(left) != chunk_paint_signature(texture_changed)
-    assert texture_agreement(left, texture_changed) == 0.5
-    assert texture_agreement(left, texture_changed) < 1.0
+    assert chunk_paint_signature(left) == chunk_paint_signature(texture_changed)
+    assert paint_score(left, texture_changed) == (1.0, 1.0, 0.0)
 
     alpha_changed = (_layer(10, fill=7, pixel=(0, 0, 255)), _layer(11, fill=9))
     assert chunk_paint_signature(left) != chunk_paint_signature(alpha_changed)
     assert alpha_mae(left, alpha_changed) > 0.0
     assert paint_score(left, alpha_changed)[0] < 1.0
 
+    # Layer count is part of the paint pattern.
+    fewer_layers = (_layer(10, fill=7),)
+    assert layer_count_agreement(left, fewer_layers) == 0.0
+    assert paint_score(left, fewer_layers)[0] == 0.0
+
     assert alpha_mae((), ()) == 0.0
-    assert texture_agreement((), ()) == 1.0
+    assert layer_count_agreement((), ()) == 1.0
     assert alpha_mae(left, ()) == 1.0
 
 

@@ -1,5 +1,23 @@
 # Feature Specification: Pre-Alpha Northrend Remix Map
 
+## Amendment A4 — texture IDs are provenance only; match on alpha-mask layer patterns (2026-12-16)
+
+Operator: "texture ID's only play into things if we care about the textures, but we currently are
+only caring about the patterns in the alpha mask layers, not the fucking textures, which we really
+cannot do anything with, without synthesizing minimaps for every alpha mask layer for every donor
+tile."
+
+The A3 matcher required same texture IDs across builds — wrong. MTEX indices are build-specific
+and irrelevant to the brush pattern. **Corrected rule**: the swath signature is the **alpha-mask
+layer patterns only** — per chunk, the ordered list of native 64×64 MCAL alpha maps (layer count,
+per-layer alpha bytes, and layer flags if they affect paint). Texture IDs are recorded as
+provenance in the ledger but are **excluded from equality and scoring**. Cross-build matching is
+therefore possible: the same fractal brush paint has the same alpha pattern regardless of which
+MTEX slot the build assigned it.
+
+Synthesizing a minimap per alpha-mask layer per donor tile is explicitly out of scope (a possible
+future minimap-decompiler model lane, not this feature).
+
 ## Amendment A3 — operator correction: native MCAL/MCLY, no resizing, no minimap gate (2026-12-16)
 
 The operator rejected the first swath matcher: "it is all kinda of resized, which does not happen
