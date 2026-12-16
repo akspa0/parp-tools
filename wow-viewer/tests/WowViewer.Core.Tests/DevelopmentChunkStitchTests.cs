@@ -151,17 +151,62 @@ public sealed class DevelopmentChunkStitchTests
         Assert.Contains("coverage must partition 256 chunks", error.Message);
     }
 
-    // -- byte-copy identity -----------------------------------------------------
+    // -- byte-copy + MCNK relocation (ADR 319) ----------------------------------
 
     [Fact]
-    public void WriteByteCopyBytes_IsByteIdentical()
+    public void RelocateMcnkPositions_RewritesAll256Chunks()
+    {
+        // Build a synthetic ADT with 256 KNCM tokens, each with a 0x80 header carrying
+        // donor positions at 0x68/0x6C and chunk indices at 0x04/0x08.
+        byte[] adt = new byte[256 * (4 + 4 + 0x80)];
+        for (int c = 0; c < 256; c++)
+        {
+            int at = c * (4 + 4 + 0x80);
+            Encoding.ASCII.GetBytes("KNCM").CopyTo(adt, at);
+            BinaryPrimitives.WriteInt32LittleEndian(adt.AsSpan(at + 4), 0x80);
+            int h = at + 8;
+            BinaryPrimitives.WriteInt32LittleEndian(adt.AsSpan(h + 0x04), c % 16);
+            BinaryPrimitives.WriteInt32LittleEndian(adt.AsSpan(h + 0x08), c / 16);
+            BinaryPrimitives.WriteSingleLittleEndian(adt.AsSpan(h + 0x68), 533.3f); // donor PosX
+            BinaryPrimitives.WriteSingleLittleEndian(adt.AsSpan(h + 0x6C), -1066.7f); // donor PosY
+            BinaryPrimitives.WriteSingleLittleEndian(adt.AsSpan(h + 0x70), 9.7f); // base height
+        }
+
+        byte[] relocated = DevelopmentChunkStitchSupport.RelocateMcnkPositions(adt, 57, 15);
+
+        const float origin = 17066.6666667f, tile = 533.3333333f, chunk = 33.3333333f;
+        for (int c = 0; c < 256; c++)
+        {
+            int h = c * (4 + 4 + 0x80) + 8;
+            int ix = c % 16, iy = c / 16;
+            float wantX = origin - (15 * tile) - (iy * chunk);
+            float wantY = origin - (57 * tile) - (ix * chunk);
+            Assert.Equal(wantX, BinaryPrimitives.ReadSingleLittleEndian(relocated.AsSpan(h + 0x68)), 2);
+            Assert.Equal(wantY, BinaryPrimitives.ReadSingleLittleEndian(relocated.AsSpan(h + 0x6C)), 2);
+            Assert.Equal(9.7f, BinaryPrimitives.ReadSingleLittleEndian(relocated.AsSpan(h + 0x70)), 2);
+            Assert.Equal(ix, BinaryPrimitives.ReadInt32LittleEndian(relocated.AsSpan(h + 0x04)));
+            Assert.Equal(iy, BinaryPrimitives.ReadInt32LittleEndian(relocated.AsSpan(h + 0x08)));
+        }
+        // Input is not mutated.
+        Assert.Equal(533.3f, BinaryPrimitives.ReadSingleLittleEndian(adt.AsSpan(8 + 0x68)), 2);
+    }
+
+    [Fact]
+    public void WriteByteCopyBytes_RelocatesAndRecordsWrittenHash()
     {
         string work = NewWorkDir();
         try
         {
-            byte[] donor = new byte[4096];
-            for (int i = 0; i < donor.Length; i++)
-                donor[i] = (byte)(i * 7);
+            byte[] donor = new byte[256 * (4 + 4 + 0x80)];
+            for (int c = 0; c < 256; c++)
+            {
+                int at = c * (4 + 4 + 0x80);
+                Encoding.ASCII.GetBytes("KNCM").CopyTo(donor, at);
+                BinaryPrimitives.WriteInt32LittleEndian(donor.AsSpan(at + 4), 0x80);
+                int h = at + 8;
+                BinaryPrimitives.WriteInt32LittleEndian(donor.AsSpan(h + 0x04), c % 16);
+                BinaryPrimitives.WriteInt32LittleEndian(donor.AsSpan(h + 0x08), c / 16);
+            }
             var tile = new DevelopmentChunkStitchSupport.PlanTile(
                 3, 4, "byte-copy",
                 new DevelopmentChunkStitchSupport.PlanDonor("revA", "Northrend", 26, 25),
@@ -174,8 +219,13 @@ public sealed class DevelopmentChunkStitchTests
             Assert.Equal("written", result.Status);
             Assert.True(result.Valid);
             string output = Path.Combine(adtDir, "northrend_prealpha_3_4.adt");
-            Assert.Equal(donor, File.ReadAllBytes(output));
-            Assert.Equal(Convert.ToHexString(SHA256.HashData(donor)).ToLowerInvariant(), result.Sha256);
+            byte[] written = File.ReadAllBytes(output);
+            Assert.NotEqual(donor, written); // positions changed
+            Assert.Equal(Convert.ToHexString(SHA256.HashData(written)).ToLowerInvariant(), result.Sha256);
+            float wantX = 17066.6666667f - (4 * 533.3333333f);
+            float wantY = 17066.6666667f - (3 * 533.3333333f);
+            Assert.Equal(wantX, BinaryPrimitives.ReadSingleLittleEndian(written.AsSpan(8 + 0x68)), 2);
+            Assert.Equal(wantY, BinaryPrimitives.ReadSingleLittleEndian(written.AsSpan(8 + 0x6C)), 2);
         }
         finally
         {

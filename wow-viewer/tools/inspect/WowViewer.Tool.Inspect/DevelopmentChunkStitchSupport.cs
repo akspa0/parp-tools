@@ -427,8 +427,9 @@ internal static class DevelopmentChunkStitchSupport
     }
 
     /// <summary>
-    /// Byte-copy identity seam: writes the donor ADT bytes verbatim (no rewrite, no Z fit) and
-    /// records their SHA-256. Internal so the identity contract is unit-testable without MPQs.
+    /// Byte-copy seam: writes the donor ADT with MCNK header positions relocated to the target
+    /// tile (ADR 319), and records the SHA-256 of the written bytes. Internal so the contract is
+    /// unit-testable without MPQs.
     /// </summary>
     internal static TileResult WriteByteCopyBytes(PlanTile tile, byte[] bytes, string mapName, string adtDir)
     {
@@ -436,15 +437,58 @@ internal static class DevelopmentChunkStitchSupport
         try
         {
             Directory.CreateDirectory(adtDir);
-            File.WriteAllBytes(output, bytes);
+            byte[] relocated = RelocateMcnkPositions(bytes, tile.TileX, tile.TileY);
+            File.WriteAllBytes(output, relocated);
+            return new TileResult(tile.TileX, tile.TileY, tile.Mode, "written", null,
+                relocated.Length, Sha256(relocated), true, []);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             return new TileResult(tile.TileX, tile.TileY, tile.Mode, "error", e.Message, 0, "", false, []);
         }
+    }
 
-        return new TileResult(tile.TileX, tile.TileY, tile.Mode, "written", null,
-            bytes.Length, Sha256(bytes), true, []);
+    /// <summary>
+    /// ADR 319: rewrite every MCNK header's PosX/PosY (0x68/0x6C) to the target tile's world
+    /// position. Chunk tokens are stored reversed in these files (KNCM = MCNK); the 4-byte
+    /// chunk size follows the token, then the 0x80-byte header. PosZ (0x70) and IndexX/IndexY
+    /// (0x04/0x08) are untouched. Returns a copy; the input is never mutated.
+    /// </summary>
+    internal static byte[] RelocateMcnkPositions(byte[] adt, int targetTileX, int targetTileY)
+    {
+        const float mapOrigin = 17066.6666667f;
+        const float tileSize = 533.3333333f;
+        const float chunkSize = 33.3333333f;
+        const int headerSize = 0x80;
+
+        byte[] result = new byte[adt.Length];
+        Buffer.BlockCopy(adt, 0, result, 0, adt.Length);
+        ReadOnlySpan<byte> token = "KNCM"u8;
+        int patched = 0;
+        int search = 0;
+        while (search + token.Length + 4 + headerSize <= result.Length)
+        {
+            int at = result.AsSpan(search).IndexOf(token);
+            if (at < 0) break;
+            at += search;
+            int header = at + token.Length + 4; // token + chunk size
+            int flags = BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(header));
+            _ = flags; // header presence check only; flags are not modified
+            int indexX = BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(header + 0x04));
+            int indexY = BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(header + 0x08));
+            if ((uint)indexX < 16 && (uint)indexY < 16)
+            {
+                float posX = mapOrigin - (targetTileY * tileSize) - (indexY * chunkSize);
+                float posY = mapOrigin - (targetTileX * tileSize) - (indexX * chunkSize);
+                BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(header + 0x68), posX);
+                BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(header + 0x6C), posY);
+                patched++;
+            }
+            search = header + headerSize;
+        }
+        if (patched != 256)
+            throw new InvalidDataException($"MCNK relocation patched {patched} chunks, expected 256");
+        return result;
     }
 
     private static IEnumerable<RemixStitchManifest.ManifestRow> ByteCopyChunkRows(
@@ -627,7 +671,7 @@ internal static class DevelopmentChunkStitchSupport
                 TextureNames = textureNames,
                 Chunks = chunks,
             };
-            byte[] outputBytes = LkAdtWriter.Build(adt);
+            byte[] outputBytes = RelocateMcnkPositions(LkAdtWriter.Build(adt), tile.TileX, tile.TileY);
             File.WriteAllBytes(output, outputBytes);
 
             StructuralValidationResult validation = AdtStructuralValidator.Validate(
