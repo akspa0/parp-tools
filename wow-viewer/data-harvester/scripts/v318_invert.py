@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Deterministic photometric inversion for one or more tiles (amendment 2026-12-15).
+
+No neural network, no training, no depth regeneration. Uses the known
+differentiable hillshade forward model + WDL anchors.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from harvester.v318.inversion import clean_minimap_luma, invert_shading
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--minimap", required=True, type=Path)
+    parser.add_argument("--tile-inventory", required=True, type=Path,
+                        help="tile-inventory-all.json with wdlOuter17/wdlInner16")
+    parser.add_argument("--tile", required=True, help="x_y")
+    parser.add_argument("--object-mask", type=Path, default=None)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--iterations", type=int, default=300)
+    parser.add_argument("--azimuth", type=float, default=45.0)
+    parser.add_argument("--elevation", type=float, default=45.0)
+    parser.add_argument("--device", default="auto")
+    parser.add_argument("--apply", action="store_true")
+    args = parser.parse_args()
+
+    tx, ty = (int(v) for v in args.tile.split("_"))
+    inventory = json.loads(args.tile_inventory.read_text(encoding="utf-8"))
+    row = next(
+        (r for r in inventory["tiles"] if int(r["tileX"]) == tx and int(r["tileY"]) == ty), None
+    )
+    if row is None:
+        raise SystemExit(f"tile {args.tile} not in tile inventory")
+    outer = np.asarray(row["wdlOuter17"], dtype=np.float64).reshape(17, 17)
+    inner = np.asarray(row["wdlInner16"], dtype=np.float64).reshape(16, 16)
+    rgb = np.asarray(Image.open(args.minimap).convert("RGB"), dtype=np.float32)
+    obj = None
+    if args.object_mask is not None and args.object_mask.exists():
+        obj = np.asarray(Image.open(args.object_mask).convert("L")) > 127
+    target = clean_minimap_luma(rgb, object_mask=obj)
+    result = invert_shading(
+        target, outer, inner,
+        azimuth_deg=args.azimuth, elevation_deg=args.elevation,
+        iterations=args.iterations, device=args.device,
+    )
+    record = {
+        "tile": args.tile,
+        "photometric_mae": result.photometric_mae,
+        "converged": result.converged,
+        "iterations": result.iterations,
+        "lighting": result.lighting,
+    }
+    if args.apply:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(
+            args.out,
+            height_257=np.ascontiguousarray(result.height_257, dtype="<f4"),
+        )
+        args.out.with_suffix(".json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+    print(json.dumps(record, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
