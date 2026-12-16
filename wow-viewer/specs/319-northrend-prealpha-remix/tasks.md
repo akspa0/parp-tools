@@ -62,6 +62,30 @@
 - [ ] T026 Whole-region assembly run over the full seeded set; `adt validate`; two-run determinism; viewer-loadable folder check; write the assembly receipt.
 - [ ] T027 Update `wow-viewer/specs/STATUS.md`, `wow-viewer/memory-bank/activeContext.md` and `wow-viewer/memory-bank/progress.md` with the landed tasks and the operator-owned next step.
 
+## Phase 7: Amendment A2 — alpha-mask-guided swath matcher (first slice)
+
+**Goal**: replace per-chunk exact-hash placement with contiguous multi-chunk swaths discovered from
+the alpha masks, queried against the Spec 318 alpha paste atlas at one constant offset, gated by
+minimap crop correlation. Discovery + ledger + contact sheet only; no writer changes.
+
+- [x] T028 [A2] Implement `harvester/v319/swaths.py`: `load_dev_alpha_grid`, `alpha_key_grid`
+  (reuses `v316.pastes.chunk_alpha_signature`), `discover_swaths` (4-connected equal-key blocks,
+  documented `key_alias` near-key tolerance), `query_swath` (constant-offset donor-block match,
+  rarity-weighted deterministic ranking), `minimap_crop_corr` + dev/donor minimap loaders.
+  **Landed 2026-12-16.**
+- [x] T029 [A2] Wire `scripts/v319_swath_match.py` CLI (`--dev-alpha-dir --atlas-dir --minimap-dir
+  --donor-root --out --min-chunks --min-corr --tiles` + `--top --archive --limit`) writing
+  `swath-ledger.parquet` + `swath-summary.json`. **Landed 2026-12-16.**
+- [x] T030 [A2] Wire `scripts/v319_swath_contact.py` four-panel contact sheet (dev alpha / donor
+  alpha / dev minimap / donor minimap) for the top N ledger rows. **Landed 2026-12-16.**
+- [x] T031 [A2] Add `tests/v319/test_swaths.py`: alpha round-trip + signature reuse, synthetic
+  block discovery, synthetic atlas query, synthetic minimap crop corr, no-single-chunk invariant.
+  **Landed 2026-12-16**: 71 tests in `tests/v319` pass; ruff clean.
+- [x] T032 [A2] Bounded real run over all 57 dev alpha tiles; write
+  [receipt](evidence/swath-discovery-2026-12-16.md): 28 swaths, 10 with atlas candidates, 63 rows,
+  6 passing the minimap gate; top donor maps Azeroth (5) / Northrend (1); contact sheet
+  `output/tmp/v319/swath-contact.png`. **Landed 2026-12-16.**
+
 ## Dependencies
 
 1. Setup (T001–T003) → Foundational (T004–T006) → US1 (T007–T011) → US2 (T012–T021) → US3 (T022–T024) → Polish (T025–T027).
