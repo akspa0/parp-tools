@@ -6906,6 +6906,9 @@ static void RunAdt(string[] args)
 		case "mcvt-dump":
 			AdtMcvtDumpSupport.Run(tail);
 			return;
+		case "mccv-dump":
+			Environment.ExitCode = AdtMccvDumpSupport.Run(tail);
+			return;
 		case "wdl":
 			AdtWdlWriterSupport.Run(tail);
 			break;
