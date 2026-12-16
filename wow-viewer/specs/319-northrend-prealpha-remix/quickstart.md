@@ -21,10 +21,16 @@ Outputs: `development-mosaic.png` (full), `development-mosaic-states.png`
 ```powershell
 uv run python scripts/v319_chunk_ledger.py `
   --archive ..\output\zarr\donor-archive `
-  --dev-signals ..\output\zarr\donor-archive\revisions\01M9Q6PN7KG4SZ52Q2EQY2XEXE\signals\development_nonweighted `
+  --dev-signals ..\output\zarr\donor-archive\revisions\01M9QRGXMW9T126DWCSXC910ZB\signals\development_nonweighted `
   --out ..\output\tmp\v319\chunk-ledger.parquet `
   --seeds ..\output\tmp\v319\seeds.json
 ```
+
+> **Corrected 2026-12-16 (T001–T006 smoke)**: the dev signals live under the 3.0.1 revisions
+> (`01M9QRGXMW9T126DWCSXC910ZB` = 8303, `01M9RAY7X5AE9RRR8CTEP8HMWA` = 8334) — `01M9Q6PN…` is the
+> 0.5.3 revision. **Known gap**: the zarr currently holds only 9 blank `development_nonweighted`
+> tiles; meaningful ledger coverage requires harvesting the full development map's signals into
+> the zarr first (see tasks.md T004a).
 
 Emits per-chunk ledger rows (channels `mcvt`/`alpha`/`mcnr`) with scores and named rejections.
 `--seeds` carries the mosaic's hand-labeled regions and the Spec 318 verified regions as priors.

@@ -8,15 +8,17 @@
 
 ## Phase 1: Setup
 
-- [ ] T001 Create `wow-viewer/data-harvester/src/harvester/v319/` package with `__init__.py` and module stubs (`chunkledger.py`, `stitch.py`, `mosaic.py`) per [plan.md](plan.md) Project Structure.
-- [ ] T002 Create `wow-viewer/data-harvester/tests/v319/` with `test_chunkledger.py` and `test_stitch.py` stubs per [plan.md](plan.md).
-- [ ] T003 Record the human-verified seeds file `output/tmp/v319/seeds.json` schema (mosaic hand-label regions + Spec 318 verified regions) in `contracts/seeds.md`; cite [research.md](research.md) R5.
+- [x] T001 Create `wow-viewer/data-harvester/src/harvester/v319/` package with `__init__.py` and module stubs (`chunkledger.py`, `stitch.py`, `mosaic.py`) per [plan.md](plan.md) Project Structure. **Landed 2026-12-16** (sub-agent slice).
+- [x] T002 Create `wow-viewer/data-harvester/tests/v319/` with `test_chunkledger.py` and `test_stitch.py` stubs per [plan.md](plan.md). **Landed 2026-12-16**: 18 tests passing.
+- [x] T003 Record the human-verified seeds file `output/tmp/v319/seeds.json` schema (mosaic hand-label regions + Spec 318 verified regions) in `contracts/seeds.md`; cite [research.md](research.md) R5. **Landed 2026-12-16.**
+- [ ] T003a **NEW (blocking gap found by the T001–T006 smoke)**: harvest the full development map's per-chunk signals into the zarr — the archive currently holds only 9 blank `development_nonweighted` tiles (8303 revision), so dev-side signatures are `degenerate` for everything but those. Route: run the Spec 316 `donor-archive-export` verb over `test_data/original_development/World/Maps/development` (C# owns ADT parsing) into a new revision, or extend the exporter's map scope; verify the 271 real-terrain tiles land with non-degenerate `mcvt`/`alpha_256`/`mcnr`.
 
 ## Phase 2: Foundational (blocking prerequisites)
 
-- [ ] T004 Implement dev-side chunk signature extraction in `harvester/v319/chunkledger.py`: read each development tile's per-chunk `mcvt` (145-vertex sample), `alpha_256` (16×16×4 quantised), and `mcnr` signals from the Spec 316 zarr, mirroring `harvester/v316/pastes.py` `_chunk_arrays_from_dense` / `chunk_alpha_signature`; cite [data-model.md](data-model.md) `ChunkLedgerRow.channel`.
-- [ ] T005 Implement the atlas query wrapper in `harvester/v319/chunkledger.py`: exact-hash prefilter against the cross-era paste atlases, then score the shortlist per channel; cite [data-model.md](data-model.md) `ChunkLedgerRow.score`, `ChunkLedgerRow.exact`.
-- [ ] T006 Implement named rejections in `harvester/v319/chunkledger.py` (`absent_signal:*`, `degenerate`, `below_gate`); a row is scored or rejected, never both/neither; cite [data-model.md](data-model.md) `ChunkLedgerRow.rejected_reason`.
+- [x] T004 Implement dev-side chunk signature extraction in `harvester/v319/chunkledger.py`: read each development tile's per-chunk `mcvt` (145-vertex sample), `alpha_256` (16×16×4 quantised), and `mcnr` signals from the Spec 316 zarr, mirroring `harvester/v316/pastes.py` `_chunk_arrays_from_dense` / `chunk_alpha_signature`; cite [data-model.md](data-model.md) `ChunkLedgerRow.channel`. **Landed 2026-12-16** (mcvt quantised-×100 sha256 matching the atlas formula; mcnr over canonical 435-byte normals, pad bytes excluded; alpha full-digest extension).
+- [x] T005 Implement the atlas query wrapper in `harvester/v319/chunkledger.py`: exact-hash prefilter against the cross-era paste atlases, then score the shortlist per channel; cite [data-model.md](data-model.md) `ChunkLedgerRow.score`, `ChunkLedgerRow.exact`. **Landed 2026-12-16** (schema-tolerant `load_atlas` incl. the legacy mcvt-only merged atlas; cross-channel + seeds shortlists; deterministic cap+ordering).
+- [x] T006 Implement named rejections in `harvester/v319/chunkledger.py` (`absent_signal:*`, `degenerate`, `below_gate`); a row is scored or rejected, never both/neither; cite [data-model.md](data-model.md) `ChunkLedgerRow.rejected_reason`. **Landed 2026-12-16** (`LedgerRow.validate()` enforces the invariant; degeneracy checks regression-tested — a `ptp==0`-only normal check would have scored all 2,048 mcnr rows of the blank dev tiles as meaningless exact hits).
+- [x] T006a Wire `scripts/v319_chunk_ledger.py` CLI (`--archive --dev-signals --out --seeds --min-score` + bounded-run helpers `--tiles/--limit/--atlas/--shortlist-cap`) per [quickstart.md](quickstart.md) §1. **Landed 2026-12-16**; smoke over 8 dev tiles: 6,144 rows = 6,131 `degenerate` + 13 `below_gate` + 0 scored (correct given the sparse blank dev zarr signals — see T003a).
 
 ## Phase 3: User Story 1 — Identify the pre-alpha Northrend material (P1)
 
