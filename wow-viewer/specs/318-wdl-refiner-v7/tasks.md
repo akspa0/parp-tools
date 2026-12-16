@@ -115,8 +115,16 @@
 - [x] T055 Merge into the cross-era alpha rosetta atlas: 11,514 patterns, 115,062 instances, 5,752 blocks, 3,419 macro (`output/zarr/donor-archive/pastes-alpha/`).
 - [x] T056 Render the top 16 non-full-tile macro blocks as a contact sheet (`output/tmp/v318/alpha_macro_contact.png`) via `scripts/v318_alpha_macro_contact.py`.
 - [x] T057 Query the alpha atlas for the development map's tiles: C# `inspect adt alpha-dump` (57 tiles with overlay alpha, all real-terrain), `v318_alpha_query.py` (32/57 tiles matched, 4,399/6,885 painted chunks, 24 donor tiles, 45 macro blocks), `v318_alpha_match_contact.py` comparison image. Evidence: `evidence/alpha-query-2026-12-16.md`.
-- [ ] T058 Apply the donor transfer on the matched tiles: for each target chunk whose alpha signature matches a donor pattern, take the donor chunk's height/normals (Z-fit to the target's WDL anchors) and write the 257×257 field; then the normal refiner for the 271 real-terrain tiles (missing chunks only).
+- [x] T057 Query the alpha atlas for the development map's tiles: C# `inspect adt alpha-dump` (57 tiles with overlay alpha, all real-terrain), `v318_alpha_query.py` (32/57 tiles matched, 4,399/6,885 painted chunks, 24 donor tiles, 45 macro blocks), `v318_alpha_match_contact.py` comparison image. Evidence: `evidence/alpha-query-2026-12-16.md`. **Superseded by T060 (the cc0eb189 macro piece was a quantisation artifact).**
+- [ ] T058 Apply the donor transfer on the matched tiles: for each target chunk whose alpha signature matches a donor pattern, take the donor chunk's height/normals (Z-fit to the target's WDL anchors) and write the 257×257 field; then the normal refiner for the 271 real-terrain tiles (missing chunks only). **Superseded by T061 (whole-tile transfer at the minimap-identified offset).**
 - [ ] T059 Operator-owned: viewer verdict on the regenerated development map.
+
+## Phase 15: Minimap-driven donor discovery (2026-12-16)
+
+- [x] T060 Tile-level minimap match (`v318_minimap_donor_match.py`): development minimaps vs 3.3.5 donor minimaps (Azeroth/Kalimdor/Northrend), 32×32 RGB normalised correlation, full-resolution degenerate filter. **DISCOVERY: 105 strong matches (corr ≥ 0.8, up to 0.997), 85 of them BLANK tiles, clustered into 4 copied regions with constant offsets** (Azeroth +33,−50 ×8; Northrend +7,+19 ×7 all blank; Azeroth +7,+1 ×4 all blank; Azeroth −29,−49 ×2). Visual proof: `development_36_43.png` == `Northrend_29_24.png`. Evidence: `evidence/minimap-donor-discovery-2026-12-16.md`.
+- [ ] T061 Whole-tile terrain transfer for the matched blank tiles: read the donor ADTs from the 3.3.5 client MPQs (C# owns ADT parsing), copy terrain/alpha/placements at the identified offset, `adt validate` + determinism.
+- [ ] T062 Extract the full 3.3.5 minimap set for all maps (`extract-minimap-tiles`) and re-run the matcher to find more copied regions.
+- [ ] T063 Operator-owned: viewer verdict on the transferred tiles.
 
 ## Dependencies
 
