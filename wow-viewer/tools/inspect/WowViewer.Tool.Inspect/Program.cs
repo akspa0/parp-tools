@@ -69,6 +69,9 @@ switch (area)
 	case "development-donor-tile-transfer":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentDonorTileTransferSupport.Run(tail);
 		break;
+	case "development-chunk-stitch":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentChunkStitchSupport.Run(tail);
+		break;
 	case "development-swath-reconstruct":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentSwathReconstructSupport.Run(tail);
 		break;
