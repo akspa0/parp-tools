@@ -66,6 +66,9 @@ switch (area)
 	case "development-whole-tile-reconstruct":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentWholeTileReconstructSupport.Run(tail);
 		break;
+	case "development-donor-tile-transfer":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentDonorTileTransferSupport.Run(tail);
+		break;
 	case "development-swath-reconstruct":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentSwathReconstructSupport.Run(tail);
 		break;

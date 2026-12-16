@@ -1,0 +1,78 @@
+# Tasks: Pre-Alpha Northrend Remix Map
+
+**Feature**: `319-northrend-prealpha-remix` | **Plan**: [plan.md](plan.md) | **Spec**: [spec.md](spec.md)
+
+## Phase 0: Already landed (recorded for provenance)
+
+- [x] T000 [US0] Mosaic reconstruction: `scripts/v319_dev_minimap_mosaic.py` renders the 2,132-tile development minimap mosaic (`output/tmp/v319/development-mosaic.png` + state-coloured variant + 2048² overview); hand-drawn pre-alpha Northrend zone annotations discovered ("Dragonblight", "Lake /Intergrasp", "VCham", "Nothing"). Landed 2026-12-16.
+
+## Phase 1: Setup
+
+- [ ] T001 Create `wow-viewer/data-harvester/src/harvester/v319/` package with `__init__.py` and module stubs (`chunkledger.py`, `stitch.py`, `mosaic.py`) per [plan.md](plan.md) Project Structure.
+- [ ] T002 Create `wow-viewer/data-harvester/tests/v319/` with `test_chunkledger.py` and `test_stitch.py` stubs per [plan.md](plan.md).
+- [ ] T003 Record the human-verified seeds file `output/tmp/v319/seeds.json` schema (mosaic hand-label regions + Spec 318 verified regions) in `contracts/seeds.md`; cite [research.md](research.md) R5.
+
+## Phase 2: Foundational (blocking prerequisites)
+
+- [ ] T004 Implement dev-side chunk signature extraction in `harvester/v319/chunkledger.py`: read each development tile's per-chunk `mcvt` (145-vertex sample), `alpha_256` (16×16×4 quantised), and `mcnr` signals from the Spec 316 zarr, mirroring `harvester/v316/pastes.py` `_chunk_arrays_from_dense` / `chunk_alpha_signature`; cite [data-model.md](data-model.md) `ChunkLedgerRow.channel`.
+- [ ] T005 Implement the atlas query wrapper in `harvester/v319/chunkledger.py`: exact-hash prefilter against the cross-era paste atlases, then score the shortlist per channel; cite [data-model.md](data-model.md) `ChunkLedgerRow.score`, `ChunkLedgerRow.exact`.
+- [ ] T006 Implement named rejections in `harvester/v319/chunkledger.py` (`absent_signal:*`, `degenerate`, `below_gate`); a row is scored or rejected, never both/neither; cite [data-model.md](data-model.md) `ChunkLedgerRow.rejected_reason`.
+
+## Phase 3: User Story 1 — Identify the pre-alpha Northrend material (P1)
+
+**Goal**: a per-chunk ledger covering every development chunk with scores, verdicts and named rejections.
+**Independent Test**: run the ledger over a bounded tile set; every chunk has a verdict or a named rejection; spot-check rows against the mosaic.
+
+- [ ] T007 [US1] Wire `scripts/v319_chunk_ledger.py` CLI (`--archive`, `--dev-signals`, `--out`, `--seeds`, `--min-score`) per [quickstart.md](quickstart.md) §1; seeds weight the shortlist per [research.md](research.md) R5.
+- [ ] T008 [US1] Implement region-consistency flags in `harvester/v319/chunkledger.py`: neighbouring chunks mapping to non-neighbouring donor chunks are flagged `inconsistent_region`; cite [data-model.md](data-model.md) `ChunkVerdict.verdict`.
+- [ ] T009 [US1] Implement the `ChunkVerdict` aggregation view (sourced / contested / hole with `consensus_ratio`) in `harvester/v319/chunkledger.py`; cite [data-model.md](data-model.md) `ChunkVerdict.consensus_ratio`.
+- [ ] T010 [US1] Add `tests/v319/test_chunkledger.py`: signature extraction round-trip, rejection reasons, verdict aggregation, region-consistency flag on a synthetic fixture.
+- [ ] T011 [US1] Bounded real run: ledger over the mosaic-seeded Northrend region tiles; write `evidence/chunk-ledger-bounded-<date>.md` with coverage table and contact sheet.
+
+## Phase 4: User Story 2 — Assemble the remix map (P2)
+
+**Goal**: stitch matched chunks into complete tiles and emit the `northrend_prealpha` map folder.
+**Independent Test**: assemble a bounded tile set; `adt validate` passes with `missing_chunks == 0`; two runs are byte-identical.
+
+- [ ] T012 [US2] Implement the consensus/conflict policy in `harvester/v319/stitch.py` (`score-then-coherence` v1): channel agreement → sourced; disagreement → policy resolution; no candidate → hole; cite [data-model.md](data-model.md) `ChunkVerdict.conflict_policy`.
+- [ ] T013 [US2] Implement the stitch-plan writer in `harvester/v319/stitch.py` per [contracts/stitch-plan.md](contracts/stitch-plan.md): per tile `byte-copy` fast path when one donor covers 100% of chunks, else `chunk-stitch` with 256 ordered chunk entries; cite [data-model.md](data-model.md) `StitchPlan.tiles[].mode`.
+- [ ] T014 [US2] Implement coverage tracking + coverage report in `harvester/v319/stitch.py`; cite [data-model.md](data-model.md) `StitchPlan.tiles[].coverage`.
+- [ ] T015 [US2] Wire `scripts/v319_stitch_plan.py` CLI (`--ledger`, `--consensus-gate`, `--conflict-policy`, `--out`) per [quickstart.md](quickstart.md) §2.
+- [ ] T016 [US2] Add `tests/v319/test_stitch.py`: plan contract validation (256 entries, source-or-hole), consensus resolution, hole marking, determinism of plan output.
+- [ ] T017 [US2] Implement C# `DevelopmentChunkStitchSupport.cs` + dispatch `development-chunk-stitch` in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/`: validate the plan contract, write ADTs via the LK lattice writer (byte-copy fast path; per-chunk composition with `FeatherNeighbourRing` semantics otherwise), per [research.md](research.md) R3.
+- [ ] T018 [US2] Implement WDT/WDL synthesis for `northrend_prealpha` in the C# verb per [research.md](research.md) R4 (minimal LK WDT tile bitmap; WDL sampled from assembled terrain anchors).
+- [ ] T019 [US2] Implement minimap export + `manifest.parquet` (per-tile and per-chunk provenance rows; every chunk names source or hole marker) per [data-model.md](data-model.md) `RemixManifest`.
+- [ ] T020 [US2] Add `DevelopmentChunkStitchTests.cs`: plan-contract rejection, 256-chunk coverage, byte-copy fast path identity, determinism.
+- [ ] T021 [US2] Bounded real run: assemble the seeded region set; `adt validate` all placed tiles `FAILED=0`; two-run SHA-256 determinism; write `evidence/assembly-bounded-<date>.md`.
+
+## Phase 5: User Story 3 — Remix review loop (P3)
+
+**Goal**: gate changes → ledger diffs → re-assembly, with operator verdicts recorded.
+**Independent Test**: sweep the consensus gate, diff the ledgers, re-assemble; both runs' artifacts preserved.
+
+- [ ] T022 [US3] Implement ledger diff in `harvester/v319/stitch.py` (`--diff a.parquet b.parquet`): added/removed/changed verdicts with reasons.
+- [ ] T023 [US3] Wire the iteration loop into `scripts/v319_stitch_plan.py` (`--gate-sweep list` producing one plan per gate) per [quickstart.md](quickstart.md) §5.
+- [ ] T024 [US3] Record the operator verdict template in `evidence/` (accepted / rejected per tile or region) and wire it as seeds for the next pass.
+
+## Phase 6: Polish & Cross-Cutting Concerns
+
+- [ ] T025 Run `uv run pytest tests/v319 -q`, `uv run ruff check src/harvester/v319 tests/v319 scripts/v319_*`, focused `dotnet test` and `dotnet build` of `WowViewer.Tool.Inspect`; record exit codes in a spec evidence file.
+- [ ] T026 Whole-region assembly run over the full seeded set; `adt validate`; two-run determinism; viewer-loadable folder check; write the assembly receipt.
+- [ ] T027 Update `wow-viewer/specs/STATUS.md`, `wow-viewer/memory-bank/activeContext.md` and `wow-viewer/memory-bank/progress.md` with the landed tasks and the operator-owned next step.
+
+## Dependencies
+
+1. Setup (T001–T003) → Foundational (T004–T006) → US1 (T007–T011) → US2 (T012–T021) → US3 (T022–T024) → Polish (T025–T027).
+2. US2 consumes US1's ledger; US3 consumes US1+US2 outputs; the byte-copy fast path (T017) can be exercised as soon as T013's plan exists.
+3. Operator-owned: viewer verdicts (T021/T026 review), client roots; the agent prepares exact commands.
+4. No training, no depth regeneration, no GPU at any task.
+
+## Parallel Execution Examples
+
+- US1: T004/T005/T006 touch distinct functions in `chunkledger.py` and can proceed in sequence-free review after T001.
+- US2: T012/T013/T014 (`stitch.py`) are independent after the ledger exists; T017/T018/T019 (C#) are independent of each other once the contract is frozen.
+- US3: T022/T023/T024 are independent after US2.
+
+## Implementation Strategy
+
+MVP = US1 bounded ledger + US2 byte-copy fast path assembly of the seeded Northrend region (the mosaic's hand-labeled tiles + the Spec 318 verified regions). Then per-chunk stitching for mixed-coverage tiles, then the iteration loop. Every phase ends with a receipt; no runtime/visual claim without the operator's viewer verdict.
