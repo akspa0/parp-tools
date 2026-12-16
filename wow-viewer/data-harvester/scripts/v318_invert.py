@@ -29,6 +29,8 @@ def main() -> int:
     parser.add_argument("--tv-weight", type=float, default=0.002)
     parser.add_argument("--fan-weight", type=float, default=0.0,
                         help="WDL-fan attraction; raises smoothness, lowers photometric fit")
+    parser.add_argument("--shape-weight", type=float, default=0.0,
+                        help="scale-invariant shading-pattern weight (ignores albedo brightness)")
     parser.add_argument("--azimuth", type=float, default=45.0)
     parser.add_argument("--elevation", type=float, default=45.0)
     parser.add_argument("--infer-lighting", action="store_true",
@@ -61,7 +63,7 @@ def main() -> int:
         target, outer, inner,
         azimuth_deg=az, elevation_deg=el,
         iterations=args.iterations, tv_weight=args.tv_weight,
-        fan_weight=args.fan_weight, device=args.device,
+        fan_weight=args.fan_weight, shape_weight=args.shape_weight, device=args.device,
     )
     record = {
         "tile": args.tile,

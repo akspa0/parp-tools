@@ -26,6 +26,7 @@ import torch
 from harvester.v50.terrain_lighting_torch import (
     fit_affine_shading_torch,
     render_hillshade_torch,
+    shape_loss,
     sun_vector_torch,
     total_variation_loss,
 )
@@ -129,6 +130,7 @@ def invert_shading(
     lr: float = 0.02,
     tv_weight: float = 0.002,
     fan_weight: float = 0.0,
+    shape_weight: float = 0.0,
     device: str = "auto",
 ) -> InversionResult:
     """Optimise a 257x257 height field whose hillshade matches ``target_luma``.
@@ -162,10 +164,18 @@ def invert_shading(
         gain, ambient = fit_affine_shading_torch(shade, t)
         fitted = gain * shade + ambient
         data = torch.nn.functional.l1_loss(fitted, t)
+        # Shape term: scale-and-shift invariant correlation of the shading
+        # pattern. It ignores absolute brightness (albedo) and drives relief.
+        shape = shape_loss(shade, t) if shape_weight > 0.0 else torch.tensor(0.0, device=dev)
         # Fan attraction: the WDL fan is the smooth, anchored prior. Without it
         # the inverse problem is underdetermined and the height grows rough.
         fan_pull = torch.nn.functional.mse_loss(h, fan_t)
-        loss = data + tv_weight * total_variation_loss(h) + fan_weight * fan_pull
+        loss = (
+            (1.0 - shape_weight) * data
+            + shape_weight * shape
+            + tv_weight * total_variation_loss(h)
+            + fan_weight * fan_pull
+        )
         loss.backward()
         opt.step()
         with torch.no_grad():
