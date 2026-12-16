@@ -1,5 +1,33 @@
 # Feature Specification: Pre-Alpha Northrend Remix Map
 
+## Amendment A3 — operator correction: native MCAL/MCLY, no resizing, no minimap gate (2026-12-16)
+
+The operator rejected the first swath matcher: "it is all kinda of resized, which does not happen
+with real data. plus, you're obsessed with a single object or some shit, which is not the
+mcal/mcly data at all, and you're also obsessed with water tiles that contain no minimap data to
+really discern what's under the water. you do not comprehend what the fuck it is I'm asking for."
+
+Three concrete errors in the A2 implementation:
+1. **Resizing**: `AdtAlphaDumpSupport` downsamples native 64×64 MCAL alpha to 16×16 per chunk in
+   the 256×256 tile grid. The fractal brush pattern is encoded at native 64×64; downsampling
+   destroys it. Matching must use native-resolution MCAL, not the resized tile grid.
+2. **Single-object hash**: `chunk_alpha_signature` quantises a chunk to one 16×16×4 key, collapsing
+   the MCLY layer stack (texture IDs, layer flags, per-layer alpha maps) into one signature. The
+   operator wants the **MCAL/MCLY layer structure** — the actual paint — not one hash per chunk.
+3. **Minimap gate on water**: minimap crop correlation was the acceptance gate. On water tiles the
+   minimap shows only water; the paint underneath is invisible, so the gate rejects valid matches
+   and is not evidence of anything. Minimap must not gate swath acceptance.
+
+**Corrected approach**: discover swaths from the **native MCAL/MCLY layer stack** — per chunk, the
+MCLY texture IDs + flags + 64×64 alpha maps, at native resolution, with no downsampling and no
+single-key quantisation. A swath is a contiguous block of chunks whose **layer stacks** match a
+donor block at a constant offset. Minimap is optional corroboration for non-water tiles only,
+never an acceptance gate. Water tiles match on paint alone.
+
+This supersedes Amendment A2's implementation (the 16×16 quantised-key swath matcher). The
+paste atlas must be rebuilt or queried at native MCAL/MCLY resolution if the existing
+`pastes-alpha` atlas is 16×16-keyed.
+
 ## Amendment A2 — operator verdict: per-chunk matching is nonsense; match swaths (2026-12-16)
 
 The operator's viewer verdict on the relocated 34-tile assembly: "this is really the only result

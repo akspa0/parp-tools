@@ -6921,6 +6921,9 @@ static void RunAdt(string[] args)
 		case "alpha-dump":
 			Environment.ExitCode = AdtAlphaDumpSupport.Run(tail);
 			return;
+		case "native-paint-dump":
+			Environment.ExitCode = AdtNativePaintDumpSupport.Run(tail);
+			return;
 		case "lighting-match":
 			Environment.ExitCode = AdtLightingMatchSupport.Run(tail);
 			return;
@@ -6944,6 +6947,7 @@ static void RunAdt(string[] args)
 			Console.Error.WriteLine("Usage: adt validate --input <file.adt|directory>");
 			Console.Error.WriteLine("       adt mcvt-dump --input <file.adt|directory> [--first <n>]");
 			Console.Error.WriteLine("       adt chunk-dump --input-dir <map-dir> --output-dir <out-dir>");
+			Console.Error.WriteLine("       adt native-paint-dump --input <file.adt> --output <paint.bin> | --input-dir <map-dir> --output-dir <out-dir>");
 			Console.Error.WriteLine("       adt wdl --input <map-dir> [--output <map.wdl>]");
 			Console.Error.WriteLine("       adt liquid-formats --client <client-dir> [--map <name>] [--limit <n>]");
 			Console.Error.WriteLine("       adt terrain-shading --client <client-dir> [--map <name>] [--limit <n>] [--build <version>]");

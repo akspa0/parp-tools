@@ -86,6 +86,40 @@ minimap crop correlation. Discovery + ledger + contact sheet only; no writer cha
   6 passing the minimap gate; top donor maps Azeroth (5) / Northrend (1); contact sheet
   `output/tmp/v319/swath-contact.png`. **Landed 2026-12-16.**
 
+## Phase 8: Amendment A3 — native-resolution MCAL/MCLY swath matching
+
+**Goal**: replace A2's 16×16 quantised single-key matcher with the operator's exact unit — native
+64×64 MCAL per chunk + full MCLY layer stack, contiguous blocks at constant offset, no minimap
+gate. No resizing, no quantisation, no single hash, no zarr primary signal, no writer change.
+
+- [x] T033 [A3] Implement C# `AdtNativePaintDumpSupport.cs` + `adt native-paint-dump` dispatch:
+  deterministic `PAINT1` binary (6-byte magic + int32 tileX/tileY/chunkCount=256; 256 chunks in
+  `chunkY*16+chunkX` order; per chunk int32 layerCount then per layer int32 textureId/flags/
+  alphaMapOffset/effectId + 4096 raw uint8 alpha bytes). Directory mode prefers the `_tex0`
+  companion and skips `_tex0`/`_obj0` siblings; bounded `--client/--map/--tiles` mode reads donor
+  ADTs from client MPQs via `MpqArchiveCatalog`. **Landed 2026-12-16**: build 0 errors; dev dump
+  `written=466 skipped=0`; independent parse confirmed 256 chunks and 4096-byte native alpha.
+- [x] T034 [A3] Implement `harvester/v319/native_swaths.py`: strict PAINT1 parser, lossless
+  `chunk_paint_signature` (ordered `(texture_id, flags, alpha bytes)` per layer), `alpha_mae`/
+  `texture_agreement`/`paint_score`, 4-connected seed-anchored `discover_native_swaths` (exact by
+  default, documented tolerance), `build_donor_paint_index`, `query_native_swath` with
+  constant-offset verification and deterministic ranking. No minimap/zarr/water gate.
+  **Landed 2026-12-16.**
+- [x] T035 [A3] Wire `scripts/v319_native_swath_match.py` (`--dev-paint-dir --donor-paint-dir
+  --out --min-chunks --min-score --alpha-mae-tolerance --top --limit --tiles`) writing
+  `native-swath-ledger.parquet` + `native-swath-summary.json` with `signal_source` provenance on
+  every row; empty donor dir → exit 2, no silent zarr fallback. **Landed 2026-12-16.**
+- [x] T036 [A3] Wire `scripts/v319_native_swath_contact.py`: per-layer native 64×64 dev-vs-donor
+  alpha pairs with texture-ID, score, offset and uniform-alpha labels. **Landed 2026-12-16.**
+- [x] T037 [A3] Add `tests/v319/test_native_swaths.py`: binary round-trip, no-resizing invariant,
+  layer-stack equality/scoring, swath discovery, constant-offset query, water-tile no-minimap case,
+  malformed-binary rejection. **Landed 2026-12-16**: 78 tests in `tests/v319` pass; ruff clean.
+- [x] T038 [A3] Bounded real run over all 466 dev native dumps vs 29 native 3.0.1.8303 Northrend
+  donor dumps; write [receipt](evidence/native-swath-discovery-2026-12-16.md): 16 swaths, 24
+  byte-exact candidates (score 1.0, MAE 0), top donor `Northrend_40_16` (24 rows), contact sheet
+  `output/tmp/v319/native-swath-contact.png`. Honest limit: all candidates are one uniform generic
+  paint signature, not fractal brush patterns. **Landed 2026-12-16.**
+
 ## Dependencies
 
 1. Setup (T001–T003) → Foundational (T004–T006) → US1 (T007–T011) → US2 (T012–T021) → US3 (T022–T024) → Polish (T025–T027).
