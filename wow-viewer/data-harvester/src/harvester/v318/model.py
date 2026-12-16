@@ -18,7 +18,11 @@ from PIL import Image
 from harvester.v60.wdl_refiner import refine_heightmap
 
 MODEL_IDENTITY = "wdl-refiner-v7@318#clean-corpus"
-IN_CHANNELS = 11  # wdl_outer, wdl_inner, minimap RGB(3), normal XYZ(3), depth, object, liquid
+# wdl_outer, wdl_inner, minimap RGB(3), depth, object, liquid.
+# The authored normal_xyz is NOT an input: the 0.5.3 training tiles carry real
+# normals but the 3.3.5 development base has none, so feeding normals would be a
+# train/inference distribution mismatch. The minimap already encodes the shading.
+IN_CHANNELS = 8
 GRID = 257
 NET_SIZE = 256
 CELL = 16
@@ -95,11 +99,10 @@ def _to_net_size(arr: np.ndarray) -> np.ndarray:
 
 
 def build_input(sample: dict[str, Any]) -> np.ndarray:
-    """Assemble the 11-channel network input from a corpus sample payload."""
+    """Assemble the 8-channel network input from a corpus sample payload."""
     outer = np.asarray(sample["signal_wdl_outer_17"], dtype=np.float32)
     inner = np.asarray(sample["signal_wdl_inner_16"], dtype=np.float32)
     minimap = np.asarray(sample["signal_minimap_rgb"], dtype=np.float32) / 255.0
-    normal = np.asarray(sample["signal_normal_xyz"], dtype=np.float32)
     depth = np.asarray(sample.get("depth_prior", np.zeros((GRID, GRID), np.float32)), dtype=np.float32)
     liquid = np.asarray(sample["signal_liquid_present"], dtype=np.float32).mean(axis=-1)
     object_mask = np.zeros((GRID, GRID), dtype=np.float32)
@@ -110,7 +113,6 @@ def build_input(sample: dict[str, Any]) -> np.ndarray:
     channels = [
         up(outer), up(inner),
         *[minimap[..., i] for i in range(3)],
-        *[_to_net_size(normal[..., i]) for i in range(3)],
         _to_net_size(depth), _to_net_size(object_mask), up(liquid),
     ]
     return np.stack(channels, axis=0).astype(np.float32)

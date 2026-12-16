@@ -6909,6 +6909,9 @@ static void RunAdt(string[] args)
 		case "mccv-dump":
 			Environment.ExitCode = AdtMccvDumpSupport.Run(tail);
 			return;
+		case "lighting-match":
+			Environment.ExitCode = AdtLightingMatchSupport.Run(tail);
+			return;
 		case "wdl":
 			AdtWdlWriterSupport.Run(tail);
 			break;

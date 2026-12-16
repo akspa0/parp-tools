@@ -10,13 +10,36 @@ The depth cache is missing. **Do not regenerate depth maps.** The operator will 
 
 ```powershell
 cd I:/parp/parp-tools/wow-viewer/data-harvester
-uv run python scripts/v318_build_corpus.py --archive ../output/zarr/donor-archive --out ../output/tmp/v318/corpus --depth-dir ../output/tmp/v318/depth --apply
+uv run python scripts/v318_build_corpus.py --archive ../output/zarr/donor-archive --out ../output/tmp/v318/corpus --depth-dir ../output/tmp/v318/depth --lighting-dir ../output/tmp/v318/lighting --apply
 ```
+
+`--lighting-dir` is optional: it holds per-tile `lighting_<x>_<y>.json` files from the C#
+`inspect adt lighting-match` verb (see §1a). Tiles without a usable record get
+`lighting_source: absent`; tiles without MCCV get `clean_light_status: absent`. Neither is
+fabricated.
+
+## 1a. Lighting provenance (C#, per tile)
+
+```powershell
+dotnet exec ../tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll `
+  adt lighting-match `
+  --input ../test_data/original_development/World/Maps/development/development_1_1.adt `
+  --minimap ../output/tmp/v317-real/minimaps-fixed/development_1_1.png `
+  --out ../output/tmp/v318/lighting/lighting_1_1.json
+```
+
+`Evaluate` is 0.5.3.3368-only (Spec 111 FR-006), so a 3.3.5 tile reports `status: not_evaluated`
+and the angles come from the non-build-gated `SweepSolarAzimuth`.
 
 ## 2. Train (operator-owned)
 
 The default model is ~30.5M parameters (`RefinerConfig.base=76`). Training runs on CUDA when
 available (`--device auto|cpu|cuda`) and exports the best checkpoint to ONNX at the end.
+
+**Phase C (Amendment A1, 2026-12-16):** retrain the 30M ONNX model on the clean signals
+(`clean_light_variant` + lighting params + WDL lattice) as a bounded residual refiner. The
+deterministic inversion failed the roughness gate (mean Laplacian 2.57 vs Museum 0.20; receipt
+`evidence/deterministic-bounded-2026-12-16.md`). The agent does not run this command.
 
 ```powershell
 uv run python scripts/v318_train.py --corpus ../output/tmp/v318/corpus --out ../models/v318 --epochs 500 --batch-size 4 --device auto --onnx-out ../models/v318/model.onnx
@@ -47,7 +70,7 @@ dotnet exec ../tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.
 ## 5. Evaluate
 
 ```powershell
-uv run python scripts/v318_evaluate.py --height-dir ../output/tmp/v318/height --rebuilt-dir ../output/exports/development-rebuild/v318/World/Maps/development --museum-dir ../test_data/WoWMuseum/335-dev/World/Maps/development --out ../output/tmp/v318/evaluation --apply
+uv run python scripts/v318_evaluate.py --height-dir ../output/tmp/v318/height --rebuilt-dir ../output/exports/development-rebuild/v318/World/Maps/development --museum-dir ../test_data/original_development/World/Maps/development --out ../output/tmp/v318/evaluation --apply
 ```
 
 ## Gates

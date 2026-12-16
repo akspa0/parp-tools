@@ -409,6 +409,21 @@ def _cmd_pastes(args: argparse.Namespace) -> int:
         maps=maps,
         min_block_chunks=args.min_block_chunks,
         dry_run=not args.apply,
+        out=args.out,
+    )
+    _emit(summary)
+    return EXIT_OK
+
+
+def _cmd_pastes_merge(args: argparse.Namespace) -> int:
+    from harvester.v316.pastes import merge_paste_atlases
+
+    rev_ids = [r.strip() for r in args.rev_ids.split(",") if r.strip()]
+    summary = merge_paste_atlases(
+        args.archive,
+        rev_ids,
+        out=args.out,
+        dry_run=not args.apply,
     )
     _emit(summary)
     return EXIT_OK
@@ -732,8 +747,16 @@ def build_parser() -> argparse.ArgumentParser:
     pastes.add_argument("--rev-id", required=True)
     pastes.add_argument("--maps", default="all")
     pastes.add_argument("--min-block-chunks", type=int, default=2)
+    pastes.add_argument("--out", type=Path, default=None, help="output directory (default: <archive>/pastes)")
     pastes.add_argument("--apply", action="store_true", help="write (default: dry-run)")
     pastes.set_defaults(func=_cmd_pastes)
+
+    pastes_merge = sub.add_parser("pastes-merge", help="merge per-revision paste atlases into a cross-era rosetta atlas")
+    pastes_merge.add_argument("--archive", required=True)
+    pastes_merge.add_argument("--rev-ids", required=True, help="comma-separated revision ids")
+    pastes_merge.add_argument("--out", type=Path, default=None, help="output directory (default: <archive>/pastes)")
+    pastes_merge.add_argument("--apply", action="store_true", help="write (default: dry-run)")
+    pastes_merge.set_defaults(func=_cmd_pastes_merge)
 
     minimap_atlas = sub.add_parser("minimap-atlas", help="build the minimap tileset atlas")
     minimap_atlas.add_argument("--archive", required=True)

@@ -44,7 +44,7 @@ def _write_zarr_array(path: Path, shape: tuple[int, ...], payload: np.ndarray) -
     chunk.write_bytes(compression.zstd.compress(np.ascontiguousarray(payload).tobytes()))
 
 
-def _make_archive(root: Path) -> Path:
+def _make_archive(root: Path, *, with_mccv: bool = False, present_minimap: bool = True) -> Path:
     rev = root / "revisions" / "TESTREV"
     signals = rev / "signals" / "TestMap"
     for name, shape in CORE_SIGNALS.items():
@@ -52,7 +52,20 @@ def _make_archive(root: Path) -> Path:
         payload = np.zeros(shape, dtype=dtype)
         if name == "normal_xyz":
             payload[..., 2] = 1.0
+        if name == "minimap_rgb":
+            payload[..., :] = 128
         _write_zarr_array(signals / name, shape, payload)
+    if with_mccv:
+        mccv = np.full((257, 257, 3), 128, dtype=np.uint8)
+        _write_zarr_array(signals / "mccv_rgb", (257, 257, 3), mccv)
+    _write_zarr_array(
+        signals / "present_minimap_rgb", (64, 64),
+        np.full((64, 64), 1 if present_minimap else 0, dtype=np.uint8),
+    )
+    _write_zarr_array(
+        signals / "present_height_257", (64, 64),
+        np.full((64, 64), 1, dtype=np.uint8),
+    )
     pq.write_table(
         pa.table({
             "rev_id": ["TESTREV"], "build_id": ["test_build"], "revision": [1],
@@ -117,3 +130,59 @@ def test_read_tile_signals_and_build_corpus(tmp_path: Path) -> None:
     assert summary.depth_absent == 1 and summary.depth_attached == 0
     assert (out / "manifest.parquet").exists()
     assert (out / "summary.json").exists()
+
+
+def test_corpus_stores_clean_light_variant_and_lighting(tmp_path: Path) -> None:
+    archive = _make_archive(tmp_path / "archive", with_mccv=True)
+    lighting_dir = tmp_path / "lighting"
+    lighting_dir.mkdir()
+    (lighting_dir / "lighting_0_0.json").write_text(
+        json.dumps({
+            "status": "not_evaluated",
+            "hour": None,
+            "confidence": None,
+            "azimuth_deg": 225.0,
+            "elevation_deg": 24.25,
+            "lighting_source": "azimuth_sweep",
+        }),
+        encoding="utf-8",
+    )
+    out = tmp_path / "corpus"
+    summary = build_corpus(archive, out, lighting_dir=lighting_dir, apply=True)
+    assert summary.tiles_written == 1
+    table = pq.read_table(out / "manifest.parquet")
+    assert "clean_light_status" in table.column_names
+    assert "lighting_azimuth_deg" in table.column_names
+    assert "lighting_elevation_deg" in table.column_names
+    assert "lighting_source" in table.column_names
+    row = table.to_pylist()[0]
+    assert row["clean_light_status"] == "attached"
+    assert row["lighting_azimuth_deg"] == 225.0
+    assert row["lighting_elevation_deg"] == 24.25
+    assert row["lighting_source"] == "azimuth_sweep"
+    payload = np.load(out / row["payload"])
+    assert "clean_light_variant" in payload.files
+    assert payload["clean_light_variant"].shape == (256, 256)
+    assert np.isfinite(payload["clean_light_variant"]).all()
+
+
+def test_corpus_records_absent_clean_light_and_lighting(tmp_path: Path) -> None:
+    archive = _make_archive(tmp_path / "archive", with_mccv=False)
+    out = tmp_path / "corpus"
+    build_corpus(archive, out, apply=True)
+    row = pq.read_table(out / "manifest.parquet").to_pylist()[0]
+    assert row["clean_light_status"] == "absent"
+    assert row["lighting_source"] == "absent"
+    assert row["lighting_azimuth_deg"] is None
+    assert row["lighting_elevation_deg"] is None
+
+
+def test_corpus_rejects_absent_minimap(tmp_path: Path) -> None:
+    archive = _make_archive(tmp_path / "archive", present_minimap=False)
+    out = tmp_path / "corpus"
+    summary = build_corpus(archive, out, apply=True)
+    assert summary.tiles_written == 0
+    assert summary.reasons.get("absent_signal:minimap_rgb") == 1
+    row = pq.read_table(out / "manifest.parquet").to_pylist()[0]
+    assert row["rejection_reason"] == "absent_signal:minimap_rgb"
+    assert row["payload"] is None

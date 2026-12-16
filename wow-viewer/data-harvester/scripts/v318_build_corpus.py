@@ -15,11 +15,13 @@ def main() -> int:
     parser.add_argument("--archive", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--depth-dir", type=Path, default=None)
+    parser.add_argument("--lighting-dir", type=Path, default=None,
+                        help="directory of C# 'inspect adt lighting-match' JSON files")
     parser.add_argument("--max-tiles", type=int, default=None)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     summary = build_corpus(
-        args.archive, args.out, args.depth_dir,
+        args.archive, args.out, args.depth_dir, args.lighting_dir,
         apply=args.apply, max_tiles=args.max_tiles,
     )
     print(json.dumps(summary.__dict__, indent=2, sort_keys=True))

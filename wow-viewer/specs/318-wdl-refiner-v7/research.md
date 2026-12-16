@@ -40,11 +40,11 @@
 
 **Alternatives considered**: absolute height prediction — rejected, larger target and anchor drift; residual — chosen.
 
-## R6 — Museum is the evaluation reference, not the output base
+## R6 — `original_development` real terrain + WDL anchors are the evaluation reference; the Museum is not a source
 
-**Decision**: The Museum ADTs are used only for evaluation (MAE, roughness, seam, detail agreement). The rebuilt terrain is the model's predicted height field.
+**Decision**: The evaluation reference is the 271 real-terrain `original_development` tiles and the WDL anchors (MAE, roughness, seam, detail agreement). The rebuilt terrain is the model's predicted height field. The Museum and `335-dev` are **not** sources or references (source-policy correction 2026-12-16).
 
-**Rationale**: The operator rejected A5b because it "threw out all the data we generated in favor of the museum's terrain entirely".
+**Rationale**: The operator rejected A5b because it "threw out all the data we generated in favor of the museum's terrain entirely"; the development map does not exist in any game build, `335-dev` is a converted-to-LK copy of `original_development`, and the Museum is a fan-made 2021 recreation.
 
 **Alternatives considered**: Museum base + residual (A5/A5b) — rejected by operator; model output as terrain — chosen.
 

@@ -72,6 +72,40 @@
 - [x] T030 Run a bounded real proof (no GPU, no depth regeneration): corpus → inference → rebuild → `adt validate` → evaluation; write `wow-viewer/specs/318-wdl-refiner-v7/evidence/bounded-proof.md` with the gate table and the operator-owned viewer verdict.
 - [x] T031 Update `wow-viewer/specs/STATUS.md`, `wow-viewer/memory-bank/activeContext.md` and `wow-viewer/memory-bank/progress.md` with the landed tasks and the operator-owned next step.
 
+## Phase 9: Deterministic inversion — Phase A real lighting provenance (2026-12-16)
+
+- [x] T032 Write the lighting-provenance note mapping `ShadingMatchedTimeOfDayHours` → azimuth/elevation via `TerrainSolarDirection`, citing the Spec 111 contract and `MinimapShadingMatch.cs`; record the 0.5.3.3368 build gate and the `SweepSolarAzimuth` path for 3.3.5 tiles. Evidence: `evidence/lighting-provenance-note-2026-12-16.md`.
+- [x] T033 Add C# `inspect adt lighting-match --input <adt> --minimap <png> --out <json>` (`AdtLightingMatchSupport.cs` + dispatch) calling `MinimapShadingMatch.Evaluate` and `SweepSolarAzimuth`; tool build 0 errors; run on `development_1_1.adt` + minimap.
+- [x] T034 Add `harvester.v318.lighting.load_lighting_match(json)` + `tests/v318/test_lighting.py` (3 tests).
+- [x] T035 Wire `--lighting-json` into `v318_invert.py` (overrides `--infer-lighting`); run on tile 1_1 with the real JSON and record photo MAE + Laplacian vs the coarse-grid run. Evidence: `evidence/lighting-provenance-wired-2026-12-16.md`.
+
+## Phase 10: Deterministic inversion — Phase B bounded proof (2026-12-16)
+
+- [x] T036 Dump MCCV + lighting JSON for 8 development tiles with authored MCCV (`1_1, 3_0, 3_3, 60_1, 62_3, 62_4, 62_5, 63_5`) and the Museum height lattices. Evidence: `output/tmp/v318/phaseB/`.
+- [x] T037 Run `v318_invert.py` on the 8 tiles with real lighting + MCCV; write `evidence/deterministic-bounded-2026-12-16.md` with per-tile photo MAE, height MAE vs Museum, Laplacian, converged. Gate: mean height MAE 1.24 yd (pass), mean Laplacian 2.57 vs Museum 0.20 (fail) → Phase C.
+
+## Phase 11: Deterministic inversion — Phase C learned refiner scope (2026-12-16)
+
+- [x] T038 Amend `spec.md` with the measured Phase B failure and the bounded-residual refiner scope (Amendment A1).
+- [x] T039 Extend the `v318` corpus builder to store `clean_light_variant` and lighting params per sample (`--lighting-dir`); `pytest tests/v318` 21/21, ruff clean. Evidence: `evidence/phase-c-corpus-and-training-2026-12-16.md`. **Superseded by T041–T043 (fresh route).**
+- [ ] T040 Operator-owned: build the clean-signal corpus and retrain the 30M ONNX model (quickstart §1/§2). The agent does not run training. **Superseded by T043.**
+
+## Phase 12: Fresh route — existing zarr data audit + corpus/input fixes (2026-12-16)
+
+- [x] T041 Audit the existing zarr data: 0.5.3 is the only paired supervision (1,758 tiles with minimap + height + normals + WDL; no MCCV); 3.0.1 has height + normals but no minimap/height_257; 3.0.1 `development_nonweighted` is 9 blank tiles. Evidence: `evidence/fresh-route-2026-12-16.md`.
+- [x] T042 Fix the corpus builder to reject blank tiles with all-zero minimaps via the `present_minimap_rgb`/`present_height_257` flags (`absent_signal:*`); fix the model input to drop the normal channels (`IN_CHANNELS` 11 → 8) so training and inference are consistent. `pytest tests/v318` 22/22, ruff clean; real-archive check 9 written / 10 absent-minimap / 1 missing-height.
+- [x] T043 Record the corrected source policy: the development map is the **target** (it does not exist in any game build); `original_development` is the base on hand; the zarr archive (game data) fills the gaps; `335-dev` and the Museum are **not** sources. Evidence: `evidence/source-policy-correction-2026-12-16.md`; `fresh-route-2026-12-16.md` amended.
+- [ ] T044 Operator-owned: build the 0.5.3 paired corpus and retrain the 30M ONNX universal converter (minimap + WDL → height), applied to the development map's minimaps + WDL (`original_development/World/Textures/Minimap` + `original_development/World/Maps/development/development.wdl`); the agent does not run training. **Superseded by T045–T050 (deterministic donor-tile / paste route).**
+
+## Phase 13: Deterministic donor-tile / paste route (2026-12-16)
+
+- [x] T045 Deep audit of the deterministic donor-tile tooling: Spec 314 `wdl_normal_refiner.py` (0.855 yd Alpha / 1.618 yd Wrath), Spec 314 `wdl_mesh_refiner.py` donor residual transfer (3.36 yd), Spec 315 `DevelopmentSwathReconstructSupport.cs` whole-tile swath paste, `harvester/v316/pastes.py` paste atlas. Evidence: `evidence/deterministic-donor-audit-2026-12-16.md`; ADR: `docs/architecture/adr-318-deterministic-donor-2026-12-16.md`.
+- [x] T046 Record the operator reframing and grill decisions in ADR 318: WDL is unreliable (low-res index only); terrain is made of swaths/"pastes"; rosetta paste atlas; donor residual transfer for the 1,144 blanks; normal refiner for the 271 real-terrain tiles (fill only missing chunks; `stored_frame=renderer`); swath paste as the donor matcher; flat-WDL blanks use the donor's full height anchored to the target's flat WDL value; unmatched flat-minimap blanks stay flat, no-donor-cleared-gate blanks use the best donor; paste atlas per-revision first (0.5.3, 3.0.1) then cross-era merge; query = WDL prefilter + minimap high-res match; block size 2.
+- [x] T047 Adapt `harvester/v316/pastes.py` to read `height_257`/`normal_xyz` and sample the 145 chunk vertices (`_chunk_arrays_from_dense`), add `--out` for per-revision atlases; `pytest tests/v316/test_pastes.py` 4/4, ruff clean.
+- [x] T048 Build the 0.5.3 Azeroth paste atlas: 685 tiles, 1,620 patterns, 55,604 instances, 1,003 blocks (`output/zarr/donor-archive/revisions/01M9Q6PN7KG4SZ52Q2EQY2XEXE/pastes/`).
+- [ ] T049 Build the 3.0.1 Northrend paste atlas (`output/zarr/donor-archive/revisions/01M9QRGXMW9T126DWCSXC910ZB/pastes/`).
+- [ ] T050 Merge the per-revision atlases into the cross-era rosetta paste atlas, then query it for the development map's blank tiles (WDL prefilter, minimap high-res match).
+
 ## Dependencies
 
 1. Setup (T001–T003) → Foundational (T004–T007) → US1 (T008–T011) → US2 (T012–T016) → US3 (T017–T022) → US4 (T023–T025) → US5 (T026–T028) → Polish (T029–T031).

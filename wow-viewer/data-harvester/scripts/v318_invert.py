@@ -16,6 +16,7 @@ from PIL import Image
 
 from harvester.v318.albedo import divide_albedo, mccv_luma_from_npy
 from harvester.v318.inversion import clean_minimap_luma, infer_lighting, invert_shading
+from harvester.v318.lighting import load_lighting_match
 
 
 def main() -> int:
@@ -38,6 +39,8 @@ def main() -> int:
     parser.add_argument("--elevation", type=float, default=45.0)
     parser.add_argument("--infer-lighting", action="store_true",
                         help="grid-search azimuth/elevation before the final inversion")
+    parser.add_argument("--lighting-json", type=Path, default=None,
+                        help="C# 'inspect adt lighting-match' JSON; overrides --infer-lighting")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
@@ -63,11 +66,17 @@ def main() -> int:
             target = divide_albedo(target, mccv)
             albedo_status = "mccv"
     az, el = args.azimuth, args.elevation
-    if args.infer_lighting:
+    lighting_source = "fixed"
+    if args.lighting_json is not None:
+        match = load_lighting_match(args.lighting_json)
+        az, el = match.azimuth_deg, match.elevation_deg
+        lighting_source = f"lighting_json:{match.source}"
+    elif args.infer_lighting:
         choice = infer_lighting(
             target, outer, inner, fan_weight=args.fan_weight, device=args.device
         )
         az, el = choice.azimuth_deg, choice.elevation_deg
+        lighting_source = "inferred_grid"
     result = invert_shading(
         target, outer, inner,
         azimuth_deg=az, elevation_deg=el,
@@ -80,6 +89,7 @@ def main() -> int:
         "converged": result.converged,
         "iterations": result.iterations,
         "lighting": result.lighting,
+        "lighting_source": lighting_source,
         "albedo_status": albedo_status,
     }
     if args.apply:

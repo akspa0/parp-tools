@@ -1,7 +1,9 @@
 """Evaluation gates for the v318 refiner (T026).
 
-The Museum reference is read from lattices dumped by ``development-ab --dump-dir``
-(C# owns ADT parsing; Python never parses ADTs).
+The reference lattices are read from ``development-ab --dump-dir`` output (C# owns ADT
+parsing; Python never parses ADTs). The evaluation reference is the 271 real-terrain
+``original_development`` tiles and the WDL anchors; the Museum and ``335-dev`` are not
+sources (source-policy correction 2026-12-16).
 """
 
 from __future__ import annotations

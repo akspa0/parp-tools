@@ -6,7 +6,7 @@
 
 ## Summary
 
-Build a v7-lineage WDL→ADT height refiner trained on clean donor-archive signals, with the depth-map prior as an **optional** input. The generated height field becomes the terrain in the development rebuild (not the Museum base); donor tiles and their textures are applied where the plan says donor. The Museum ADTs are the evaluation reference only. Training, GPU jobs and real-client proof are operator-owned; the agent prepares exact commands and implements the data/inference/writer plumbing.
+Build a v7-lineage WDL→ADT height refiner trained on clean donor-archive signals, with the depth-map prior as an **optional** input. The generated height field becomes the terrain in the development rebuild (not the Museum base); donor tiles and their textures are applied where the plan says donor. The evaluation reference is the 271 real-terrain `original_development` tiles and the WDL anchors; the Museum and `335-dev` are **not** sources (source-policy correction 2026-12-16). Training, GPU jobs and real-client proof are operator-owned; the agent prepares exact commands and implements the data/inference/writer plumbing.
 
 ## Technical Context
 
@@ -41,7 +41,7 @@ Build a v7-lineage WDL→ADT height refiner trained on clean donor-archive signa
 | "we did it once before with very dirty input data, and it actually worked" | US1: clean corpus from the donor archive replaces the dirty upscaled heightmap images of the original v7 training. |
 | "not v8, v7 only!" | v7 architecture is the starting point; the v8 planning doc is explicitly out of scope. |
 | "using clean data signals and maybe the existing depth map data since that's a prior we did not have at all before" | Depth prior is an optional input channel; the corpus attaches it when the operator recovers the files. |
-| "you threw out all the data we generated in favor of the museum's terrain entirely" | US3: the predicted height field is the terrain; the Museum is the evaluation reference only. |
+| "you threw out all the data we generated in favor of the museum's terrain entirely" | US3: the predicted height field is the terrain; the evaluation reference is the 271 real-terrain `original_development` tiles + WDL anchors (the Museum is not a source). |
 | "texturing is missing entirely, no donor tiles appear where we expect donor tiles" | US4: donor height + MCLY/MCAL/MTEX applied to donor chunks. |
 | "I do not consent to you regenerating the depth maps at all" | Constraint above; no depth GPU run in this plan. |
 | "batch a ton of them into a single contact sheet at a time, 4-8" | Recorded as a future operator-owned lane in research.md R8; not executed here. |

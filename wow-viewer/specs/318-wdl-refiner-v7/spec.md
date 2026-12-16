@@ -145,5 +145,30 @@ As a terrain tool operator, I can measure the predicted height field against the
 - The existing depth-map prior (the DepthAnything depth cache) is available for the development tiles.
 - The v7 model architecture (11-channel U-Net) is the starting point; the new model may change the input channels, resolution and loss.
 - Training, GPU jobs and real-client proof are operator-owned; the agent prepares the exact commands and does not run training.
-- The Museum ADTs are the evaluation reference, not the output base.
-- The donor archive's 0.5.3 and 3.0.1 revisions are the clean supervision; the development map's minimaps are the inference input.
+- The evaluation reference is the 271 real-terrain `original_development` tiles and the WDL anchors; the Museum and `335-dev` are **not** sources (source-policy correction 2026-12-16).
+- The donor archive's 0.5.3 revision is the paired supervision (minimap + height); the 3.0.1 revisions are a donor-residual source; the development map's minimaps + WDL (`original_development/World/Textures/Minimap` + `original_development/World/Maps/development/development.wdl`) are the inference input.
+
+## Amendment A1 — Deterministic inversion failed the roughness gate; learned residual refiner scope (2026-12-16)
+
+**Measured failure.** The deterministic photometric inversion (albedo-divided minimap + real
+lighting provenance from `inspect adt lighting-match` + WDL-fan attraction + exact WDL anchors)
+was run on 8 development tiles with authored MCCV. On the 6 real-terrain tiles the mean height
+MAE vs Museum was **1.24 yd** (gate < 2 yd, pass) but the mean Laplacian was **2.57** vs the
+Museum's **0.20** (gate < 1.5, **fail**). The height is close in absolute terms because the WDL
+fan is the initial condition, but the inversion adds high-frequency roughness. Receipt:
+`evidence/deterministic-bounded-2026-12-16.md`.
+
+**Refiner scope (Phase C).** The learned model is a **bounded residual refiner** on the
+deterministic/WDL baseline, not a from-scratch height predictor:
+
+- **Inputs**: the clean light variant (albedo-divided hillshade, `divide_albedo(minimap, mccv)`),
+  the per-tile lighting parameters (azimuth/elevation from `inspect adt lighting-match`), the WDL
+  lattice (`wdl_outer_17`, `wdl_inner_16`), and the existing optional depth prior.
+- **Output**: a bounded residual on the WDL fan / deterministic height, with the 545 WDL anchors
+  restored exactly and the Laplacian spike gate applied.
+- **Corpus**: the `v318` corpus builder stores `clean_light_variant` and the lighting parameters
+  per sample (new manifest columns).
+- **Training**: operator-owned GPU run; the agent prepares the exact command and does not run it.
+
+The deterministic inversion remains the initial condition and the fallback for tiles where the
+refiner is not applied. No depth maps are regenerated.
