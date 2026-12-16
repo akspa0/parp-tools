@@ -37,8 +37,20 @@ def main() -> int:
     parser.add_argument(
         "--dev-signals",
         type=Path,
-        required=True,
-        help="development signals dir, e.g. <archive>/revisions/<rev>/signals/development_nonweighted",
+        default=None,
+        help="development signals dir (zarr), e.g. <archive>/revisions/<rev>/signals/development_nonweighted; alternative to --dev-chunkdump-dir",
+    )
+    parser.add_argument(
+        "--dev-chunkdump-dir",
+        type=Path,
+        default=None,
+        help="adt chunk-dump output dir (T003a dev source; alternative to --dev-signals)",
+    )
+    parser.add_argument(
+        "--dev-alpha-dir",
+        type=Path,
+        default=None,
+        help="adt alpha-dump output dir (pairs with --dev-chunkdump-dir)",
     )
     parser.add_argument("--out", type=Path, required=True, help="output ledger parquet")
     parser.add_argument("--seeds", type=Path, default=None, help="seeds.json (contracts/seeds.md)")
@@ -48,12 +60,19 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=None, help="cap the number of dev tiles")
     parser.add_argument("--shortlist-cap", type=int, default=24)
     args = parser.parse_args()
+    if (args.dev_signals is None) == (args.dev_chunkdump_dir is None):
+        parser.error("exactly one of --dev-signals / --dev-chunkdump-dir is required")
 
     tiles = parse_tiles(args.tiles)
     if tiles is None and args.limit is not None:
-        from harvester.v319.chunkledger import dev_tiles
+        if args.dev_chunkdump_dir is not None:
+            from harvester.v319.chunkledger import dev_dump_tiles
 
-        tiles = dev_tiles(args.dev_signals)[: args.limit]
+            tiles = dev_dump_tiles(args.dev_chunkdump_dir)[: args.limit]
+        else:
+            from harvester.v319.chunkledger import dev_tiles
+
+            tiles = dev_tiles(args.dev_signals)[: args.limit]
 
     summary = build_ledger(
         args.archive,
@@ -64,6 +83,8 @@ def main() -> int:
         tiles=tiles,
         atlas_dir=args.atlas,
         shortlist_cap=args.shortlist_cap,
+        dev_chunkdump_dir=args.dev_chunkdump_dir,
+        dev_alpha_dir=args.dev_alpha_dir,
     )
     print(json.dumps(summary, indent=2))
     return 0

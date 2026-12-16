@@ -6909,6 +6909,9 @@ static void RunAdt(string[] args)
 		case "mcvt-dump":
 			AdtMcvtDumpSupport.Run(tail);
 			return;
+		case "chunk-dump":
+			Environment.ExitCode = AdtChunkDumpSupport.Run(tail);
+			return;
 		case "mccv-dump":
 			Environment.ExitCode = AdtMccvDumpSupport.Run(tail);
 			return;
@@ -6937,6 +6940,7 @@ static void RunAdt(string[] args)
 		default:
 			Console.Error.WriteLine("Usage: adt validate --input <file.adt|directory>");
 			Console.Error.WriteLine("       adt mcvt-dump --input <file.adt|directory> [--first <n>]");
+			Console.Error.WriteLine("       adt chunk-dump --input-dir <map-dir> --output-dir <out-dir>");
 			Console.Error.WriteLine("       adt wdl --input <map-dir> [--output <map.wdl>]");
 			Console.Error.WriteLine("       adt liquid-formats --client <client-dir> [--map <name>] [--limit <n>]");
 			Console.Error.WriteLine("       adt terrain-shading --client <client-dir> [--map <name>] [--limit <n>] [--build <version>]");

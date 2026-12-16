@@ -27,13 +27,19 @@ from harvester.v319.chunkledger import (
     CHANNELS,
     LEDGER_SCHEMA,
     LedgerRow,
+    alpha_block,
     build_ledger,
     canonical_mcnr,
+    dev_dump_tiles,
     dev_tiles,
+    load_dev_alpha,
+    load_dev_chunkdump,
     load_seeds,
     mcnr_is_degenerate,
     mcnr_signature,
+    mcvt_dump_is_degenerate,
     mcvt_signature,
+    read_dev_tile_dumps,
     seed_addresses,
 )
 
@@ -492,3 +498,159 @@ def test_ledger_schema_matches_data_model() -> None:
         "donor_tile_x", "donor_tile_y", "donor_chunk_x", "donor_chunk_y", "score",
         "exact", "rejected_reason",
     ]
+
+
+# -- dump-based dev source (T003a) ---------------------------------------------
+
+
+def _write_chunkdump(path: Path, base: np.ndarray, mcvt: np.ndarray) -> None:
+    """One ``<stem>_chunkdump.bin``: 256 x [base, mcvt[145]] little-endian float32."""
+    record = np.zeros((256, 146), dtype="<f4")
+    record[:, 0] = base
+    record[:, 1:] = mcvt
+    path.write_bytes(record.tobytes())
+
+
+def test_load_dev_chunkdump_round_trip(tmp_path: Path) -> None:
+    base = np.zeros(256, dtype=np.float32)
+    mcvt = np.zeros((256, 145), dtype=np.float32)
+    base[5] = 12.5
+    mcvt[5] = RAMP
+    path = tmp_path / "development_2_3_chunkdump.bin"
+    _write_chunkdump(path, base, mcvt)
+
+    dump = load_dev_chunkdump(path)
+    assert dump.shape == (256, 146)
+    assert float(dump[5, 0]) == 12.5
+    assert np.allclose(dump[5, 1:], RAMP)
+    assert float(dump[0, 0]) == 0.0 and np.all(dump[0, 1:] == 0.0)
+
+    # Blank chunk: all-zero MCVT and zero base → degenerate.
+    assert mcvt_dump_is_degenerate(dump[:, 1:], 0, dump[:, 0])
+    # Sculpted chunk → not degenerate.
+    assert not mcvt_dump_is_degenerate(dump[:, 1:], 5, dump[:, 0])
+    # Flat at a non-zero elevation keeps its absolute-Z information (dump rule).
+    base_flat = np.zeros(256, dtype=np.float32)
+    base_flat[6] = 50.0
+    assert not mcvt_dump_is_degenerate(dump[:, 1:], 6, base_flat)
+
+
+def test_load_dev_chunkdump_rejects_bad_size(tmp_path: Path) -> None:
+    path = tmp_path / "bad_chunkdump.bin"
+    path.write_bytes(b"\x00" * 10)
+    with pytest.raises(ValueError, match="must be 149504 bytes"):
+        load_dev_chunkdump(path)
+
+
+def test_load_dev_alpha_round_trip(tmp_path: Path) -> None:
+    grid = np.zeros((256, 256, 4), dtype="<f4")
+    grid[0:16, 80:96, 0] = 1.0  # chunk 5's 16x16 block (row 0, col 5), layer 0
+    path = tmp_path / "development_2_3_alpha.bin"
+    path.write_bytes(grid.tobytes())
+
+    alpha = load_dev_alpha(path)
+    assert alpha.shape == (256, 256, 4)
+    block = alpha_block(alpha, 5)
+    assert block.shape == (16, 16, 4)
+    assert block[0, 0, 0] == np.round(1.0 * ALPHA_QUANT)  # quantised like the zarr path
+    assert alpha_block(alpha, 6).max() == 0  # unpainted chunk
+
+
+def test_dev_dump_tiles_enumerates_stems(tmp_path: Path) -> None:
+    _write_chunkdump(tmp_path / "development_2_3_chunkdump.bin", np.zeros(256, np.float32),
+                     np.zeros((256, 145), np.float32))
+    _write_chunkdump(tmp_path / "development_10_18_chunkdump.bin", np.zeros(256, np.float32),
+                     np.zeros((256, 145), np.float32))
+    (tmp_path / "development_2_3_alpha.bin").write_bytes(b"")  # non-chunkdump ignored
+    assert dev_dump_tiles(tmp_path) == [(2, 3), (10, 18)]
+
+
+def test_read_dev_tile_dumps_missing_chunkdump_raises(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="no chunkdump"):
+        read_dev_tile_dumps(tmp_path, None, 2, 3)
+
+
+def test_alpha_dump_path_matches_tex0_stem(tmp_path: Path) -> None:
+    """Dir-mode alpha dumps are named ``<map>_<x>_<y>_tex0_alpha.bin``."""
+    from harvester.v319.chunkledger import _alpha_dump_path
+
+    tex0 = tmp_path / "development_2_3_tex0_alpha.bin"
+    tex0.write_bytes(b"")
+    assert _alpha_dump_path(tmp_path, 2, 3) == tex0
+    plain = tmp_path / "development_4_5_alpha.bin"
+    plain.write_bytes(b"")
+    assert _alpha_dump_path(tmp_path, 4, 5) == plain  # single-file dump fallback
+    assert _alpha_dump_path(tmp_path, 9, 9) is None
+
+
+def test_dump_ledger_scores_and_rejects(
+    fixture: dict[str, Path], tmp_path: Path
+) -> None:
+    """The dump dev source mirrors the zarr fixture: exact hits, dump-rule
+    degeneracy, seeds scoring, and absent mcnr — over the same donor atlas."""
+    chunkdump_dir = tmp_path / "dev-chunkdump"
+    alpha_dir = tmp_path / "dev-alpha"
+    chunkdump_dir.mkdir()
+    alpha_dir.mkdir()
+
+    base = np.zeros(256, dtype=np.float32)
+    mcvt = np.zeros((256, 145), dtype=np.float32)
+    base[5] = 3.0
+    mcvt[5] = RAMP
+    base[7] = 1.0
+    mcvt[7] = RAMP  # same shape as donor chunk 7 (mean-removed)
+    mcvt[8] = INVERTED
+    base[9] = 50.0  # flat at elevation: mcvt zeros, base non-zero → scored, not degenerate
+    _write_chunkdump(chunkdump_dir / f"development_{DEV_TILE[0]}_{DEV_TILE[1]}_chunkdump.bin", base, mcvt)
+    (alpha_dir / f"development_{DEV_TILE[0]}_{DEV_TILE[1]}_alpha.bin").write_bytes(
+        PAINT_A.astype("<f4").tobytes()
+    )
+
+    out = tmp_path / "ledger-dump.parquet"
+    summary = build_ledger(
+        fixture["archive"],
+        None,
+        out,
+        tiles=[DEV_TILE],
+        seeds_path=fixture["seeds"],
+        dev_chunkdump_dir=chunkdump_dir,
+        dev_alpha_dir=alpha_dir,
+    )
+    assert summary["dev_source"] == "dumps"
+    rows = _rows(out)
+    assert len(rows) == 256 * 3
+
+    # Chunk 5: sculpted + painted → exact hits on both dumped channels.
+    mcvt_row = _find(rows, 5, "mcvt")
+    assert mcvt_row["rejected_reason"] is None
+    assert mcvt_row["exact"] is True
+    assert mcvt_row["score"] == pytest.approx(1.0)
+    alpha_row = _find(rows, 5, "alpha")
+    assert alpha_row["rejected_reason"] is None
+    assert alpha_row["exact"] is True
+    # mcnr is never dumped → absent signal, other channels unaffected.
+    assert _find(rows, 5, "mcnr")["rejected_reason"] == "absent_signal:mcnr"
+
+    # Chunk 6: blank (all-zero MCVT, zero base) → dump-rule degenerate.
+    assert _find(rows, 6, "mcvt")["rejected_reason"] == "degenerate"
+    assert _find(rows, 6, "alpha")["rejected_reason"] == "degenerate"
+
+    # Chunk 7: same sculpt as donor chunk 5's pattern → exact hit, scored 1.0.
+    row7 = _find(rows, 7, "mcvt")
+    assert row7["rejected_reason"] is None
+    assert row7["exact"] is True
+    assert row7["score"] == pytest.approx(1.0)
+
+    # Chunk 8: inverted sculpt scores low against the alpha-driven candidate.
+    assert _find(rows, 8, "mcvt")["rejected_reason"] == "below_gate"
+    assert _find(rows, 8, "alpha")["score"] == pytest.approx(1.0)
+
+    # Chunk 9: flat at elevation 50 → NOT degenerate under the dump rule; the
+    # seeds shortlist scores it against the donor's flat chunk.
+    row9 = _find(rows, 9, "mcvt")
+    assert row9["rejected_reason"] is None
+    assert row9["exact"] is False
+    assert row9["score"] == pytest.approx(1.0)
+
+    for raw in rows:
+        LedgerRow(**raw).validate()

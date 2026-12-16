@@ -211,6 +211,110 @@ def dev_tiles(dev_signals: Path) -> list[tuple[int, int]]:
     return sorted(tiles)
 
 
+# -- dump-based dev source (T003a) --------------------------------------------
+#
+# Operator directive: dev terrain is NOT harvested into zarr. The C#
+# ``inspect adt chunk-dump`` / ``adt alpha-dump`` verbs write compact float32
+# binaries that Python reads directly (C# owns ADT parsing; Python never
+# parses ADT binaries).
+
+#: Per-chunk dump record: base height + 145 MCVT relative heights, float32 LE.
+CHUNKDUMP_FLOATS_PER_CHUNK = RECORDS_PER_CHUNK + 1
+
+CHUNKDUMP_SUFFIX = "_chunkdump.bin"
+ALPHA_DUMP_SUFFIX = "_alpha.bin"
+
+
+def load_dev_chunkdump(path: Path | str) -> np.ndarray:
+    """Read one ``<stem>_chunkdump.bin`` → (256, 146) float32 ``[base, mcvt[145]]``.
+
+    Chunks the C# dumper found without an MCVT payload are 146 zeros.
+    """
+    data = Path(path).read_bytes()
+    expected = CHUNKS_PER_TILE * CHUNKDUMP_FLOATS_PER_CHUNK * 4
+    if len(data) != expected:
+        raise ValueError(f"chunkdump {path} must be {expected} bytes, got {len(data)}")
+    return np.frombuffer(data, dtype="<f4").reshape(CHUNKS_PER_TILE, CHUNKDUMP_FLOATS_PER_CHUNK)
+
+
+def load_dev_alpha(path: Path | str) -> np.ndarray:
+    """Read one ``adt alpha-dump`` ``<stem>_alpha.bin`` → (256, 256, 4) float32."""
+    data = Path(path).read_bytes()
+    expected = 256 * 256 * 4 * 4
+    if len(data) != expected:
+        raise ValueError(f"alpha dump {path} must be {expected} bytes, got {len(data)}")
+    return np.frombuffer(data, dtype="<f4").reshape(256, 256, 4)
+
+
+def dev_dump_tiles(chunkdump_dir: Path | str) -> list[tuple[int, int]]:
+    """Enumerate dev tiles from ``<map>_<x>_<y>_chunkdump.bin`` stems."""
+    tiles: list[tuple[int, int]] = []
+    for path in sorted(Path(chunkdump_dir).glob(f"*{CHUNKDUMP_SUFFIX}")):
+        stem = path.name[: -len(CHUNKDUMP_SUFFIX)]
+        parts = stem.split("_")
+        if len(parts) < 3:
+            continue
+        try:
+            tiles.append((int(parts[-2]), int(parts[-1])))
+        except ValueError:
+            continue
+    return sorted(tiles)
+
+
+def _dump_path(directory: Path | str, tile_x: int, tile_y: int, suffix: str) -> Path | None:
+    """The one ``*_<x>_<y><suffix>`` dump under ``directory``, if present."""
+    matches = sorted(Path(directory).glob(f"*_{tile_x}_{tile_y}{suffix}"))
+    return matches[0] if matches else None
+
+
+def _alpha_dump_path(alpha_dir: Path | str, tile_x: int, tile_y: int) -> Path | None:
+    """The tile's alpha dump; dir-mode dumps are named ``<map>_<x>_<y>_tex0_alpha.bin``
+    (the MCAL lives in the Cataclysm ``_tex0`` split), single-file dumps omit it."""
+    for pattern in (
+        f"*_{tile_x}_{tile_y}_tex0{ALPHA_DUMP_SUFFIX}",
+        f"*_{tile_x}_{tile_y}{ALPHA_DUMP_SUFFIX}",
+    ):
+        matches = sorted(Path(alpha_dir).glob(pattern))
+        if matches:
+            return matches[0]
+    return None
+
+
+def read_dev_tile_dumps(
+    chunkdump_dir: Path | str,
+    alpha_dir: Path | str | None,
+    tile_x: int,
+    tile_y: int,
+) -> tuple[DevTileSignals, np.ndarray]:
+    """One dev tile's signals from the ADT dumps, plus its (256,) base heights.
+
+    ``mcvt`` is the (256, 145) relative-height sample, ``alpha`` the
+    (256, 256, 4) grid or None when the tile has no ``_tex0`` alpha dump;
+    ``mcnr`` is always None (the dumps carry no normals).
+    """
+    dump_path = _dump_path(chunkdump_dir, tile_x, tile_y, CHUNKDUMP_SUFFIX)
+    if dump_path is None:
+        raise FileNotFoundError(f"no chunkdump for tile {tile_x}_{tile_y} under {chunkdump_dir}")
+    dump = load_dev_chunkdump(dump_path)
+    alpha: np.ndarray | None = None
+    if alpha_dir is not None:
+        alpha_path = _alpha_dump_path(alpha_dir, tile_x, tile_y)
+        if alpha_path is not None:
+            alpha = load_dev_alpha(alpha_path)
+    signals = DevTileSignals(mcvt=np.ascontiguousarray(dump[:, 1:]), mcnr=None, alpha=alpha)
+    return signals, np.ascontiguousarray(dump[:, 0])
+
+
+def mcvt_dump_is_degenerate(mcvt: np.ndarray, chunk: int, base: np.ndarray) -> bool:
+    """A blank dev chunk: all-zero MCVT *and* zero base height (T003a dump rule).
+
+    Unlike :func:`mcvt_is_degenerate` (zarr path, ptp check) a chunk that is
+    flat at a non-zero elevation keeps its absolute-Z information and is scored.
+    """
+    heights = np.asarray(mcvt, dtype=np.float64).reshape(CHUNKS_PER_TILE, RECORDS_PER_CHUNK)
+    return bool(np.all(heights[chunk] == 0.0) and float(np.asarray(base)[chunk]) == 0.0)
+
+
 # -- donor-side signal reads -------------------------------------------------
 
 
@@ -514,8 +618,13 @@ def query_chunk_channel(
     min_score: float,
     seeds: list[SeedRegion] | None = None,
     shortlist_cap: int = SHORTLIST_CAP,
+    dev_base: np.ndarray | None = None,
 ) -> LedgerRow:
-    """Query one dev chunk on one channel; return a scored or rejected row."""
+    """Query one dev chunk on one channel; return a scored or rejected row.
+
+    ``dev_base`` (the (256,) base heights from a T003a chunkdump) switches the
+    mcvt degeneracy check to the dump rule: all-zero MCVT *and* zero base.
+    """
     if channel not in CHANNELS:
         raise ValueError(f"unknown channel {channel!r}")
     base = LedgerRow(
@@ -537,7 +646,11 @@ def query_chunk_channel(
     dev_array = {"mcvt": dev.mcvt, "alpha": dev.alpha, "mcnr": dev.mcnr}[channel]
     if dev_array is None:
         return _rejected(base, f"{ABSENT_SIGNAL_PREFIX}{channel}")
-    if DEGENERATE_CHECKS[channel](dev_array, chunk):
+    if channel == "mcvt" and dev_base is not None:
+        is_degenerate = mcvt_dump_is_degenerate(dev_array, chunk, dev_base)
+    else:
+        is_degenerate = DEGENERATE_CHECKS[channel](dev_array, chunk)
+    if is_degenerate:
         return _rejected(base, "degenerate")
 
     dev_sig = SIGNATURE_CHECKS[channel](dev_array, chunk)
@@ -611,7 +724,7 @@ def query_chunk_channel(
 
 def build_ledger(
     archive: Path | str,
-    dev_signals: Path | str,
+    dev_signals: Path | str | None,
     out: Path | str,
     *,
     seeds_path: Path | str | None = None,
@@ -619,18 +732,35 @@ def build_ledger(
     tiles: list[tuple[int, int]] | None = None,
     atlas_dir: Path | str | None = None,
     shortlist_cap: int = SHORTLIST_CAP,
+    dev_chunkdump_dir: Path | str | None = None,
+    dev_alpha_dir: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Build the per-chunk ledger over the development signals (US1)."""
+    """Build the per-chunk ledger over the development signals (US1).
+
+    Dev source: either the Spec 316 zarr ``dev_signals`` dir or the T003a ADT
+    dumps (``dev_chunkdump_dir`` + optional ``dev_alpha_dir``) — never both.
+    """
     root = Path(archive)
-    signals_dir = Path(dev_signals)
+    use_dumps = dev_chunkdump_dir is not None
+    if not use_dumps and dev_signals is None:
+        raise ValueError("either dev_signals or dev_chunkdump_dir is required")
     atlas = load_atlas(Path(atlas_dir) if atlas_dir is not None else root / "pastes")
     reader = DonorReader(root)
     seeds = load_seeds(Path(seeds_path) if seeds_path is not None else None)
-    tile_list = sorted(tiles) if tiles is not None else dev_tiles(signals_dir)
+    if tiles is not None:
+        tile_list = sorted(tiles)
+    elif use_dumps:
+        tile_list = dev_dump_tiles(dev_chunkdump_dir)
+    else:
+        tile_list = dev_tiles(Path(dev_signals))
 
     rows: list[LedgerRow] = []
     for tile_x, tile_y in tile_list:
-        dev = read_dev_tile(signals_dir, tile_x, tile_y)
+        if use_dumps:
+            dev, dev_base = read_dev_tile_dumps(dev_chunkdump_dir, dev_alpha_dir, tile_x, tile_y)
+        else:
+            dev = read_dev_tile(Path(dev_signals), tile_x, tile_y)
+            dev_base = None
         for chunk in range(CHUNKS_PER_TILE):
             for channel in CHANNELS:
                 rows.append(
@@ -645,6 +775,7 @@ def build_ledger(
                         min_score=min_score,
                         seeds=seeds,
                         shortlist_cap=shortlist_cap,
+                        dev_base=dev_base,
                     )
                 )
     validate_ledger_rows(rows)
@@ -671,6 +802,7 @@ def build_ledger(
     return {
         "tiles": len(tile_list),
         "rows": len(rows),
+        "dev_source": "dumps" if use_dumps else "zarr",
         "scored": scored,
         "exact_hits": exact_hits,
         "rejected": dict(sorted(rejected.items())),
