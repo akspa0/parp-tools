@@ -1,5 +1,24 @@
 # Feature Specification: Pre-Alpha Northrend Remix Map
 
+## Amendment A5 — the unit is the assembled alpha canvas, not the identical chunk (2026-12-16)
+
+Operator: "it's literally blank and black tiles with no data. what the fuck use is this?!"
+
+Root cause of A2–A4: `discover_swaths` groups chunks with **identical** alpha signatures. That
+can only find repeated flat chunks (all-zero / all-255 blankets) — the blank/black contact sheet.
+A real brush pattern is a **shape spanning chunks**: a road enters chunk (0,0) from the left,
+continues through (0,1), curves in (1,1). Each chunk's 64×64 alpha is *different*, but assembled
+into a canvas they form a recognizable road. Matching identical chunks is structurally incapable
+of finding this.
+
+**Corrected approach**: assemble a window of chunks (e.g. 4×4) into a native-resolution alpha
+canvas per layer (4×4 × 64×64 = 256×256), then match that **canvas shape** against donor canvases
+at every position. The unit is the assembled pattern, not the identical chunk. Uniform all-zero /
+all-255 layers carry no shape and are excluded from the canvas. Texture IDs remain provenance
+only (A4); no minimap gate (A3); no resizing (A3).
+
+A2–A4 matchers are superseded as placement authorities; they remain as evidence artifacts only.
+
 ## Amendment A4 — texture IDs are provenance only; match on alpha-mask layer patterns (2026-12-16)
 
 Operator: "texture ID's only play into things if we care about the textures, but we currently are

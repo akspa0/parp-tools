@@ -120,6 +120,36 @@ gate. No resizing, no quantisation, no single hash, no zarr primary signal, no w
   `output/tmp/v319/native-swath-contact.png`. Honest limit: all candidates are one uniform generic
   paint signature, not fractal brush patterns. **Landed 2026-12-16.**
 
+## Phase 9: Amendment A5 — canvas-based alpha brush pattern matching
+
+**Goal**: replace A2–A4's identical-chunk grouping (which only found uniform blankets) with
+native-resolution assembled alpha canvases matched by shape at a constant chunk offset. Uniform
+layers excluded; no resizing, no minimap gate, no texture-ID comparison. No writer change.
+
+- [x] T039 [A5] Implement `harvester/v319/canvas_swaths.py`: `assemble_layer_canvas` (h×w chunks
+  → (h*64)×(w*64) canvas, row-interleaved, missing layers → 64×64 zeros, no resize),
+  `canvas_is_informative` (uniform rejected, graded fraction ≥ threshold), `canvas_signature`
+  (verbatim), `canvas_mae`, `canvas_mask_iou`, `canvas_phash`, `discover_canvas_windows`
+  (stride-1 sliding window with graded-count prefix-sum prefilter), `build_donor_canvas_index`
+  (exact + perceptual buckets), `query_canvas_window` (constant offset, MAE score, mass/IoU
+  shape gates). Reuses `native_swaths.py` parser/types unmodified. **Landed 2026-12-16.**
+- [x] T040 [A5] Wire `scripts/v319_canvas_swath_match.py` (`--dev-paint-dir --donor-paint-dir
+  --out --window --stride --max-mae --min-informative --max-mass-delta --min-mask-iou --top
+  --limit`) writing `canvas-swath-ledger.parquet` + `canvas-swath-summary.json` with
+  `signal_source` provenance. **Landed 2026-12-16.**
+- [x] T041 [A5] Wire `scripts/v319_canvas_swath_contact.py`: dev-vs-donor 256×256 assembled
+  canvases with per-canvas 99th-percentile contrast stretch (faint MCAL alpha is otherwise
+  invisible), score/offset/graded labels, `--min-informative` selection floor. **Landed 2026-12-16.**
+- [x] T042 [A5] Add `tests/v319/test_canvas_swaths.py`: 4×4→256×256 no-resize assembly, uniform
+  vs graded filter, synthetic brush spanning chunks, constant-offset query, A4 uniform-blanket
+  regression, sparse-MAE false-positive gate regression. **Landed 2026-12-16**: 85 tests in
+  `tests/v319` pass; ruff clean.
+- [x] T043 [A5] Bounded real run over all 466 dev native dumps vs 20 wide 3.0.1 Northrend donor
+  dumps; write [receipt](evidence/canvas-swath-discovery-2026-12-16.md): 315,016 windows scanned,
+  9,752 informative, 11 candidates after shape gates, top donors `Northrend_36_28` /
+  `Northrend_44_32` (3 each), contact sheet `output/tmp/v319/canvas-swath-contact.png` visually
+  confirmed to show aligned brush shapes (not blankets). **Landed 2026-12-16.**
+
 ## Dependencies
 
 1. Setup (T001–T003) → Foundational (T004–T006) → US1 (T007–T011) → US2 (T012–T021) → US3 (T022–T024) → Polish (T025–T027).
