@@ -103,8 +103,19 @@
 - [x] T046 Record the operator reframing and grill decisions in ADR 318: WDL is unreliable (low-res index only); terrain is made of swaths/"pastes"; rosetta paste atlas; donor residual transfer for the 1,144 blanks; normal refiner for the 271 real-terrain tiles (fill only missing chunks; `stored_frame=renderer`); swath paste as the donor matcher; flat-WDL blanks use the donor's full height anchored to the target's flat WDL value; unmatched flat-minimap blanks stay flat, no-donor-cleared-gate blanks use the best donor; paste atlas per-revision first (0.5.3, 3.0.1) then cross-era merge; query = WDL prefilter + minimap high-res match; block size 2.
 - [x] T047 Adapt `harvester/v316/pastes.py` to read `height_257`/`normal_xyz` and sample the 145 chunk vertices (`_chunk_arrays_from_dense`), add `--out` for per-revision atlases; `pytest tests/v316/test_pastes.py` 4/4, ruff clean.
 - [x] T048 Build the 0.5.3 Azeroth paste atlas: 685 tiles, 1,620 patterns, 55,604 instances, 1,003 blocks (`output/zarr/donor-archive/revisions/01M9Q6PN7KG4SZ52Q2EQY2XEXE/pastes/`).
-- [ ] T049 Build the 3.0.1 Northrend paste atlas (`output/zarr/donor-archive/revisions/01M9QRGXMW9T126DWCSXC910ZB/pastes/`).
-- [ ] T050 Merge the per-revision atlases into the cross-era rosetta paste atlas, then query it for the development map's blank tiles (WDL prefilter, minimap high-res match).
+- [x] T049 Build the 3.0.1 Northrend paste atlas: 736 tiles, 2,854 patterns, 100,811 instances, 4,736 blocks (`output/zarr/donor-archive/revisions/01M9QRGXMW9T126DWCSXC910ZB/pastes/`).
+- [x] T050 Merge the per-revision atlases into the cross-era rosetta paste atlas: 4,474 patterns, 156,415 instances, 5,739 blocks (`output/zarr/donor-archive/pastes/`). Query for the development map's blank tiles is T057.
+
+## Phase 14: Alpha-mask paste atlas — operator correction (2026-12-16)
+
+- [x] T051 Add `chunk_alpha_signature`/`alpha_key_grid` to `harvester/v316/pastes.py` (16×16×4 `alpha_256` sub-block, quantise 0.25, empty chunk skipped) + unit test.
+- [x] T052 Add `signal="mcvt"|"alpha"` to `build_paste_atlas`, `signal`/`alpha_sha256` columns, `blocks.parquet` (one row per block), `macro_blocks`/`largest_block_chunks`; `pastes-merge --atlas-dirs`; CLI `--signal`; `pytest tests/v316/test_pastes.py` 6/6, ruff clean.
+- [x] T053 Build the 0.5.3 Azeroth alpha atlas: 685 tiles, 6,915 patterns, 17,934 instances, 821 blocks, 659 macro (`output/zarr/donor-archive/pastes-alpha-0_5_3/`).
+- [x] T054 Build the 3.0.1 Northrend alpha atlas: 736 tiles, 4,634 patterns, 97,128 instances, 4,931 blocks, 2,760 macro (`output/zarr/donor-archive/pastes-alpha-3_0_1/`).
+- [x] T055 Merge into the cross-era alpha rosetta atlas: 11,514 patterns, 115,062 instances, 5,752 blocks, 3,419 macro (`output/zarr/donor-archive/pastes-alpha/`).
+- [x] T056 Render the top 16 non-full-tile macro blocks as a contact sheet (`output/tmp/v318/alpha_macro_contact.png`) via `scripts/v318_alpha_macro_contact.py`.
+- [ ] T057 Query the alpha atlas for the development map's blank tiles: match each target chunk's alpha-mask signature to donor patterns, rank donors, then apply donor residual transfer / normal refiner.
+- [ ] T058 Operator-owned: viewer verdict on the regenerated development map.
 
 ## Dependencies
 

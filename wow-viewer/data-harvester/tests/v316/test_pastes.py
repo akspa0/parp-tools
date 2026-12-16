@@ -7,7 +7,9 @@ from pathlib import Path
 import numpy as np
 
 from harvester.v316.pastes import (
+    alpha_key_grid,
     build_paste_atlas,
+    chunk_alpha_signature,
     chunk_key_grid,
     chunk_pattern_key,
     grow_blocks,
@@ -101,3 +103,65 @@ def test_chunk_key_grid_uses_mcly() -> None:
     mcly[:, :, 0] = 200
     keys_b = chunk_key_grid(mcvt, None, mcly)
     assert keys_a != keys_b
+
+
+def test_chunk_alpha_signature_is_stable_and_skips_empty() -> None:
+    alpha = np.zeros((256, 256, 4), dtype=np.float32)
+    assert chunk_alpha_signature(alpha, 0) == ""
+    alpha[0:16, 0:16, 0] = 0.5
+    key = chunk_alpha_signature(alpha, 0)
+    assert key
+    assert key == chunk_alpha_signature(alpha.copy(), 0)
+    alpha[0:16, 0:16, 0] = 0.75
+    assert chunk_alpha_signature(alpha, 0) != key
+    # A different chunk with the same paint shares the signature.
+    alpha[0:16, 16:32, 0] = 0.75
+    assert chunk_alpha_signature(alpha, 1) == chunk_alpha_signature(alpha, 0)
+    assert len(alpha_key_grid(alpha)) == 256
+
+
+def _write_alpha_tile(store, rev, map_name: str, seed: int) -> None:
+    alpha = np.zeros((256, 256, 4), dtype=np.float32)
+    # A 2x2 block of identical painted chunks gives the atlas a real paste.
+    for row in range(2):
+        for col in range(2):
+            alpha[row * 16 : (row + 1) * 16, col * 16 : (col + 1) * 16, 0] = 0.5 + 0.1 * seed
+    # A second painted chunk elsewhere, different per seed.
+    alpha[8 * 16 : 9 * 16, 8 * 16 : 9 * 16, 1] = 0.25 + 0.05 * seed
+    header, payload = frame_for(
+        "alpha_256",
+        alpha.tobytes(),
+        map_name=map_name,
+        dtype="float32",
+        shape=(256, 256, 4),
+    )
+    store.write_frame(rev, Frame(header, payload))
+
+
+def test_build_alpha_paste_atlas_groups_repeated_tiles(
+    archive_root: Path, allowed_roots: tuple[Path, ...]
+) -> None:
+    store = DonorArchiveStore(archive_root, allowed_roots=allowed_roots)
+    rev = store.open_revision("3_0_1_8303", source_fingerprint="fp")
+    _write_alpha_tile(store, rev, "MapA", seed=0)
+    _write_alpha_tile(store, rev, "MapB", seed=0)
+    _write_alpha_tile(store, rev, "MapC", seed=9)
+    store.finalize(rev)
+
+    out = archive_root / "pastes-alpha"
+    summary = build_paste_atlas(
+        archive_root,
+        rev.rev_id,
+        maps={"MapA", "MapB", "MapC"},
+        signal="alpha",
+        out=out,
+    )
+    assert summary["signal"] == "alpha"
+    assert summary["tiles"] == 3
+    assert summary["patterns"] > 0
+    assert summary["blocks"] > 0
+    assert summary["largest_block_chunks"] >= 4
+    assert (out / "patterns.parquet").exists()
+    assert (out / "instances.parquet").exists()
+    assert (out / "blocks.parquet").exists()
+    assert (out / "summary.json").exists()

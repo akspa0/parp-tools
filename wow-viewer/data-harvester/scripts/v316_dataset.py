@@ -410,6 +410,7 @@ def _cmd_pastes(args: argparse.Namespace) -> int:
         min_block_chunks=args.min_block_chunks,
         dry_run=not args.apply,
         out=args.out,
+        signal=args.signal,
     )
     _emit(summary)
     return EXIT_OK
@@ -419,11 +420,20 @@ def _cmd_pastes_merge(args: argparse.Namespace) -> int:
     from harvester.v316.pastes import merge_paste_atlases
 
     rev_ids = [r.strip() for r in args.rev_ids.split(",") if r.strip()]
+    atlas_dirs = (
+        [d.strip() for d in args.atlas_dirs.split(",") if d.strip()]
+        if args.atlas_dirs
+        else None
+    )
+    if not rev_ids and not atlas_dirs:
+        _emit({"error": "provide --rev-ids or --atlas-dirs"})
+        return EXIT_USAGE
     summary = merge_paste_atlases(
         args.archive,
         rev_ids,
         out=args.out,
         dry_run=not args.apply,
+        atlas_dirs=atlas_dirs,
     )
     _emit(summary)
     return EXIT_OK
@@ -746,6 +756,7 @@ def build_parser() -> argparse.ArgumentParser:
     pastes.add_argument("--archive", required=True)
     pastes.add_argument("--rev-id", required=True)
     pastes.add_argument("--maps", default="all")
+    pastes.add_argument("--signal", choices=("mcvt", "alpha"), default="mcvt", help="chunk signature signal (default: mcvt)")
     pastes.add_argument("--min-block-chunks", type=int, default=2)
     pastes.add_argument("--out", type=Path, default=None, help="output directory (default: <archive>/pastes)")
     pastes.add_argument("--apply", action="store_true", help="write (default: dry-run)")
@@ -753,7 +764,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     pastes_merge = sub.add_parser("pastes-merge", help="merge per-revision paste atlases into a cross-era rosetta atlas")
     pastes_merge.add_argument("--archive", required=True)
-    pastes_merge.add_argument("--rev-ids", required=True, help="comma-separated revision ids")
+    pastes_merge.add_argument("--rev-ids", default="", help="comma-separated revision ids")
+    pastes_merge.add_argument("--atlas-dirs", default=None, help="comma-separated explicit atlas directories (overrides --rev-ids)")
     pastes_merge.add_argument("--out", type=Path, default=None, help="output directory (default: <archive>/pastes)")
     pastes_merge.add_argument("--apply", action="store_true", help="write (default: dry-run)")
     pastes_merge.set_defaults(func=_cmd_pastes_merge)

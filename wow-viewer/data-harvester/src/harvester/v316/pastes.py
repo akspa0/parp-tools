@@ -29,6 +29,10 @@ from .correlate import _read_signal, _revision_build_id, _tiles_in_revision
 #: split a pattern that a designer authored once.
 MCVT_QUANT = 100.0
 RECORDS_PER_CHUNK = 145
+#: Alpha masks are quantised to 0.25 before hashing; a chunk whose alpha never
+#: exceeds 0.05 carries no paint and is skipped.
+ALPHA_QUANT = 4.0
+ALPHA_EMPTY_THRESHOLD = 0.05
 
 
 def _packed_local(index: int) -> tuple[int, int]:
@@ -75,13 +79,38 @@ def _chunk_arrays_from_dense(
             mcnr[chunk] = np.clip(np.rint(normals[gy, gx] * 127.0), -127, 127).astype(np.int8)
     return mcvt, mcnr
 
+def chunk_alpha_signature(alpha: np.ndarray, chunk: int) -> str:
+    """A stable key for one chunk's 16x16x4 alpha-mask paint.
+
+    The alpha mask is the operator's per-chunk guidance: the same painted
+    sub-block repeated across the corpus is the same paste. Empty chunks (no
+    alpha above ``ALPHA_EMPTY_THRESHOLD``) return ``""`` and are skipped.
+    """
+    field = np.asarray(alpha, dtype=np.float32)
+    if field.shape != (256, 256, 4):
+        raise ValueError(f"alpha_256 must have shape (256, 256, 4), got {field.shape}")
+    row, col = divmod(chunk, 16)
+    block = field[row * 16 : (row + 1) * 16, col * 16 : (col + 1) * 16, :]
+    if float(block.max()) < ALPHA_EMPTY_THRESHOLD:
+        return ""
+    quant = np.round(block * ALPHA_QUANT).astype(np.uint8)
+    return hashlib.sha256(quant.tobytes()).hexdigest()[:16]
+
+
+def alpha_key_grid(alpha: np.ndarray) -> list[str]:
+    """Per-chunk alpha-mask pattern keys for one tile, in MCNK order."""
+    return [chunk_alpha_signature(alpha, chunk) for chunk in range(CHUNKS_PER_TILE)]
+
+
 PATTERN_SCHEMA = pa.schema(
     [
         ("pattern_id", pa.string()),
+        ("signal", pa.string()),
         ("chunk_count", pa.int64()),
         ("tile_count", pa.int64()),
         ("mcvt_sha256", pa.string()),
         ("mcnr_sha256", pa.string()),
+        ("alpha_sha256", pa.string()),
         ("mcly_tuple", pa.list_(pa.int32())),
         ("first_address", pa.string()),
     ]
@@ -90,6 +119,7 @@ PATTERN_SCHEMA = pa.schema(
 INSTANCE_SCHEMA = pa.schema(
     [
         ("pattern_id", pa.string()),
+        ("signal", pa.string()),
         ("block_id", pa.string()),
         ("build_id", pa.string()),
         ("map", pa.string()),
@@ -99,6 +129,23 @@ INSTANCE_SCHEMA = pa.schema(
         ("block_width", pa.int32()),
         ("block_height", pa.int32()),
         ("address", pa.string()),
+    ]
+)
+
+BLOCK_SCHEMA = pa.schema(
+    [
+        ("block_id", pa.string()),
+        ("pattern_id", pa.string()),
+        ("signal", pa.string()),
+        ("build_id", pa.string()),
+        ("map", pa.string()),
+        ("tile_x", pa.int32()),
+        ("tile_y", pa.int32()),
+        ("row_min", pa.int32()),
+        ("col_min", pa.int32()),
+        ("width", pa.int32()),
+        ("height", pa.int32()),
+        ("chunk_count", pa.int32()),
     ]
 )
 
@@ -199,8 +246,17 @@ def build_paste_atlas(
     min_block_chunks: int = 2,
     dry_run: bool = False,
     out: Path | str | None = None,
+    signal: str = "mcvt",
 ) -> dict[str, Any]:
-    """Group repeated chunk patterns and grow paste blocks across the revision."""
+    """Group repeated chunk patterns and grow paste blocks across the revision.
+
+    ``signal="mcvt"`` keys on the sculpted mesh (MCVT+MCNR+MCLY); ``signal="alpha"``
+    keys on the 16x16x4 alpha-mask paint per chunk (the operator's per-chunk
+    guidance). Both write the same atlas layout; the ``signal`` column records
+    which one was used.
+    """
+    if signal not in {"mcvt", "alpha"}:
+        raise ValueError(f"signal must be 'mcvt' or 'alpha', got {signal!r}")
     root = Path(archive)
     build_id = _revision_build_id(root, rev_id)
     tiles = _tiles_in_revision(root, rev_id, maps)
@@ -208,19 +264,28 @@ def build_paste_atlas(
     pattern_instances: dict[str, list[tuple[str, int, int, int]]] = defaultdict(list)
     pattern_meta: dict[str, dict[str, Any]] = {}
     block_rows: list[dict[str, Any]] = []
+    block_summary_rows: list[dict[str, Any]] = []
 
     for map_name, tile_x, tile_y in tiles:
-        mcvt = _read_signal(root, rev_id, map_name, "mcvt", tile_x, tile_y)
-        if mcvt is None:
-            height = _read_signal(root, rev_id, map_name, "height_257", tile_x, tile_y)
-            if height is None:
+        if signal == "alpha":
+            alpha = _read_signal(root, rev_id, map_name, "alpha_256", tile_x, tile_y)
+            if alpha is None:
                 continue
-            normal = _read_signal(root, rev_id, map_name, "normal_xyz", tile_x, tile_y)
-            mcvt, mcnr = _chunk_arrays_from_dense(height, normal)
+            keys = alpha_key_grid(alpha)
+            mcly = _read_signal(root, rev_id, map_name, "mcly_layer_mask", tile_x, tile_y)
+            mcvt = mcnr = None
         else:
-            mcnr = _read_signal(root, rev_id, map_name, "mcnr", tile_x, tile_y)
-        mcly = _read_signal(root, rev_id, map_name, "mcly_texture_ids", tile_x, tile_y)
-        keys = chunk_key_grid(mcvt, mcnr, mcly)
+            mcvt = _read_signal(root, rev_id, map_name, "mcvt", tile_x, tile_y)
+            if mcvt is None:
+                height = _read_signal(root, rev_id, map_name, "height_257", tile_x, tile_y)
+                if height is None:
+                    continue
+                normal = _read_signal(root, rev_id, map_name, "normal_xyz", tile_x, tile_y)
+                mcvt, mcnr = _chunk_arrays_from_dense(height, normal)
+            else:
+                mcnr = _read_signal(root, rev_id, map_name, "mcnr", tile_x, tile_y)
+            mcly = _read_signal(root, rev_id, map_name, "mcly_texture_ids", tile_x, tile_y)
+            keys = chunk_key_grid(mcvt, mcnr, mcly)
 
         for chunk, key in enumerate(keys):
             if not key:
@@ -228,25 +293,42 @@ def build_paste_atlas(
             pattern_instances[key].append((map_name, tile_x, tile_y, chunk))
             if key not in pattern_meta:
                 row, col = divmod(chunk, 16)
-                pattern_meta[key] = {
-                    "mcvt_sha256": hashlib.sha256(
-                        np.round(np.asarray(mcvt[chunk], dtype=np.float64) * MCVT_QUANT)
-                        .astype(np.int32)
-                        .tobytes()
-                    ).hexdigest(),
-                    "mcnr_sha256": (
-                        hashlib.sha256(
-                            np.asarray(mcnr[chunk], dtype=np.uint8).tobytes()
-                        ).hexdigest()
-                        if mcnr is not None
-                        else ""
-                    ),
-                    "mcly_tuple": (
-                        [int(v) for v in np.asarray(mcly[row, col]).reshape(-1)]
-                        if mcly is not None
-                        else []
-                    ),
-                }
+                if signal == "alpha":
+                    block = np.asarray(alpha, dtype=np.float32)[
+                        row * 16 : (row + 1) * 16, col * 16 : (col + 1) * 16, :
+                    ]
+                    quant = np.round(block * ALPHA_QUANT).astype(np.uint8)
+                    pattern_meta[key] = {
+                        "mcvt_sha256": "",
+                        "mcnr_sha256": "",
+                        "alpha_sha256": hashlib.sha256(quant.tobytes()).hexdigest(),
+                        "mcly_tuple": (
+                            [int(v) for v in np.asarray(mcly[row, col]).reshape(-1)]
+                            if mcly is not None
+                            else []
+                        ),
+                    }
+                else:
+                    pattern_meta[key] = {
+                        "mcvt_sha256": hashlib.sha256(
+                            np.round(np.asarray(mcvt[chunk], dtype=np.float64) * MCVT_QUANT)
+                            .astype(np.int32)
+                            .tobytes()
+                        ).hexdigest(),
+                        "mcnr_sha256": (
+                            hashlib.sha256(
+                                np.asarray(mcnr[chunk], dtype=np.uint8).tobytes()
+                            ).hexdigest()
+                            if mcnr is not None
+                            else ""
+                        ),
+                        "alpha_sha256": "",
+                        "mcly_tuple": (
+                            [int(v) for v in np.asarray(mcly[row, col]).reshape(-1)]
+                            if mcly is not None
+                            else []
+                        ),
+                    }
 
         for block in grow_blocks(keys, min_block_chunks):
             block_id = hashlib.sha256(
@@ -256,10 +338,27 @@ def build_paste_atlas(
                     f"{block['width']}x{block['height']}"
                 ).encode()
             ).hexdigest()[:16]
+            block_summary_rows.append(
+                {
+                    "block_id": block_id,
+                    "pattern_id": block["pattern_id"],
+                    "signal": signal,
+                    "build_id": build_id,
+                    "map": map_name,
+                    "tile_x": tile_x,
+                    "tile_y": tile_y,
+                    "row_min": block["row_min"],
+                    "col_min": block["col_min"],
+                    "width": block["width"],
+                    "height": block["height"],
+                    "chunk_count": len(block["chunks"]),
+                }
+            )
             for chunk in block["chunks"]:
                 block_rows.append(
                     {
                         "pattern_id": block["pattern_id"],
+                        "signal": signal,
                         "block_id": block_id,
                         "build_id": build_id,
                         "map": map_name,
@@ -268,7 +367,7 @@ def build_paste_atlas(
                         "chunk": chunk,
                         "block_width": block["width"],
                         "block_height": block["height"],
-                        "address": f"{build_id}/{map_name}/{tile_x}_{tile_y}/{chunk}/mcvt",
+                        "address": f"{build_id}/{map_name}/{tile_x}_{tile_y}/{chunk}/{signal}",
                     }
                 )
 
@@ -281,23 +380,31 @@ def build_paste_atlas(
         pattern_rows.append(
             {
                 "pattern_id": key,
+                "signal": signal,
                 "chunk_count": len(instances),
                 "tile_count": len({(m, x, y) for m, x, y, _ in instances}),
                 "mcvt_sha256": meta["mcvt_sha256"],
                 "mcnr_sha256": meta["mcnr_sha256"],
+                "alpha_sha256": meta["alpha_sha256"],
                 "mcly_tuple": meta["mcly_tuple"],
-                "first_address": f"{build_id}/{first[0]}/{first[1]}_{first[2]}/{first[3]}/mcvt",
+                "first_address": f"{build_id}/{first[0]}/{first[1]}_{first[2]}/{first[3]}/{signal}",
             }
         )
     pattern_rows.sort(key=lambda row: (-row["chunk_count"], row["pattern_id"]))
+    block_summary_rows.sort(key=lambda row: (-row["chunk_count"], row["block_id"]))
 
     summary = {
         "rev_id": rev_id,
         "build_id": build_id,
+        "signal": signal,
         "tiles": len(tiles),
         "patterns": len(pattern_rows),
         "instances": sum(row["chunk_count"] for row in pattern_rows),
         "blocks": len({row["block_id"] for row in block_rows}),
+        "macro_blocks": sum(1 for row in block_summary_rows if row["chunk_count"] >= 4),
+        "largest_block_chunks": max(
+            (row["chunk_count"] for row in block_summary_rows), default=0
+        ),
         "schema_version": SCHEMA_VERSION,
         "dry_run": dry_run,
     }
@@ -305,6 +412,7 @@ def build_paste_atlas(
         out_dir = Path(out) if out is not None else root / "pastes"
         _write_parquet(out_dir / "patterns.parquet", pattern_rows, PATTERN_SCHEMA)
         _write_parquet(out_dir / "instances.parquet", block_rows, INSTANCE_SCHEMA)
+        _write_parquet(out_dir / "blocks.parquet", block_summary_rows, BLOCK_SCHEMA)
         (out_dir / "summary.json").write_text(
             json.dumps(summary, indent=2), encoding="utf-8"
         )
@@ -317,39 +425,61 @@ def merge_paste_atlases(
     *,
     out: Path | str | None = None,
     dry_run: bool = False,
+    atlas_dirs: list[Path | str] | None = None,
 ) -> dict[str, Any]:
     """Merge per-revision paste atlases into one cross-era rosetta atlas.
 
-    A pattern is keyed by its MCVT+MCNR+MCLY signature, so the same paste authored
-    in two eras collapses to one pattern with instances in both. The block id is
-    keyed by pattern + map + tile + block rect (not build), so the same paste block
-    across eras also collapses.
+    A pattern is keyed by its signal signature, so the same paste authored in two
+    eras collapses to one pattern with instances in both. The block id is keyed by
+    pattern + map + tile + block rect (not build), so the same paste block across
+    eras also collapses. ``atlas_dirs`` reads explicit per-revision atlas folders
+    (e.g. ``pastes-alpha-0_5_3``) instead of ``revisions/<rev>/pastes``.
     """
     root = Path(archive)
     pattern_rows: dict[str, dict[str, Any]] = {}
     instance_rows: list[dict[str, Any]] = []
-    for rev_id in rev_ids:
-        rev_dir = root / "revisions" / rev_id / "pastes"
+    block_rows: dict[str, dict[str, Any]] = {}
+    if atlas_dirs is not None:
+        dirs = [Path(d) for d in atlas_dirs]
+    else:
+        dirs = [root / "revisions" / rev_id / "pastes" for rev_id in rev_ids]
+    for rev_dir in dirs:
         patterns_path = rev_dir / "patterns.parquet"
         instances_path = rev_dir / "instances.parquet"
         if not patterns_path.exists() or not instances_path.exists():
             continue
         for row in pq.read_table(patterns_path).to_pylist():
+            row.setdefault("signal", "mcvt")
+            row.setdefault("alpha_sha256", "")
             key = row["pattern_id"]
             if key in pattern_rows:
                 pattern_rows[key]["chunk_count"] += row["chunk_count"]
                 pattern_rows[key]["tile_count"] += row["tile_count"]
             else:
                 pattern_rows[key] = dict(row)
-        instance_rows.extend(pq.read_table(instances_path).to_pylist())
+        for row in pq.read_table(instances_path).to_pylist():
+            row.setdefault("signal", "mcvt")
+            instance_rows.append(row)
+        blocks_path = rev_dir / "blocks.parquet"
+        if blocks_path.exists():
+            for row in pq.read_table(blocks_path).to_pylist():
+                row.setdefault("signal", "mcvt")
+                block_rows.setdefault(row["block_id"], dict(row))
     merged_patterns = sorted(
         pattern_rows.values(), key=lambda row: (-row["chunk_count"], row["pattern_id"])
+    )
+    merged_blocks = sorted(
+        block_rows.values(), key=lambda row: (-row["chunk_count"], row["block_id"])
     )
     summary = {
         "rev_ids": list(rev_ids),
         "patterns": len(merged_patterns),
         "instances": sum(row["chunk_count"] for row in merged_patterns),
         "blocks": len({row["block_id"] for row in instance_rows}),
+        "macro_blocks": sum(1 for row in merged_blocks if row["chunk_count"] >= 4),
+        "largest_block_chunks": max(
+            (row["chunk_count"] for row in merged_blocks), default=0
+        ),
         "schema_version": SCHEMA_VERSION,
         "dry_run": dry_run,
     }
@@ -357,6 +487,7 @@ def merge_paste_atlases(
         out_dir = Path(out) if out is not None else root / "pastes"
         _write_parquet(out_dir / "patterns.parquet", merged_patterns, PATTERN_SCHEMA)
         _write_parquet(out_dir / "instances.parquet", instance_rows, INSTANCE_SCHEMA)
+        _write_parquet(out_dir / "blocks.parquet", merged_blocks, BLOCK_SCHEMA)
         (out_dir / "summary.json").write_text(
             json.dumps(summary, indent=2), encoding="utf-8"
         )
