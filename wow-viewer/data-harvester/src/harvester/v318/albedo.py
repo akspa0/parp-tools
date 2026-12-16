@@ -78,7 +78,16 @@ def divide_albedo(
             dtype=np.float32,
         ) / 255.0
     safe = np.maximum(a, floor)
-    shade = np.clip(m / safe, 0.0, 1.0)
+    ratio = m / safe
+    # The minimap carries its own exposure/gain, so the raw quotient is not in
+    # [0,1] (on real tiles it saturates at 1.0 and loses all relief). Normalise
+    # by the 2nd..98th percentile so the hillshade keeps its relative variation
+    # and lands in a usable range for the photometric solver.
+    lo, hi = np.percentile(ratio, (2.0, 98.0))
+    if hi - lo > 1e-6:
+        shade = (ratio - lo) / (hi - lo)
+    else:
+        shade = np.full_like(ratio, 0.5)
     if smooth_sigma > 0:
         from scipy.ndimage import gaussian_filter
         shade = gaussian_filter(shade, sigma=smooth_sigma)

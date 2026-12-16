@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from harvester.v318.albedo import divide_albedo, mccv_luma_from_npy
 from harvester.v318.inversion import clean_minimap_luma, infer_lighting, invert_shading
 
 
@@ -24,6 +25,8 @@ def main() -> int:
                         help="tile-inventory-all.json with wdlOuter17/wdlInner16")
     parser.add_argument("--tile", required=True, help="x_y")
     parser.add_argument("--object-mask", type=Path, default=None)
+    parser.add_argument("--mccv", type=Path, default=None,
+                        help="257x257 MCCV RGB dump from 'inspect adt mccv-dump'; albedo is divided out")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--iterations", type=int, default=300)
     parser.add_argument("--tv-weight", type=float, default=0.002)
@@ -53,6 +56,12 @@ def main() -> int:
     if args.object_mask is not None and args.object_mask.exists():
         obj = np.asarray(Image.open(args.object_mask).convert("L")) > 127
     target = clean_minimap_luma(rgb, object_mask=obj)
+    albedo_status = "none"
+    if args.mccv is not None:
+        mccv = mccv_luma_from_npy(args.mccv)
+        if mccv is not None:
+            target = divide_albedo(target, mccv)
+            albedo_status = "mccv"
     az, el = args.azimuth, args.elevation
     if args.infer_lighting:
         choice = infer_lighting(
@@ -71,6 +80,7 @@ def main() -> int:
         "converged": result.converged,
         "iterations": result.iterations,
         "lighting": result.lighting,
+        "albedo_status": albedo_status,
     }
     if args.apply:
         args.out.parent.mkdir(parents=True, exist_ok=True)
