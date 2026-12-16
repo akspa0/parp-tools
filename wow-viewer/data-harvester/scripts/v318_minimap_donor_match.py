@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -20,6 +21,10 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from harvester.v316.correlate import _read_signal  # noqa: E402
 
 TILE_RE = re.compile(r"(\w+)_(\d+)_(\d+)\.png$")
 
@@ -70,6 +75,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--minimap-dir", type=Path, required=True)
     parser.add_argument("--donor-dirs", required=True, help="comma-separated donor minimap dirs")
+    parser.add_argument("--zarr-archive", type=Path, default=None)
+    parser.add_argument("--zarr-rev-ids", default="", help="comma-separated revision ids with minimap_rgb")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--size", type=int, default=32)
     parser.add_argument("--top", type=int, default=3)
@@ -97,6 +104,48 @@ def main() -> int:
             loaded = load(path, args.size)
             if loaded is not None:
                 donor[(map_name, int(match.group(2)), int(match.group(3)))] = loaded[1]
+    # Additional donor coverage from the zarr archives (e.g. 0.5.3 minimap_rgb).
+    if args.zarr_archive is not None and args.zarr_rev_ids:
+        archive = args.zarr_archive.resolve()
+        for rev_id in [r.strip() for r in args.zarr_rev_ids.split(",") if r.strip()]:
+            signals_root = archive / "revisions" / rev_id / "signals"
+            if not signals_root.exists():
+                continue
+            for map_dir in sorted(signals_root.iterdir()):
+                if not map_dir.is_dir():
+                    continue
+                kind_dir = map_dir / "minimap_rgb" / "c"
+                if not kind_dir.exists():
+                    continue
+                for y_dir in kind_dir.iterdir():
+                    if not y_dir.is_dir() or not y_dir.name.isdigit():
+                        continue
+                    for x_dir in y_dir.iterdir():
+                        if not x_dir.is_dir() or not x_dir.name.isdigit():
+                            continue
+                        tile_x, tile_y = int(x_dir.name), int(y_dir.name)
+                        signal = _read_signal(
+                            archive, rev_id, map_dir.name, "minimap_rgb", tile_x, tile_y
+                        )
+                        if signal is None:
+                            continue
+                        image = np.asarray(signal, dtype=np.float32)
+                        if image.mean() < 20 or image.std() < 15:
+                            continue
+                        if len(np.unique(image.reshape(-1, 3), axis=0)) < 64:
+                            continue
+                        small = np.asarray(
+                            Image.fromarray(image.astype(np.uint8)).resize(
+                                (args.size, args.size)
+                            ),
+                            dtype=np.float32,
+                        )
+                        flat = small.reshape(-1).astype(np.float64)
+                        flat = flat - flat.mean()
+                        norm = np.linalg.norm(flat)
+                        if norm <= 0:
+                            continue
+                        donor[(f"{map_dir.name}@{rev_id[:8]}", tile_x, tile_y)] = flat / norm
     print(f"donor minimaps usable: {len(donor)}")
     donor_keys = list(donor.keys())
     matrix = np.stack([donor[key] for key in donor_keys])

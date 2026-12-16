@@ -49,8 +49,14 @@ terrain transfer (no chunk matching, no approximation).
 | Command | Exit | Result |
 |---|---:|---|
 | `uv run python scripts/v318_minimap_donor_match.py --minimap-dir ../output/tmp/v317-real/minimaps-fixed --donor-dirs .../Azeroth,.../Kalimdor,.../Northrend --out ../output/tmp/v318/minimap-donor --size 32 --top 3 --min-corr 0.8` | 0 | 1,284 dev / 1,564 donor usable; 105 strong matches; 4 regions |
-| `uv run python ../output/tmp/v318/probe_match_crossref.py` | 0 | 85 blank / 20 real among the strong matches |
+| `... --zarr-archive ../output/zarr/donor-archive --zarr-rev-ids 01M9Q6PN7KG4SZ52Q2EQY2XEXE` | 0 | donor pool 2,753 (adds the 0.5.3 zarr `minimap_rgb` maps); **170 strong matches**; new regions Azeroth@0.5.3 +33,−50 ×5 (61_1..62_2) and Azeroth@0.5.3 −7,−29 ×2 (22_28, 27_14) |
+| `uv run python ../output/tmp/v318/probe_match_crossref.py` | 0 | 85 blank / 20 real among the first-pass strong matches |
+| `uv run python scripts/v318_match_atlas.py --matches ... --pairing ... --out ../output/tmp/v318/atlas --min-corr 0.8` | 0 | `development_match_atlas.png` + per-donor used atlases |
 | visual check `development_36_43.png` vs `Northrend_29_24.png` | — | same image |
+
+Atlas: `output/tmp/v318/atlas/development_match_atlas.png` — green = 3.3.5 Azeroth donor,
+orange = 3.3.5 Kalimdor, blue = 3.3.5 Northrend, magenta = 0.5.3 zarr donors, gray = unmatched
+real-terrain, dark gray = unmatched blank.
 
 ## Honest limits
 
