@@ -119,7 +119,7 @@ internal static class TerrainWeakSignalPatchCommand
 
         try
         {
-            using var cat = new NativeMpqService();
+            using var cat = new MpqArchiveCatalog();
             cat.LoadArchives([clientRoot]);
 
             byte[]? wdt = cat.ReadFile($"World\\Maps\\{mapName}\\{mapName}.wdt");

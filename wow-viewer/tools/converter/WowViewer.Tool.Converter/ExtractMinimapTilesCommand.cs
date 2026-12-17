@@ -26,7 +26,7 @@ internal static class ExtractMinimapTilesCommand
         }
 
         Directory.CreateDirectory(outputDir);
-        using NativeMpqService catalog = new();
+        using IArchiveCatalog catalog = new MpqArchiveCatalog();
         catalog.LoadArchives([clientRoot]);
 
         byte[]? wdtBytes = catalog.ReadFile($"World\\Maps\\{map}\\{map}.wdt");
@@ -129,7 +129,7 @@ internal static class ExtractMinimapTilesCommand
     private static byte[]? Resolve(
         string[] plainCandidates,
         Md5TranslateIndex? md5Index,
-        NativeMpqService catalog,
+        IArchiveCatalog catalog,
         out string? resolvedPath)
     {
         resolvedPath = null;

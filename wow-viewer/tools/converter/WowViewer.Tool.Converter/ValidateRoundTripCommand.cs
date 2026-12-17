@@ -34,7 +34,7 @@ internal static class ValidateRoundTripCommand
         Console.WriteLine($"  client: {clientRoot}");
         var sw = Stopwatch.StartNew();
 
-        using var catalog = new NativeMpqService();
+        using var catalog = new MpqArchiveCatalog();
         catalog.LoadArchives([clientRoot]);
 
         if (mode.Equals("alpha", StringComparison.OrdinalIgnoreCase))
@@ -46,7 +46,7 @@ internal static class ValidateRoundTripCommand
     }
 
     // Alpha WDT → LK ADTs → Alpha WDT, compare Alpha vs Alpha
-    static void RunAlphaRoundTrip(NativeMpqService catalog, string mapName, int? limit, bool verbose, float hEps, float aEps)
+    static void RunAlphaRoundTrip(IArchiveCatalog catalog, string mapName, int? limit, bool verbose, float hEps, float aEps)
     {
         byte[]? wdtBytes = catalog.ReadFile($"World\\Maps\\{mapName}\\{mapName}.wdt");
         if (wdtBytes is null || !AlphaWdtReader.IsAlphaWdt(wdtBytes))
@@ -111,7 +111,7 @@ internal static class ValidateRoundTripCommand
     }
 
     // LK ADTs (from MPQ) → Alpha WDT → LK ADTs, compare LK vs LK
-    static void RunLkRoundTrip(NativeMpqService catalog, string mapName, int? limit, bool verbose, float hEps, float aEps)
+    static void RunLkRoundTrip(IArchiveCatalog catalog, string mapName, int? limit, bool verbose, float hEps, float aEps)
     {
         int ok = 0, fail = 0, skip = 0, done = 0;
         float gMaxH = 0, gMaxA = 0;

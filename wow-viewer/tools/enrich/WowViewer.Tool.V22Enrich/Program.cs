@@ -99,7 +99,7 @@ static class Program
         }
 
         // ── 2. Open MPQ archives from client root ─────────
-        using var catalog = new NativeMpqService();
+        using IArchiveCatalog catalog = new MpqArchiveCatalog();
         catalog.LoadArchives([clientRoot]);
         var internalListfilePaths = new HashSet<string>(
             catalog.ExtractInternalListfiles().Select(NormalizeVirtualPath),

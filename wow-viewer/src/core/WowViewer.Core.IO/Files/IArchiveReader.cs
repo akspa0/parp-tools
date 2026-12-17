@@ -1,5 +1,10 @@
 namespace WowViewer.Core.IO.Files;
 
+/// <summary>
+/// Epic 320 contract: <c>specs/320-epic-archive-layer-consolidation/contracts/archive-catalog.md</c>.
+/// Frozen for the viewer; additive changes only. <see cref="MpqArchiveCatalog"/> is the single MPQ
+/// implementation; <see cref="CascArchiveCatalog"/> is the CASC implementation.
+/// </summary>
 public interface IArchiveReader
 {
     bool FileExists(string virtualPath);

@@ -309,14 +309,14 @@ internal static class DevelopmentChunkStitchSupport
         if (needsArchive && (options.Archive is null || options.ChunkdumpDir is null))
             throw new InvalidDataException("--archive and --chunkdump-dir are required for chunk-stitch tiles");
 
-        var catalogs = new List<NativeMpqService>();
+        var catalogs = new List<IArchiveCatalog>();
         try
         {
             if (needsMpq)
             {
                 foreach (string root in options.ClientRoots)
                 {
-                    var catalog = new NativeMpqService();
+                    var catalog = new MpqArchiveCatalog();
                     catalog.LoadArchives([root]);
                     catalogs.Add(catalog);
                 }
@@ -387,7 +387,7 @@ internal static class DevelopmentChunkStitchSupport
         }
         finally
         {
-            foreach (NativeMpqService catalog in catalogs)
+            foreach (IArchiveCatalog catalog in catalogs)
                 catalog.Dispose();
         }
     }
@@ -395,7 +395,7 @@ internal static class DevelopmentChunkStitchSupport
     // -- byte-copy fast path ----------------------------------------------------
 
     private static TileResult WriteByteCopyTile(
-        IReadOnlyList<NativeMpqService> catalogs, PlanTile tile, string mapName, string adtDir)
+        IReadOnlyList<IArchiveCatalog> catalogs, PlanTile tile, string mapName, string adtDir)
     {
         PlanDonor donor = tile.Donor!;
         string output = Path.Combine(adtDir, $"{mapName}_{tile.TileX}_{tile.TileY}.adt");
@@ -406,7 +406,7 @@ internal static class DevelopmentChunkStitchSupport
         ];
 
         byte[]? bytes = null;
-        foreach (NativeMpqService catalog in catalogs)
+        foreach (IArchiveCatalog catalog in catalogs)
         {
             foreach (string candidate in candidates)
             {
@@ -437,8 +437,8 @@ internal static class DevelopmentChunkStitchSupport
         try
         {
             Directory.CreateDirectory(adtDir);
-            byte[] relocated = RelocateMcnkPositions(bytes, tile.TileX, tile.TileY);
-            File.WriteAllBytes(output, relocated);
+            byte[] relocated = LkAdtWriter.BuildBytePreserving(bytes, tile.TileX, tile.TileY);
+            LkAdtWriter.WriteBytePreserving(output, relocated);
             return new TileResult(tile.TileX, tile.TileY, tile.Mode, "written", null,
                 relocated.Length, Sha256(relocated), true, []);
         }
@@ -450,46 +450,11 @@ internal static class DevelopmentChunkStitchSupport
 
     /// <summary>
     /// ADR 319: rewrite every MCNK header's PosX/PosY (0x68/0x6C) to the target tile's world
-    /// position. Chunk tokens are stored reversed in these files (KNCM = MCNK); the 4-byte
-    /// chunk size follows the token, then the 0x80-byte header. PosZ (0x70) and IndexX/IndexY
-    /// (0x04/0x08) are untouched. Returns a copy; the input is never mutated.
+    /// position. Delegates to <see cref="LkAdtWriter.RelocateMcnkPositions"/> (Epic 322 T002);
+    /// the algorithm and output bytes are unchanged.
     /// </summary>
     internal static byte[] RelocateMcnkPositions(byte[] adt, int targetTileX, int targetTileY)
-    {
-        const float mapOrigin = 17066.6666667f;
-        const float tileSize = 533.3333333f;
-        const float chunkSize = 33.3333333f;
-        const int headerSize = 0x80;
-
-        byte[] result = new byte[adt.Length];
-        Buffer.BlockCopy(adt, 0, result, 0, adt.Length);
-        ReadOnlySpan<byte> token = "KNCM"u8;
-        int patched = 0;
-        int search = 0;
-        while (search + token.Length + 4 + headerSize <= result.Length)
-        {
-            int at = result.AsSpan(search).IndexOf(token);
-            if (at < 0) break;
-            at += search;
-            int header = at + token.Length + 4; // token + chunk size
-            int flags = BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(header));
-            _ = flags; // header presence check only; flags are not modified
-            int indexX = BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(header + 0x04));
-            int indexY = BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(header + 0x08));
-            if ((uint)indexX < 16 && (uint)indexY < 16)
-            {
-                float posX = mapOrigin - (targetTileY * tileSize) - (indexY * chunkSize);
-                float posY = mapOrigin - (targetTileX * tileSize) - (indexX * chunkSize);
-                BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(header + 0x68), posX);
-                BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(header + 0x6C), posY);
-                patched++;
-            }
-            search = header + headerSize;
-        }
-        if (patched != 256)
-            throw new InvalidDataException($"MCNK relocation patched {patched} chunks, expected 256");
-        return result;
-    }
+        => LkAdtWriter.RelocateMcnkPositions(adt, targetTileX, targetTileY);
 
     private static IEnumerable<RemixStitchManifest.ManifestRow> ByteCopyChunkRows(
         PlanTile tile, TileResult result)
@@ -671,8 +636,9 @@ internal static class DevelopmentChunkStitchSupport
                 TextureNames = textureNames,
                 Chunks = chunks,
             };
-            byte[] outputBytes = RelocateMcnkPositions(LkAdtWriter.Build(adt), tile.TileX, tile.TileY);
-            File.WriteAllBytes(output, outputBytes);
+            byte[] outputBytes = LkAdtWriter.BuildBytePreserving(
+                LkAdtWriter.Build(adt), tile.TileX, tile.TileY);
+            LkAdtWriter.WriteBytePreserving(output, outputBytes);
 
             StructuralValidationResult validation = AdtStructuralValidator.Validate(
                 outputBytes, outputBytes, $"{mapName}_{tile.TileX}_{tile.TileY}");

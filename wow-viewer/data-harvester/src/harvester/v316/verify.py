@@ -18,6 +18,7 @@ recorded absent with that reason. Nothing is zero-filled.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import struct
 from collections.abc import Iterable
@@ -429,13 +430,27 @@ def check_mcvt_wdl_anchors(
     return None
 
 
+def _revision_state(root: Path, rev_id: str) -> str:
+    """Return the revision's recorded state, or ``"missing"`` when unreadable."""
+    meta_path = root / "revisions" / rev_id / "zarr.json"
+    if not meta_path.exists():
+        return "missing"
+    try:
+        payload = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return "unreadable"
+    return str((payload.get("attributes") or {}).get("state", "missing"))
+
+
 def verify_archive(
     archive_root: Path | str, rev_id: str, *, sample: int | None = None
 ) -> dict[str, Any]:
     """Re-read stored objects and recompute their digests (``verify`` verb).
 
     This never opens a client source file: it reads only the archive's own
-    catalog, arrays and presence grids.
+    catalog, arrays and presence grids. An incomplete revision (no
+    ``COMPLETE.json`` or ``state != complete``) is caught before any object is
+    read, so a staging revision can never verify as ok.
     """
     from .plainfile import PlainZarrArray
 
@@ -443,6 +458,23 @@ def verify_archive(
     catalog_path = root / "catalog.parquet"
     if not catalog_path.exists():
         raise FileNotFoundError(f"no catalog.parquet under {root}")
+    rev_dir = root / "revisions" / rev_id
+    state = _revision_state(root, rev_id)
+    if not (rev_dir / "COMPLETE.json").exists() or state != "complete":
+        return {
+            "rev_id": rev_id,
+            "checked": 0,
+            "failures": [
+                {
+                    "address": rev_id,
+                    "check": "revision_state",
+                    "expected": "complete",
+                    "actual": state if (rev_dir / "COMPLETE.json").exists() else "incomplete",
+                }
+            ],
+            "ok": False,
+            "source_reads": 0,
+        }
     rows = [
         r
         for r in pq.read_table(catalog_path).to_pylist()
@@ -520,32 +552,43 @@ def verify_archive(
                     }
                 )
             continue
-        array = PlainZarrArray(signals / row["kind"])
-        if spec.is_chunk_level:
-            index = (int(row["tile_y"]), int(row["tile_x"]), int(row["chunk"]))
-        else:
-            index = (int(row["tile_y"]), int(row["tile_x"]))
-        values = array.read_prefix(index)
-        digest = hashlib.sha256(np.ascontiguousarray(values).tobytes()).hexdigest()
-        if digest != row["payload_sha256"]:
+        address = (
+            f"{row['map']}/{row['tile_x']}_{row['tile_y']}/{row['chunk']}/{row['kind']}"
+        )
+        try:
+            array = PlainZarrArray(signals / row["kind"])
+            if spec.is_chunk_level:
+                index = (int(row["tile_y"]), int(row["tile_x"]), int(row["chunk"]))
+            else:
+                index = (int(row["tile_y"]), int(row["tile_x"]))
+            values = array.read_prefix(index)
+            digest = hashlib.sha256(np.ascontiguousarray(values).tobytes()).hexdigest()
+            if digest != row["payload_sha256"]:
+                failures.append(
+                    {
+                        "address": address,
+                        "check": "payload_sha256",
+                        "expected": row["payload_sha256"],
+                        "actual": digest,
+                    }
+                )
+            presence = PlainZarrArray(signals / f"present_{row['kind']}")
+            if int(presence.read(index)) != 1:
+                failures.append(
+                    {
+                        "address": address,
+                        "check": "presence",
+                        "expected": 1,
+                        "actual": int(presence.read(index)),
+                    }
+                )
+        except Exception as exc:  # verify reports a corrupt chunk, never crashes
             failures.append(
                 {
-                    "address": f"{row['map']}/{row['tile_x']}_{row['tile_y']}/"
-                    f"{row['chunk']}/{row['kind']}",
-                    "check": "payload_sha256",
-                    "expected": row["payload_sha256"],
-                    "actual": digest,
-                }
-            )
-        presence = PlainZarrArray(signals / f"present_{row['kind']}")
-        if int(presence.read(index)) != 1:
-            failures.append(
-                {
-                    "address": f"{row['map']}/{row['tile_x']}_{row['tile_y']}/"
-                    f"{row['chunk']}/{row['kind']}",
-                    "check": "presence",
-                    "expected": 1,
-                    "actual": int(presence.read(index)),
+                    "address": address,
+                    "check": "read_error",
+                    "expected": "readable",
+                    "actual": f"{type(exc).__name__}: {exc}",
                 }
             )
     return {

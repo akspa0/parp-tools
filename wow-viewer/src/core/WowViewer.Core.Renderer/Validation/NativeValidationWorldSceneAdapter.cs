@@ -166,7 +166,7 @@ public sealed class NativeValidationWorldSceneAdapter : IValidationWorldSceneAda
         _archiveSession = ArchiveCatalogSessionCache.GetOrCreate(
             [clientRoot],
             new ArchiveCatalogBootstrapOptions(),
-            new NativeMpqServiceFactory());
+            new MpqArchiveCatalogFactory());
 
         return _archiveSession;
     }

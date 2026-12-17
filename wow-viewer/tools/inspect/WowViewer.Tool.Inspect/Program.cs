@@ -1739,7 +1739,7 @@ static void RunMapInspect(string[] args)
 	// shipped WDT is to extract it by hand first, which is why WMO-only maps went unmeasured.
 	if (!string.IsNullOrWhiteSpace(archiveRoot))
 	{
-		using var catalog = new NativeMpqService();
+		using var catalog = new MpqArchiveCatalog();
 		catalog.LoadArchives([archiveRoot]);
 
 		string[] targets = string.IsNullOrWhiteSpace(virtualPath)
@@ -8018,7 +8018,7 @@ static void RunRosettaGenerate(string[] args)
 		}
 	}
 
-	using var catalog = new NativeMpqService();
+	using var catalog = new MpqArchiveCatalog();
 	catalog.LoadArchives([clientRoot]);
 
 	string? listfilePath = GetOption(args, "--listfile", "-l") ?? TryFindDefaultListfilePath();
@@ -8031,8 +8031,7 @@ static void RunRosettaGenerate(string[] args)
 		catch { }
 	}
 
-	IReadOnlyList<string> known = catalog.ListFiles("*")
-		.Concat(catalog.GetAllKnownFiles())
+	IReadOnlyList<string> known = catalog.GetAllKnownFiles()
 		.Select(static p => p.Replace('/', '\\').Trim())
 		.Where(catalog.FileExists)
 		.Distinct(StringComparer.OrdinalIgnoreCase)
@@ -9307,7 +9306,7 @@ static void RunRosettaSynthesizeCompanions(string[] args)
 /// no usable texture at all.
 /// </summary>
 static string? ResolveGroundTexture(
-	NativeMpqService catalog, IReadOnlyList<string> known, string? requested, out string origin)
+	IArchiveCatalog catalog, IReadOnlyList<string> known, string? requested, out string origin)
 {
 	if (!string.IsNullOrWhiteSpace(requested))
 	{

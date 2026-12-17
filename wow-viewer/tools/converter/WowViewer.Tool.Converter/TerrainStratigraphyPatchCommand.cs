@@ -32,7 +32,7 @@ internal static class TerrainStratigraphyPatchCommand
         string outputMapDir = Path.Combine(outputDir, "World", "Maps", mapName);
         Directory.CreateDirectory(outputMapDir);
 
-        using var cat = new NativeMpqService();
+        using var cat = new MpqArchiveCatalog();
         cat.LoadArchives([clientRoot]);
 
         int patchedCount = 0;

@@ -27,7 +27,7 @@ internal static class TerrainStratigraphyScanCommand
 
         Directory.CreateDirectory(outputDir);
 
-        using var cat = new NativeMpqService();
+        using var cat = new MpqArchiveCatalog();
         cat.LoadArchives([clientRoot]);
 
         var scannedTiles = new List<StratigraphyTileAnalysis>();

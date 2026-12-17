@@ -11,6 +11,8 @@ namespace WowViewer.Core.IO.Maps;
 /// Supported codecs: a little-endian <c>bytes</c> codec followed by an optional
 /// <c>zstd</c> (default) or <c>gzip</c> compression codec; no compression is also
 /// accepted.
+/// Contract: <c>wow-viewer/specs/323-epic-harvest-path-consolidation/contracts/zarr-address.md</c>
+/// (the zarr v3 layout; the Python mirror is <c>harvester/v316/plainfile.py</c>).
 /// </summary>
 public sealed class DonorZarrArray
 {

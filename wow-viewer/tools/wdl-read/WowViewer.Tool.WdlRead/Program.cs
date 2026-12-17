@@ -7,7 +7,7 @@ namespace WowViewer.Tools.WdlRead;
 /// <summary>
 /// CLI shim that exposes the existing C# WDL surfaces to Python (Spec 094).
 /// `read` wraps <see cref="WdlSummaryReader"/> (real staged-client WDLs, resolved
-/// through <see cref="NativeMpqService"/>); `synth` wraps
+/// through <see cref="IArchiveCatalog"/>); `synth` wraps
 /// <see cref="WdlWriter.ExtractTileHeightsFromAlpha"/> (terrain -> WDL lattice).
 /// The core libraries are the source of truth and are not modified.
 /// </summary>
@@ -160,7 +160,7 @@ static class Program
     static byte[]? ReadWdlBytesFromClient(string gameRoot, string map, out string? resolvedPath)
     {
         resolvedPath = null;
-        using NativeMpqService catalog = new();
+        using IArchiveCatalog catalog = new MpqArchiveCatalog();
         catalog.LoadArchives([gameRoot]);
 
         string[] candidates =

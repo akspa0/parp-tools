@@ -86,7 +86,7 @@ internal static class SplitAdtToLkCommand
 
             Directory.CreateDirectory(outputDir);
 
-            using var catalog = new NativeMpqService();
+            using var catalog = new MpqArchiveCatalog();
             catalog.LoadArchives([clientRoot]);
 
             if (!TryReadVirtualOrLooseFile(wdtVirtualPath, overlayRoot, catalog, out byte[]? wdtBytes, out string wdtSourcePath) || wdtBytes is null)
@@ -841,7 +841,7 @@ internal static class SplitAdtToLkCommand
             : $"Tile ({tileX},{tileY}): missing root ADT '{adtVirtualPath}' and {string.Join(" plus ", donorMisses)} was unavailable.";
     }
 
-    private static bool TryReadVirtualOrLooseFile(string virtualPath, string? overlayRoot, NativeMpqService catalog, out byte[]? bytes, out string sourcePath)
+    private static bool TryReadVirtualOrLooseFile(string virtualPath, string? overlayRoot, IArchiveCatalog catalog, out byte[]? bytes, out string sourcePath)
     {
         bytes = null;
         sourcePath = string.Empty;

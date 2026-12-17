@@ -1,4 +1,6 @@
+using System.IO.Compression;
 using System.Text;
+using ICSharpCode.SharpZipLib.BZip2;
 using WowViewer.Core.IO.Files;
 
 namespace WowViewer.Core.Tests;
@@ -165,19 +167,343 @@ public sealed partial class MpqArchiveCatalogTests
         }
     }
 
-    private static string CreateTempDirectory()
+    [Fact]
+    public void ReadFile_DecompressesZlibSingleUnitEntry()
+    {
+        string tempDirectory = CreateTempDirectory();
+        try
+        {
+            byte[] payload = CreateCompressiblePayload(64);
+            CreateMpqArchive(
+                Path.Combine(tempDirectory, "common.mpq"),
+                new MpqEntry("World\\Maps\\Azeroth\\Azeroth.adt", payload, Compression: MpqCompression.Zlib));
+
+            using MpqArchiveCatalog catalog = new();
+            catalog.LoadArchives([tempDirectory]);
+
+            byte[]? bytes = catalog.ReadFile("World\\Maps\\Azeroth\\Azeroth.adt");
+
+            Assert.NotNull(bytes);
+            Assert.Equal(payload, bytes);
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ReadFile_DecompressesBzip2SingleUnitEntry()
+    {
+        string tempDirectory = CreateTempDirectory();
+        try
+        {
+            byte[] payload = CreateCompressiblePayload(64);
+            CreateMpqArchive(
+                Path.Combine(tempDirectory, "common.mpq"),
+                new MpqEntry("World\\Maps\\Azeroth\\Azeroth.adt", payload, Compression: MpqCompression.Bzip2));
+
+            using MpqArchiveCatalog catalog = new();
+            catalog.LoadArchives([tempDirectory]);
+
+            byte[]? bytes = catalog.ReadFile("World\\Maps\\Azeroth\\Azeroth.adt");
+
+            Assert.NotNull(bytes);
+            Assert.Equal(payload, bytes);
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(MpqCompression.None, false)]
+    [InlineData(MpqCompression.Zlib, false)]
+    [InlineData(MpqCompression.Bzip2, false)]
+    [InlineData(MpqCompression.None, true)]
+    [InlineData(MpqCompression.Zlib, true)]
+    public void ReadFile_DecryptsEncryptedSingleUnitEntry(MpqCompression compression, bool fixKey)
+    {
+        string tempDirectory = CreateTempDirectory();
+        try
+        {
+            byte[] payload = CreateCompressiblePayload(64);
+            CreateMpqArchive(
+                Path.Combine(tempDirectory, "common.mpq"),
+                new MpqEntry(
+                    "World\\Maps\\Azeroth\\Azeroth.adt",
+                    payload,
+                    Compression: compression,
+                    Encrypted: true,
+                    FixKey: fixKey));
+
+            using MpqArchiveCatalog catalog = new();
+            catalog.LoadArchives([tempDirectory]);
+
+            byte[]? bytes = catalog.ReadFile("World\\Maps\\Azeroth\\Azeroth.adt");
+
+            Assert.NotNull(bytes);
+            Assert.Equal(payload, bytes);
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ReadFile_ReadsSectorBasedEntryAcrossMultipleSectors()
+    {
+        string tempDirectory = CreateTempDirectory();
+        try
+        {
+            byte[] payload = CreateCompressiblePayload(256);
+            CreateMpqArchive(
+                Path.Combine(tempDirectory, "common.mpq"),
+                new MpqEntry("World\\Maps\\Azeroth\\Azeroth.adt", payload, SectorBased: true));
+
+            using MpqArchiveCatalog catalog = new();
+            catalog.LoadArchives([tempDirectory]);
+
+            byte[]? bytes = catalog.ReadFile("World\\Maps\\Azeroth\\Azeroth.adt");
+
+            Assert.NotNull(bytes);
+            Assert.Equal(payload, bytes);
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(MpqCompression.Zlib, false)]
+    [InlineData(MpqCompression.Bzip2, false)]
+    [InlineData(MpqCompression.Zlib, true)]
+    [InlineData(MpqCompression.Bzip2, true)]
+    public void ReadFile_ReadsSectorBasedCompressedEntry(MpqCompression compression, bool encrypted)
+    {
+        string tempDirectory = CreateTempDirectory();
+        try
+        {
+            byte[] payload = CreateCompressiblePayload(256);
+            CreateMpqArchive(
+                Path.Combine(tempDirectory, "common.mpq"),
+                new MpqEntry(
+                    "World\\Maps\\Azeroth\\Azeroth.adt",
+                    payload,
+                    Compression: compression,
+                    Encrypted: encrypted,
+                    SectorBased: true));
+
+            using MpqArchiveCatalog catalog = new();
+            catalog.LoadArchives([tempDirectory]);
+
+            byte[]? bytes = catalog.ReadFile("World\\Maps\\Azeroth\\Azeroth.adt");
+
+            Assert.NotNull(bytes);
+            Assert.Equal(payload, bytes);
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ReadFile_ResolvesHashTableProbeCollisions()
+    {
+        string tempDirectory = CreateTempDirectory();
+        try
+        {
+            const uint hashTableEntries = 8;
+            const string first = "World\\Maps\\Azeroth\\Azeroth.wdt";
+            uint firstSlot = HashString(first, 0) % hashTableEntries;
+            string? second = null;
+            for (int i = 0; i < 10000 && second is null; i++)
+            {
+                string candidate = $"World\\Maps\\Azeroth\\Probe{i}.wdt";
+                if (HashString(candidate, 0) % hashTableEntries == firstSlot)
+                {
+                    second = candidate;
+                }
+            }
+
+            Assert.NotNull(second);
+            CreateMpqArchive(
+                Path.Combine(tempDirectory, "common.mpq"),
+                new MpqEntry(first, Encoding.UTF8.GetBytes("first")),
+                new MpqEntry(second, Encoding.UTF8.GetBytes("second")));
+
+            using MpqArchiveCatalog catalog = new();
+            catalog.LoadArchives([tempDirectory]);
+
+            Assert.Equal("first", Encoding.UTF8.GetString(catalog.ReadFile(first)!));
+            Assert.Equal("second", Encoding.UTF8.GetString(catalog.ReadFile(second)!));
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LoadArchives_DiscoversLocaleDirectoriesAndIgnoresNonLocaleDirectories()
+    {
+        string tempDirectory = CreateTempDirectory();
+        try
+        {
+            string dataDirectory = Path.Combine(tempDirectory, "Data");
+            string localeDirectory = Path.Combine(dataDirectory, "enUS");
+            string nonLocaleDirectory = Path.Combine(dataDirectory, "misc");
+            Directory.CreateDirectory(localeDirectory);
+            Directory.CreateDirectory(nonLocaleDirectory);
+
+            const string virtualPath = "World\\Maps\\Azeroth\\Azeroth.wdt";
+            CreateMpqArchive(
+                Path.Combine(dataDirectory, "common.mpq"),
+                new MpqEntry(virtualPath, Encoding.UTF8.GetBytes("base")));
+            CreateMpqArchive(
+                Path.Combine(localeDirectory, "locale-enUS.mpq"),
+                new MpqEntry(virtualPath, Encoding.UTF8.GetBytes("locale")));
+            CreateMpqArchive(
+                Path.Combine(nonLocaleDirectory, "locale-misc.mpq"),
+                new MpqEntry(virtualPath, Encoding.UTF8.GetBytes("ignored")));
+
+            using MpqArchiveCatalog catalog = new();
+            catalog.LoadArchives([tempDirectory]);
+
+            byte[]? bytes = catalog.ReadFile(virtualPath);
+
+            Assert.NotNull(bytes);
+            Assert.Equal("locale", Encoding.UTF8.GetString(bytes));
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ReadFileCopiesLowestFirst_ReturnsCopiesInAscendingPriorityOrder()
+    {
+        string tempDirectory = CreateTempDirectory();
+        try
+        {
+            string dataDirectory = Path.Combine(tempDirectory, "Data");
+            string localeDirectory = Path.Combine(dataDirectory, "enUS");
+            Directory.CreateDirectory(localeDirectory);
+
+            const string virtualPath = "World\\Maps\\Azeroth\\Azeroth.wdt";
+            CreateMpqArchive(
+                Path.Combine(dataDirectory, "common.mpq"),
+                new MpqEntry(virtualPath, Encoding.UTF8.GetBytes("common")));
+            CreateMpqArchive(
+                Path.Combine(dataDirectory, "expansion.mpq"),
+                new MpqEntry(virtualPath, Encoding.UTF8.GetBytes("expansion")));
+            CreateMpqArchive(
+                Path.Combine(dataDirectory, "locale-enUS.mpq"),
+                new MpqEntry(virtualPath, Encoding.UTF8.GetBytes("locale")));
+            CreateMpqArchive(
+                Path.Combine(dataDirectory, "patch-2.mpq"),
+                new MpqEntry(virtualPath, Encoding.UTF8.GetBytes("patch-2")));
+            CreateMpqArchive(
+                Path.Combine(localeDirectory, "patch-enUS-2.mpq"),
+                new MpqEntry(virtualPath, Encoding.UTF8.GetBytes("patch-enUS-2")));
+
+            using MpqArchiveCatalog catalog = new();
+            catalog.LoadArchives([tempDirectory]);
+
+            string[] copies = catalog.ReadFileCopiesLowestFirst(virtualPath)
+                .Select(static bytes => Encoding.UTF8.GetString(bytes!))
+                .ToArray();
+
+            Assert.Equal(["common", "expansion", "locale", "patch-2", "patch-enUS-2"], copies);
+            Assert.Equal("patch-enUS-2", Encoding.UTF8.GetString(catalog.ReadFile(virtualPath)!));
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LoadListfileEntries_AddsOnlyEntriesPresentInLoadedArchives()
+    {
+        string tempDirectory = CreateTempDirectory();
+        try
+        {
+            CreateMpqArchive(
+                Path.Combine(tempDirectory, "common.mpq"),
+                new MpqEntry("World\\Maps\\Azeroth\\Azeroth.wdt", Encoding.UTF8.GetBytes("wdt")),
+                new MpqEntry("DBFilesClient\\Map.dbc", Encoding.UTF8.GetBytes("dbc")));
+
+            using MpqArchiveCatalog catalog = new();
+            catalog.LoadArchives([tempDirectory]);
+            catalog.LoadListfileEntries(
+            [
+                "World/Maps/Azeroth/Azeroth.wdt",
+                "DBFilesClient/Map.dbc",
+                "World/Maps/Missing/Missing.wdt",
+                "ignored;Creature/Wolf/Wolf.mdx",
+            ]);
+
+            IReadOnlyList<string> known = catalog.GetAllKnownFiles();
+
+            Assert.Contains("World\\Maps\\Azeroth\\Azeroth.wdt", known);
+            Assert.Contains("DBFilesClient\\Map.dbc", known);
+            Assert.DoesNotContain("World\\Maps\\Missing\\Missing.wdt", known);
+            Assert.DoesNotContain("Creature\\Wolf\\Wolf.mdx", known);
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LoadListfile_ReadsEntriesFromDiskFileAndFiltersToArchiveContents()
+    {
+        string tempDirectory = CreateTempDirectory();
+        try
+        {
+            CreateMpqArchive(
+                Path.Combine(tempDirectory, "common.mpq"),
+                new MpqEntry("World\\Maps\\Azeroth\\Azeroth.wdt", Encoding.UTF8.GetBytes("wdt")));
+            string listfilePath = Path.Combine(tempDirectory, "listfile.txt");
+            File.WriteAllText(
+                listfilePath,
+                "World/Maps/Azeroth/Azeroth.wdt\nWorld/Maps/Missing/Missing.wdt\n");
+
+            using MpqArchiveCatalog catalog = new();
+            catalog.LoadArchives([tempDirectory]);
+            catalog.LoadListfile(listfilePath);
+
+            IReadOnlyList<string> known = catalog.GetAllKnownFiles();
+
+            Assert.Contains("World\\Maps\\Azeroth\\Azeroth.wdt", known);
+            Assert.DoesNotContain("World\\Maps\\Missing\\Missing.wdt", known);
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    internal static string CreateTempDirectory()
     {
         string directory = Path.Combine(Path.GetTempPath(), $"wowviewer-mpq-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         return directory;
     }
 
-    private static void CreateMpqArchive(string archivePath, params MpqEntry[] entries)
+    internal static void CreateMpqArchive(string archivePath, params MpqEntry[] entries)
     {
         CreateMpqArchive(archivePath, formatVersion: 0, entries);
     }
 
-    private static void CreateMpqArchive(string archivePath, ushort formatVersion, params MpqEntry[] entries)
+    internal static void CreateMpqArchive(string archivePath, ushort formatVersion, params MpqEntry[] entries)
     {
         const uint flagExists = 0x80000000;
         const uint flagSingleUnit = 0x01000000;
@@ -186,6 +512,7 @@ public sealed partial class MpqArchiveCatalogTests
         const uint hashNameB = 2;
         const uint hashTableIndex = 0;
         const uint hashFileKey = 3;
+        const uint sectorSize = 512u << 3;
 
         int hashTableEntries = NextPowerOfTwo(Math.Max(8, entries.Length * 2));
         int blockTableEntries = entries.Length;
@@ -203,13 +530,40 @@ public sealed partial class MpqArchiveCatalogTests
             MpqEntry entry = entries[i];
             byte[] payload = entry.Data ?? [];
             uint blockOffset = (uint)currentOffset;
-            uint blockSize = entry.Deleted ? 0u : (uint)payload.Length;
-            uint fileSize = entry.Deleted ? 0u : (uint)payload.Length;
+            uint blockSize;
+            uint fileSize;
+            uint flags = flagExists;
+
+            if (entry.Deleted)
+            {
+                blockSize = 0;
+                fileSize = 0;
+                flags |= flagSingleUnit;
+            }
+            else
+            {
+                fileSize = (uint)payload.Length;
+                byte[] stored;
+                uint entryFlags;
+                if (entry.SectorBased)
+                {
+                    stored = BuildSectorBlock(payload, entry, blockOffset, fileSize, sectorSize, out entryFlags);
+                }
+                else
+                {
+                    stored = BuildSingleUnitPayload(payload, entry, blockOffset, fileSize, out entryFlags);
+                    entryFlags |= flagSingleUnit;
+                }
+
+                flags |= entryFlags;
+                blockSize = (uint)stored.Length;
+                payload = stored;
+            }
 
             blockTable[i * 4] = blockOffset;
             blockTable[i * 4 + 1] = blockSize;
             blockTable[i * 4 + 2] = fileSize;
-            blockTable[i * 4 + 3] = flagExists | flagSingleUnit;
+            blockTable[i * 4 + 3] = flags;
 
             filePayloads.Add(payload);
             currentOffset += payload.Length;
@@ -348,5 +702,180 @@ public sealed partial class MpqArchiveCatalogTests
         return table;
     }
 
-    private sealed record MpqEntry(string Name, byte[]? Data, bool Deleted = false);
+    private static byte[] CreateCompressiblePayload(int repeatCount)
+    {
+        return Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("World of Warcraft MPQ parity payload. ", repeatCount)));
+    }
+
+    private static byte[] BuildSingleUnitPayload(byte[] payload, MpqEntry entry, uint blockOffset, uint fileSize, out uint flags)
+    {
+        const uint flagCompressed = 0x00000200;
+        const uint flagEncrypted = 0x00010000;
+        const uint flagFixKey = 0x00020000;
+        const uint hashFileKey = 3;
+
+        flags = 0;
+        byte[] stored = payload;
+        if (entry.Compression != MpqCompression.None)
+        {
+            stored = CompressPayload(payload, entry.Compression);
+            flags |= flagCompressed;
+        }
+
+        if (entry.Encrypted)
+        {
+            uint key = HashString(NormalizeVirtualPath(entry.Name), hashFileKey);
+            if (entry.FixKey)
+            {
+                key = (key + blockOffset) ^ fileSize;
+                flags |= flagFixKey;
+            }
+
+            stored = (byte[])stored.Clone();
+            EncryptData(stored, key);
+            flags |= flagEncrypted;
+        }
+
+        return stored;
+    }
+
+    private static byte[] BuildSectorBlock(byte[] payload, MpqEntry entry, uint blockOffset, uint fileSize, uint sectorSize, out uint flags)
+    {
+        const uint flagCompressed = 0x00000200;
+        const uint flagEncrypted = 0x00010000;
+        const uint flagFixKey = 0x00020000;
+        const uint hashFileKey = 3;
+
+        flags = 0;
+        uint key = 0;
+        if (entry.Encrypted)
+        {
+            key = HashString(NormalizeVirtualPath(entry.Name), hashFileKey);
+            if (entry.FixKey)
+            {
+                key = (key + blockOffset) ^ fileSize;
+                flags |= flagFixKey;
+            }
+
+            flags |= flagEncrypted;
+        }
+
+        int sectorCount = payload.Length == 0 ? 0 : (int)((payload.Length + sectorSize - 1) / sectorSize);
+        List<byte[]> sectors = [];
+        for (int sectorIndex = 0; sectorIndex < sectorCount; sectorIndex++)
+        {
+            int start = (int)(sectorIndex * sectorSize);
+            int length = Math.Min((int)sectorSize, payload.Length - start);
+            byte[] sector = new byte[length];
+            Array.Copy(payload, start, sector, 0, length);
+            if (entry.Compression != MpqCompression.None)
+            {
+                byte[] compressed = CompressPayload(sector, entry.Compression);
+                if (compressed.Length < length)
+                {
+                    sector = compressed;
+                    flags |= flagCompressed;
+                }
+            }
+
+            if (entry.Encrypted)
+            {
+                EncryptData(sector, key + (uint)sectorIndex);
+            }
+
+            sectors.Add(sector);
+        }
+
+        int tableSize = 4 * (sectorCount + 1);
+        uint[] offsets = new uint[sectorCount + 1];
+        uint running = (uint)tableSize;
+        for (int i = 0; i < sectorCount; i++)
+        {
+            offsets[i] = running;
+            running += (uint)sectors[i].Length;
+        }
+
+        offsets[sectorCount] = running;
+
+        byte[] offsetBytes = new byte[tableSize];
+        Buffer.BlockCopy(offsets, 0, offsetBytes, 0, tableSize);
+        if (entry.Encrypted)
+        {
+            EncryptData(offsetBytes, key - 1);
+        }
+
+        using MemoryStream output = new();
+        output.Write(offsetBytes, 0, offsetBytes.Length);
+        foreach (byte[] sector in sectors)
+        {
+            output.Write(sector, 0, sector.Length);
+        }
+
+        return output.ToArray();
+    }
+
+    private static byte[] CompressPayload(byte[] payload, MpqCompression compression)
+    {
+        using MemoryStream output = new();
+        switch (compression)
+        {
+            case MpqCompression.Zlib:
+                output.WriteByte(0x02);
+                output.WriteByte(0x78);
+                output.WriteByte(0x9C);
+                using (DeflateStream deflate = new(output, CompressionLevel.Optimal, leaveOpen: true))
+                {
+                    deflate.Write(payload, 0, payload.Length);
+                }
+
+                break;
+            case MpqCompression.Bzip2:
+                output.WriteByte(0x10);
+                using (BZip2OutputStream bzip = new(output, 1))
+                {
+                    bzip.Write(payload, 0, payload.Length);
+                }
+
+                break;
+            default:
+                throw new InvalidOperationException($"Unsupported compression: {compression}");
+        }
+
+        return output.ToArray();
+    }
+
+    private static void EncryptData(byte[] data, uint key)
+    {
+        uint seed = 0xEEEEEEEE;
+        int numBlocks = data.Length / 4;
+        for (int i = 0; i < numBlocks; i++)
+        {
+            int offset = i * 4;
+            uint plain = (uint)(data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | (data[offset + 3] << 24));
+            seed += CryptTable[0x400 + (key & 0xFF)];
+            uint cipher = plain ^ (key + seed);
+            key = ((~key << 0x15) + 0x11111111) | (key >> 0x0B);
+            seed = plain + seed + (seed << 5) + 3;
+            data[offset] = (byte)(cipher & 0xFF);
+            data[offset + 1] = (byte)((cipher >> 8) & 0xFF);
+            data[offset + 2] = (byte)((cipher >> 16) & 0xFF);
+            data[offset + 3] = (byte)((cipher >> 24) & 0xFF);
+        }
+    }
+
+    public enum MpqCompression
+    {
+        None,
+        Zlib,
+        Bzip2,
+    }
+
+    internal sealed record MpqEntry(
+        string Name,
+        byte[]? Data,
+        bool Deleted = false,
+        MpqCompression Compression = MpqCompression.None,
+        bool Encrypted = false,
+        bool FixKey = false,
+        bool SectorBased = false);
 }

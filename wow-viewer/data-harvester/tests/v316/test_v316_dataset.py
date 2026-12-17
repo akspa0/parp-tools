@@ -22,8 +22,8 @@ EXPECTED_VERBS = {
     "build", "finalize", "verify", "fetch", "correlate", "correlate-query",
     "query", "embed", "replay", "coverage", "dbc", "names", "area-crosswalk",
     "area-resolve", "texture", "minimap", "minimap-real", "control",
-    "completeness", "object-masks", "tileset-ids", "pastes", "minimap-atlas",
-    "pm4-provenance",
+    "completeness", "object-masks", "tileset-ids", "pastes", "pastes-merge",
+    "minimap-atlas", "pm4-provenance",
 }
 
 APPLY_VERBS = (

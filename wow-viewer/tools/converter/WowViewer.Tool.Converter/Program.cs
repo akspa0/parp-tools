@@ -3454,7 +3454,7 @@ static MlCorpusTileReport CreateTileReport(string tileStem, string adtPath, bool
 
 static IArchiveCatalog CreateArchiveCatalog(string clientRoot)
 {
-	IArchiveCatalog archiveCatalog = new NativeMpqServiceFactory().Create();
+	IArchiveCatalog archiveCatalog = new MpqArchiveCatalogFactory().Create();
 	ArchiveCatalogBootstrapper.Bootstrap(
 		archiveCatalog,
 		BuildLegacySearchRoots(clientRoot),

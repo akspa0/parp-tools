@@ -5,6 +5,10 @@ This module is the code-level mirror of
 kind names here are the single contract between the C# decoder, the Python
 TensorStore writer, the Parquet index and the C# plain-file reader.
 
+Contract: ``wow-viewer/specs/323-epic-harvest-path-consolidation/contracts/zarr-address.md``
+(the zarr v3 layout, the address grammar and the signal-kind tiers; the C# mirror of
+the address grammar is ``DonorArchiveAddress`` in ``DonorArchiveAddress.cs``).
+
 Nothing in this module reads a client archive or a Zarr store.
 """
 

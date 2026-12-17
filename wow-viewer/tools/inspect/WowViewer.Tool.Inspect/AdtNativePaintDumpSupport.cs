@@ -40,7 +40,7 @@ internal static class AdtNativePaintDumpSupport
 			}
 		}
 		if (!string.IsNullOrWhiteSpace(client) && !string.IsNullOrWhiteSpace(map) &&
-			!string.IsNullOrWhiteSpace(tiles) && !string.IsNullOrWhiteSpace(outputDir))
+			!string.IsNullOrWhiteSpace(outputDir))
 			return RunClient(client, map, tiles, outputDir);
 		if (!string.IsNullOrWhiteSpace(inputDir) && !string.IsNullOrWhiteSpace(outputDir))
 			return RunDirectory(inputDir, outputDir);
@@ -49,55 +49,134 @@ internal static class AdtNativePaintDumpSupport
 			Console.Error.WriteLine(
 				"usage: adt native-paint-dump --input <file.adt> --output <paint.bin>\n" +
 				"       adt native-paint-dump --input-dir <map-dir> --output-dir <out-dir>\n" +
-				"       adt native-paint-dump --client <client-root> --map <name> --tiles <x_y,x_y> --output-dir <out-dir>");
+				"       adt native-paint-dump --client <client-root> --map <name[,name...]> [--tiles <x_y,x_y>] --output-dir <out-dir>");
 			return 2;
 		}
 		return DumpOne(input, output, quiet: false);
 	}
 
 	/// <summary>
-	/// Bounded donor mode: read ADTs straight from a client's MPQ archives through the proven
+	/// Donor mode: read ADTs straight from a client's MPQ archives through the proven
 	/// <see cref="MpqArchiveCatalog"/> and write the same native PAINT1 binary. No extraction
 	/// scripts and no downsampled zarr fallback — the donor paint stays native 64x64 MCAL.
+	/// <c>--map</c> accepts a comma-separated list; <c>--tiles</c> is optional and, when absent,
+	/// the whole map is enumerated from its WDT (or by probing all 64x64 slots when no WDT exists).
 	/// </summary>
-	private static int RunClient(string clientRoot, string map, string tiles, string outputDir)
+	private static int RunClient(string clientRoot, string mapList, string? tiles, string outputDir)
 	{
 		if (!Directory.Exists(clientRoot))
 		{
 			Console.Error.WriteLine($"client root not found: {clientRoot}");
 			return 2;
 		}
+		string[] maps = mapList.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+		if (maps.Length == 0)
+		{
+			Console.Error.WriteLine("native-paint-dump: --map requires at least one map name");
+			return 2;
+		}
 		Directory.CreateDirectory(outputDir);
 		int written = 0, skipped = 0;
+		int missingAdt = 0, badTileToken = 0, parseError = 0;
 		using var catalog = new MpqArchiveCatalog();
 		catalog.LoadArchives([clientRoot]);
-		foreach (string token in tiles.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+
+		foreach (string map in maps)
 		{
-			string[] parts = token.Split('_');
-			if (parts.Length != 2 ||
-				!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tileX) ||
-				!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tileY))
+			IReadOnlyList<(int X, int Y)> tileList;
+			if (!string.IsNullOrWhiteSpace(tiles))
 			{
-				Console.Error.WriteLine($"native-paint-dump: bad --tiles token '{token}'; expected x_y");
-				skipped++;
-				continue;
+				var parsed = new List<(int X, int Y)>();
+				foreach (string token in tiles.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+				{
+					string[] parts = token.Split('_');
+					if (parts.Length != 2 ||
+						!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tileX) ||
+						!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tileY))
+					{
+						Console.Error.WriteLine($"native-paint-dump: bad --tiles token '{token}'; expected x_y");
+						badTileToken++;
+						skipped++;
+						continue;
+					}
+					parsed.Add((tileX, tileY));
+				}
+				tileList = parsed;
 			}
-			string virtualPath = $"World\\Maps\\{map}\\{map}_{tileX}_{tileY}.adt";
-			byte[]? adtBytes = catalog.ReadFile(virtualPath);
-			if (adtBytes is null || adtBytes.Length == 0)
+			else
 			{
-				Console.Error.WriteLine($"native-paint-dump: missing {virtualPath}");
-				skipped++;
-				continue;
+				tileList = EnumerateMapTiles(catalog, map);
 			}
-			string stem = $"{map}_{tileX}_{tileY}";
-			string outPath = Path.Combine(outputDir, stem + "_paint.bin");
-			int code = DumpOne(virtualPath, outPath, quiet: true, tileName: stem, adtBytes: adtBytes);
-			if (code == 0) written++;
-			else skipped++;
+
+			foreach ((int tileX, int tileY) in tileList)
+			{
+				string virtualPath = $"World\\Maps\\{map}\\{map}_{tileX}_{tileY}.adt";
+				byte[]? adtBytes = catalog.ReadFile(virtualPath);
+				if (adtBytes is null || adtBytes.Length == 0)
+				{
+					Console.Error.WriteLine($"native-paint-dump: missing-adt {virtualPath}");
+					missingAdt++;
+					skipped++;
+					continue;
+				}
+				string stem = $"{map}_{tileX}_{tileY}";
+				string outPath = Path.Combine(outputDir, stem + "_paint.bin");
+				int code = DumpOne(virtualPath, outPath, quiet: true, tileName: stem, adtBytes: adtBytes);
+				if (code == 0)
+				{
+					written++;
+				}
+				else
+				{
+					Console.Error.WriteLine($"native-paint-dump: parse-error {virtualPath}");
+					parseError++;
+					skipped++;
+				}
+			}
 		}
-		Console.WriteLine($"native-paint-dump: written={written} skipped={skipped} out={outputDir}");
+
+		Console.WriteLine(
+			$"native-paint-dump: written={written} skipped={skipped} " +
+			$"(missing-adt={missingAdt} bad-tile-token={badTileToken} parse-error={parseError}) out={outputDir}");
 		return written > 0 ? 0 : 1;
+	}
+
+	/// <summary>
+	/// Whole-map tile enumeration: prefer the map WDT's MAIN occupancy table; when the WDT is
+	/// absent or unreadable, probe all 64x64 tile slots and keep the ones whose ADT resolves.
+	/// Absent slots in the probe are empty map space, not skips.
+	/// </summary>
+	private static IReadOnlyList<(int X, int Y)> EnumerateMapTiles(MpqArchiveCatalog catalog, string map)
+	{
+		string wdtPath = $"World\\Maps\\{map}\\{map}.wdt";
+		byte[]? wdtBytes = catalog.ReadFile(wdtPath);
+		if (wdtBytes is { Length: > 0 })
+		{
+			try
+			{
+				using var stream = new MemoryStream(wdtBytes, writable: false);
+				MapFileSummary summary = MapFileSummaryReader.Read(stream, wdtPath);
+				IReadOnlyList<WdtTileCoordinate> occupied = WdtTileIndexReader.ReadOccupiedTiles(stream, summary);
+				return occupied.Select(static tile => (tile.TileX, tile.TileY)).ToList();
+			}
+			catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)
+			{
+				Console.Error.WriteLine($"native-paint-dump: wdt-parse-error {wdtPath}: {ex.Message}; probing 64x64 slots");
+			}
+		}
+
+		var tiles = new List<(int X, int Y)>();
+		for (int y = 0; y < 64; y++)
+		{
+			for (int x = 0; x < 64; x++)
+			{
+				string virtualPath = $"World\\Maps\\{map}\\{map}_{x}_{y}.adt";
+				byte[]? adtBytes = catalog.ReadFile(virtualPath);
+				if (adtBytes is { Length: > 0 })
+					tiles.Add((x, y));
+			}
+		}
+		return tiles;
 	}
 
 	private static int RunDirectory(string inputDir, string outputDir)

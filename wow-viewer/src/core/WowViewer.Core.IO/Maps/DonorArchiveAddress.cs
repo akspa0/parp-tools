@@ -7,6 +7,8 @@ namespace WowViewer.Core.IO.Maps;
 /// (<c><build_id>/<map>/<tile_x>_<tile_y>/<chunk>/<kind>[#<cell>]</c>).
 /// The Python <c>harvester.v316.contracts</c> registry is authoritative for the
 /// kind set; this type validates syntax and resolves the dense array index only.
+/// Contract: <c>wow-viewer/specs/323-epic-harvest-path-consolidation/contracts/zarr-address.md</c>
+/// (the address grammar; the Python mirror is <c>harvester/v316/contracts.py</c>).
 /// </summary>
 public sealed record DonorArchiveAddress
 {

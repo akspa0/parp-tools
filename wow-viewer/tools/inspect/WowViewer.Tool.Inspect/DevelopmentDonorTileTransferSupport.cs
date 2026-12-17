@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using WowViewer.Core.IO.Files;
+using WowViewer.Core.IO.Maps;
 
 namespace WowViewer.Tool.Inspect;
 
@@ -120,12 +121,12 @@ internal static class DevelopmentDonorTileTransferSupport
             }
         }
 
-        var catalogs = new List<NativeMpqService>();
+        var catalogs = new List<IArchiveCatalog>();
         try
         {
             foreach (string root in clientRoots)
             {
-                var catalog = new NativeMpqService();
+                var catalog = new MpqArchiveCatalog();
                 catalog.LoadArchives([root]);
                 catalogs.Add(catalog);
             }
@@ -153,7 +154,7 @@ internal static class DevelopmentDonorTileTransferSupport
         }
         finally
         {
-            foreach (NativeMpqService catalog in catalogs)
+            foreach (IArchiveCatalog catalog in catalogs)
                 catalog.Dispose();
         }
     }
@@ -179,7 +180,7 @@ internal static class DevelopmentDonorTileTransferSupport
         return plan;
     }
 
-    private static TransferRow TransferTile(IReadOnlyList<NativeMpqService> catalogs, PlanTile tile, string outDir)
+    private static TransferRow TransferTile(IReadOnlyList<IArchiveCatalog> catalogs, PlanTile tile, string outDir)
     {
         string tileName = $"{tile.TileX}_{tile.TileY}";
         string output = Path.Combine(outDir, $"development_{tileName}.adt");
@@ -193,7 +194,7 @@ internal static class DevelopmentDonorTileTransferSupport
 
         byte[]? bytes = null;
         string? sourcePath = null;
-        foreach (NativeMpqService catalog in catalogs)
+        foreach (IArchiveCatalog catalog in catalogs)
         {
             foreach (string candidate in candidates)
             {
@@ -214,7 +215,7 @@ internal static class DevelopmentDonorTileTransferSupport
 
         try
         {
-            File.WriteAllBytes(output, bytes);
+            LkAdtWriter.WriteBytePreserving(output, bytes);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {

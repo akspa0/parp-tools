@@ -49,7 +49,7 @@ static class Program
             return 1;
         }
 
-        using var catalog = new NativeMpqService();
+        using IArchiveCatalog catalog = new MpqArchiveCatalog();
         catalog.LoadArchives([clientRoot]);
 
         int minimapBlpCount = 0;
@@ -82,7 +82,7 @@ static class Program
             return 1;
         }
 
-        using var catalog = new NativeMpqService();
+        using IArchiveCatalog catalog = new MpqArchiveCatalog();
         catalog.LoadArchives([clientRoot]);
 
         // Read WMOAreaTable.dbc
@@ -166,7 +166,7 @@ static class Program
         if (!Directory.Exists(clientRoot)) { Console.Error.WriteLine("client root not found"); return 1; }
         Directory.CreateDirectory(outputDir);
 
-        using var catalog = new NativeMpqService();
+        using IArchiveCatalog catalog = new MpqArchiveCatalog();
         catalog.LoadArchives([clientRoot]);
 
         // Load md5translate for BLP resolution

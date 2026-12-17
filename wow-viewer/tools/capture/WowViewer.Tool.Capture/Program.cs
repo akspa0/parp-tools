@@ -105,7 +105,7 @@ internal static class Program
 
         string adtPath = $"World\\Maps\\{mapName}\\{tileName}.adt";
 
-        IArchiveCatalogFactory factory = new NativeMpqServiceFactory();
+        IArchiveCatalogFactory factory = new MpqArchiveCatalogFactory();
         using IArchiveCatalog terrainCatalog = factory.Create();
         terrainCatalog.LoadArchives([clientRoot]);
         using IArchiveCatalog? isolatedLitCatalog = lightingSource == "lit"

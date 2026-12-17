@@ -104,7 +104,7 @@ internal static class LkToAlphaCommand
                 if (options.TerrainOnly)
                     Console.WriteLine($"  Mode:     terrain-only (no placements)");
 
-                using var catalog = new NativeMpqService();
+                using var catalog = new MpqArchiveCatalog();
                 catalog.LoadArchives([clientRoot]);
 
                 string wdtVirtual = $"World\\Maps\\{mapName}\\{mapName}.wdt";
@@ -596,7 +596,7 @@ internal static class LkToAlphaCommand
 
         try
         {
-            using IArchiveCatalog archiveCatalog = new NativeMpqServiceFactory().Create();
+            using IArchiveCatalog archiveCatalog = new MpqArchiveCatalogFactory().Create();
             ArchiveCatalogBootstrapResult bootstrap = ArchiveCatalogBootstrapper.Bootstrap(
                 archiveCatalog,
                 searchRoots,
@@ -870,7 +870,7 @@ internal static class LkToAlphaCommand
             return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         bool useArchives = IsArchiveBackedSource(sourceRoot);
-        using NativeMpqService? catalog = useArchives ? CreateSourceCatalog(sourceRoot) : null;
+        using IArchiveCatalog? catalog = useArchives ? CreateSourceCatalog(sourceRoot) : null;
 
         Directory.CreateDirectory(wmoRoot);
 
@@ -1000,7 +1000,7 @@ internal static class LkToAlphaCommand
             return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         bool useArchives = IsArchiveBackedSource(sourceRoot);
-        using NativeMpqService? catalog = useArchives ? CreateSourceCatalog(sourceRoot) : null;
+        using IArchiveCatalog? catalog = useArchives ? CreateSourceCatalog(sourceRoot) : null;
 
         Directory.CreateDirectory(mdxRoot);
 
@@ -1114,7 +1114,7 @@ internal static class LkToAlphaCommand
     private static IReadOnlyDictionary<string, M2ExternalAnimationDocument> LoadM2ExternalAnimations(
         M2ModelDocument model,
         string sourceRoot,
-        NativeMpqService? catalog)
+        IArchiveCatalog? catalog)
     {
         Dictionary<string, M2ExternalAnimationDocument> animations = new(StringComparer.OrdinalIgnoreCase);
         HashSet<string> companionPaths = new(StringComparer.OrdinalIgnoreCase);
@@ -1170,7 +1170,7 @@ internal static class LkToAlphaCommand
     private static byte[] BundleLegacyMdxTexturesAndRewriteModel(
         byte[] modelBytes,
         string sourceRoot,
-        NativeMpqService? catalog,
+        IArchiveCatalog? catalog,
         string sourceModelPath,
         string bundledModelVirtualPath,
         string bundledModelLocalPath,
@@ -1209,7 +1209,7 @@ internal static class LkToAlphaCommand
     private static IReadOnlyDictionary<string, string> BundleModelTextures(
         IEnumerable<string> texturePaths,
         string sourceRoot,
-        NativeMpqService? catalog,
+        IArchiveCatalog? catalog,
         string bundledModelVirtualPath,
         string bundledModelLocalPath,
         ref int texturesExtracted,
@@ -1286,7 +1286,7 @@ internal static class LkToAlphaCommand
     private static byte[] BundleWorldModelTexturesAndRewriteRoot(
         byte[] rootBytes,
         string sourceRoot,
-        NativeMpqService? catalog,
+        IArchiveCatalog? catalog,
         string sourceWmoPath,
         string bundledWmoVirtualPath,
         string bundledWmoLocalPath,
@@ -1795,7 +1795,7 @@ internal static class LkToAlphaCommand
             if (string.IsNullOrWhiteSpace(sourceRoot) || !Directory.Exists(sourceRoot))
                 continue;
 
-            NativeMpqService? catalog = IsArchiveBackedSource(sourceRoot)
+            IArchiveCatalog? catalog = IsArchiveBackedSource(sourceRoot)
                 ? CreateSourceCatalog(sourceRoot)
                 : null;
 
@@ -1827,9 +1827,9 @@ internal static class LkToAlphaCommand
             assetSource.Catalog?.Dispose();
     }
 
-    private static NativeMpqService CreateSourceCatalog(string sourceRoot)
+    private static IArchiveCatalog CreateSourceCatalog(string sourceRoot)
     {
-        NativeMpqService catalog = new();
+        MpqArchiveCatalog catalog = new();
         catalog.LoadArchives([sourceRoot]);
         return catalog;
     }
@@ -1863,7 +1863,7 @@ internal static class LkToAlphaCommand
         File.WriteAllText(reportPath, json);
     }
 
-    private static byte[]? ReadSourceAsset(string sourceRoot, NativeMpqService? catalog, string path)
+    private static byte[]? ReadSourceAsset(string sourceRoot, IArchiveCatalog? catalog, string path)
     {
         string normalized = NormalizeVirtualPath(path);
         if (catalog is not null)
@@ -1968,7 +1968,7 @@ internal static class LkToAlphaCommand
         bool BundleM2s,
         bool BundleWmos);
 
-    private readonly record struct AssetSource(string Root, NativeMpqService? Catalog);
+    private readonly record struct AssetSource(string Root, IArchiveCatalog? Catalog);
 
     private readonly record struct TilesetBundlingResult(
         int Extracted,

@@ -6,6 +6,9 @@ supported codec set is a little-endian ``bytes`` codec followed by an optional
 ``zstd`` (default) or ``gzip`` compression codec; no compression is also
 accepted. Sharded or transformed chunks raise
 :class:`UnsupportedZarrFeatureError` rather than returning wrong bytes.
+
+Contract: ``wow-viewer/specs/323-epic-harvest-path-consolidation/contracts/zarr-address.md``
+(the zarr v3 layout; the C# mirror is ``DonorZarrArray`` in ``DonorArchiveReader.cs``).
 """
 
 from __future__ import annotations

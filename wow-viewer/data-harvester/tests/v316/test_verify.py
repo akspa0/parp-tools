@@ -1,16 +1,20 @@
-"""A2 verification gate tests (T007)."""
+"""A2 verification gate tests (T007) + archive verify tests (Epic 323 T008)."""
 
 from __future__ import annotations
 
 import struct
+from pathlib import Path
 
 import numpy as np
 
+from harvester.v316.store import DonorArchiveStore
+from harvester.v316.stream import Frame
 from harvester.v316.verify import (
     check_mccv_raw_size,
     check_mcly_layer_count,
     check_mcnr_unit_normals,
     check_mcvt_wdl_anchors,
+    verify_archive,
     verify_frame,
 )
 from tests.v316.fixtures import (
@@ -136,3 +140,74 @@ def test_unsupported_kind_fails_closed() -> None:
     result = verify_frame(header, payload)
     assert not result.verified
     assert result.failing_check == "structural.kind"
+
+
+# --- Epic 323 T008: the archive verify path catches incomplete/corrupt revisions ---
+
+
+def _mcvt_frame() -> Frame:
+    payload = synthetic_mcvt(0, 3, 5, 0.0).tobytes()
+    header, payload = frame_for("mcvt", payload, chunk_row=3, chunk_col=5)
+    return Frame(header, payload)
+
+
+def _finalized_archive(
+    archive_root: Path, allowed_roots: tuple[Path, ...]
+) -> tuple[DonorArchiveStore, str]:
+    store = DonorArchiveStore(archive_root, allowed_roots=allowed_roots)
+    rev = store.open_revision("3_0_1_8303", source_fingerprint="fp")
+    assert store.write_frame(rev, _mcvt_frame()).status == "written"
+    store.finalize(rev)
+    return store, rev.rev_id
+
+
+def test_verify_archive_ok(
+    archive_root: Path, allowed_roots: tuple[Path, ...]
+) -> None:
+    store, rev_id = _finalized_archive(archive_root, allowed_roots)
+    store.close()
+    result = verify_archive(archive_root, rev_id)
+    assert result["ok"] is True, result["failures"]
+    assert result["checked"] == 1
+    assert result["source_reads"] == 0
+
+
+def test_verify_archive_catches_corrupt_chunk(
+    archive_root: Path, allowed_roots: tuple[Path, ...]
+) -> None:
+    store, rev_id = _finalized_archive(archive_root, allowed_roots)
+    store.close()
+    chunk_path = (
+        archive_root / "revisions" / rev_id / "signals" / "Northrend" / "mcvt"
+        / "c" / "28" / "12" / "0" / "0"
+    )
+    assert chunk_path.exists()
+    chunk_path.write_bytes(b"not-a-valid-zstd-chunk")
+    result = verify_archive(archive_root, rev_id)
+    assert result["ok"] is False
+    assert result["failures"]
+    assert result["failures"][0]["check"] in ("read_error", "payload_sha256")
+
+
+def test_verify_archive_catches_incomplete_revision(
+    archive_root: Path, allowed_roots: tuple[Path, ...]
+) -> None:
+    store = DonorArchiveStore(archive_root, allowed_roots=allowed_roots)
+    rev = store.open_revision("3_0_1_8303", source_fingerprint="fp")
+    assert store.write_frame(rev, _mcvt_frame()).status == "written"
+    store.flush(rev)  # catalog written, revision still staging (no COMPLETE.json)
+    store.close()
+    result = verify_archive(archive_root, rev.rev_id)
+    assert result["ok"] is False
+    assert result["checked"] == 0
+    assert result["failures"][0]["check"] == "revision_state"
+
+
+def test_verify_archive_catches_missing_revision(
+    archive_root: Path, allowed_roots: tuple[Path, ...]
+) -> None:
+    store, _ = _finalized_archive(archive_root, allowed_roots)
+    store.close()
+    result = verify_archive(archive_root, "NO_SUCH_REVISION")
+    assert result["ok"] is False
+    assert result["failures"][0]["check"] == "revision_state"

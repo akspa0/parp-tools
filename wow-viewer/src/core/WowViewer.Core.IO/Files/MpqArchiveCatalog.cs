@@ -152,6 +152,47 @@ public sealed class MpqArchiveCatalog : IArchiveCatalog, IArchiveFileSourceResol
         return foundWmos.ToList();
     }
 
+    // Alpha-era clients wrap individual model files as listfile-less single-file MPQ archives
+    // (one payload file + a small MD5 sidecar). NativeMpqService scanned the full set; the
+    // consolidated catalog keeps that behavior so no era loses a readable asset.
+    private static readonly string[] NestedWrapperPatterns =
+    [
+        "*.wmo.mpq", "*.wmo.MPQ",
+        "*.mdx.mpq", "*.mdx.MPQ",
+        "*.mdl.mpq", "*.mdl.MPQ",
+        "*.m2.mpq", "*.m2.MPQ",
+    ];
+
+    private void ScanNestedWrapperArchives(string root)
+    {
+        foreach (string pattern in NestedWrapperPatterns)
+        {
+            IEnumerable<string> matches;
+            try
+            {
+                matches = Directory.EnumerateFiles(root, pattern, SearchOption.AllDirectories);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (string file in matches)
+            {
+                string relative = Path.GetRelativePath(root, file).Replace('/', '\\');
+                string virtualPath = relative.EndsWith(".mpq", StringComparison.OrdinalIgnoreCase)
+                    ? relative[..^4]
+                    : relative;
+                if (virtualPath.Length > 5 && virtualPath.StartsWith("Data\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    virtualPath = virtualPath[5..];
+                }
+
+                _scannedFiles.TryAdd(NormalizeVirtualPath(virtualPath), new ScannedFileEntry(file, 0));
+            }
+        }
+    }
+
     public IReadOnlyList<string> ScanMapMpqArchives(string gamePath)
     {
         HashSet<string> foundFiles = new(StringComparer.OrdinalIgnoreCase);
@@ -313,6 +354,97 @@ public sealed class MpqArchiveCatalog : IArchiveCatalog, IArchiveFileSourceResol
         }
     }
 
+    public byte[]? ReadPerAssetFileFromPath(string mpqDiskPath, IEnumerable<string> internalNames)
+    {
+        if (!File.Exists(mpqDiskPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            using FileStream fileStream = new(mpqDiskPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using BinaryReader reader = new(fileStream);
+
+            long headerOffset = FindMpqHeader(reader);
+            if (headerOffset < 0)
+            {
+                return null;
+            }
+
+            fileStream.Position = headerOffset;
+            MpqHeader? header = ReadMpqHeader(reader);
+            if (header is null)
+            {
+                return null;
+            }
+
+            fileStream.Position = checked(headerOffset + (long)header.HashTablePosition);
+            HashEntry[] hashTable = ReadHashTable(reader, header.HashTableEntries);
+
+            fileStream.Position = checked(headerOffset + (long)header.BlockTablePosition);
+            BlockEntry[] blockTable = ReadBlockTable(reader, header.BlockTableEntries);
+            ApplyHighBlockTable(reader, headerOffset, header, blockTable);
+
+            string[] candidates = internalNames
+                .Where(static name => !string.IsNullOrWhiteSpace(name))
+                .ToArray();
+
+            BlockEntry? primaryBlock = TryGetPerAssetFallbackPrimaryBlock(blockTable, hashTable, candidates);
+            if (primaryBlock is null)
+            {
+                return null;
+            }
+
+            string primaryFilename = candidates.Length > 0 ? candidates[0] : string.Empty;
+            long primaryBaseOffset = checked(headerOffset + (long)primaryBlock.FileOffset);
+            fileStream.Position = primaryBaseOffset;
+            byte[]? primaryData = ReadFileData(reader, primaryBlock, header.SectorSize, primaryFilename, primaryBaseOffset);
+            if (IsLikelyWdtOrWdl(primaryData))
+            {
+                return primaryData;
+            }
+
+            foreach (BlockEntry block in blockTable)
+            {
+                if (ReferenceEquals(block, primaryBlock) || block.FileSize == 0)
+                {
+                    continue;
+                }
+
+                long blockBaseOffset = checked(headerOffset + (long)block.FileOffset);
+                fileStream.Position = blockBaseOffset;
+                byte[]? blockData = ReadFileData(reader, block, header.SectorSize, primaryFilename, blockBaseOffset);
+                if (IsLikelyWdtOrWdl(blockData))
+                {
+                    return blockData;
+                }
+            }
+
+            BlockEntry? largestBlock = null;
+            foreach (BlockEntry block in blockTable)
+            {
+                if (block.FileSize > 0 && (largestBlock is null || block.FileSize > largestBlock.FileSize))
+                {
+                    largestBlock = block;
+                }
+            }
+
+            if (largestBlock is not null && !ReferenceEquals(largestBlock, primaryBlock))
+            {
+                long largestBaseOffset = checked(headerOffset + (long)largestBlock.FileOffset);
+                fileStream.Position = largestBaseOffset;
+                return ReadFileData(reader, largestBlock, header.SectorSize, primaryFilename, largestBaseOffset);
+            }
+
+            return primaryData;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public IReadOnlyList<string> GetAllKnownFiles()
     {
         HashSet<string> allFiles = new(StringComparer.OrdinalIgnoreCase);
@@ -371,6 +503,7 @@ public sealed class MpqArchiveCatalog : IArchiveCatalog, IArchiveFileSourceResol
             {
                 ScanMapMpqArchives(root);
                 ScanWmoMpqArchives(root);
+                ScanNestedWrapperArchives(root);
             }
             catch
             {
@@ -392,7 +525,10 @@ public sealed class MpqArchiveCatalog : IArchiveCatalog, IArchiveFileSourceResol
                     string lowerName = Path.GetFileName(mpqPath).ToLowerInvariant();
                     if (lowerName.EndsWith(".wmo.mpq", StringComparison.Ordinal) ||
                         lowerName.EndsWith(".wdt.mpq", StringComparison.Ordinal) ||
-                        lowerName.EndsWith(".wdl.mpq", StringComparison.Ordinal))
+                        lowerName.EndsWith(".wdl.mpq", StringComparison.Ordinal) ||
+                        lowerName.EndsWith(".mdx.mpq", StringComparison.Ordinal) ||
+                        lowerName.EndsWith(".mdl.mpq", StringComparison.Ordinal) ||
+                        lowerName.EndsWith(".m2.mpq", StringComparison.Ordinal))
                     {
                         continue;
                     }
@@ -672,6 +808,90 @@ public sealed class MpqArchiveCatalog : IArchiveCatalog, IArchiveFileSourceResol
         }
 
         return largestBlock;
+    }
+
+    private static BlockEntry? TryGetPerAssetFallbackPrimaryBlock(BlockEntry[] blockTable, HashEntry[] hashTable, string[] candidates)
+    {
+        foreach (string candidate in candidates)
+        {
+            string normalized = NormalizeVirtualPath(candidate);
+            uint hashIndex = HashString(normalized, HashTableIndex) % (uint)hashTable.Length;
+            uint nameA = HashString(normalized, HashNameA);
+            uint nameB = HashString(normalized, HashNameB);
+
+            for (uint i = 0; i < hashTable.Length; i++)
+            {
+                HashEntry entry = hashTable[(hashIndex + i) % hashTable.Length];
+                if (entry.BlockIndex == HashEntryEmpty)
+                {
+                    break;
+                }
+
+                if (entry.BlockIndex == HashEntryDeleted)
+                {
+                    continue;
+                }
+
+                if (entry.Name1 == nameA && entry.Name2 == nameB && entry.BlockIndex < blockTable.Length)
+                {
+                    BlockEntry block = blockTable[entry.BlockIndex];
+                    if (block.FileSize > 0)
+                    {
+                        return block;
+                    }
+                }
+            }
+        }
+
+        foreach (HashEntry entry in hashTable)
+        {
+            if (entry.BlockIndex == HashEntryEmpty || entry.BlockIndex == HashEntryDeleted)
+            {
+                continue;
+            }
+
+            if (entry.BlockIndex >= blockTable.Length)
+            {
+                continue;
+            }
+
+            BlockEntry block = blockTable[entry.BlockIndex];
+            if ((block.Flags & FlagExists) != 0 && block.FileSize > 0)
+            {
+                return block;
+            }
+        }
+
+        if (blockTable.Length > 1 && blockTable[1].FileSize > 0)
+        {
+            return blockTable[1];
+        }
+
+        BlockEntry? largestBlock = null;
+        foreach (BlockEntry block in blockTable)
+        {
+            if (block.FileSize > 0 && (largestBlock is null || block.FileSize > largestBlock.FileSize))
+            {
+                largestBlock = block;
+            }
+        }
+
+        return largestBlock;
+    }
+
+    private static bool IsLikelyWdtOrWdl(byte[]? data)
+    {
+        if (data is null || data.Length < 8)
+        {
+            return false;
+        }
+
+        if (data[0] == (byte)'M' && data[1] == (byte)'V' && data[2] == (byte)'E' && data[3] == (byte)'R')
+        {
+            return true;
+        }
+
+        return data[0] == (byte)'R' && data[1] == (byte)'E' && data[2] == (byte)'V' && data[3] == (byte)'M';
     }
 
     private static BlockEntry? TryFindBlockByName(BlockEntry[] blockTable, HashEntry[] hashTable, string filename)

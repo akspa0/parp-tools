@@ -21,7 +21,6 @@ from typing import Any
 import pyarrow.parquet as pq
 
 from .contracts import (
-    DEFERRED_KINDS,
     DERIVED_OPTIONAL_KINDS,
     REQUIRED_KINDS,
     SCHEMA_VERSION,

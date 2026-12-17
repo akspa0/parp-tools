@@ -339,7 +339,31 @@ static class Program
               absolute continuity, so adjacent INFERRED tiles will still show a height step at
               their shared border; this is the model's documented contract, not a bug, and
               --no-fill-gaps/gap-filling does not and cannot change it.
+
+            DEPRECATED (Epic 323):
+              harvest-tile, harvest-map, harvest-map-mpq, extract-unified and harvest-stream
+              (the legacy NPZ / binary-stream harvest paths) are DEPRECATED. They still work,
+              but new harvests must use the single harvest path:
+                inspect donor-archive-export -> D316 frames -> v316_dataset.py build -> zarr
+              Removal condition: the zarr archive covers the same signals the legacy paths emit
+              (the mddf/modf gap closed, the v50/v60 consumers migrated, verify passing). The
+              original tile's chunks predate the 3.0.1 tile by about 10 years; the native 64x64
+              paint (PAINT1) and the original chunk bytes are kept, not replaced by the
+              downsampled zarr alpha_256.
             """);
+    }
+
+    // Epic 323 T004: the legacy NPZ/stream harvest paths are deprecated, not deleted.
+    // The notice names the replacement and the removal condition.
+    static void WriteDeprecationNotice(string command)
+    {
+        Console.Error.WriteLine(
+            $"DEPRECATED: 'harvest {command}' is a legacy NPZ/stream harvest path (Epic 323). " +
+            "Replacement: 'inspect donor-archive-export' -> D316 frames -> " +
+            "'v316_dataset.py build' -> zarr archive. " +
+            "Removal condition: the zarr archive covers the same signals the legacy paths emit " +
+            "(the mddf/modf gap closed, the v50/v60 consumers migrated, verify passing). " +
+            "The legacy path still works; do not start new harvests on it.");
     }
 
     static void RunDiscoverMaps(string[] args)
@@ -424,7 +448,7 @@ static class Program
             return casc;
         }
 
-        var catalog = new NativeMpqService();
+        IArchiveCatalog catalog = new MpqArchiveCatalog();
         catalog.LoadArchives([clientRoot]);
         if (loadSupplementalListfile)
             TryLoadSupplementalListfile(catalog);
@@ -537,6 +561,7 @@ static class Program
 
     static void RunHarvestTile(string[] args)
     {
+        WriteDeprecationNotice("harvest-tile");
         string? input = GetOption(args, "--input", "-i") ?? args.FirstOrDefault(a => !a.StartsWith('-'));
         string? output = GetOption(args, "--output", "-o");
         string? textureSource = GetOption(args, "--texture-source", "-t");
@@ -666,6 +691,7 @@ static class Program
 
     static void RunHarvestMap(string[] args)
     {
+        WriteDeprecationNotice("harvest-map");
         string? inputDir = GetOption(args, "--input-dir", "-i") ?? args.FirstOrDefault(a => !a.StartsWith('-'));
         string? outputDir = GetOption(args, "--output-dir", "-o");
         string? minimapRoot = GetOption(args, "--minimap-root", "-m");
@@ -2570,6 +2596,7 @@ static class Program
 
     static void RunHarvestMapMpq(string[] args)
     {
+        WriteDeprecationNotice("harvest-map-mpq");
         string? clientRoot = GetOption(args, "--client-root", "-c");
         string? mapName = GetOption(args, "--map", "-m");
         string? outputDir = GetOption(args, "--output-dir", "-o");
@@ -2651,6 +2678,7 @@ static class Program
 
     static void RunHarvestStream(string[] args)
     {
+        WriteDeprecationNotice("harvest-stream");
         string? clientRoot = GetOption(args, "--client-root", "-c");
         string? mapName = GetOption(args, "--map", "-m");
         int? limit = GetIntOption(args, "--limit", "-n");
@@ -3125,6 +3153,7 @@ static class Program
 
     static void RunExtractUnified(string[] args)
     {
+        WriteDeprecationNotice("extract-unified");
         string? clientRoot = GetOption(args, "--client-root", "-c");
         string? mapName = GetOption(args, "--map", "-m");
         string? output = GetOption(args, "--output", "-o");

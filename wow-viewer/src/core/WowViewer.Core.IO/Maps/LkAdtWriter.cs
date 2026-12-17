@@ -6,6 +6,11 @@ using WowViewer.Core.Maps;
 
 namespace WowViewer.Core.IO.Maps;
 
+/// <summary>
+/// Base LK v18 ADT writer (Epic 322). The spec-specific ADT writers are thin adapters over this
+/// type (and <see cref="ContiguousRegionWriter"/>); the adapter contract is documented in
+/// <c>specs/322-epic-adt-writer-consolidation/contracts/adt-writer.md</c>.
+/// </summary>
 public static class LkAdtWriter
 {
     private const int MhdrDataSize = 64;
@@ -53,6 +58,88 @@ public static class LkAdtWriter
     {
         EnsureTargetFormat(targetFormat);
         return Build(adt);
+    }
+
+    /// <summary>
+    /// Byte-preserving mode (Epic 322 T003): returns the supplied ADT bytes unchanged when no
+    /// relocation is requested, or applies <see cref="RelocateMcnkPositions"/> when both target
+    /// tile coordinates are supplied. Used by the byte-copy donor transfer so the donor bytes
+    /// survive verbatim apart from the ADR 319 MCNK position patch.
+    /// </summary>
+    public static byte[] BuildBytePreserving(byte[] adtBytes, int? targetTileX = null, int? targetTileY = null)
+    {
+        ArgumentNullException.ThrowIfNull(adtBytes);
+        if (targetTileX.HasValue != targetTileY.HasValue)
+        {
+            throw new ArgumentException(
+                "Both targetTileX and targetTileY must be supplied together, or neither.",
+                nameof(targetTileX));
+        }
+
+        if (targetTileX.HasValue && targetTileY.HasValue)
+            return RelocateMcnkPositions(adtBytes, targetTileX.Value, targetTileY.Value);
+
+        return (byte[])adtBytes.Clone();
+    }
+
+    /// <summary>
+    /// Writes the supplied ADT bytes through the byte-preserving mode (Epic 322 T003).
+    /// </summary>
+    public static void WriteBytePreserving(string path, byte[] adtBytes, int? targetTileX = null, int? targetTileY = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(adtBytes);
+
+        string? dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        File.WriteAllBytes(path, BuildBytePreserving(adtBytes, targetTileX, targetTileY));
+    }
+
+    /// <summary>
+    /// ADR 319: rewrite every MCNK header's PosX/PosY (0x68/0x6C) to the target tile's world
+    /// position. Chunk tokens are stored reversed in these files (KNCM = MCNK); the 4-byte
+    /// chunk size follows the token, then the 0x80-byte header. PosZ (0x70) and IndexX/IndexY
+    /// (0x04/0x08) are untouched. Returns a copy; the input is never mutated.
+    /// </summary>
+    public static byte[] RelocateMcnkPositions(byte[] adt, int targetTileX, int targetTileY)
+    {
+        ArgumentNullException.ThrowIfNull(adt);
+
+        const float mapOrigin = 17066.6666667f;
+        const float tileSize = 533.3333333f;
+        const float chunkSize = 33.3333333f;
+        const int headerSize = 0x80;
+
+        byte[] result = new byte[adt.Length];
+        Buffer.BlockCopy(adt, 0, result, 0, adt.Length);
+        ReadOnlySpan<byte> token = "KNCM"u8;
+        int patched = 0;
+        int search = 0;
+        while (search + token.Length + 4 + headerSize <= result.Length)
+        {
+            int at = result.AsSpan(search).IndexOf(token);
+            if (at < 0) break;
+            at += search;
+            int header = at + token.Length + 4; // token + chunk size
+            int flags = BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(header));
+            _ = flags; // header presence check only; flags are not modified
+            int indexX = BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(header + 0x04));
+            int indexY = BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(header + 0x08));
+            if ((uint)indexX < 16 && (uint)indexY < 16)
+            {
+                float posX = mapOrigin - (targetTileY * tileSize) - (indexY * chunkSize);
+                float posY = mapOrigin - (targetTileX * tileSize) - (indexX * chunkSize);
+                BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(header + 0x68), posX);
+                BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(header + 0x6C), posY);
+                patched++;
+            }
+            search = header + headerSize;
+        }
+        if (patched != 256)
+            throw new InvalidDataException($"MCNK relocation patched {patched} chunks, expected 256");
+        return result;
     }
 
     public static byte[] Build(LkAdtData adt)
