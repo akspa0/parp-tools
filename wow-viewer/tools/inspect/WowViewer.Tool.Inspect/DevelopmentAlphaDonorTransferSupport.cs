@@ -25,7 +25,7 @@ internal static class DevelopmentAlphaDonorTransferSupport
     private const string Usage =
         "development-alpha-donor-transfer --client-root <dir> --map <donor map> " +
         "--donor-tile <x>_<y> --target-tile <x>_<y> --out <out dir> " +
-        "[--map-name <target map name>]";
+        "--rebuild-root <dir> [--base-root <dir>] [--map-name <target map name>] [--allow-covered]";
 
     internal sealed record TransferSummary(
         string Verb,
@@ -45,11 +45,14 @@ internal static class DevelopmentAlphaDonorTransferSupport
         int Mddf,
         int Modf,
         bool Valid,
-        IReadOnlyList<string> Issues);
+        IReadOnlyList<string> Issues,
+        string? Refused = null);
 
     public static int Run(string[] args)
     {
         string? clientRoot = null, map = null, donorTile = null, targetTile = null, outDir = null;
+        string? rebuildRoot = null, baseRoot = null;
+        bool allowCovered = false;
         string mapName = "development";
         for (int i = 0; i < args.Length; i++)
         {
@@ -60,6 +63,9 @@ internal static class DevelopmentAlphaDonorTransferSupport
                 case "--donor-tile": donorTile = Next(args, ref i); break;
                 case "--target-tile": targetTile = Next(args, ref i); break;
                 case "--out": outDir = Next(args, ref i); break;
+                case "--rebuild-root": rebuildRoot = Next(args, ref i); break;
+                case "--base-root": baseRoot = Next(args, ref i); break;
+                case "--allow-covered": allowCovered = true; break;
                 case "--map-name": mapName = Next(args, ref i) ?? mapName; break;
                 default:
                     Console.Error.WriteLine($"development-alpha-donor-transfer: unknown option {args[i]}");
@@ -76,6 +82,14 @@ internal static class DevelopmentAlphaDonorTransferSupport
             return 2;
         }
 
+        if (!allowCovered && string.IsNullOrWhiteSpace(rebuildRoot))
+        {
+            Console.Error.WriteLine(
+                "development-alpha-donor-transfer: --rebuild-root is required; donor replacement is " +
+                "only allowed for tiles the rebuild does not cover (pass --allow-covered for a diagnostic control).");
+            return 2;
+        }
+
         if (!TryParseTile(donorTile!, out int donorX, out int donorY) ||
             !TryParseTile(targetTile!, out int targetX, out int targetY))
         {
@@ -86,7 +100,8 @@ internal static class DevelopmentAlphaDonorTransferSupport
         try
         {
             TransferSummary summary = Transfer(
-                clientRoot!, map!, donorX, donorY, targetX, targetY, outDir!, mapName);
+                clientRoot!, map!, donorX, donorY, targetX, targetY, outDir!, mapName,
+                rebuildRoot, baseRoot, allowCovered);
             Console.WriteLine(JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true }));
             return summary.Valid ? 0 : 1;
         }
@@ -99,8 +114,44 @@ internal static class DevelopmentAlphaDonorTransferSupport
 
     internal static TransferSummary Transfer(
         string clientRoot, string donorMap, int donorX, int donorY,
-        int targetX, int targetY, string outDir, string mapName)
+        int targetX, int targetY, string outDir, string mapName,
+        string? rebuildRoot = null, string? baseRoot = null, bool allowCovered = false)
     {
+        int offsetX = targetX - donorX;
+        int offsetY = targetY - donorY;
+        (float translationX, float translationY) =
+            PhaseCompositionPolicy.TileOffsetToWorldTranslation(offsetX, offsetY, TileSize);
+
+        // Operator policy (2026-12-17): donor replacement is only for tiles the rebuild does not
+        // cover. A target that already exists in the rebuild output or the original development
+        // base is refused unless the caller explicitly asks for a diagnostic control.
+        string? refused = null;
+        if (!allowCovered)
+        {
+            if (!string.IsNullOrWhiteSpace(rebuildRoot))
+            {
+                string rebuildTile = Path.Combine(
+                    rebuildRoot!, "World", "Maps", mapName, $"{mapName}_{targetX}_{targetY}.adt");
+                if (File.Exists(rebuildTile))
+                    refused = "target-covered-by-rebuild";
+            }
+            if (refused is null && !string.IsNullOrWhiteSpace(baseRoot))
+            {
+                string baseTile = Path.Combine(baseRoot!, $"{mapName}_{targetX}_{targetY}.adt");
+                if (File.Exists(baseTile))
+                    refused = "target-covered-by-base";
+            }
+        }
+
+        if (refused is not null)
+        {
+            return new TransferSummary(
+                "development-alpha-donor-transfer",
+                donorMap, donorX, donorY, targetX, targetY,
+                offsetX, offsetY, translationX, translationY,
+                string.Empty, 0, string.Empty, 0, 0, 0, false, [], refused);
+        }
+
         using var catalog = new MpqArchiveCatalog();
         catalog.LoadArchives([clientRoot]);
 
@@ -119,10 +170,6 @@ internal static class DevelopmentAlphaDonorTransferSupport
         byte[] sourceFrame = LkAdtWriter.Build(lk);
         byte[] relocated = LkAdtWriter.RelocateMcnkPositions(sourceFrame, targetX, targetY);
 
-        int offsetX = targetX - donorX;
-        int offsetY = targetY - donorY;
-        (float translationX, float translationY) =
-            PhaseCompositionPolicy.TileOffsetToWorldTranslation(offsetX, offsetY, TileSize);
         var translation = new Vector3(translationX, translationY, 0f);
 
         string output = Path.Combine(outDir, "World", "Maps", mapName, $"{mapName}_{targetX}_{targetY}.adt");

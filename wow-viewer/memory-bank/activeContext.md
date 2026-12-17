@@ -14,14 +14,14 @@
 
 ## Next bounded action
 
-Epic 321 T014 is the live viewer acceptance for the staged `development_62_2.adt`
-(`output/tmp/development-62_2-alpha-2026-12-17/World/Maps/development/development_62_2.adt`).
-Integrate it into a copy of `original_development` using the original development WDT/WDL, then
-check placement, textures, object bounds, and the transition to the authored neighbor `62_1`.
-The viewer verdict is operator-owned. T011 (pin the complete 0.5.3 revision and per-build native
-provenance before replaying the saved match evidence) is the next agent-side item.
-[T013 receipt](../specs/321-epic-native-client-signal-path/evidence/t013-alpha-transfer-2026-12-17.md) ·
-[Corrected scope](../specs/321-epic-native-client-signal-path/evidence/development-target-correction-2026-12-17.md)
+**Operator policy 2026-12-17:** donor replacement only for tiles the Spec 317 rebuild does not
+cover. The rebuild output has 1,337 tiles; 159 WDT-indexed slots are uncovered, of which 135 have
+neither an original root ADT nor a rebuild tile. `62_2` is covered by the rebuild, so the T013
+staged tile is a diagnostic control only and must not be integrated. `development-alpha-donor-transfer`
+now requires `--rebuild-root` and refuses covered targets. Next: pick a target from the 135 truly
+missing tiles, qualify a donor, stage it with `--rebuild-root`, then T014 viewer acceptance.
+[Coverage policy](../specs/321-epic-native-client-signal-path/evidence/rebuild-coverage-policy-2026-12-17.md) ·
+[T013 receipt](../specs/321-epic-native-client-signal-path/evidence/t013-alpha-transfer-2026-12-17.md)
 
 ## Proof owner
 

@@ -84,6 +84,12 @@ evidence. Original game bytes are the source of terrain and paint. A restored de
 piece can be tested in a separate 3.0.1 overlay at its matching location.
 [Early-era restoration review](evidence/paint1-restoration-review-2026-12-17.md)
 
+**Operator policy, 2026-12-17.** Stop donor replacement for tiles the Spec 317 rebuild already
+covers; only fill tiles the rebuild does not cover. The rebuild output has 1,337 tiles; 159
+WDT-indexed slots are not covered, of which 135 have neither an original root ADT nor a rebuild
+tile. `62_2` is covered by the rebuild, so the T013 staged tile is a diagnostic control only.
+[Coverage policy](evidence/rebuild-coverage-policy-2026-12-17.md)
+
 **Independent test.** Stage the evidenced missing development tile `62_2` from 0.5.3.3368
 Azeroth `29_52`, read through the monolithic Alpha WDT.
 

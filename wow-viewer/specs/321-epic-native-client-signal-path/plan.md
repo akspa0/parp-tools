@@ -37,17 +37,22 @@ into a separate 3.0.1 overlay at the matched coordinates.
 1. **Qualify one whole-tile gap.** Done for development `62_2`. Full-resolution RGB correlation
    was 0.97575 and WDL residual MAE was 0.061 yards. The same-offset authored neighbor is a
    positive control. The WDT marks `62_2` as occupied, and the root ADT and companions are absent.
+   **Operator correction 2026-12-17:** `62_2` is covered by the Spec 317 rebuild output, so it is
+   not a donor target; the T013 staged tile is a diagnostic control only. Donor replacement is
+   only for tiles the rebuild does not cover (135 truly missing WDT-indexed tiles).
+   [Coverage policy](evidence/rebuild-coverage-policy-2026-12-17.md)
 2. **Stage the qualified early donor (T013).** Read the named Alpha WDT tile at source
    coordinates. Use its native masks and correct chunk order, then encode the LK paint with
    consistent flags and offsets. Rebase terrain and placements with the target transform
    and verify positions, paint readback, and unchanged development files outside the tile.
+   `development-alpha-donor-transfer` requires `--rebuild-root` and refuses covered targets.
 3. **Requalify swaths (T011).** Pin complete donor revisions, key PAINT1 by build and coordinates,
    and report actual catalog and pixel coverage. Use the existing authored matches as controls.
    Accept a write after confirming a missing channel and the exact donor footprint. Use the
    Spec 315 selected-footprint work before any partial terrain patch.
-4. **Verify the first integrated historical fill (T014).** Use a copy of the original
-   development map and check asset resolution, visuals, and the join to authored terrain in
-   the viewer.
+4. **Verify the first integrated historical fill (T014).** Pick a target from the 135 truly
+   missing tiles, qualify a donor, stage it with `--rebuild-root`, then use a copy of the rebuild
+   output and check asset resolution, visuals, and the join to authored terrain in the viewer.
 
 ## Limits that affect execution
 
