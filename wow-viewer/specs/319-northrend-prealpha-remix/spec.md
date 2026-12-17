@@ -1,5 +1,49 @@
 # Feature Specification: Pre-Alpha Northrend Remix Map
 
+## Amendment A6 — paint-region matching: match the painted region, score the painted footprint, index the whole corpus (2026-12-17)
+
+Operator: "our current matcher is a pile of shit, please for the love of christ, just look at this
+with fresh eyes, look at the data and its structure and come up with a fresh method of patching
+and matching and everything else."
+
+Diagnosis ([evidence](evidence/fresh-eyes-diagnosis-2026-12-17.md)): the A5 canvas matcher scores
+MAE over the whole 256×256 canvas, so it matches **absence** (shared zeros), not presence — its
+top candidate is 15/16 empty chunks. The dev paint is sparse (57 of 466 tiles, 6,926 of 119,296
+chunks) and is **not** byte-identical to the donor paint (exact chunk-signature overlap = 1
+generic blanket). The matcher indexes 20 donor tiles (0.4% of the 3.0.1 `alpha_256` corpus); the
+0.5.3 archive is not dumped at all. The US1 exact-hash ledger is dominated by generic signatures
+(92% of scored rows → one donor tile, Azeroth `25_56`). The patching pastes per-chunk donor chunks
+into a flat lattice and copies whole donor tiles on the "byte-copy fast path".
+
+**Corrected approach** ([ADR 319 paint-region matching](../../docs/architecture/adr-319-paint-region-matching-2026-12-17.md)):
+
+1. **Unit = painted region** (4-connected component of painted chunks; 92 in the dev map), not a
+   fixed 4×4 window and not an identical-chunk swath.
+2. **Descriptor = masked, layer-agnostic, native-resolution** alpha field + gradient orientation
+   histogram; normalized; translation/rotation/scale-invariant. Similarity is computed **only over
+   the painted footprint** (masked MAE, masked correlation, mask IoU, density ratio), never over
+   the whole canvas. Density gate ≥ 20%; region size ≥ 1 chunk.
+3. **Index = whole corpus** (3.0.1 + 0.5.3 + 2.0.0) coarse index from zarr `alpha_256`; fine
+   verification from native 64×64 paint.
+4. **Matching = coarse-to-fine, translation-invariant, multi-signal**: masked similarity gates
+   (`mask_iou ≥ 0.5`, `masked_corr ≥ 0.7`, `density_ratio ∈ [0.5, 2.0]`); height/normal/minimap/WDL
+   are corroboration score components, not hard gates (A3). RANSAC-like offset consensus across
+   the region's stamps.
+5. **Patching = region paste**: base = the dev tile's existing terrain (real) or flat at the WDL
+   anchor (blank); the matched region replaces the corresponding chunks; Z-fit; feather; MCNK
+   position relocation (ADR 319); provenance in the manifest.
+6. **Assembly = the existing `northrend_prealpha` map folder** (WDT/WDL/ADTs/minimaps).
+
+A2–A5 matchers are demoted to evidence artifacts; their ledgers stay on disk. **Bounded
+implementation landed 2026-12-17** ([receipt](evidence/paint-region-bounded-2026-12-17.md)):
+`harvester/v319/paint_regions.py` + `v319_paint_region_match.py` / `v319_paint_region_contact.py`
++ 11 tests; 466 dev tiles → 153 regions → 18 matched (113 rows) against 3.0.1 Northrend + 0.5.3
+all maps (561,097 coarse-index rows). Real large-region matches: dev `1_0` → 0.5.3 Azeroth `1_0`
+(36/38 consensus), dev `0_1`/`0_0` → 0.5.3 Azeroth `0_0`/`0_1` (188–198/201), dev `2_0` → 0.5.3
+Azeroth `2_0`/`31_49` + 3.0.1 Azeroth `31_49` (242–252/253, agrees with the Spec 318 minimap
+match). 16 ambiguous 2-chunk generic regions flagged `distinctive=false`. pytest 96/96, ruff
+clean. No map/ADT/writer/training/GPU/viewer proof in this slice.
+
 ## Amendment A5 — the unit is the assembled alpha canvas, not the identical chunk (2026-12-16)
 
 Operator: "it's literally blank and black tiles with no data. what the fuck use is this?!"
