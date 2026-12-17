@@ -20,10 +20,14 @@
 > tiles from the map WDT (or probing 64×64 slots) with named skip reasons; the paint-region matcher
 > reads the native 64×64 PAINT1 donor field when present (`donor_source = "native"`) and falls back
 > to the zarr `alpha_256` (`donor_source = "alpha_256"`), with `donor_source` in the ledger/summary
-> and the contact sheet. Evidence:
-> `specs/321-epic-native-client-signal-path/evidence/implementation-slice-2026-12-17.md`
-> (build 0 errors; 5 dump tests + 97 pytest pass; ruff clean). Remaining: operator-owned whole-corpus
-> dump runs (T004/T005), native-vs-native re-run (T011), direct path + viewer smoke (T012–T014).
+> and the contact sheet. **Operator runs passed:** 3.0.1 Northrend 736/0, 0.5.3 all maps 1872/0
+> (Alpha tiles read from the monolithic alpha WDT via `AlphaWdtReader`, not loose ADTs), dev 466/0;
+> T006 parse verify 736/736 + 1872/1872, 0 errors, 0 mismatched maps; T011 native-vs-native re-run
+> with a same-coordinate preference (dev `2_0` → Azeroth `2_0`, not `31_49`). **T012 direct
+> client → output path landed:** `inspect development-direct-remix` writes a valid LK ADT from the
+> client MPQ + native PAINT1 with no zarr fine read (9 synthetic tests). Evidence:
+> `specs/321-epic-native-client-signal-path/evidence/{implementation-slice-2026-12-17,alpha-wdt-fix-2026-12-17,dump-verify,native-match,direct-path}.md`.
+> Remaining: operator-owned T013 bounded real-client run + T014 viewer smoke.
 
 > **ADT writer consolidation (2026-12-17, Epic 322):** the 19-writer inventory is recorded
 > (`specs/322-epic-adt-writer-consolidation/evidence/writer-inventory.md`); `LkAdtWriter` gained the

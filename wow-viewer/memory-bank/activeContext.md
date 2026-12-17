@@ -4,14 +4,14 @@
 
 ## Live state
 
-- **Data-harvesting cleanup Epics 320–323 — all agent work + operator runs PASSED.** 320: one MPQ reader (`MpqArchiveCatalog`/`IArchiveCatalog`), T011 byte-equality 1/1. 321: whole-map native paint dump, native-vs-native matcher, all dumps passed (3.0.1 Northrend 736/0, 0.5.3 all maps 1872/0, dev 466/0). 322: `LkAdtWriter` byte-preserving mode, T012 6/6, T013 `adt validate` 1225/1225. 323: single D316→zarr path, T006 end-to-end passed (1555 written, verify `ok:true`). Guard: `MpqReaderConsolidationTests` 3/3.
+- **Data-harvesting cleanup Epics 320–323 — all agent work + operator runs PASSED.** 320: one MPQ reader (`MpqArchiveCatalog`/`IArchiveCatalog`), T011 byte-equality 1/1. 321: whole-map native paint dump, native-vs-native matcher, all dumps passed (3.0.1 Northrend 736/0, 0.5.3 all maps 1872/0, dev 466/0); T006 parse verify 736/736 + 1872/1872; T011 same-coordinate preference (dev `2_0` → Azeroth `2_0`); T012 `inspect development-direct-remix` (client MPQ + native PAINT1, no zarr fine read, 9 tests). 322: `LkAdtWriter` byte-preserving mode, T012 6/6, T013 `adt validate` 1225/1225. 323: single D316→zarr path, T006 end-to-end passed (1555 written, verify `ok:true`). Guard: `MpqReaderConsolidationTests` 3/3.
 - **Automation scripts:** [`scripts/verify-all.ps1`](../scripts/verify-all.ps1) (agent gates: build, focused C#, pytest, ruff) and [`scripts/run-operator-runs.ps1`](../scripts/run-operator-runs.ps1) (operator MPQ reads, writes receipts). Receipt: [`specs/323-.../evidence/verify-all-2026-12-17.md`](../specs/323-epic-harvest-path-consolidation/evidence/verify-all-2026-12-17.md).
 - **Spec 319 A6 paint-region matcher:** same-coordinate preference added (dev `2_0` → Azeroth `2_0`, not `31_49`); 98 pytest, ruff clean. Evidence: [`specs/321-.../evidence/native-match.md`](../specs/321-epic-native-client-signal-path/evidence/native-match.md).
 - **Disk:** ~137 GB freed 2026-12-17; only `output/zarr/donor-archive/` kept as zarr store; `output/exports/development-rebuild/` kept.
 
 ## Next bounded action
 
-Epic 321 T006 (parse-verify dumps), T012 (direct client → output path), T015/T016 (audit + STATUS docs). Viewer smoke (Epic 320 T013, 321 T014, 322 T014) is operator-owned.
+Epic 321 T013 (bounded real-client direct-remix run + `adt validate`) and T014 (viewer smoke) are operator-owned. Viewer smoke for Epic 320 T013 and 322 T014 also remains.
 
 ## Proof owner
 
