@@ -1,5 +1,10 @@
 # Epic 321 T011 — native-vs-native matcher re-run
 
+The recorded 0.5.3 matches remain useful controls. A later audit recovered the selected
+3.0.1 revision and found it contained only the Northrend `40_16` smoke tile. The complete
+736-tile Northrend revision and its PAINT1 files remain on disk.
+[Revision and provenance audit](paint1-restoration-review-2026-12-17.md#what-paint1-can-establish)
+
 - **Operator run (UTC):** 2026-12-17T06:07:59Z — `written=1872` 0.5.3 tiles, `written=466` dev tiles, coarse index 215,871 rows, 6 regions matched / 9 rows, contact sheet 9 rows.
 - **Agent re-run (UTC):** 2026-12-17T06:34:28Z — after the same-coordinate preference fix; identical counts, corrected ranking.
 
@@ -52,8 +57,9 @@ dev `0_0` → Azeroth `0_1`, dev `2_0` → Azeroth `31_49` (score 0.9298, `same_
 
 ## Honest limits
 
-- The 6 matched regions are the dev map's copied shipping tiles; the pre-alpha Northrend
-  paint (dev `15_34`/`16_34`/`17_34`/`48_24`/`53_41`) still has no distinctive donor.
+- The six matched regions are on authored development tiles. This run recorded no distinctive
+  donor for the pre-alpha painted regions at `15_34`/`16_34`/`17_34`/`48_24`/`53_41`. Donor
+  coverage limits that result.
 - Same-coordinate preference is a provenance prior, not proof of byte identity; the
   masked similarity metrics are unchanged and remain in the ledger.
 - No map, ADT, C# writer, training, GPU or viewer proof in this slice.

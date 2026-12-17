@@ -1,5 +1,8 @@
 # Epic 321 T013 — bounded real-client direct-remix run
 
+**Historical donor self-copy.** T013 is open for a development-map tile with preserved paint.
+[Corrected target and operator command](development-target-correction-2026-12-17.md)
+
 **Date:** 2026-12-17
 **Task:** T013 [US3] — run the bounded direct path on one tile against a real client MPQ and record the output + `adt validate`.
 

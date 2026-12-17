@@ -75,22 +75,27 @@ pixels.
 
 ---
 
-### User Story 3 — Direct client → output path (Priority: P3)
+### User Story 3 — Direct donor reads for development-map restoration (Priority: P3)
 
-As an operator, I want a direct client → output path for the remix (no zarr detour for the fine
-data), so the pipeline reads the client once and writes the output.
+**Operator correction, 2026-12-17.** Restore `development` from the authentic `original_development`
+base. Prioritize verified 0.5.3 and exact 2.0.1 sources for historical fills. Development-map
+evidence determines where a donor tile or region belongs. PAINT1 supplies decoded paint matching
+evidence. Original game bytes are the source of terrain and paint. A restored development
+piece can be tested in a separate 3.0.1 overlay at its matching location.
+[Early-era restoration review](evidence/paint1-restoration-review-2026-12-17.md)
 
-**Why this priority**: it is the long-term shape of the pipeline; it depends on US1/US2.
+**Independent test.** Stage the evidenced missing development tile `62_2` from 0.5.3.3368
+Azeroth `29_52`, read through the monolithic Alpha WDT.
 
-**Independent Test**: a bounded remix tile is produced from the client MPQ + the native paint
-without reading the zarr for the fine data.
+**Acceptance scenarios**
 
-**Acceptance Scenarios**:
-
-1. **Given** a client root and a plan, **When** the direct path runs, **Then** the output ADT is
-   written from the client MPQ + native paint.
-2. **Given** the direct path, **When** the viewer loads the output, **Then** it renders (operator-
-   owned visual proof).
+1. **Given** a plan naming the development target and the matched Alpha donor, **when** the C#
+   transfer runs, **then** the staged `development_<x>_<y>.adt` has the target MCNK positions
+   and retains the donor's native texture layers and decoded paint after LK encoding.
+2. **Given** the result is integrated into a copy of the original development map, **when** the
+   operator loads it in the viewer, **then** the filled tile renders in its intended location with
+   its texture layers and placements. Existing development data outside the selected footprint
+   remains intact.
 
 ---
 
@@ -124,7 +129,7 @@ without reading the zarr for the fine data.
 ### Key Entities
 
 - **PAINT1**: the native paint dump format (6-byte magic + tileX/tileY/chunkCount + 256 chunks ×
-  layerCount × (textureId, flags, alphaMapOffset, effectId, 4096 raw alpha bytes)).
+  layerCount × (textureId, flags, alphaMapOffset, effectId, 4,096 decoded alpha samples)).
 - **NativePaint**: the parsed tile (256 layer stacks).
 - **PaintRegion**: a 4-connected component of painted chunks (the matching unit).
 - **DonorCoarseIndex**: the zarr `alpha_256` coarse index.

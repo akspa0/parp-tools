@@ -1,5 +1,10 @@
 # Feature Specification: Pre-Alpha Northrend Remix Map
 
+**Operator correction, 2026-12-17.** The current restoration target is `development`, based on
+`original_development`. The terrain and paint work below remains evidence for matching and donor
+transfer. Assembly of a separate `northrend_prealpha` map is historical.
+[Corrected scope and bounded development target](../321-epic-native-client-signal-path/evidence/development-target-correction-2026-12-17.md)
+
 ## Amendment A6 — paint-region matching: match the painted region, score the painted footprint, index the whole corpus (2026-12-17)
 
 Operator: "our current matcher is a pile of shit, please for the love of christ, just look at this

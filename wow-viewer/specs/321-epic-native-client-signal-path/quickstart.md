@@ -3,6 +3,10 @@
 **Date**: 2026-12-17
 **Input**: [spec.md](spec.md), [plan.md](plan.md)
 
+The [qualified first historical candidate](evidence/paint1-restoration-review-2026-12-17.md#first-early-era-candidate)
+is 0.5.3 Azeroth `29_52` → development `62_2`. The C# Alpha transfer still needs to preserve
+native layers and paint. The earlier 3.0.1 command reproduces the engineering control.
+
 ## Build
 
 ```powershell
@@ -19,7 +23,10 @@ dotnet run --project I:/parp/parp-tools/wow-viewer/tools/inspect/WowViewer.Tool.
 dotnet run --project I:/parp/parp-tools/wow-viewer/tools/inspect/WowViewer.Tool.Inspect -- adt native-paint-dump --client <client-root-0.5.3> --map Azeroth --output-dir I:/parp/parp-tools/wow-viewer/output/tmp/v319/donor-053-native
 ```
 
-## Matcher (native-vs-native)
+## Historical matcher run
+
+The saved run selected a one-tile Northrend revision. Use the [coverage audit](evidence/paint1-restoration-review-2026-12-17.md#what-paint1-can-establish)
+when interpreting its recorded results.
 
 ```powershell
 cd I:/parp/parp-tools/wow-viewer/data-harvester

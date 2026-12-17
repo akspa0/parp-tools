@@ -1,5 +1,9 @@
 # Evidence: full-map multi-tile direct remix (2026-12-17)
 
+**Historical donor self-copy.** The 2026-12-17 review found altered alpha in the generated ADTs.
+Development restoration uses the original Northrend MPQs as donor input.
+[Target and paint diagnosis](development-target-correction-2026-12-17.md)
+
 Multi-tile `development-direct-remix` built the complete 3.0.1.8303 Northrend map in one run from
 client MPQ donor ADTs plus native PAINT1 dumps. No zarr, no coarse index, no `NativeMpqService`.
 

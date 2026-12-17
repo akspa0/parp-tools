@@ -1,5 +1,8 @@
 # Contract: Direct Remix Plan (Epic 321 T012 / US3)
 
+This contract documents the historical prototype. US3 now requires the original development base
+and preservation of donor paint for whole-tile fills. [Corrected US3 contract](../spec.md#user-story-3--direct-donor-reads-for-development-map-restoration-priority-p3)
+
 **Producer**: an external planner (out of scope for T012; the plan is a hand-authored or
 generated JSON document).
 **Consumer**: `inspect development-direct-remix` (C# `DevelopmentDirectRemixSupport`).
@@ -51,7 +54,7 @@ Unknown fields are rejected in either shape.
 ## Chunk entry
 
 Reuses the `verdict` / `source` / `hole_reason` vocabulary of
-[Spec 319's stitch plan](../../../319-northrend-prealpha-remix/contracts/stitch-plan.md), with
+[Spec 319's stitch plan](../../319-northrend-prealpha-remix/contracts/stitch-plan.md), with
 the zarr `rev` replaced by the native `build` label.
 
 | Field | Type | Notes |

@@ -16,7 +16,10 @@ inspect adt native-paint-dump --client <client-root> --map <name> [--tiles <x_y,
 
 ## Output
 
-One `PAINT1` file per tile: `<map>_<x>_<y>_paint.bin`.
+One PAINT1 file per tile named `<map>_<x>_<y>_paint.bin`. Each layer stores decoded 64×64
+samples and the metadata the era reader exposes. For Alpha dumps the reader can supply a
+16×16 field expanded to 64×64 when the native plane is unavailable. The layer flags, offsets,
+and effect fields are zero in the current Alpha dump.
 
 ## Obligations
 
@@ -27,7 +30,14 @@ One `PAINT1` file per tile: `<map>_<x>_<y>_paint.bin`.
 
 ## Matcher contract
 
-- The matcher's fine verification uses the native 64×64 donor paint when a PAINT1 dump exists for
-  the donor tile; otherwise it falls back to the zarr `alpha_256` (upsampled) with
-  `donor_source = "alpha_256"`.
-- The contact sheet labels the donor source.
+- Resolve PAINT1 by build, map and tile. The existing filenames need a build-specific parent
+  or a manifest that attributes every file before a search mixes builds.
+- Carry the exact coarse revision ID, catalog presence, and actual fine input resolution into
+  the ledger and contact sheet. An upsampled Alpha fallback and Zarr `alpha_256` are coarse
+  evidence. Some catalog-present zero fields use sparse storage.
+- Use PAINT1 to compare paint shape on an exact footprint. For LK restoration the writer
+  obtains original paint from the donor ADT. For Alpha restoration the writer reads the
+  native masks through the Alpha WDT reader and encodes them with consistent new layer
+  offsets and flags.
+
+[Coverage and conversion audit](../evidence/paint1-restoration-review-2026-12-17.md)
