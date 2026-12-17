@@ -94,7 +94,7 @@ viewer loads the output.
 ### Implementation for User Story 3
 
 - [x] T012 [US3] Add the direct client → output path (the plan carries the native donor address; the C# writer reads the client MPQ + the native paint) as the new bounded `inspect development-direct-remix` command in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentDirectRemixSupport.cs` (the proven stitch path is untouched); strict plan contract in `contracts/direct-remix-plan.md`; 9 synthetic-MPQ/PAINT1 tests including the no-coarse-index fine-path guard — build 0 errors, focused 14/14, verify-all ALL GATES PASSED ([evidence](evidence/direct-path.md))
-- [ ] T013 [US3] Run the bounded direct path on one tile and record the output + `adt validate` in `specs/321-epic-native-client-signal-path/evidence/direct-path.md`
+- [x] T013 [US3] Run the bounded direct path on one tile and record the output + `adt validate` in `specs/321-epic-native-client-signal-path/evidence/direct-path.md` — real 3.0.1 Northrend `40_16` → `northrend_prealpha` tile: 1,979,460-byte ADT, `coarse_index_reads=0`, `adt validate` 1/1 `FAILED=0`, two-run SHA-256 identical ([evidence](evidence/direct-path-real.md))
 - [ ] T014 [US3] Operator-owned viewer smoke: load the output tile in the viewer and confirm it renders; record the verdict in `specs/321-epic-native-client-signal-path/evidence/viewer-smoke.md`
 
 **Checkpoint**: The direct client → output path works on a bounded tile.
