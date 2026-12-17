@@ -72,6 +72,9 @@ switch (area)
 	case "development-chunk-stitch":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentChunkStitchSupport.Run(tail);
 		break;
+	case "development-alpha-donor-transfer":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentAlphaDonorTransferSupport.Run(tail);
+		break;
 	case "development-direct-remix":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentDirectRemixSupport.Run(tail);
 		break;
@@ -10723,6 +10726,7 @@ static void ShowUsage()
 	Console.WriteLine("  wowviewer-inspect brush-fractal --region <tx_ty[,tx_ty...]> --original-root <dir> [--out <dir>] [--threshold-mae <yd>] [--generators fbm,ridged,domainwarp-fbm] [--seed <n>]");
 	Console.WriteLine("  wowviewer-inspect development-whole-tile-reconstruct --archive <root> --revs <rev1,rev2,...> --dev-wdl <development.wdl> --base <base map dir> --out <out dir> [--tiles x_y,...] [--provenance <csv>] [--max-mae <float>]");
 	Console.WriteLine("  wowviewer-inspect development-swath-reconstruct --archive <root> --original-root <original_development> --dev-wdl <development.wdl> --base <base map dir> --out <out dir> [--revs <rev1,rev2,...>] [--tiles x_y,...] [--provenance <csv>] [--max-mae <float>] [--swath-min <n>]");
+	Console.WriteLine("  wowviewer-inspect development-alpha-donor-transfer --client-root <dir> --map <donor map> --donor-tile <x>_<y> --target-tile <x>_<y> --out <out dir> [--map-name <target map name>]");
 }
 
 static Pm4SegmentExportFile AssertSinglePm4ExportFile(Pm4SegmentExportRun exportRun, string input)

@@ -5,6 +5,7 @@
 ## Live state
 
 - **Restoration target is `development`.** Use `test_data/original_development` as the base and C# reads from the original 3.0.1 Northrend MPQs for matched donor tiles. The 736-tile direct-remix export planned every donor back onto its own coordinates and repacked alpha incorrectly. Tile `40_16` passed validation while 150 of 284 overlays changed. The direct-remix output is historical diagnostic evidence. [Scope correction and proof](../specs/321-epic-native-client-signal-path/evidence/development-target-correction-2026-12-17.md)
+- **Epic 321 T013 landed 2026-12-17.** `AlphaToLkConverter` now reads the native 1024×1024 alpha pack and `[cx, cy]` layer/hole indexing; new `inspect development-alpha-donor-transfer` staged 0.5.3.3368 Azeroth `29_52` → development `62_2` (SHA-256 `ae4b5633…9886`, `adt validate` 1/1, PAINT1 readback 0 layer/texture/mask diffs across 895 layers, 256 MCNK on target, 663 MDDF + 10 MODF rebased, base files unchanged). [T013 receipt](../specs/321-epic-native-client-signal-path/evidence/t013-alpha-transfer-2026-12-17.md)
 - **Data tooling receipts.** Epic 320 consolidated the MPQ reader and passed T011 byte-equality 1/1. Epic 321 native paint dumps succeeded for 736 Northrend, 1,872 Alpha, and 466 development tiles. Epic 322 byte-preserving writer passed T012 6/6 and T013 structural validation 1,225/1,225. Epic 323 D316→zarr T006 wrote 1,555 frames with `ok:true`.
 - **Automation scripts:** [`scripts/verify-all.ps1`](../scripts/verify-all.ps1) (agent gates: build, focused C#, pytest, ruff) and [`scripts/run-operator-runs.ps1`](../scripts/run-operator-runs.ps1) (operator MPQ reads, writes receipts). Receipt: [`specs/323-.../evidence/verify-all-2026-12-17.md`](../specs/323-epic-harvest-path-consolidation/evidence/verify-all-2026-12-17.md).
 - **Spec 319 A6 paint-region matcher:** same-coordinate preference added (dev `2_0` → Azeroth `2_0`, not `31_49`); 98 pytest, ruff clean. Evidence: [`specs/321-.../evidence/native-match.md`](../specs/321-epic-native-client-signal-path/evidence/native-match.md).
@@ -13,11 +14,14 @@
 
 ## Next bounded action
 
-Epic 321 T013 is open. Stage `development_34_44.adt` from 3.0.1.8303 Northrend `27_25` using
-the C# byte-copy mode. A saved relocated control retains identical paint. The original WDT
-already indexes the missing tile. T014 is the development-map viewer check after placements
-are integrated. The original client read and viewer proof are operator-owned.
-[Staged command and integration limits](../specs/321-epic-native-client-signal-path/evidence/development-target-correction-2026-12-17.md#t013-operator-command)
+Epic 321 T014 is the live viewer acceptance for the staged `development_62_2.adt`
+(`output/tmp/development-62_2-alpha-2026-12-17/World/Maps/development/development_62_2.adt`).
+Integrate it into a copy of `original_development` using the original development WDT/WDL, then
+check placement, textures, object bounds, and the transition to the authored neighbor `62_1`.
+The viewer verdict is operator-owned. T011 (pin the complete 0.5.3 revision and per-build native
+provenance before replaying the saved match evidence) is the next agent-side item.
+[T013 receipt](../specs/321-epic-native-client-signal-path/evidence/t013-alpha-transfer-2026-12-17.md) ·
+[Corrected scope](../specs/321-epic-native-client-signal-path/evidence/development-target-correction-2026-12-17.md)
 
 ## Proof owner
 

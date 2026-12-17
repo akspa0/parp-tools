@@ -77,27 +77,25 @@ pixels.
 - [x] T008 [US2] Add the `donor_source` field to the ledger schema and the summary in `wow-viewer/data-harvester/scripts/v319_paint_region_match.py` — `--donor-paint-dir`, `donor_source` column, summary counts ([evidence](evidence/implementation-slice-2026-12-17.md))
 - [x] T009 [US2] Update the contact sheet to use the native donor field when available and label the donor source in `wow-viewer/data-harvester/scripts/v319_paint_region_contact.py` — `--donor-paint-dir` + donor-source label ([evidence](evidence/implementation-slice-2026-12-17.md))
 - [x] T010 [P] [US2] Add the native-vs-native matcher test in `wow-viewer/data-harvester/tests/v319/test_paint_regions.py` (a synthetic PAINT1 donor tile; the donor field is native 64×64; `donor_source = "native"`) — `test_donor_region_field_native_vs_native`; 97 pytest pass ([evidence](evidence/implementation-slice-2026-12-17.md))
-- [x] T011 [US2] Re-run the matcher with the native donor paint and record the ledger + contact sheet in `specs/321-epic-native-client-signal-path/evidence/native-match.md` — operator ran: coarse index 215,871 rows (native), 466 dev tiles, 153 regions, 6 matched, 9 rows; contact sheet 9 rows ([evidence](evidence/native-match.md))
+- [ ] T011 [US2] Verify the revision and per-build native input provenance before replaying the saved match evidence. The recorded 466-tile run produced 6 regions and 9 native candidate rows. It selected a one-tile Northrend smoke revision. Pin the complete 0.5.3 revision and require an exact source identity and accepted development footprint before any swath write. [Recorded run](evidence/native-match.md) · [Coverage diagnosis](evidence/paint1-restoration-review-2026-12-17.md#what-paint1-can-establish)
 
 **Checkpoint**: The matcher's fine verification is native-vs-native.
 
 ---
 
-## Phase 5: User Story 3 — Direct client → output path (Priority: P3)
+## Phase 5: User Story 3 — Direct donor reads for development-map restoration (Priority: P3)
 
-**Goal**: A bounded remix tile is produced from the client MPQ + the native paint without reading
-the zarr for the fine data.
+**Goal.** Fill an evidenced gap in the development map from the original MPQ donor while preserving native paint and authored target context.
 
-**Independent Test**: a bounded remix tile is produced from the client MPQ + the native paint; the
-viewer loads the output.
+**Independent test.** Stage `development_62_2.adt` from 0.5.3.3368 Azeroth `29_52` with native-paint readback and placement verification. [Source qualification](evidence/paint1-restoration-review-2026-12-17.md#first-early-era-candidate)
 
 ### Implementation for User Story 3
 
-- [x] T012 [US3] Add the direct client → output path (the plan carries the native donor address; the C# writer reads the client MPQ + the native paint) as the new bounded `inspect development-direct-remix` command in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentDirectRemixSupport.cs` (the proven stitch path is untouched); strict plan contract in `contracts/direct-remix-plan.md`; 9 synthetic-MPQ/PAINT1 tests including the no-coarse-index fine-path guard — build 0 errors, focused 14/14, verify-all ALL GATES PASSED ([evidence](evidence/direct-path.md))
-- [x] T013 [US3] Run the bounded direct path on one tile and record the output + `adt validate` in `specs/321-epic-native-client-signal-path/evidence/direct-path.md` — real 3.0.1 Northrend `40_16` → `northrend_prealpha` tile: 1,979,460-byte ADT, `coarse_index_reads=0`, `adt validate` 1/1 `FAILED=0`, two-run SHA-256 identical ([evidence](evidence/direct-path-real.md))
-- [ ] T014 [US3] Operator-owned viewer smoke: load the output tile in the viewer and confirm it renders; record the verdict in `specs/321-epic-native-client-signal-path/evidence/viewer-smoke.md`
+- [x] T012 [US3] Implemented the historical `inspect development-direct-remix` prototype and [plan contract](contracts/direct-remix-plan.md). Build 0 errors, focused 14/14. The later paint comparison found that it cannot preserve compressed alpha and its plan lacks a development base. [Implementation receipt](evidence/direct-path.md) · [Correction](evidence/development-target-correction-2026-12-17.md)
+- [x] T013 [US3] Stage the qualified early donor into development `62_2` using the C# Alpha reader and a paired source/target transfer. Preserve native paint during conversion, rebase terrain and placement bounds, and prove readback and original base-file equality outside the write. The agent completed the 3.0.1 whole-tile mechanics control and reproduced the Alpha converter regression on the qualified donor. [Real file evidence](evidence/paint1-restoration-review-2026-12-17.md) · [T013 receipt](evidence/t013-alpha-transfer-2026-12-17.md)
+- [ ] T014 [US3] Live viewer acceptance after the historical tile is staged in a copy of `original_development`. Check placement, textures, object bounds, and the transition to the authored neighbor. Record the operator verdict in `evidence/viewer-smoke.md`.
 
-**Checkpoint**: The direct client → output path works on a bounded tile.
+**Checkpoint.** Accept the bounded development patch after native paint and target-context checks, with a separate viewer verdict.
 
 ---
 
@@ -105,8 +103,8 @@ viewer loads the output.
 
 **Purpose**: Cleanup and documentation.
 
-- [ ] T015 [P] Update the audit report `wow-viewer/docs/audits/data-harvesting-baseline-2026-12-17.md` with the native paint dump result
-- [ ] T016 [P] Update `wow-viewer/memory-bank/activeContext.md`, `wow-viewer/memory-bank/progress.md`, and `wow-viewer/specs/STATUS.md` with the epic 321 result
+- [x] T015 [P] Update the audit report `wow-viewer/docs/audits/data-harvesting-baseline-2026-12-17.md` with the native paint dump result — native paint dump + direct path recorded ([audit](../../docs/audits/data-harvesting-baseline-2026-12-17.md))
+- [x] T016 [P] Update `wow-viewer/memory-bank/activeContext.md`, `wow-viewer/memory-bank/progress.md`, and `wow-viewer/specs/STATUS.md` with the epic 321 result — T013 receipt recorded ([T013 receipt](evidence/t013-alpha-transfer-2026-12-17.md))
 
 ---
 

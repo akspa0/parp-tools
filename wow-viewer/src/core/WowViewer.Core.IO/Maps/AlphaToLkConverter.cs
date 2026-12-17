@@ -167,8 +167,11 @@ public static class AlphaToLkConverter
         List<LkModfEntry> worldModelPlacements,
         AreaIdMapper? areaIdMapper)
     {
-        int chunkAlphaSourceSize = tile.McalAlphaPack != null
-            ? tile.McalAlphaPack.GetLength(0) / 16
+        // Prefer the native 1024x1024 pack (64 px per chunk). The 256x256 pack is a 4x
+        // downsample and only a fallback for tiles built without the full plane.
+        float[,,]? alphaPack = tile.McalAlphaPackFull ?? tile.McalAlphaPack;
+        int chunkAlphaSourceSize = alphaPack != null
+            ? alphaPack.GetLength(0) / 16
             : 64;
 
         bool hasData = false;
@@ -215,11 +218,16 @@ public static class AlphaToLkConverter
         // did not, which made the return leg unable to reverse it.
         int areaId = areaIdMapper is null ? rawAreaId : areaIdMapper.MapAreaId(rawAreaId);
 
+        // AlphaTileData indexes the per-chunk layer arrays [cx, cy, l] (AlphaWdtReader and
+        // LkToAlphaConverter both fill them that way). Reading [cy, cx, l] transposed every
+        // off-diagonal chunk's layer stack and texture ids.
         int nLayers = 0;
         for (int l = 0; l < 4; l++)
         {
-            if (cy < tile.MclyLayerMask.GetLength(0) && cx < tile.MclyLayerMask.GetLength(1) && tile.MclyLayerMask[cy, cx, l])
+            if (cx < tile.MclyLayerMask.GetLength(0) && cy < tile.MclyLayerMask.GetLength(1) && tile.MclyLayerMask[cx, cy, l])
                 nLayers = l + 1;
+            else
+                break;
         }
 
         var layers = new List<LkMclyEntry>();
@@ -228,11 +236,11 @@ public static class AlphaToLkConverter
 
         for (int l = 0; l < nLayers; l++)
         {
-            int texIdx = (cy < tile.MclyTextureIds.GetLength(0) && cx < tile.MclyTextureIds.GetLength(1))
-                ? tile.MclyTextureIds[cy, cx, l] : 0;
+            int texIdx = (cx < tile.MclyTextureIds.GetLength(0) && cy < tile.MclyTextureIds.GetLength(1))
+                ? tile.MclyTextureIds[cx, cy, l] : 0;
 
             uint flags = 0u;
-            if (l > 0 && tile.McalAlphaPack != null)
+            if (l > 0 && alphaPack != null)
             {
                 // MCLY 0x200 is the RLE-COMPRESSED-alpha flag, NOT big alpha; 0x100 is "use alpha
                 // map" and LK infers 8-bit (4096 bytes) from size. Flagging these uncompressed
@@ -243,9 +251,9 @@ public static class AlphaToLkConverter
 
             layers.Add(new LkMclyEntry((uint)texIdx, flags, (uint)alphaOffset, 0));
 
-            if (l > 0 && tile.McalAlphaPack != null)
+            if (l > 0 && alphaPack != null)
             {
-                var chunkAlpha = SliceChunkAlphaBytes(tile.McalAlphaPack, cx, cy, l, chunkAlphaSourceSize);
+                var chunkAlpha = SliceChunkAlphaBytes(alphaPack, cx, cy, l, chunkAlphaSourceSize);
                 alphaOffset += chunkAlpha.Length;
                 alphaMapData = alphaMapData != null
                     ? [.. alphaMapData, .. chunkAlpha]
@@ -253,8 +261,8 @@ public static class AlphaToLkConverter
             }
         }
 
-        int holeMask = (cy < tile.HoleMask.GetLength(0) && cx < tile.HoleMask.GetLength(1))
-            ? (tile.HoleMask[cy, cx] ? 1 : 0) : 0;
+        int holeMask = (cx < tile.HoleMask.GetLength(0) && cy < tile.HoleMask.GetLength(1))
+            ? (tile.HoleMask[cx, cy] ? 1 : 0) : 0;
 
         float posX = -((ChunkSubSize * cy) + ChunkSize * tileY - ChunkSize * 32f);
         float posY = -((ChunkSubSize * cx) + ChunkSize * tileX - ChunkSize * 32f);
@@ -610,14 +618,12 @@ public static class AlphaToLkConverter
     private static List<int> FindDoodadRefs(List<LkMddfEntry> placements, int cx, int cy, int tileX, int tileY)
     {
         var refs = new List<int>();
-        float chunkCenterX = cx * ChunkSubSize + tileX * ChunkSize;
-        float chunkCenterY = cy * ChunkSubSize + tileY * ChunkSize;
+        (float minX, float maxX, float minY, float maxY) = ChunkWorldBounds(cx, cy, tileX, tileY);
 
         for (int i = 0; i < placements.Count; i++)
         {
-            float dx = MathF.Abs(placements[i].Position.X - chunkCenterX);
-            float dy = MathF.Abs(placements[i].Position.Y - chunkCenterY);
-            if (dx < ChunkSize && dy < ChunkSize)
+            Vector3 position = placements[i].Position;
+            if (position.X >= minX && position.X < maxX && position.Y >= minY && position.Y < maxY)
                 refs.Add(i);
         }
 
@@ -627,18 +633,29 @@ public static class AlphaToLkConverter
     private static List<int> FindWorldModelRefs(List<LkModfEntry> placements, int cx, int cy, int tileX, int tileY)
     {
         var refs = new List<int>();
-        float chunkCenterX = cx * ChunkSubSize + tileX * ChunkSize;
-        float chunkCenterY = cy * ChunkSubSize + tileY * ChunkSize;
+        (float minX, float maxX, float minY, float maxY) = ChunkWorldBounds(cx, cy, tileX, tileY);
 
         for (int i = 0; i < placements.Count; i++)
         {
-            float dx = MathF.Abs(placements[i].Position.X - chunkCenterX);
-            float dy = MathF.Abs(placements[i].Position.Y - chunkCenterY);
-            if (dx < ChunkSize && dy < ChunkSize)
+            Vector3 position = placements[i].Position;
+            if (position.X >= minX && position.X < maxX && position.Y >= minY && position.Y < maxY)
                 refs.Add(i);
         }
 
         return refs;
+    }
+
+    /// <summary>
+    /// World-space bounds of one MCNK. The chunk corner is at
+    /// <c>(MapOrigin - tileY*ChunkSize - cy*ChunkSubSize, MapOrigin - tileX*ChunkSize - cx*ChunkSubSize)</c>
+    /// and the mesh extends in -X and -Y (matching the renderer's chunk-corner convention).
+    /// </summary>
+    private static (float MinX, float MaxX, float MinY, float MaxY) ChunkWorldBounds(
+        int cx, int cy, int tileX, int tileY)
+    {
+        float maxX = (32f * ChunkSize) - (tileY * ChunkSize) - (cy * ChunkSubSize);
+        float maxY = (32f * ChunkSize) - (tileX * ChunkSize) - (cx * ChunkSubSize);
+        return (maxX - ChunkSubSize, maxX, maxY - ChunkSubSize, maxY);
     }
 
     private static IReadOnlyList<LkMddfEntry> RemapPlacements(
