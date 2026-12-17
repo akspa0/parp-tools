@@ -54,7 +54,7 @@ PAINT1 files are written, deterministic, and parse with `load_native_paint`.
 
 ### Implementation for User Story 1
 
-- [ ] T004 [US1] Run the bounded dump for 3.0.1 Northrend (736 tiles) via `inspect adt native-paint-dump --client <client-root-3.0.1> --map Northrend --output-dir wow-viewer/output/tmp/v319/donor-301-native-northrend` (operator-owned MPQ read) and record the written/skipped counts in `specs/321-epic-native-client-signal-path/evidence/dump-301-northrend.md`
+- [x] T004 [US1] Run the bounded dump for 3.0.1 Northrend (736 tiles) via `inspect adt native-paint-dump --client <client-root-3.0.1> --map Northrend --output-dir wow-viewer/output/tmp/v319/donor-301-native-northrend` (operator-owned MPQ read) and record the written/skipped counts in `specs/321-epic-native-client-signal-path/evidence/dump-301-northrend.md` — operator ran: `written=736 skipped=0 (missing-adt=0 bad-tile-token=0 parse-error=0)` ([evidence](evidence/dump-301-northrend.md))
 - [ ] T005 [US1] Run the bounded dump for 0.5.3 all maps (1,214 tiles) via `inspect adt native-paint-dump --client <client-root-0.5.3> --map <map> --output-dir wow-viewer/output/tmp/v319/donor-053-native` (operator-owned MPQ read) and record the written/skipped counts in `specs/321-epic-native-client-signal-path/evidence/dump-053.md`
 - [ ] T006 [US1] Verify the dumped PAINT1 files parse with `load_native_paint` and the tile count matches the catalog `alpha_256` count; record the result in `specs/321-epic-native-client-signal-path/evidence/dump-verify.md`
 

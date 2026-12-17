@@ -57,7 +57,7 @@ paths carry a deprecation notice naming the replacement.
 
 - [x] T004 [US1] Add the deprecation notice to the legacy `harvest` NPZ/stream paths in `wow-viewer/tools/harvest/WowViewer.Tool.Harvest/Program.cs` (a named replacement: `inspect donor-archive-export` → `v316_dataset.py build`; a removal condition: the zarr covers the same signals)
 - [x] T005 [US1] Add the deprecation notice to the legacy `harvest` tool's help text and the audit report `wow-viewer/docs/audits/data-harvesting-baseline-2026-12-17.md`
-- [ ] T006 [US1] Verify the D316 → zarr path end-to-end on a bounded tile (export → build → finalize → verify) and record the result in `specs/323-epic-harvest-path-consolidation/evidence/single-path.md` — **operator-owned; not run**
+- [x] T006 [US1] Verify the D316 → zarr path end-to-end on a bounded tile (export → build → finalize → verify) and record the result in `specs/323-epic-harvest-path-consolidation/evidence/single-path.md` — operator ran on 3.0.1.8303 Northrend `40_16`: export 1563 frames → build 1555 written / 0 failed / 8 absent → finalize complete → verify `ok:true` `source_reads 0` ([evidence](evidence/single-path.md))
 
 **Checkpoint**: One harvest path; the legacy paths are deprecated.
 

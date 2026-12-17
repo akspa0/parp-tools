@@ -78,7 +78,7 @@ validate` passes; the operator's viewer smoke test passes.
 ### Implementation for User Story 2
 
 - [x] T012 [US2] Run the byte-identical regression on the bounded real tile set and record the result in `specs/322-epic-adt-writer-consolidation/evidence/byte-equality.md` — operator ran on `test_data/original_development/World/Maps/development`: 6/6 passed after fixing the real-tile case to compare the no-relocation byte-preserving path (the real ADTs are Cataclysm split-format, not reversed-KNCM) ([evidence](evidence/byte-equality.md))
-- [ ] T013 [US2] Run `adt validate` on the outputs and record the result in `specs/322-epic-adt-writer-consolidation/evidence/validate.md`
+- [x] T013 [US2] Run `adt validate` on the outputs and record the result in `specs/322-epic-adt-writer-consolidation/evidence/validate.md` — operator ran on `test_data/original_development/World/Maps/development`: `files=1225 passed=1225 FAILED=0` ([evidence](evidence/validate.md))
 - [ ] T014 [US2] Operator-owned viewer smoke: load the outputs in the viewer and confirm they render identically; record the verdict in `specs/322-epic-adt-writer-consolidation/evidence/viewer-smoke.md`
 
 **Checkpoint**: The consolidation is behavior-preserving; the viewer is unchanged.
