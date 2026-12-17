@@ -56,9 +56,16 @@ internal static class AdtNativePaintDumpSupport
 	}
 
 	/// <summary>
-	/// Donor mode: read ADTs straight from a client's MPQ archives through the proven
+	/// Donor mode: read tiles straight from a client's MPQ archives through the proven
 	/// <see cref="MpqArchiveCatalog"/> and write the same native PAINT1 binary. No extraction
 	/// scripts and no downsampled zarr fallback — the donor paint stays native 64x64 MCAL.
+	/// <para>
+	/// Two era families are handled: LK/Cata clients store loose ADTs
+	/// (<c>World\Maps\<map>\<map>_<x>_<y>.adt</c>), while Alpha 0.5.3 stores
+	/// every tile inside the monolithic alpha WDT (<c>World\Maps\<map>\<map>.wdt</c>).
+	/// The alpha WDT is detected with <see cref="AlphaWdtReader.IsAlphaWdt"/> and read with the
+	/// dedicated <see cref="AlphaWdtReader"/> — never by probing for loose ADTs.
+	/// </para>
 	/// <c>--map</c> accepts a comma-separated list; <c>--tiles</c> is optional and, when absent,
 	/// the whole map is enumerated from its WDT (or by probing all 64x64 slots when no WDT exists).
 	/// </summary>
@@ -83,30 +90,45 @@ internal static class AdtNativePaintDumpSupport
 
 		foreach (string map in maps)
 		{
-			IReadOnlyList<(int X, int Y)> tileList;
-			if (!string.IsNullOrWhiteSpace(tiles))
+			string wdtPath = $"World\\Maps\\{map}\\{map}.wdt";
+			byte[]? wdtBytes = catalog.ReadFile(wdtPath);
+			if (wdtBytes is { Length: > 0 } && AlphaWdtReader.IsAlphaWdt(wdtBytes))
 			{
-				var parsed = new List<(int X, int Y)>();
-				foreach (string token in tiles.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+				// Alpha 0.5.3: tiles live inside the monolithic alpha WDT, not as loose ADTs.
+				IReadOnlyList<(int X, int Y)> alphaTiles = !string.IsNullOrWhiteSpace(tiles)
+					? ParseTileTokens(tiles, ref badTileToken, ref skipped)
+					: AlphaWdtReader.ReadExistingTiles(wdtBytes)
+						.OrderBy(static t => t.Y).ThenBy(static t => t.X).ToList();
+
+				foreach ((int tileX, int tileY) in alphaTiles)
 				{
-					string[] parts = token.Split('_');
-					if (parts.Length != 2 ||
-						!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tileX) ||
-						!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tileY))
+					if (!AlphaWdtReader.TryReadTile(wdtBytes, tileX, tileY, wdtPath, out AlphaTileData? data) || data is null)
 					{
-						Console.Error.WriteLine($"native-paint-dump: bad --tiles token '{token}'; expected x_y");
-						badTileToken++;
+						Console.Error.WriteLine($"native-paint-dump: missing-adt {wdtPath}#tile({tileX},{tileY})");
+						missingAdt++;
 						skipped++;
 						continue;
 					}
-					parsed.Add((tileX, tileY));
+					string stem = $"{map}_{tileX}_{tileY}";
+					string outPath = Path.Combine(outputDir, stem + "_paint.bin");
+					try
+					{
+						DumpAlphaTile(data, outPath, stem);
+						written++;
+					}
+					catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+					{
+						Console.Error.WriteLine($"native-paint-dump: parse-error {wdtPath}#tile({tileX},{tileY}): {ex.Message}");
+						parseError++;
+						skipped++;
+					}
 				}
-				tileList = parsed;
+				continue;
 			}
-			else
-			{
-				tileList = EnumerateMapTiles(catalog, map);
-			}
+
+			IReadOnlyList<(int X, int Y)> tileList = !string.IsNullOrWhiteSpace(tiles)
+				? ParseTileTokens(tiles, ref badTileToken, ref skipped)
+				: EnumerateMapTiles(catalog, map);
 
 			foreach ((int tileX, int tileY) in tileList)
 			{
@@ -139,6 +161,97 @@ internal static class AdtNativePaintDumpSupport
 			$"native-paint-dump: written={written} skipped={skipped} " +
 			$"(missing-adt={missingAdt} bad-tile-token={badTileToken} parse-error={parseError}) out={outputDir}");
 		return written > 0 ? 0 : 1;
+	}
+
+	private static List<(int X, int Y)> ParseTileTokens(string tiles, ref int badTileToken, ref int skipped)
+	{
+		var parsed = new List<(int X, int Y)>();
+		foreach (string token in tiles.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+		{
+			string[] parts = token.Split('_');
+			if (parts.Length != 2 ||
+				!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tileX) ||
+				!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tileY))
+			{
+				Console.Error.WriteLine($"native-paint-dump: bad --tiles token '{token}'; expected x_y");
+				badTileToken++;
+				skipped++;
+				continue;
+			}
+			parsed.Add((tileX, tileY));
+		}
+		return parsed;
+	}
+
+	/// <summary>
+	/// Alpha 0.5.3 path: the tile was read from the monolithic alpha WDT by
+	/// <see cref="AlphaWdtReader"/>. The native 64x64 alpha comes from the full-resolution
+	/// 1024x1024 pack (64 px per chunk); the 256x256 pack is a 4x downsample and is only a
+	/// fallback. Layer 0 carries no alpha map (same as LK).
+	/// </summary>
+	private static void DumpAlphaTile(AlphaTileData data, string output, string tileName)
+	{
+		ParseTileCoordinates(tileName, out int tileX, out int tileY);
+		float[,,]? alphaPack = data.McalAlphaPackFull ?? data.McalAlphaPack;
+		int alphaEdge = alphaPack is not null ? alphaPack.GetLength(0) / TileChunks : 0; // 64 or 16
+
+		using var buffer = new MemoryStream();
+		using (var writer = new BinaryWriter(buffer, Encoding.UTF8, leaveOpen: true))
+		{
+			writer.Write(Magic);
+			writer.Write(tileX);
+			writer.Write(tileY);
+			writer.Write(ChunkCount);
+
+			for (int slot = 0; slot < ChunkCount; slot++)
+			{
+				int cx = slot % TileChunks;
+				int cy = slot / TileChunks;
+
+				int layerCount = 0;
+				for (int l = 0; l < MaxLayers; l++)
+				{
+					if (data.MclyLayerMask[cx, cy, l])
+						layerCount = l + 1;
+					else
+						break;
+				}
+
+				writer.Write(layerCount);
+				for (int l = 0; l < layerCount; l++)
+				{
+					writer.Write(data.MclyTextureIds[cx, cy, l]);
+					writer.Write(0); // flags: alpha MCLY flags are not exposed by AlphaTileData
+					writer.Write(0); // alphaOffset
+					writer.Write(0); // effectId
+
+					if (l > 0 && alphaPack is not null && alphaEdge > 0)
+					{
+						byte[] alpha = new byte[AlphaMapBytes];
+						for (int y = 0; y < ChunkAlphaSize; y++)
+						{
+							int srcY = cy * alphaEdge + (y * alphaEdge / ChunkAlphaSize);
+							for (int x = 0; x < ChunkAlphaSize; x++)
+							{
+								int srcX = cx * alphaEdge + (x * alphaEdge / ChunkAlphaSize);
+								if (srcY < alphaPack.GetLength(0) && srcX < alphaPack.GetLength(1))
+								{
+									float f = alphaPack[srcY, srcX, l];
+									alpha[y * ChunkAlphaSize + x] = (byte)Math.Clamp((int)(f * 255f), 0, 255);
+								}
+							}
+						}
+						writer.Write(alpha, 0, AlphaMapBytes);
+					}
+					else
+					{
+						writer.Write(EmptyAlpha, 0, AlphaMapBytes);
+					}
+				}
+			}
+		}
+
+		File.WriteAllBytes(output, buffer.ToArray());
 	}
 
 	/// <summary>
