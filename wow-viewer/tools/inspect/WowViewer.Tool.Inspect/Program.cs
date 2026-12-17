@@ -2456,6 +2456,9 @@ case "export-adt-terrain":
 			RunPm4ConnectiveGeometry(tail);
 			break;
 		case "msur-window":
+			WowViewer.Tool.Inspect.Pm4MsurWindowSupport.Run(tail);
+			break;
+		case "msur-window-chain":
 			RunPm4MsurWindow(tail);
 			break;
 		case "adjacency-components":
@@ -2601,6 +2604,21 @@ case "export-adt-terrain":
 			break;
 		case "stage1-reconstruct":
 			WowViewer.Tool.Inspect.Pm4Stage1ReconstructionSupport.Run(tail);
+			break;
+		case "slack-field-audit":
+			WowViewer.Tool.Inspect.Pm4SlackFieldAuditSupport.Run(tail);
+			break;
+		case "chunk-coverage":
+			WowViewer.Tool.Inspect.Pm4ChunkCoverageSupport.Run(tail);
+			break;
+		case "mprr-z":
+			WowViewer.Tool.Inspect.Pm4MprrZSupport.Run(tail);
+			break;
+		case "msur-window-layout":
+			WowViewer.Tool.Inspect.Pm4MsurWindowSupport.Run(tail);
+			break;
+		case "mprr-terrain-signal":
+			WowViewer.Tool.Inspect.Pm4MprrTerrainSignalSupport.Run(tail);
 			break;
 		case "research":
 			WowViewer.Tool.Inspect.Pm4ResearchHarnessSupport.Run(tail);
@@ -11275,6 +11293,11 @@ static void ShowPm4Usage()
 	Console.WriteLine("  pm4 cross-tile --input <directory> [--output <report.json>]");
 	Console.WriteLine("  pm4 bond-stats --input <directory> [--output <report.json>]");
 	Console.WriteLine("  pm4 msur-window --input <file.pm4|directory> [--output <report.json>]");
+	Console.WriteLine("  pm4 slack-field-audit --input <directory> [--output <json>]");
+	Console.WriteLine("  pm4 chunk-coverage --input <directory> [--output <json>]");
+	Console.WriteLine("  pm4 mprr-z --input <directory> [--adt-dir <dir>] [--output <json>]");
+	Console.WriteLine("  pm4 msur-window-layout --input <directory> [--output <json>]");
+	Console.WriteLine("  pm4 mprr-terrain-signal --input <directory> [--adt-dir <dir>] [--wdl <file>] [--minimap-dir <dir>] [--output <json>]");
 	Console.WriteLine("  pm4 adjacency-components --input <file.pm4|directory> [--output <report.json>]");
 	Console.WriteLine("  pm4 export-json --input <file.pm4> [--output <report.json>] [--ck24 <decimal|0xHEX>]");
 	Console.WriteLine("  pm4 correlate-models --input <file.pm4> --placements <file.adt> --archive-root <dir> [--output <report.json>] [--pm4-vpath <archive-path>] [--adt-vpath <archive-path>]");

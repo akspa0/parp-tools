@@ -234,6 +234,55 @@
         "corpus"
       ],
       "description": "Older read-only whole-corpus structural audit sweep."
+    },
+    {
+      "command": "slack-field-audit",
+      "rowId": null,
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus"
+      ],
+      "description": "Read-only Spec 324 US1: variance audit of every constant/reserved PM4 field (MSHD zero u32s and a/b/c, MSLK 0x02, MPRL 0x02/0x06, MSUR 0x03, MPRR leaf 0x06) with outliers and dispositions."
+    },
+    {
+      "command": "chunk-coverage",
+      "rowId": null,
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus"
+      ],
+      "description": "Read-only Spec 324 US2: inter-chunk padding/gap and chunk-size-vs-record-sum audit over all 616 PM4 files."
+    },
+    {
+      "command": "mprr-z",
+      "rowId": null,
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus",
+        "companion-adt"
+      ],
+      "description": "Read-only Spec 324 US3: MPRR Z, MPRL/placement Z residuals against companion ADT terrain, and leaf-type 0x19/0x29/0x20 height-signal test with shuffled and wrong-tile controls."
+    },
+    {
+      "command": "msur-window",
+      "rowId": null,
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus"
+      ],
+      "description": "Read-only Spec 324 US4: MSUR -> MSVI / MSLK / MSVT window contiguity, coverage and first-use-order audit over all object files."
+    },
+    {
+      "command": "mprr-terrain-signal",
+      "rowId": null,
+      "invocation": "support-class",
+      "fixtures": [
+        "corpus",
+        "companion-adt",
+        "wdl",
+        "minimap"
+      ],
+      "description": "Read-only Spec 324 US7: MPRR cell-type mask vs MCAL/MCLY, minimap luminance/gradient, MCNR normal Z and ADT terrain mesh, plus the MPRR-vs-WDL steep disagreement, with shuffled and wrong-tile controls."
     }
   ],
   "rows": [
