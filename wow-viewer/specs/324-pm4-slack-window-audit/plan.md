@@ -27,8 +27,8 @@ probe support classes (`Pm4MshdRectangleSupport`, `Pm4MshdRectangleOriginSupport
 `Pm4MsurTerrainHeightSourceSupport`, `Pm4SteepnessGeneralitySupport`), the ADT readers
 (`LkAdtReader`, `AdtTextureReader`, `AdtPlacementReader`), the WDL reader, and the minimap PNGs.
 
-**Storage**: read-only inputs under `wow-viewer/test_data/development/World/Maps/development`
-(616 PM4 files, companion ADTs, WDL, minimaps); receipts under
+**Storage**: read-only inputs under `wow-viewer/test_data/original_development/World/Maps/development`
+(616 PM4 files, 466 root ADTs, 333 `_tex0.adt`, 426 `_obj0.adt`, WDL, minimaps); receipts under
 `wow-viewer/specs/324-pm4-slack-window-audit/evidence/` and `wow-viewer/output/pm4-research/`.
 
 **Testing**: `dotnet test` (focused `WowViewer.Core.PM4.Tests` + `WowViewer.Core.Tests`), the
@@ -129,8 +129,10 @@ No production reader/writer is changed.
 
 ## Dependencies / Risks
 
-- **Corpus path risk**: the manifest's `corpus` is `wow-viewer/test_data/development/World/Maps/development`;
-  the spec says 616 PM4 files. Confirm the path and the 114 stub files before the run.
+- **Corpus path risk**: the authentic corpus is `wow-viewer/test_data/original_development/World/Maps/development`
+  (616 PM4 files, 466 root ADTs, 333 `_tex0.adt`, 426 `_obj0.adt`); `test_data/development` is a
+  derived tree and is never the original corpus. The split companions carry MCLY/MCAL (`_tex0`) and
+  MDDF/MODF (`_obj0`); the root ADT carries MCVT/MCNR only.
 - **Companion-data risk**: US3/US7 need the companion ADT, WDL and minimap for the same tiles;
   tiles without a companion ADT are reported as `no-companion-adt`, not silently dropped.
 - **Control risk**: every positive needs a shuffled/wrong-tile control; a correlation without a

@@ -6,12 +6,12 @@
 
 | Item | Path | Count / value |
 |---|---|---|
-| PM4 corpus | `wow-viewer/test_data/development/World/Maps/development` | **616** `.pm4` files |
+| PM4 corpus | `wow-viewer/test_data/original_development/World/Maps/development` | **616** `.pm4` files |
 | Non-empty PM4 | same | **502** |
 | Stub PM4 (zero-byte) | same | **114** |
-| Companion root ADTs | same | **1,225** `.adt` files (root + `_tex0` + `_obj0`) |
-| WDL | `wow-viewer/test_data/development/World/Maps/development/development.wdl` | present |
-| Minimaps | `wow-viewer/test_data/development/World/Textures/Minimap` | **2,252** `.png` files |
+| Companion ADTs | same | **466** root + **333** `_tex0.adt` + **426** `_obj0.adt` |
+| WDL | `wow-viewer/test_data/original_development/World/Maps/development/development.wdl` | present |
+| Minimaps | `wow-viewer/test_data/original_development/World/Textures/Minimap` | **2,252** `.png` files |
 
 ## Naming and path notes
 
@@ -20,11 +20,18 @@
   fall back to the padded name.
 - The task context named the minimap directory as `wow-viewer/test_data/minimaps/development`; that
   path does **not** exist on disk. The actual minimap directory is
-  `wow-viewer/test_data/development/World/Textures/Minimap` (2,252 PNGs). The US7 run used the
-  actual path.
-- The development ADTs are the older reversed-fourCC format (`REVM`/`RDHM`/`KNCM`/`TVCM`/`RNCM`)
-  and carry **no MCLY/MCAL** subchunks (0 occurrences in `development_31_38.adt`). They carry MCNR
-  and MCVT.
+  `wow-viewer/test_data/original_development/World/Textures/Minimap` (2,252 PNGs). The US7 run used
+  the actual path.
+- **Corpus path correction (2026-12-17):** T001's original command listing used the derived copy
+  `wow-viewer/test_data/development/World/Maps/development`. The authentic development corpus is
+  `wow-viewer/test_data/original_development/World/Maps/development`; the US3/US7 re-runs use it
+  (root + `_tex0` + `_obj0` companions, the WDL and the minimaps above).
+- The development map is a **Cataclysm split family** with reversed on-disk FourCCs
+  (`REVM`/`RDHM`/`KNCM`/`YLCM`/`LACM`): the root ADT carries `MCVT`/`MCNR` only; `_tex0.adt`
+  carries `MTEX`/`MCLY`/`MCAL`/`MCSH` in **headerless** MCNK chunks (sub-chunks start at offset 0);
+  `_obj0.adt` carries `MDDF`/`MODF`. **Correction:** the earlier baseline inspected only the root
+  and wrongly concluded the ADTs carry no MCLY/MCAL; `development_0_0_tex0.adt` has 256 `MCLY` and
+  203 `MCAL` chunks, and `development_0_0_obj0.adt` has 1 `MDDF` and 1 `MODF` chunk.
 
 ## Exact commands and exit status
 

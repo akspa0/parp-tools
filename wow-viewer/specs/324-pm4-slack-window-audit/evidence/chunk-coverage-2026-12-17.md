@@ -12,13 +12,13 @@ All commands run from `i:/parp/parp-tools`.
 |---|---|---|---|
 | 1 | `dotnet build I:/parp/parp-tools/wow-viewer/WowViewer.slnx -c Debug --nologo -v q` | 0 | `0 Error(s)` |
 | 2 | `dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.PM4.Tests/WowViewer.Core.PM4.Tests.csproj -c Debug --nologo --filter "FullyQualifiedName~Pm4ChunkCoverage"` | 0 | `Passed! - Failed: 0, Passed: 4, Skipped: 0, Total: 4` |
-| 3 | `dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 chunk-coverage --input wow-viewer/test_data/development/World/Maps/development --output wow-viewer/output/pm4-research/spec324/chunk-coverage.json` | 0 | real output below |
+| 3 | `dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 chunk-coverage --input wow-viewer/test_data/original_development/World/Maps/development --output wow-viewer/output/pm4-research/spec324/chunk-coverage.json` | 0 | real output below (re-run on `original_development`; identical numbers) |
 
 ## Real output
 
 ```text
 PM4 chunk-coverage audit (read-only; Spec 324 US2)
-input: I:\parp\parp-tools\wow-viewer\test_data\development\World\Maps\development
+input: I:\parp\parp-tools\wow-viewer\test_data\original_development\World\Maps\development
 files: 616 (stub 114, covered 502, gap 0)
 bytes: file=177290071 chunkCovered=177290071 uncovered=0
 ```

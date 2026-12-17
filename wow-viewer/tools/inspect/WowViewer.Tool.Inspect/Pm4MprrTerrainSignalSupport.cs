@@ -12,6 +12,24 @@ namespace WowViewer.Tool.Inspect;
 
 internal sealed record CorrelationResult(double? Corr, double? Shuffled, double? WrongTile, int Samples);
 
+/// <summary>
+/// MPRR object-cover cells (bit 0x10) evaluated at the companion <c>_obj0.adt</c> MDDF/MODF
+/// placement positions, with shuffled and wrong-tile controls on the covered fraction.
+/// </summary>
+internal sealed record ObjectPlacementComparison(
+    int MddfPlacements,
+    int ModfPlacements,
+    int SampledPlacements,
+    int CoveredPlacements,
+    int ShuffledCovered,
+    int WrongTileSampled,
+    int WrongTileCovered)
+{
+    public double? CoveredFraction => SampledPlacements > 0 ? (double)CoveredPlacements / SampledPlacements : null;
+    public double? ShuffledFraction => SampledPlacements > 0 ? (double)ShuffledCovered / SampledPlacements : null;
+    public double? WrongTileFraction => WrongTileSampled > 0 ? (double)WrongTileCovered / WrongTileSampled : null;
+}
+
 internal sealed record SteepDisagreement(
     int Count,
     int MprrHigher,
@@ -27,11 +45,14 @@ internal sealed record MprrTerrainSignalReport(
     string Tile,
     string File,
     string? AdtFile,
+    string? Tex0File,
+    string? Obj0File,
     IReadOnlyDictionary<string, int> MprrCellTypes,
     CorrelationResult McalMclyCorr,
     CorrelationResult MinimapCorr,
     CorrelationResult McnrCorr,
     CorrelationResult TerrainMeshCorr,
+    ObjectPlacementComparison? ObjectComparison,
     SteepDisagreement? SteepDisagreement,
     string Rival,
     string Disposition);
@@ -45,12 +66,16 @@ internal sealed record MprrTerrainSignalSummary(
     int FilesWithMprr,
     int TilesWithCompanionAdt,
     int TilesNoCompanionAdt,
+    int TilesWithTex0Companion,
+    int TilesWithObj0Companion,
     int TilesWithMinimap,
     int TilesWithWdl,
+    IReadOnlyList<string> CompanionFiles,
     CorrelationResult CorpusMcalMclyCorr,
     CorrelationResult CorpusMinimapCorr,
     CorrelationResult CorpusMcnrCorr,
     CorrelationResult CorpusTerrainMeshCorr,
+    ObjectPlacementComparison? CorpusObjectComparison,
     SteepDisagreement? CorpusSteepDisagreement,
     IReadOnlyList<MprrTerrainSignalReport> Tiles,
     IReadOnlyList<string> Notes);
@@ -94,13 +119,15 @@ internal static class Pm4MprrTerrainSignalSupport
         Console.WriteLine($"adt:     {summary.AdtDirectory}");
         Console.WriteLine($"wdl:     {summary.WdlPath ?? "(none)"}");
         Console.WriteLine($"minimap: {summary.MinimapDirectory ?? "(none)"}");
-        Console.WriteLine(Invariant($"files: {summary.FilesTotal} (with MPRR {summary.FilesWithMprr}, companion ADT {summary.TilesWithCompanionAdt}, no ADT {summary.TilesNoCompanionAdt}, minimap {summary.TilesWithMinimap}, WDL {summary.TilesWithWdl})"));
+        Console.WriteLine(Invariant($"files: {summary.FilesTotal} (with MPRR {summary.FilesWithMprr}, companion ADT {summary.TilesWithCompanionAdt}, no ADT {summary.TilesNoCompanionAdt}, tex0 {summary.TilesWithTex0Companion}, obj0 {summary.TilesWithObj0Companion}, minimap {summary.TilesWithMinimap}, WDL {summary.TilesWithWdl})"));
+        Console.WriteLine($"companions: {string.Join(", ", summary.CompanionFiles)}");
         Console.WriteLine();
         Console.WriteLine("=== CORRELATIONS (corr / shuffled / wrong-tile / samples)");
         PrintCorrelation("MPRR steep ~ MCNR normal Z", summary.CorpusMcnrCorr);
         PrintCorrelation("MPRR walkable ~ MCAL/MCLY", summary.CorpusMcalMclyCorr);
         PrintCorrelation("MPRR steep ~ minimap gradient", summary.CorpusMinimapCorr);
         PrintCorrelation("MPRR steep ~ ADT terrain mesh", summary.CorpusTerrainMeshCorr);
+        PrintObjectComparison("MPRR covered ~ object placements", summary.CorpusObjectComparison);
         Console.WriteLine();
         Console.WriteLine("=== MPRR vs WDL STEEP DISAGREEMENT");
         PrintDisagreement(summary.CorpusSteepDisagreement);
@@ -134,7 +161,8 @@ internal static class Pm4MprrTerrainSignalSupport
 
         IReadOnlyList<Pm4AuditFile> files = Pm4AuditProbeCommon.EnumerateFiles(resolved);
         var tileInputs = new List<TileInput>();
-        int withMprr = 0, withAdt = 0, noAdt = 0, withMinimap = 0, withWdl = 0;
+        var companionFiles = new List<string>();
+        int withMprr = 0, withAdt = 0, noAdt = 0, withTex0 = 0, withObj0 = 0, withMinimap = 0, withWdl = 0;
 
         foreach (Pm4AuditFile file in files)
         {
@@ -165,10 +193,40 @@ internal static class Pm4MprrTerrainSignalSupport
             if (adtBytes is { Length: 0 })
                 adtBytes = null;
             Pm4AuditProbeCommon.AdtGrids? adtGrids = adtBytes is null ? null : Pm4AuditProbeCommon.ParseAdtGrids(adtBytes);
+
+            // Cataclysm split layout: the root carries MCVT/MCNR only; the _tex0.adt carries
+            // MCLY/MCAL in headerless MCNK chunks and the _obj0.adt carries MDDF/MODF placements.
+            string? tex0Path = Pm4AuditProbeCommon.ResolveTex0AdtPath(resolvedAdt, file.TileX, file.TileY, file.FileName);
+            Pm4AuditProbeCommon.AdtGrids? texGrids = null;
+            if (tex0Path is not null)
+            {
+                byte[] tex0Bytes = File.ReadAllBytes(tex0Path);
+                if (tex0Bytes.Length > 0)
+                    texGrids = Pm4AuditProbeCommon.ParseTexGrids(tex0Bytes);
+            }
+            if (adtGrids is not null && texGrids is not null)
+                Pm4AuditProbeCommon.ApplyTextureGrids(adtGrids, texGrids);
+
+            string? obj0Path = Pm4AuditProbeCommon.ResolveObj0AdtPath(resolvedAdt, file.TileX, file.TileY, file.FileName);
+            IReadOnlyList<AdtObjectPlacement>? obj0Placements = obj0Path is null
+                ? null
+                : Pm4AuditProbeCommon.ReadObj0Placements(obj0Path);
+
             if (adtGrids is not null)
                 withAdt++;
             else
                 noAdt++;
+
+            if (texGrids is not null)
+            {
+                withTex0++;
+                AddCompanionFile(companionFiles, tex0Path);
+            }
+            if (obj0Path is not null)
+            {
+                withObj0++;
+                AddCompanionFile(companionFiles, obj0Path);
+            }
 
             string? minimapPath = resolvedMinimap is null
                 ? null
@@ -198,11 +256,24 @@ internal static class Pm4MprrTerrainSignalSupport
             tileInputs.Add(new TileInput(
                 file.TileLabel, file.TileX, file.TileY, file.FileName,
                 adtPath is null ? null : Path.GetFileName(adtPath),
-                grid, adtGrids, minimapLuminance, minimapGradient, minimapWidth, minimapHeight, wdlSteep));
+                grid, adtGrids, minimapLuminance, minimapGradient, minimapWidth, minimapHeight, wdlSteep,
+                tex0Path is null ? null : Path.GetFileName(tex0Path),
+                obj0Path is null ? null : Path.GetFileName(obj0Path),
+                obj0Placements));
         }
 
         return AnalyzeTiles(tileInputs, resolved, resolvedAdt, wdlPath, resolvedMinimap,
-            files.Count, withMprr, withAdt, noAdt, withMinimap, withWdl);
+            files.Count, withMprr, withAdt, noAdt, withMinimap, withWdl,
+            withTex0, withObj0, companionFiles);
+    }
+
+    private static void AddCompanionFile(List<string> companionFiles, string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || companionFiles.Count >= 6)
+            return;
+        string name = Path.GetFileName(path);
+        if (!companionFiles.Contains(name, StringComparer.Ordinal))
+            companionFiles.Add(name);
     }
 
     public static MprrTerrainSignalSummary AnalyzeTiles(
@@ -216,7 +287,10 @@ internal static class Pm4MprrTerrainSignalSupport
         int tilesWithAdt = -1,
         int tilesNoAdt = -1,
         int tilesWithMinimap = -1,
-        int tilesWithWdl = -1)
+        int tilesWithWdl = -1,
+        int tilesWithTex0 = -1,
+        int tilesWithObj0 = -1,
+        IReadOnlyList<string>? companionFiles = null)
     {
         TileInput[] ordered = tiles.OrderBy(static t => t.Tile, StringComparer.Ordinal).ToArray();
         var nextTile = new Dictionary<string, TileInput>(StringComparer.Ordinal);
@@ -232,6 +306,8 @@ internal static class Pm4MprrTerrainSignalSupport
 
         int corpusDisagree = 0, corpusMprrHigher = 0, corpusWdlHigher = 0;
         int corpusMprrSteep = 0, corpusWdlSteep = 0, corpusCovered = 0;
+        int corpusObjMddf = 0, corpusObjModf = 0, corpusObjSampled = 0, corpusObjCovered = 0;
+        int corpusObjShuffled = 0, corpusObjWrongSampled = 0, corpusObjWrongCovered = 0;
 
         foreach (TileInput tile in ordered)
         {
@@ -295,7 +371,7 @@ internal static class Pm4MprrTerrainSignalSupport
                         return float.IsNaN(nz) ? (double?)null : nz < Pm4AuditProbeCommon.SteepNormalZThreshold ? 1.0 : 0.0;
                     });
 
-                // MCAL/MCLY layer-1 alpha vs MPRR walkable.
+                // MCAL/MCLY layer-1 alpha (from the _tex0.adt companion) vs MPRR walkable.
                 if (tile.Adt.McnkWithMcal > 0)
                 {
                     var mcalFeature = new double[CellCount];
@@ -305,8 +381,11 @@ internal static class Pm4MprrTerrainSignalSupport
                         for (int cx = 0; cx < GridSize; cx++)
                         {
                             var (gx, gy) = Pm4AuditProbeCommon.MprrCellToAdtGrid(cx, cy);
+                            int adtIndex = (gy * GridSize) + gx;
+                            if (!tile.Adt.Alpha1Valid[adtIndex])
+                                continue;
                             int index = (cy * GridSize) + cx;
-                            mcalFeature[index] = tile.Adt.Alpha1[(gy * GridSize) + gx] / 255.0;
+                            mcalFeature[index] = tile.Adt.Alpha1[adtIndex] / 255.0;
                             mcalValid[index] = true;
                         }
                     }
@@ -317,7 +396,10 @@ internal static class Pm4MprrTerrainSignalSupport
                             if (t.Adt is null || t.Adt.McnkWithMcal == 0)
                                 return null;
                             var (gx, gy) = Pm4AuditProbeCommon.MprrCellToAdtGrid(cx, cy);
-                            return t.Adt.Alpha1[(gy * GridSize) + gx] / 255.0;
+                            int adtIndex = (gy * GridSize) + gx;
+                            if (!t.Adt.Alpha1Valid[adtIndex])
+                                return null;
+                            return t.Adt.Alpha1[adtIndex] / 255.0;
                         });
                 }
                 else
@@ -448,6 +530,19 @@ internal static class Pm4MprrTerrainSignalSupport
                 corpusCovered += coveredCells;
             }
 
+            ObjectPlacementComparison? objectComparison = null;
+            if (tile.ObjectPlacements is { Count: > 0 })
+            {
+                objectComparison = CompareObjectPlacements(tile, nextTile);
+                corpusObjMddf += objectComparison.MddfPlacements;
+                corpusObjModf += objectComparison.ModfPlacements;
+                corpusObjSampled += objectComparison.SampledPlacements;
+                corpusObjCovered += objectComparison.CoveredPlacements;
+                corpusObjShuffled += objectComparison.ShuffledCovered;
+                corpusObjWrongSampled += objectComparison.WrongTileSampled;
+                corpusObjWrongCovered += objectComparison.WrongTileCovered;
+            }
+
             string disposition;
             if (tile.Adt is null)
                 disposition = "no-companion-adt";
@@ -463,8 +558,8 @@ internal static class Pm4MprrTerrainSignalSupport
             meshResults.Add(meshCorr);
 
             reports.Add(new MprrTerrainSignalReport(
-                tile.Tile, tile.File, tile.AdtFile, cellTypes,
-                mcalCorr, minimapCorr, mcnrCorr, meshCorr, disagreement,
+                tile.Tile, tile.File, tile.AdtFile, tile.Tex0File, tile.Obj0File, cellTypes,
+                mcalCorr, minimapCorr, mcnrCorr, meshCorr, objectComparison, disagreement,
                 "both derive from the same ADT normals",
                 disposition));
         }
@@ -477,18 +572,28 @@ internal static class Pm4MprrTerrainSignalSupport
                 100.0 * (corpusMprrSteep - corpusWdlSteep) / corpusCovered)
             : null;
 
+        ObjectPlacementComparison? corpusObject = corpusObjSampled > 0 || corpusObjMddf + corpusObjModf > 0
+            ? new ObjectPlacementComparison(
+                corpusObjMddf, corpusObjModf, corpusObjSampled, corpusObjCovered, corpusObjShuffled,
+                corpusObjWrongSampled, corpusObjWrongCovered)
+            : null;
+
         return new MprrTerrainSignalSummary(
             inputDirectory, adtDirectory, wdlPath, minimapDirectory,
             filesTotal >= 0 ? filesTotal : tiles.Count,
             filesWithMprr >= 0 ? filesWithMprr : tiles.Count,
             tilesWithAdt >= 0 ? tilesWithAdt : tiles.Count(static t => t.Adt is not null),
             tilesNoAdt >= 0 ? tilesNoAdt : tiles.Count(static t => t.Adt is null),
+            tilesWithTex0 >= 0 ? tilesWithTex0 : tiles.Count(static t => t.Tex0File is not null),
+            tilesWithObj0 >= 0 ? tilesWithObj0 : tiles.Count(static t => t.Obj0File is not null),
             tilesWithMinimap >= 0 ? tilesWithMinimap : tiles.Count(static t => t.MinimapGradient is not null),
             tilesWithWdl >= 0 ? tilesWithWdl : tiles.Count(static t => t.WdlSteep is not null),
+            companionFiles ?? tiles.Select(static t => t.Tex0File).Concat(tiles.Select(static t => t.Obj0File)).Where(static n => n is not null).Select(static n => n!).Distinct(StringComparer.Ordinal).Take(6).ToList(),
             SummarizeResults(mcalResults),
             SummarizeResults(minimapResults),
             SummarizeResults(mcnrResults),
             SummarizeResults(meshResults),
+            corpusObject,
             corpusDisagreement,
             reports,
             [
@@ -499,8 +604,69 @@ internal static class Pm4MprrTerrainSignalSupport
                 "Every correlation carries a shuffled-label control and a wrong-tile control (next tile's ADT/minimap).",
                 "Rival: both MPRR steep and the ADT normal mask may derive from the same ADT normals; a correlation is not a causal claim.",
                 "The WDL-derived steep mask uses the 17x17 outer WDL heights with the same 0.6018 normal-Z threshold.",
-                "The development ADTs carry no MCLY/MCAL subchunks (0 occurrences), so the MCAL/MCLY correlation is structurally unavailable on this corpus.",
+                "Cataclysm split layout: the root ADT carries MCVT/MCNR only; the _tex0.adt carries MCLY/MCAL in headerless MCNK chunks; the _obj0.adt carries MDDF/MODF placements. Both companions are read for this probe.",
+                "MCAL/MCLY uses the _tex0.adt layer-1 alpha decoded with AdtMcalDecoder Cataclysm400; the object comparison maps _obj0.adt placement XY to MPRR cells and tests the MPRR object-cover bit (0x10) with shuffled and wrong-tile controls.",
             ]);
+    }
+
+    private static ObjectPlacementComparison CompareObjectPlacements(
+        TileInput tile, Dictionary<string, TileInput> nextTile)
+    {
+        IReadOnlyList<AdtObjectPlacement> placements = tile.ObjectPlacements!;
+        int mddf = 0, modf = 0, sampled = 0, covered = 0;
+        var sampledIndices = new List<int>(placements.Count);
+
+        foreach (AdtObjectPlacement placement in placements)
+        {
+            if (placement.IsWorldModel)
+                modf++;
+            else
+                mddf++;
+
+            var (cx, cy) = Pm4AuditProbeCommon.PlacementToMprrCell(placement.X, placement.Y, tile.TileX, tile.TileY);
+            if ((uint)cx >= GridSize || (uint)cy >= GridSize)
+                continue;
+
+            sampled++;
+            if (tile.Grid[cx, cy].IsObjectCovered)
+                covered++;
+            sampledIndices.Add((cy * GridSize) + cx);
+        }
+
+        if (sampled == 0)
+            return new ObjectPlacementComparison(mddf, modf, 0, 0, 0, 0, 0);
+
+        // Shuffled control: permute the tile's whole object-cover mask and read it at the same cells,
+        // so the control baseline is the tile's global covered-cell rate (not the sampled-cell rate).
+        bool[] shuffledMask = new bool[CellCount];
+        for (int cy = 0; cy < GridSize; cy++)
+        {
+            for (int cx = 0; cx < GridSize; cx++)
+                shuffledMask[(cy * GridSize) + cx] = tile.Grid[cx, cy].IsObjectCovered;
+        }
+        Pm4AuditProbeCommon.Shuffle(shuffledMask, Pm4AuditProbeCommon.ShuffleSeed);
+        int shuffledCovered = 0;
+        foreach (int index in sampledIndices)
+        {
+            if (shuffledMask[index])
+                shuffledCovered++;
+        }
+
+        // Wrong-tile control: evaluate the next tile's object-cover mask at the same cell coordinates.
+        int wrongSampled = 0, wrongCovered = 0;
+        if (nextTile.TryGetValue(tile.Tile, out TileInput? wrong))
+        {
+            foreach (int index in sampledIndices)
+            {
+                int cx = index % GridSize;
+                int cy = index / GridSize;
+                wrongSampled++;
+                if (wrong.Grid[cx, cy].IsObjectCovered)
+                    wrongCovered++;
+            }
+        }
+
+        return new ObjectPlacementComparison(mddf, modf, sampled, covered, shuffledCovered, wrongSampled, wrongCovered);
     }
 
     private static CorrelationResult SummarizeResults(List<CorrelationResult> results)
@@ -622,6 +788,18 @@ internal static class Pm4MprrTerrainSignalSupport
             $"  covered={d.CoveredCells} disagree={d.Count} mprrHigher={d.MprrHigher} wdlHigher={d.WdlHigher} mprrSteep={d.MprrSteepCells} ({F(d.MprrSteepPct)}%) wdlSteep={d.WdlSteepCells} ({F(d.WdlSteepPct)}%) delta={F(d.DeltaPct)}pp"));
     }
 
+    private static void PrintObjectComparison(string name, ObjectPlacementComparison? c)
+    {
+        if (c is null || c.SampledPlacements == 0)
+        {
+            Console.WriteLine($"{name,-34} samples=0");
+            return;
+        }
+
+        Console.WriteLine(Invariant(
+            $"{name,-34} mddf={c.MddfPlacements} modf={c.ModfPlacements} sampled={c.SampledPlacements} covered={c.CoveredPlacements} frac={F(c.CoveredFraction)} shuffled={F(c.ShuffledFraction)} wrongTile={F(c.WrongTileFraction)} wrongSamples={c.WrongTileSampled}"));
+    }
+
     private static string F(double? value)
         => value.HasValue ? value.Value.ToString("0.0000", CultureInfo.InvariantCulture) : "-";
 
@@ -645,5 +823,8 @@ internal static class Pm4MprrTerrainSignalSupport
         float[]? MinimapGradient,
         int MinimapWidth,
         int MinimapHeight,
-        bool[]? WdlSteep);
+        bool[]? WdlSteep,
+        string? Tex0File = null,
+        string? Obj0File = null,
+        IReadOnlyList<AdtObjectPlacement>? ObjectPlacements = null);
 }

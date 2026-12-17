@@ -12,13 +12,13 @@ All commands run from `i:/parp/parp-tools`.
 |---|---|---|---|
 | 1 | `dotnet build I:/parp/parp-tools/wow-viewer/WowViewer.slnx -c Debug --nologo -v q` | 0 | `0 Error(s)` |
 | 2 | `dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.PM4.Tests/WowViewer.Core.PM4.Tests.csproj -c Debug --nologo --filter "FullyQualifiedName~Pm4MsurWindow"` | 0 | `Passed! - Failed: 0, Passed: 4, Skipped: 0, Total: 4` |
-| 3 | `dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 msur-window --input wow-viewer/test_data/development/World/Maps/development --output wow-viewer/output/pm4-research/spec324/msur-window.json` | 0 | real output below |
+| 3 | `dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 msur-window --input wow-viewer/test_data/original_development/World/Maps/development --output wow-viewer/output/pm4-research/spec324/msur-window.json` | 0 | real output below (re-run on `original_development`; identical numbers) |
 
 ## Real output
 
 ```text
 PM4 MSUR window-layout audit (read-only; Spec 324 US4)
-input: I:\parp\parp-tools\wow-viewer\test_data\development\World\Maps\development
+input: I:\parp\parp-tools\wow-viewer\test_data\original_development\World\Maps\development
 files: 616 (with objects 309, contiguous 309, gap 0)
 MSUR total: 518092
 MSVI pairs: 517783/517783 back-to-back

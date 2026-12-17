@@ -6,15 +6,16 @@
 
 - Built Debug inspect tool:
   `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll`
-- Corpus: `wow-viewer/test_data/development/World/Maps/development` (616 `.pm4` files)
-- Companion ADTs: the same map directory; WDL: `development.wdl`; minimaps:
-  `wow-viewer/test_data/minimaps/development`
+- Corpus: `wow-viewer/test_data/original_development/World/Maps/development` (616 `.pm4` files,
+  466 root ADTs, 333 `_tex0.adt`, 426 `_obj0.adt`)
+- Companion ADTs: the same map directory (root + `_tex0` + `_obj0`); WDL: `development.wdl`;
+  minimaps: `wow-viewer/test_data/original_development/World/Textures/Minimap`
 
 ## Run the probes (PowerShell 7, from the repository root)
 
 ```powershell
 $inspect = 'wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll'
-$corpus  = 'wow-viewer/test_data/development/World/Maps/development'
+$corpus  = 'wow-viewer/test_data/original_development/World/Maps/development'
 $out     = 'wow-viewer/output/pm4-research/spec324'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 

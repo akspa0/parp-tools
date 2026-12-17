@@ -107,6 +107,21 @@ Full boundaries, frozen files and extraction pattern:
 
 ## 5. Execution boundaries & environment
 
+- **Canonical development corpus paths and naming (binding, verified 2026-12-17).** The authentic
+  development map is `wow-viewer/test_data/original_development/World/Maps/development` (616 `.pm4`,
+  466 root `.adt`, 333 `_tex0.adt`, 426 `_obj0.adt`), with its WDL at
+  `wow-viewer/test_data/original_development/World/Maps/development/development.wdl` and its
+  minimaps at `wow-viewer/test_data/original_development/World/Textures/Minimap`.
+  **PM4 and ADT tile numbers are named differently:** PM4 files zero-pad both tile numbers to two
+  digits (`development_00_00.pm4` … `development_63_63.pm4`), while the ADT family is unpadded for
+  single-digit coordinates (`development_0_0.adt`, `development_0_0_tex0.adt`,
+  `development_0_0_obj0.adt`; `development_10_18.adt`). Resolve companions through the resolvers
+  (`Pm4AuditProbeCommon.ResolveRootAdtPath` / `ResolveTex0AdtPath` / `ResolveObj0AdtPath`,
+  `Pm4CoordinateService.TryGetObj0PathForPm4`, `AdtTileFamilyResolver.Resolve`); never append a
+  suffix to the raw PM4 stem.
+  `wow-viewer/test_data/development` is a derived/generated tree and is **never** the original
+  corpus: do not use it as the input for probes, receipts or comparisons. Always run corpus probes
+  against `original_development`.
 - Client roots are runtime configuration. `H:\CLIENTS` is an approved local library; never hardcode
   machine-local client paths into source, portable tests or documentation. Record exact build/root/
   fingerprint for validation.

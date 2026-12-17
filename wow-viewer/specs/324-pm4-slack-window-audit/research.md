@@ -6,13 +6,15 @@
 
 ### D1 — Corpus and inputs
 
-- **Decision**: use `wow-viewer/test_data/development/World/Maps/development` (616 `.pm4` files,
-  confirmed on disk 2026-12-17) as the PM4 corpus; companion ADTs, `development.wdl` and the
-  minimaps come from the same map directory / `test_data/minimaps/development`.
-- **Rationale**: the Spec 279 research manifest already names this corpus; the 616 count matches
-  the spec (502 non-empty, 114 stub files with `blocks = 0`).
-- **Alternatives considered**: `test_data/original_development` (the same 616 PM4 files, but the
-  manifest and prior probes point at `test_data/development`).
+- **Decision**: use `wow-viewer/test_data/original_development/World/Maps/development` (616 `.pm4`
+  files, 466 root ADTs, 333 `_tex0.adt`, 426 `_obj0.adt`, confirmed on disk 2026-12-17) as the PM4
+  corpus; `development.wdl` is in the same map directory and the minimaps are under
+  `original_development/World/Textures/Minimap`.
+- **Rationale**: `original_development` is the authentic development corpus; `test_data/development`
+  is a derived tree and is never the original corpus. The split companions carry MCLY/MCAL (`_tex0`)
+  and MDDF/MODF (`_obj0`); the root ADT carries MCVT/MCNR only.
+- **Alternatives considered**: `test_data/development` (a derived copy; rejected by the operator's
+  canonical-corpus rule).
 
 ### D2 — Probe harness
 
@@ -94,6 +96,7 @@
 
 ## Open questions resolved
 
-- Corpus path: confirmed 616 PM4 files at `wow-viewer/test_data/development/World/Maps/development`.
+- Corpus path: confirmed 616 PM4 files at `wow-viewer/test_data/original_development/World/Maps/development`
+  (466 root ADTs, 333 `_tex0.adt`, 426 `_obj0.adt`).
 - Harness: `pm4 research` is the probe runner; new probes register in the manifest.
 - No NEEDS CLARIFICATION remain for the read-only first pass.

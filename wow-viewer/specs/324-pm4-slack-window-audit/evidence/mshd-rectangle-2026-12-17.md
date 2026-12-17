@@ -11,14 +11,14 @@ All commands run from `i:/parp/parp-tools`.
 | # | Command | Exit | Result |
 |---|---|---|---|
 | 1 | `dotnet build I:/parp/parp-tools/wow-viewer/WowViewer.slnx -c Debug --nologo -v q` | 0 | `0 Error(s)` |
-| 2 | `dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 mshd-rectangle --input wow-viewer/test_data/development/World/Maps/development --output wow-viewer/output/pm4-research/spec324/mshd-rectangle.json` | 0 | real output below |
-| 3 | `dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 mshd-rectangle-origin --input wow-viewer/test_data/development/World/Maps/development --adt-dir wow-viewer/test_data/development/World/Maps/development --output wow-viewer/output/pm4-research/spec324/mshd-rectangle-origin.json` | 0 | real output below |
+| 2 | `dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 mshd-rectangle --input wow-viewer/test_data/original_development/World/Maps/development --output wow-viewer/output/pm4-research/spec324/mshd-rectangle.json` | 0 | real output below (re-run on `original_development`; identical numbers) |
+| 3 | `dotnet wow-viewer/tools/inspect/WowViewer.Tool.Inspect/bin/Debug/net10.0/WowViewer.Tool.Inspect.dll pm4 mshd-rectangle-origin --input wow-viewer/test_data/original_development/World/Maps/development --adt-dir wow-viewer/test_data/original_development/World/Maps/development --output wow-viewer/output/pm4-research/spec324/mshd-rectangle-origin.json` | 0 | real output below (re-run on `original_development`; identical numbers) |
 
 ## Real output — `mshd-rectangle`
 
 ```text
 MSHD multi-tile-rectangle probe (read-only; Spec 279 Q02 rank 2)
-input: I:\parp\parp-tools\wow-viewer\test_data\development\World\Maps\development
+input: I:\parp\parp-tools\wow-viewer\test_data\original_development\World\Maps\development
 tile span: 534; shuffle seed: 20261206
 files: 616 (nonzero 502, zero-byte 114, with MSHD 502)
 

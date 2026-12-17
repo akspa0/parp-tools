@@ -2,6 +2,8 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using WowViewer.Core.IO.Maps;
+using WowViewer.Core.Maps;
 using WowViewer.Core.PM4.Models;
 using WowViewer.Core.PM4.Services;
 
@@ -12,6 +14,9 @@ internal sealed record Pm4AuditFile(string Path, string FileName, int TileX, int
 {
     public string TileLabel => Pm4AuditProbeCommon.TileLabel(TileX, TileY);
 }
+
+/// <summary>One companion <c>_obj0.adt</c> placement (MDDF doodad or MODF world model).</summary>
+internal sealed record AdtObjectPlacement(float X, float Y, float Z, bool IsWorldModel);
 
 /// <summary>
 /// Shared read-only helpers for the Spec 324 PM4 slack/window/MPRR-Z audit probes.
@@ -90,6 +95,30 @@ internal static class Pm4AuditProbeCommon
             return unpadded;
 
         string padded = Path.Combine(adtDirectory, $"{stem}_{tileX:D2}_{tileY:D2}.adt");
+        return File.Exists(padded) ? padded : null;
+    }
+
+    /// <summary>Resolves the companion Cataclysm split <c>_tex0.adt</c> for a PM4 tile.</summary>
+    public static string? ResolveTex0AdtPath(string adtDirectory, int tileX, int tileY, string pm4FileName)
+        => ResolveCompanionAdtPath(adtDirectory, tileX, tileY, pm4FileName, "_tex0.adt");
+
+    /// <summary>Resolves the companion Cataclysm split <c>_obj0.adt</c> (MDDF/MODF placements) for a PM4 tile.</summary>
+    public static string? ResolveObj0AdtPath(string adtDirectory, int tileX, int tileY, string pm4FileName)
+        => ResolveCompanionAdtPath(adtDirectory, tileX, tileY, pm4FileName, "_obj0.adt");
+
+    private static string? ResolveCompanionAdtPath(
+        string adtDirectory, int tileX, int tileY, string pm4FileName, string suffix)
+    {
+        string stem = pm4FileName;
+        int first = stem.IndexOf('_');
+        if (first >= 0)
+            stem = stem[..first];
+
+        string unpadded = Path.Combine(adtDirectory, $"{stem}_{tileX}_{tileY}{suffix}");
+        if (File.Exists(unpadded))
+            return unpadded;
+
+        string padded = Path.Combine(adtDirectory, $"{stem}_{tileX:D2}_{tileY:D2}{suffix}");
         return File.Exists(padded) ? padded : null;
     }
 
@@ -201,6 +230,17 @@ internal static class Pm4AuditProbeCommon
         return (MapOrigin - worldX, MapOrigin - worldY);
     }
 
+    /// <summary>Inverse of <see cref="MprrCellToPlacement"/>: the MPRR cell containing an ADT placement XY.</summary>
+    public static (int CellX, int CellY) PlacementToMprrCell(float placementX, float placementY, int tileFirst, int tileSecond)
+    {
+        float cellSize = TileSize / GridSize;
+        float worldX = MapOrigin - placementX;
+        float worldY = MapOrigin - placementY;
+        int cellX = (int)MathF.Floor((((tileFirst + 1) * TileSize) - worldY) / cellSize);
+        int cellY = (int)MathF.Floor((((tileSecond + 1) * TileSize) - worldX) / cellSize);
+        return (cellX, cellY);
+    }
+
     /// <summary>Parsed companion-ADT 512x512 grids used by the MPRR terrain-signal probe.</summary>
     internal sealed class AdtGrids
     {
@@ -208,6 +248,7 @@ internal static class Pm4AuditProbeCommon
         public float[] Height { get; } = new float[CellCount];
         public byte[] LayerCount { get; } = new byte[CellCount];
         public byte[] Alpha1 { get; } = new byte[CellCount];
+        public bool[] Alpha1Valid { get; } = new bool[CellCount];
         public int McnkWithMcnr { get; set; }
         public int McnkWithMcvt { get; set; }
         public int McnkWithMcly { get; set; }
@@ -310,7 +351,7 @@ internal static class Pm4AuditProbeCommon
                         {
                             uint alphaOffset = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(mclyOffset + 16 + 8, 4));
                             if (alphaOffset < (uint)mcalSize)
-                                FillChunkAlpha(grids.Alpha1, data, mcalOffset + (int)alphaOffset, mcalSize - (int)alphaOffset, chunk.X, chunk.Y);
+                                FillChunkAlpha(grids.Alpha1, data, mcalOffset + (int)alphaOffset, mcalSize - (int)alphaOffset, chunk.X, chunk.Y, grids.Alpha1Valid);
                         }
                     }
                 }
@@ -321,6 +362,212 @@ internal static class Pm4AuditProbeCommon
         catch (Exception ex) when (ex is ArgumentException or IndexOutOfRangeException or OverflowException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Parses a Cataclysm split <c>_tex0.adt</c> for MCLY layer counts and MCAL layer-1 alpha. The
+    /// split MCNK payload is headerless (sub-chunks start at offset 0) and the 256 chunks are in
+    /// 16x16 order, so the chunk ordinal is the chunk coordinate. Reversed on-disk FourCCs
+    /// (<c>YLCM</c> for MCLY) and monolithic MCNKs with a 128-byte header are both handled.
+    /// Never throws; returns null when no MCNK chunk is found.
+    /// </summary>
+    public static AdtGrids? ParseTexGrids(byte[] data)
+    {
+        if (data.Length < 12)
+            return null;
+
+        try
+        {
+            bool reversed = !(data.Length >= 4
+                && data[0] == (byte)'M' && data[1] == (byte)'V'
+                && data[2] == (byte)'E' && data[3] == (byte)'R');
+            var grids = new AdtGrids();
+            int mcnkIndex = 0;
+            int pos = 0;
+            while (pos + 8 <= data.Length)
+            {
+                string sig = ReadTag(data, pos, reversed);
+                uint size = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(pos + 4, 4));
+                if (size > (uint)(data.Length - pos - 8))
+                    break;
+
+                if (sig == "MCNK")
+                {
+                    int payload = pos + 8;
+                    int end = payload + (int)size;
+                    if (end > data.Length)
+                        end = data.Length;
+
+                    int sub = payload;
+                    int chunkX = -1, chunkY = -1;
+                    if (IsHeaderlessSubchunkPayload(data, payload, end, reversed))
+                    {
+                        // Cata+ split layout: sub-chunks start at offset 0; the ordinal is the cell.
+                        chunkX = mcnkIndex % 16;
+                        chunkY = mcnkIndex / 16;
+                    }
+                    else if (size >= 128)
+                    {
+                        chunkX = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(payload + 4, 4));
+                        chunkY = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(payload + 8, 4));
+                        sub = payload + 128;
+                    }
+
+                    if (chunkX is >= 0 and < 16 && chunkY is >= 0 and < 16)
+                        ParseTexMcnk(data, sub, end, chunkX, chunkY, reversed, grids);
+
+                    mcnkIndex++;
+                }
+
+                pos += 8 + (int)size;
+            }
+
+            return grids.McnkWithMcly > 0 || grids.McnkWithMcal > 0 ? grids : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IndexOutOfRangeException or OverflowException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Copies the MCLY/MCAL grids from a split <c>_tex0.adt</c> parse over the root ADT grids, so a
+    /// Cataclysm split root (MCVT/MCNR only) uses its companion's layers and alpha.
+    /// </summary>
+    public static void ApplyTextureGrids(AdtGrids target, AdtGrids tex)
+    {
+        if (tex.McnkWithMcly == 0 && tex.McnkWithMcal == 0)
+            return;
+        if (tex.McnkWithMcly < target.McnkWithMcly)
+            return;
+
+        Array.Copy(tex.LayerCount, target.LayerCount, CellCount);
+        Array.Copy(tex.Alpha1, target.Alpha1, CellCount);
+        Array.Copy(tex.Alpha1Valid, target.Alpha1Valid, CellCount);
+        target.McnkWithMcly = tex.McnkWithMcly;
+        target.McnkWithMcal = tex.McnkWithMcal;
+    }
+
+    private static void ParseTexMcnk(
+        byte[] data, int start, int end, int chunkX, int chunkY, bool reversed, AdtGrids grids)
+    {
+        int mclyOffset = -1, mclySize = 0;
+        int mcalOffset = -1, mcalSize = 0;
+        int sub = start;
+        while (sub + 8 <= end)
+        {
+            string tag = ReadTag(data, sub, reversed);
+            uint size = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(sub + 4, 4));
+            if (size > (uint)(end - sub - 8))
+                break;
+            int dataOffset = sub + 8;
+            int dataSize = (int)size;
+            if (tag == "MCLY")
+            {
+                mclyOffset = dataOffset;
+                mclySize = dataSize;
+            }
+            else if (tag == "MCAL")
+            {
+                mcalOffset = dataOffset;
+                mcalSize = dataSize;
+            }
+            sub = dataOffset + dataSize;
+        }
+
+        if (mclyOffset < 0 || mclySize < 16)
+            return;
+
+        int layerCount = Math.Min(255, mclySize / 16);
+        grids.McnkWithMcly++;
+        FillChunkConstant(grids.LayerCount, (byte)layerCount, chunkX, chunkY);
+
+        if (mcalOffset < 0 || mcalSize <= 0)
+            return;
+
+        grids.McnkWithMcal++;
+        if (layerCount < 2)
+            return;
+
+        var layers = new AdtTextureLayerDescriptor[layerCount];
+        for (int i = 0; i < layerCount; i++)
+        {
+            int entry = mclyOffset + (i * 16);
+            layers[i] = new AdtTextureLayerDescriptor(
+                i,
+                BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry, 4)),
+                BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry + 4, 4)),
+                BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry + 8, 4)),
+                BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry + 12, 4)));
+        }
+
+        byte[] mcal = new byte[mcalSize];
+        Buffer.BlockCopy(data, mcalOffset, mcal, 0, mcalSize);
+        AdtMcalDecodedLayer? decoded = AdtMcalDecoder.DecodeLayer(
+            mcal,
+            layers[1],
+            layers.Length > 2 ? layers[2] : null,
+            useBigAlpha: true,
+            doNotFixAlphaMap: false,
+            AdtMcalDecodeProfile.Cataclysm400);
+        if (decoded?.AlphaMap is not { Length: 64 * 64 } alpha)
+            return;
+
+        for (int localY = 0; localY < 32; localY++)
+        {
+            int globalY = (chunkY * 32) + localY;
+            for (int localX = 0; localX < 32; localX++)
+            {
+                int ax = Math.Min(63, localX * 2);
+                int ay = Math.Min(63, localY * 2);
+                int globalX = (chunkX * 32) + localX;
+                int index = (globalY * GridSize) + globalX;
+                grids.Alpha1[index] = alpha[(ay * 64) + ax];
+                grids.Alpha1Valid[index] = true;
+            }
+        }
+    }
+
+    private static bool IsHeaderlessSubchunkPayload(byte[] data, int payload, int end, bool reversed)
+    {
+        if (payload + 8 > end)
+            return false;
+        string tag = ReadTag(data, payload, reversed);
+        return tag is "MCLY" or "MCAL" or "MCSH" or "MCVT" or "MCNR" or "MCCV"
+            or "MCLQ" or "MCSE" or "MCRF" or "MCLV" or "MCMT" or "MCBB"
+            or "MCDD" or "MCRD" or "MCRW";
+    }
+
+    private static string ReadTag(byte[] data, int offset, bool reversed)
+    {
+        if (reversed)
+            return new string([(char)data[offset + 3], (char)data[offset + 2], (char)data[offset + 1], (char)data[offset]]);
+        return Encoding.ASCII.GetString(data, offset, 4);
+    }
+
+    /// <summary>
+    /// Reads MDDF/MODF placements from a companion <c>_obj0.adt</c>. Returns an empty list when the
+    /// path is missing or unreadable; never throws.
+    /// </summary>
+    public static IReadOnlyList<AdtObjectPlacement> ReadObj0Placements(string? obj0Path)
+    {
+        if (string.IsNullOrWhiteSpace(obj0Path) || !File.Exists(obj0Path))
+            return Array.Empty<AdtObjectPlacement>();
+
+        try
+        {
+            AdtPlacementCatalog catalog = AdtPlacementReader.Read(obj0Path);
+            var placements = new List<AdtObjectPlacement>(catalog.ModelPlacements.Count + catalog.WorldModelPlacements.Count);
+            foreach (AdtModelPlacement placement in catalog.ModelPlacements)
+                placements.Add(new AdtObjectPlacement(placement.Position.X, placement.Position.Y, placement.Position.Z, IsWorldModel: false));
+            foreach (AdtWorldModelPlacement placement in catalog.WorldModelPlacements)
+                placements.Add(new AdtObjectPlacement(placement.Position.X, placement.Position.Y, placement.Position.Z, IsWorldModel: true));
+            return placements;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or OverflowException or UnauthorizedAccessException)
+        {
+            return Array.Empty<AdtObjectPlacement>();
         }
     }
 
@@ -477,7 +724,7 @@ internal static class Pm4AuditProbeCommon
         }
     }
 
-    private static void FillChunkAlpha(byte[] field, byte[] data, int alphaOffset, int available, int chunkX, int chunkY)
+    private static void FillChunkAlpha(byte[] field, byte[] data, int alphaOffset, int available, int chunkX, int chunkY, bool[]? valid = null)
     {
         // Alpha maps are 64x64 (2x2 per cell) or 32x32 (1 per cell). Sample nearest.
         int side = available >= 64 * 64 ? 64 : available >= 32 * 32 ? 32 : 0;
@@ -493,7 +740,10 @@ internal static class Pm4AuditProbeCommon
                 int ax = Math.Min(side - 1, localX * scale);
                 int ay = Math.Min(side - 1, localY * scale);
                 int globalX = (chunkX * 32) + localX;
-                field[(globalY * GridSize) + globalX] = data[alphaOffset + (ay * side) + ax];
+                int index = (globalY * GridSize) + globalX;
+                field[index] = data[alphaOffset + (ay * side) + ax];
+                if (valid is not null)
+                    valid[index] = true;
             }
         }
     }

@@ -24,11 +24,14 @@ internal sealed record MprrZReport(
     string Tile,
     string File,
     string? AdtFile,
+    string? Obj0File,
     IReadOnlyDictionary<string, int> MprrLeafTypes,
     IReadOnlyList<float> LiquidHeights,
     int MprlCount,
+    int ModfCount,
     ResidualSummary? MprlZResidual,
     ResidualSummary? PlacementZResidual,
+    ResidualSummary? ModfPlacementZResidual,
     ResidualSummary? MprlVsPlacementResidual,
     IReadOnlyDictionary<string, LeafTypeSignal> LeafHeightSignal,
     double? LiquidHeightVsTerrainCorr,
@@ -43,11 +46,16 @@ internal sealed record MprrZSummary(
     int FilesWithMprl,
     int TilesWithCompanionAdt,
     int TilesNoCompanionAdt,
+    int TilesWithObj0Companion,
+    int ModfPlacements,
     ResidualSummary? CorpusMprlZResidual,
     ResidualSummary? CorpusPlacementZResidual,
+    ResidualSummary? CorpusModfPlacementZResidual,
     ResidualSummary? CorpusMprlVsPlacementResidual,
     ResidualSummary? ShuffledMprlZResidual,
     ResidualSummary? WrongTileMprlZResidual,
+    ResidualSummary? ShuffledModfPlacementZResidual,
+    ResidualSummary? WrongTileModfPlacementZResidual,
     IReadOnlyDictionary<string, LeafTypeSignal> CorpusLeafHeightSignal,
     double? CorpusLiquidHeightVsTerrainCorr,
     double? CorpusLiquidHeightVsTerrainShuffledCorr,
@@ -87,14 +95,17 @@ internal static class Pm4MprrZSupport
         Console.WriteLine("PM4 MPRR-Z audit (read-only; Spec 324 US3)");
         Console.WriteLine($"input: {summary.InputDirectory}");
         Console.WriteLine($"adt:   {summary.AdtDirectory}");
-        Console.WriteLine(Invariant($"files: {summary.FilesTotal} (with MPRR {summary.FilesWithMprr}, with MPRL {summary.FilesWithMprl}, companion ADT {summary.TilesWithCompanionAdt}, no ADT {summary.TilesNoCompanionAdt})"));
+        Console.WriteLine(Invariant($"files: {summary.FilesTotal} (with MPRR {summary.FilesWithMprr}, with MPRL {summary.FilesWithMprl}, companion ADT {summary.TilesWithCompanionAdt}, no ADT {summary.TilesNoCompanionAdt}, obj0 {summary.TilesWithObj0Companion}, MODF placements {summary.ModfPlacements})"));
         Console.WriteLine();
         Console.WriteLine("=== RESIDUALS (yards)");
         PrintResidual("MPRL Z - ADT terrain Z", summary.CorpusMprlZResidual);
-        PrintResidual("placement Z - ADT terrain Z", summary.CorpusPlacementZResidual);
+        PrintResidual("MSUR placement Z - ADT terrain Z", summary.CorpusPlacementZResidual);
+        PrintResidual("MODF placement Z - ADT terrain Z", summary.CorpusModfPlacementZResidual);
         PrintResidual("MPRL Z - placement Z", summary.CorpusMprlVsPlacementResidual);
         PrintResidual("shuffled MPRL Z - ADT terrain Z", summary.ShuffledMprlZResidual);
         PrintResidual("wrong-tile MPRL Z - ADT terrain Z", summary.WrongTileMprlZResidual);
+        PrintResidual("shuffled MODF Z - ADT terrain Z", summary.ShuffledModfPlacementZResidual);
+        PrintResidual("wrong-tile MODF Z - ADT terrain Z", summary.WrongTileModfPlacementZResidual);
         Console.WriteLine();
         Console.WriteLine("=== LEAF-TYPE HEIGHT SIGNAL (type count meanTerrainZ corr shuffledCorr)");
         foreach (var pair in summary.CorpusLeafHeightSignal.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
@@ -118,7 +129,7 @@ internal static class Pm4MprrZSupport
         IReadOnlyList<Pm4AuditFile> files = Pm4AuditProbeCommon.EnumerateFiles(resolved);
 
         var tileInputs = new List<TileInput>();
-        int withMprr = 0, withMprl = 0, withAdt = 0, noAdt = 0;
+        int withMprr = 0, withMprl = 0, withAdt = 0, noAdt = 0, withObj0 = 0, modfPlacements = 0;
 
         foreach (Pm4AuditFile file in files)
         {
@@ -161,13 +172,22 @@ internal static class Pm4MprrZSupport
             else
                 noAdt++;
 
+            // Cataclysm split layout: MDDF/MODF placements live in the companion _obj0.adt.
+            string? obj0Path = Pm4AuditProbeCommon.ResolveObj0AdtPath(resolvedAdt, file.TileX, file.TileY, file.FileName);
+            IReadOnlyList<AdtObjectPlacement> obj0Placements = Pm4AuditProbeCommon.ReadObj0Placements(obj0Path);
+            if (obj0Path is not null)
+                withObj0++;
+            modfPlacements += obj0Placements.Count(static p => p.IsWorldModel);
+
             tileInputs.Add(new TileInput(
                 file.TileLabel, file.TileX, file.TileY, file.FileName,
                 adtPath is null ? null : Path.GetFileName(adtPath),
-                blocks, mprl, document.KnownChunks.Msur, terrain));
+                blocks, mprl, document.KnownChunks.Msur, terrain,
+                obj0Path is null ? null : Path.GetFileName(obj0Path),
+                obj0Placements));
         }
 
-        return AnalyzeTiles(tileInputs, resolved, resolvedAdt, files.Count, withMprr, withMprl, withAdt, noAdt);
+        return AnalyzeTiles(tileInputs, resolved, resolvedAdt, files.Count, withMprr, withMprl, withAdt, noAdt, withObj0, modfPlacements);
     }
 
     public static MprrZSummary AnalyzeTiles(
@@ -178,14 +198,19 @@ internal static class Pm4MprrZSupport
         int filesWithMprr = -1,
         int filesWithMprl = -1,
         int tilesWithAdt = -1,
-        int tilesNoAdt = -1)
+        int tilesNoAdt = -1,
+        int tilesWithObj0 = -1,
+        int modfPlacements = -1)
     {
         var reports = new List<MprrZReport>(tiles.Count);
         var mprlResiduals = new List<double>();
         var placementResiduals = new List<double>();
+        var modfResiduals = new List<double>();
         var mprlVsPlacementResiduals = new List<double>();
         var shuffledResiduals = new List<double>();
         var wrongTileResiduals = new List<double>();
+        var modfShuffledResiduals = new List<double>();
+        var modfWrongTileResiduals = new List<double>();
 
         var leafPairs = new List<(byte Type, float TerrainZ)>();
         var liquidPairs = new List<(float LiquidYards, float TerrainZ)>();
@@ -202,9 +227,17 @@ internal static class Pm4MprrZSupport
             var liquidHeights = new SortedSet<float>();
             var tileMprlResiduals = new List<double>();
             var tilePlacementResiduals = new List<double>();
+            var tileModfResiduals = new List<double>();
             var tileMprlVsPlacement = new List<double>();
             var tileLeafPairs = new List<(byte Type, float TerrainZ)>();
             var tileLiquidPairs = new List<(float LiquidYards, float TerrainZ)>();
+            int tileModfCount = 0;
+            if (tile.Obj0Placements is not null)
+            {
+                foreach (AdtObjectPlacement p in tile.Obj0Placements)
+                    if (p.IsWorldModel)
+                        tileModfCount++;
+            }
 
             foreach (MprrBlock16 block in tile.Blocks)
             {
@@ -244,6 +277,49 @@ internal static class Pm4MprrZSupport
                             tileMprlVsPlacement.Add(vs);
                             mprlVsPlacementResiduals.Add(vs);
                         }
+                    }
+                }
+
+                // MODF placement Z vs ADT terrain Z (MODF position[1] from the _obj0.adt companion).
+                var tileModfPairs = new List<(float PlacementZ, float GroundZ)>();
+                foreach (AdtObjectPlacement objectPlacement in tile.Obj0Placements ?? [])
+                {
+                    if (!objectPlacement.IsWorldModel
+                        || !float.IsFinite(objectPlacement.X)
+                        || !float.IsFinite(objectPlacement.Y)
+                        || !float.IsFinite(objectPlacement.Z))
+                        continue;
+                    if (!tile.Terrain.TrySampleGround(objectPlacement.X, objectPlacement.Y, out float groundZ))
+                        continue;
+                    double modfResidual = objectPlacement.Z - groundZ;
+                    tileModfResiduals.Add(modfResidual);
+                    modfResiduals.Add(modfResidual);
+                    tileModfPairs.Add((objectPlacement.Z, groundZ));
+                }
+
+                // Shuffled MODF Z control (within tile).
+                if (tileModfPairs.Count > 0)
+                {
+                    float[] zs = tileModfPairs.Select(static p => p.PlacementZ).ToArray();
+                    Pm4AuditProbeCommon.Shuffle(zs, Pm4AuditProbeCommon.ShuffleSeed);
+                    for (int i = 0; i < tileModfPairs.Count; i++)
+                        modfShuffledResiduals.Add(zs[i] - tileModfPairs[i].GroundZ);
+                }
+
+                // Wrong-tile MODF control: same local position in the next tile's ADT.
+                if (nextTile.TryGetValue(tile.Tile, out TileInput? wrongTile) && wrongTile.Terrain is not null && wrongTile.Terrain.HasGround)
+                {
+                    foreach (AdtObjectPlacement objectPlacement in tile.Obj0Placements ?? [])
+                    {
+                        if (!objectPlacement.IsWorldModel
+                            || !float.IsFinite(objectPlacement.X)
+                            || !float.IsFinite(objectPlacement.Y)
+                            || !float.IsFinite(objectPlacement.Z))
+                            continue;
+                        float wrongX = objectPlacement.X - (wrongTile.TileY - tile.TileY) * Pm4AuditProbeCommon.TileSize;
+                        float wrongY = objectPlacement.Y - (wrongTile.TileX - tile.TileX) * Pm4AuditProbeCommon.TileSize;
+                        if (wrongTile.Terrain.TrySampleGround(wrongX, wrongY, out float wrongGroundZ))
+                            modfWrongTileResiduals.Add(objectPlacement.Z - wrongGroundZ);
                     }
                 }
 
@@ -327,12 +403,14 @@ internal static class Pm4MprrZSupport
                 disposition = "no-z";
 
             reports.Add(new MprrZReport(
-                tile.Tile, tile.File, tile.AdtFile,
+                tile.Tile, tile.File, tile.AdtFile, tile.Obj0File,
                 leafTypes,
                 liquidHeights.ToList(),
                 tile.Mprl.Count,
+                tileModfCount,
                 Summarize(tileMprlResiduals),
                 Summarize(tilePlacementResiduals),
+                Summarize(tileModfResiduals),
                 Summarize(tileMprlVsPlacement),
                 tileLeafSignal,
                 tileLiquidCorr,
@@ -360,11 +438,16 @@ internal static class Pm4MprrZSupport
             filesWithMprl >= 0 ? filesWithMprl : tiles.Count(static t => t.Mprl.Count > 0),
             tilesWithAdt >= 0 ? tilesWithAdt : tiles.Count(static t => t.Terrain is not null && t.Terrain.HasGround),
             tilesNoAdt >= 0 ? tilesNoAdt : tiles.Count(static t => t.Terrain is null || !t.Terrain.HasGround),
+            tilesWithObj0 >= 0 ? tilesWithObj0 : tiles.Count(static t => t.Obj0File is not null),
+            modfPlacements >= 0 ? modfPlacements : tiles.Sum(static t => t.Obj0Placements?.Count(static p => p.IsWorldModel) ?? 0),
             Summarize(mprlResiduals),
             Summarize(placementResiduals),
+            Summarize(modfResiduals),
             Summarize(mprlVsPlacementResiduals),
             Summarize(shuffledResiduals),
             Summarize(wrongTileResiduals),
+            Summarize(modfShuffledResiduals),
+            Summarize(modfWrongTileResiduals),
             corpusLeafSignal,
             corpusLiquidCorr,
             corpusLiquidShuffled,
@@ -372,7 +455,7 @@ internal static class Pm4MprrZSupport
             [
                 "Read-only MPRR-Z audit; no production reader or writer is changed.",
                 "MPRL position is converted with Pm4CoordinateService.MprlToAdtPlacement; terrain Z is the companion ADT MCVT ground height.",
-                "Placement Z is MSUR.0x1C (the WMO MODF position[1] / liquid surface height) of the MPRL's touched polygon.",
+                "Placement Z is tested twice: MSUR.0x1C of the MPRL's touched polygon and MODF position[1] from the companion _obj0.adt (Cataclysm split layout), each with shuffled and wrong-tile controls.",
                 "Leaf types 0x19/0x29/0x20 are tested for a terrain-Z signal with a shuffled-label control; a correlation without a control is not a claim.",
                 "Tiles without a companion ADT are reported as no-companion-adt, not silently dropped.",
             ]);
@@ -483,5 +566,7 @@ internal static class Pm4MprrZSupport
         IReadOnlyList<MprrBlock16> Blocks,
         IReadOnlyList<Pm4MprlEntry> Mprl,
         IReadOnlyList<Pm4MsurEntry> Msur,
-        Pm4CompanionAdtTerrain? Terrain);
+        Pm4CompanionAdtTerrain? Terrain,
+        string? Obj0File = null,
+        IReadOnlyList<AdtObjectPlacement>? Obj0Placements = null);
 }

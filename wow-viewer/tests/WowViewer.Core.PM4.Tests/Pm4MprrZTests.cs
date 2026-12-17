@@ -113,4 +113,49 @@ public sealed class Pm4MprrZTests
         Assert.Null(report.MprlZResidual);
         Assert.Equal(1, summary.TilesNoCompanionAdt);
     }
+
+    [Fact]
+    public void ModfPlacementsDrivePlacementZResidual()
+    {
+        static AdtObjectPlacement Placement(float x, float y, float z, bool worldModel)
+            => new(x, y, z, worldModel);
+
+        var tileA = new Pm4MprrZSupport.TileInput(
+            "00_00", 0, 0, "development_00_00.pm4", "development_0_0.adt",
+            [Pm4AuditTestFixtures.Leaf(0, 0x03, 0, 0, 31, 31)],
+            [],
+            [],
+            FlatGround(100f),
+            "development_0_0_obj0.adt",
+            [
+                Placement(17000f, 17000f, 103f, worldModel: true),
+                Placement(17000f, 17000f, 500f, worldModel: false),
+            ]);
+        var tileB = new Pm4MprrZSupport.TileInput(
+            "00_01", 0, 1, "development_00_01.pm4", "development_0_1.adt",
+            [Pm4AuditTestFixtures.Leaf(0, 0x03, 0, 0, 31, 31)],
+            [],
+            [],
+            FlatGround(200f),
+            "development_0_1_obj0.adt",
+            [Placement(17000f, 17000f, 200f, worldModel: true)]);
+
+        MprrZSummary summary = Pm4MprrZSupport.AnalyzeTiles([tileA, tileB]);
+
+        MprrZReport report = summary.Tiles[0];
+        Assert.Equal("development_0_0_obj0.adt", report.Obj0File);
+        Assert.Equal(1, report.ModfCount);
+        Assert.NotNull(report.ModfPlacementZResidual);
+        Assert.Equal(1, report.ModfPlacementZResidual!.Count);
+        Assert.Equal(3.0, report.ModfPlacementZResidual.MedianAbs!.Value, 6);
+
+        Assert.Equal(2, summary.TilesWithObj0Companion);
+        Assert.Equal(2, summary.ModfPlacements);
+        Assert.NotNull(summary.CorpusModfPlacementZResidual);
+        Assert.Equal(2, summary.CorpusModfPlacementZResidual!.Count);
+        Assert.Equal(1.5, summary.CorpusModfPlacementZResidual.MedianAbs!.Value, 6);
+        Assert.NotNull(summary.ShuffledModfPlacementZResidual);
+        Assert.NotNull(summary.WrongTileModfPlacementZResidual);
+        Assert.Equal(2, summary.WrongTileModfPlacementZResidual!.Count);
+    }
 }

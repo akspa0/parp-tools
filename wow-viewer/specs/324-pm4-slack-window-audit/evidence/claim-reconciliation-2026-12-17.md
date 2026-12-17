@@ -43,10 +43,19 @@ manifest (`research-manifest.json`), and the Spec 324 probe receipts.
 | Ledger row | Spec 324 result | Disposition |
 |---|---|---|
 | Q02 MSHD rectangle | US5 receipt: shared rectangle holds; named groups match | **positive** (claim ledger updated) |
-| Q05 MSUR `_0x1C` placement Z | US3 receipt: MPRL Z vs placement Z `medianAbs=3.1397`; placement Z vs terrain `medianAbs=15.7929` | **unchanged** (existing Q05 disposition) |
+| Q05 MSUR `_0x1C` placement Z | US3 receipt: MPRL Z vs placement Z `medianAbs=3.1397`; MSUR placement Z vs terrain `medianAbs=15.7929`; `_obj0.adt` MODF `position[1]` vs terrain `medianAbs=49.1558` (`5/255`, controls `49.1558`/`48.6442`) | **unchanged** (existing Q05 disposition; MODF arm is new evidence) |
 | Q20 MSUR floor surfaces as terrain-height source | US3 receipt reproduces Q20 MPRL residual `medianAbs=24.7246`, `within=1450` | **unchanged** (existing Q20 disposition) |
-| 2D residuals steepness generality | US7 receipt: MPRR steep vs MCNR `r=-0.0290`; vs minimap gradient `r=0.1771`; vs WDL steep disagreement 17.9% | **new evidence** (see US7 receipt) |
+| 2D residuals steepness generality | US7 receipt: MPRR steep vs MCNR `r=-0.0290`; vs minimap gradient `r=0.1771`; vs `_tex0.adt` MCAL/MCLY `r=-0.0133` (6,340,608 samples); vs WDL steep disagreement 17.9%; `_obj0.adt` placement-on-cover `3.42%` vs `4.73%` permuted mask | **new evidence** (see US7 receipt) |
 | "Windows" observation | US4 receipt: MSVI/MSLK back-to-back `517,783/517,783`, MSVT first-use `309/309` | **positive** (claim ledger updated) |
+
+## Correction note (2026-12-17, same day)
+
+Both MPRR receipts were re-run on the authentic `test_data/original_development` map after the
+split-ADT companion reading was fixed: the root carries `MCVT`/`MCNR` only, `_tex0.adt` carries
+`MCLY`/`MCAL` in headerless MCNK chunks, and `_obj0.adt` carries `MDDF`/`MODF`. The earlier
+"MCAL/MCLY structurally unavailable (0 occurrences)" claim is retracted and replaced by measured
+samples with controls (register R7); a new negative for object placements on MPRR object-covered
+cells was added (register R9).
 
 ## Criterion → evidence
 
@@ -55,7 +64,9 @@ manifest (`research-manifest.json`), and the Spec 324 probe receipts.
 | Every *What is left* item maps to a probe or disposition | 11/11 rows above | PASS |
 | Every *Ruled out* line touching our ledger maps to a probe or disposition | 12/12 rows above | PASS |
 | No probe duplicates a *Ruled out* item | Spec 306 T007–T009 not re-run; `mprr-z` tests leaf types and residuals, not `+0x06/+0x07` | PASS |
-| Every negative in the Spec 279 ruled-out register | `specs/279-decode-pm4-format/evidence/ruled-out-register-2026-12-17.md` | PASS |
+| Every negative in the Spec 279 ruled-out register | `specs/279-decode-pm4-format/evidence/ruled-out-register-2026-12-17.md` (R5, R6, R7, R9) | PASS |
+| Every positive correlation has shuffled and wrong-tile controls | minimap `r=0.1771` with `0.0001` / `0.0159` | PASS |
+| Split-format companions are read | US7: `_tex0.adt` 72 parsed (6,340,608 MCAL/MCLY samples), `_obj0.adt` 297 resolved (58,338 placements); US3: `_obj0.adt` 297 resolved (1,116 MODF, 255 sampled) | PASS |
 
 ## Limitations
 

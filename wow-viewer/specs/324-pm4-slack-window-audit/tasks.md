@@ -20,7 +20,7 @@
 - C# tests: `wow-viewer/tests/WowViewer.Core.PM4.Tests/` or `wow-viewer/tests/WowViewer.Core.Tests/`
 - Research manifest: `wow-viewer/specs/279-decode-pm4-format/evidence/research-manifest.json`
 - Receipts: `wow-viewer/specs/324-pm4-slack-window-audit/evidence/`
-- Corpus: `wow-viewer/test_data/development/World/Maps/development` (616 `.pm4` files)
+- Corpus: `wow-viewer/test_data/original_development/World/Maps/development` (616 `.pm4` files, 466 root ADTs, 333 `_tex0.adt`, 426 `_obj0.adt`)
 
 ---
 
@@ -28,7 +28,7 @@
 
 **Purpose**: Confirm the corpus and the inputs.
 
-- [x] T001 Confirm the 616-file corpus at `wow-viewer/test_data/development/World/Maps/development` (502 non-empty, 114 stub), the companion ADTs, `development.wdl` and the minimaps; record the baseline in `specs/324-pm4-slack-window-audit/evidence/baseline.md`
+- [x] T001 Confirm the 616-file corpus at `wow-viewer/test_data/original_development/World/Maps/development` (502 non-empty, 114 stub; 466 root ADTs, 333 `_tex0.adt`, 426 `_obj0.adt`), `development.wdl` and the minimaps; record the baseline in `specs/324-pm4-slack-window-audit/evidence/baseline.md`
 
 ---
 

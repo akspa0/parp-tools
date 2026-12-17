@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using WowViewer.Core.IO.PM4Terrain;
 using WowViewer.Core.PM4.Models;
 using WowViewer.Tool.Inspect;
@@ -113,5 +114,138 @@ public sealed class Pm4MprrTerrainSignalTests
         Assert.Equal("no-companion-adt", report.Disposition);
         Assert.Equal(1, summary.TilesNoCompanionAdt);
         Assert.Null(summary.CorpusMcnrCorr.Corr);
+    }
+
+    [Fact]
+    public void McalMclyCorrelationUsesCompanionAlphaSamples()
+    {
+        MprrTerrainGrid grid = QuadrantGrid(steepTopLeft: true);
+        Pm4AuditProbeCommon.AdtGrids adt = AdtGrid(steepLeft: false, steepTop: false);
+        adt.McnkWithMcly = 1;
+        adt.McnkWithMcal = 1;
+        for (int cy = 0; cy < GridSize; cy++)
+        {
+            for (int cx = 0; cx < GridSize; cx++)
+            {
+                var (gx, gy) = Pm4AuditProbeCommon.MprrCellToAdtGrid(cx, cy);
+                int index = (gy * GridSize) + gx;
+                adt.Alpha1[index] = grid[cx, cy].TypeFlags == 0x03 ? (byte)255 : (byte)0;
+                adt.Alpha1Valid[index] = true;
+            }
+        }
+
+        var tileA = new Pm4MprrTerrainSignalSupport.TileInput(
+            "00_00", 0, 0, "development_00_00.pm4", "development_0_0.adt",
+            grid, adt, null, null, 0, 0, null);
+        var tileB = new Pm4MprrTerrainSignalSupport.TileInput(
+            "00_01", 0, 1, "development_00_01.pm4", "development_0_1.adt",
+            QuadrantGrid(steepTopLeft: false), AdtGrid(steepLeft: true, steepTop: false),
+            null, null, 0, 0, null);
+
+        MprrTerrainSignalSummary summary = Pm4MprrTerrainSignalSupport.AnalyzeTiles([tileA, tileB]);
+
+        Assert.NotNull(summary.CorpusMcalMclyCorr.Corr);
+        Assert.Equal(1.0, summary.CorpusMcalMclyCorr.Corr!.Value, 6);
+        Assert.Equal(GridSize * GridSize, summary.CorpusMcalMclyCorr.Samples);
+        Assert.True(Math.Abs(summary.CorpusMcalMclyCorr.Shuffled!.Value) < 0.05);
+    }
+
+    [Fact]
+    public void ObjectPlacementsOnCoveredCellsReportCoveredFraction()
+    {
+        MprrTerrainGrid covered = MprrTerrainGrid.Build(
+        [
+            Pm4AuditTestFixtures.Leaf(0, 0x11, 0, 0, 255, 255),
+            Pm4AuditTestFixtures.Leaf(1, 0x03, 256, 0, 511, 255),
+            Pm4AuditTestFixtures.Leaf(2, 0x03, 0, 256, 255, 511),
+            Pm4AuditTestFixtures.Leaf(3, 0x03, 256, 256, 511, 511),
+        ]);
+
+        static AdtObjectPlacement PlacementAt(int cellX, int cellY, int tileX, int tileY, bool worldModel)
+        {
+            var (px, py) = Pm4AuditProbeCommon.MprrCellToPlacement(cellX, cellY, tileX, tileY);
+            return new AdtObjectPlacement(px, py, 0f, worldModel);
+        }
+
+        var tileA = new Pm4MprrTerrainSignalSupport.TileInput(
+            "00_00", 0, 0, "development_00_00.pm4", "development_0_0.adt",
+            covered, AdtGrid(steepLeft: false, steepTop: false),
+            null, null, 0, 0, null,
+            "development_0_0_tex0.adt", "development_0_0_obj0.adt",
+            [
+                PlacementAt(10, 10, 0, 0, worldModel: false),
+                PlacementAt(20, 20, 0, 0, worldModel: true),
+                PlacementAt(300, 10, 0, 0, worldModel: false),
+            ]);
+        var tileB = new Pm4MprrTerrainSignalSupport.TileInput(
+            "00_01", 0, 1, "development_00_01.pm4", "development_0_1.adt",
+            QuadrantGrid(steepTopLeft: true), AdtGrid(steepLeft: true, steepTop: false),
+            null, null, 0, 0, null);
+
+        MprrTerrainSignalSummary summary = Pm4MprrTerrainSignalSupport.AnalyzeTiles([tileA, tileB]);
+
+        MprrTerrainSignalReport report = summary.Tiles[0];
+        Assert.Equal("development_0_0_tex0.adt", report.Tex0File);
+        Assert.Equal("development_0_0_obj0.adt", report.Obj0File);
+        ObjectPlacementComparison? c = report.ObjectComparison;
+        Assert.NotNull(c);
+        Assert.Equal(2, c!.MddfPlacements);
+        Assert.Equal(1, c.ModfPlacements);
+        Assert.Equal(3, c.SampledPlacements);
+        Assert.Equal(2, c.CoveredPlacements);
+        Assert.Equal(2.0 / 3.0, c.CoveredFraction!.Value, 6);
+        Assert.Equal(3, c.WrongTileSampled);
+        Assert.Equal(0, c.WrongTileCovered);
+        Assert.Equal(0.0, c.WrongTileFraction!.Value, 6);
+        Assert.True(c.ShuffledFraction.HasValue);
+
+        ObjectPlacementComparison? corpus = summary.CorpusObjectComparison;
+        Assert.NotNull(corpus);
+        Assert.Equal(3, corpus!.SampledPlacements);
+        Assert.Equal(2, corpus.CoveredPlacements);
+        Assert.Equal(1, summary.TilesWithObj0Companion);
+        Assert.Equal(1, summary.TilesWithTex0Companion);
+        Assert.Contains("development_0_0_obj0.adt", summary.CompanionFiles);
+    }
+
+    [Fact]
+    public void PlacementToMprrCellIsInverseOfMprrCellToPlacement()
+    {
+        foreach ((int cellX, int cellY) in new[] { (0, 0), (10, 10), (255, 255), (511, 511), (300, 17) })
+        {
+            var (px, py) = Pm4AuditProbeCommon.MprrCellToPlacement(cellX, cellY, 3, 7);
+            var (backX, backY) = Pm4AuditProbeCommon.PlacementToMprrCell(px, py, 3, 7);
+            Assert.Equal(cellX, backX);
+            Assert.Equal(cellY, backY);
+        }
+    }
+
+    [Fact]
+    public void ParseTexGridsReadsHeaderlessMcnkMclyMcal()
+    {
+        // MCLY: two 16-byte layer entries; layer 1's alpha offset is 0 in MCAL.
+        byte[] mcly = new byte[32];
+        BinaryPrimitives.WriteUInt32LittleEndian(mcly.AsSpan(0, 4), 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(mcly.AsSpan(16, 4), 1);
+
+        byte[] mcal = new byte[64 * 64];
+        Array.Fill(mcal, (byte)0x7F);
+
+        byte[] mcnkPayload = Pm4AuditTestFixtures.Concat(
+            Pm4AuditTestFixtures.Chunk("MCLY", mcly),
+            Pm4AuditTestFixtures.Chunk("MCAL", mcal));
+        byte[] tex0 = Pm4AuditTestFixtures.Concat(
+            Pm4AuditTestFixtures.Mver(),
+            Pm4AuditTestFixtures.Chunk("MCNK", mcnkPayload));
+
+        Pm4AuditProbeCommon.AdtGrids? grids = Pm4AuditProbeCommon.ParseTexGrids(tex0);
+
+        Assert.NotNull(grids);
+        Assert.Equal(1, grids!.McnkWithMcly);
+        Assert.Equal(1, grids.McnkWithMcal);
+        Assert.Equal(2, grids.LayerCount[0]);
+        int valid = grids.Alpha1Valid.Count(static v => v);
+        Assert.Equal(32 * 32, valid);
+        Assert.Equal((byte)0x7F, grids.Alpha1[0]);
     }
 }
