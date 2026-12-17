@@ -61,12 +61,14 @@ LEDGER_SCHEMA = pa.schema(
         ("rank_score", pa.float32()),
         ("signal_source", pa.string()),
         ("donor_source", pa.string()),
+        ("same_coordinate", pa.bool_()),
     ]
 )
 
 
 def _row_sort_key(row: dict) -> tuple:
     return (
+        -int(row.get("same_coordinate", False)),
         -int(row["distinctive"]),
         -float(row["rank_score"]),
         -float(row["score"]),
@@ -210,6 +212,7 @@ def main() -> int:
                         "rank_score": rank_score,
                         "signal_source": PAINT_REGION_SIGNAL_SOURCE,
                         "donor_source": candidate.donor_source,
+                        "same_coordinate": candidate.is_same_coordinate,
                     }
                 )
 

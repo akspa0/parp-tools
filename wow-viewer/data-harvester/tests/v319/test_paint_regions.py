@@ -330,6 +330,68 @@ def test_match_region_finds_constant_offset(tmp_path: Path) -> None:
     assert best.masked_corr > 0.5
 
 
+def test_match_region_prefers_same_coordinate_donor(tmp_path: Path) -> None:
+    """A same-coordinate donor outranks a lookalike at a different tile coordinate.
+
+    Operator ground truth: dev 2_0 comes from Azeroth 2_0, not Azeroth 31_49,
+    even when both carry the same paint pattern at offset (0,0).
+    """
+    dev_chunks = _empty_chunks()
+    for row in range(2):
+        for col in range(2):
+            dev_chunks[row * CHUNKS_PER_TILE + col] = _graded_stack(row * 2 + col)
+    dev_paint = _paint(dev_chunks, tile_x=2, tile_y=0)
+    region = discover_paint_regions(dev_paint)[0]
+
+    # Two donors with identical paint at offset (0,0): one same-coordinate, one not.
+    donor_chunks = _empty_chunks()
+    for row in range(2):
+        for col in range(2):
+            donor_chunks[row * CHUNKS_PER_TILE + col] = _graded_stack(row * 2 + col)
+    same = _paint(donor_chunks, tile_x=2, tile_y=0)
+    lookalike = _paint(donor_chunks, tile_x=31, tile_y=49)
+
+    archive = tmp_path / "archive"
+    rev_dir = archive / "revisions" / "rev1"
+    rev_dir.mkdir(parents=True)
+    (rev_dir / "zarr.json").write_text(
+        json.dumps({"attributes": {"build_id": "0_5_3_3368"}}), encoding="utf-8"
+    )
+    _write_zarr_alpha(
+        rev_dir / "signals" / "Azeroth" / "alpha_256",
+        {
+            (2, 0): _alpha256_from_paint(same),
+            (31, 49): _alpha256_from_paint(lookalike),
+        },
+    )
+    _write_catalog(
+        archive,
+        [
+            {"build_id": "0_5_3_3368", "map": "Azeroth", "tile_x": 2, "tile_y": 0,
+             "kind": "alpha_256", "present": True},
+            {"build_id": "0_5_3_3368", "map": "Azeroth", "tile_x": 31, "tile_y": 49,
+             "kind": "alpha_256", "present": True},
+        ],
+    )
+
+    index = build_donor_coarse_index(archive, ["0_5_3_3368"], ["Azeroth"])
+    candidates = match_region(
+        region,
+        dev_paint,
+        index,
+        archive,
+        min_consensus=1,
+        min_mask_iou=0.3,
+        min_masked_corr=0.5,
+        max_masked_mae=0.5,
+    )
+    assert candidates
+    best = candidates[0]
+    assert (best.donor_tile_x, best.donor_tile_y) == (2, 0)
+    assert best.is_same_coordinate
+    assert best.same_coordinate
+
+
 def test_match_region_rejects_blanket(tmp_path: Path) -> None:
     # Dev tile: a 2x2 painted cluster.
     dev_chunks = _empty_chunks()

@@ -129,6 +129,23 @@ class PaintRegionCandidate:
     density_ratio: float
     score: float
     donor_source: str = "alpha_256"
+    same_coordinate: bool = False
+
+    @property
+    def is_same_coordinate(self) -> bool:
+        """True when the donor tile is the dev tile's own coordinate at zero offset.
+
+        The development map is a collage of shipping tiles; a donor at the same
+        tile coordinate with no offset is the strongest provenance signal. It
+        outranks a lookalike at a different coordinate (e.g. dev 2_0 -> Azeroth
+        2_0 rather than Azeroth 31_49).
+        """
+        return (
+            self.donor_tile_x == self.dev_tile_x
+            and self.donor_tile_y == self.dev_tile_y
+            and self.offset_row == 0
+            and self.offset_col == 0
+        )
 
 
 # -- region discovery --------------------------------------------------------
@@ -701,10 +718,17 @@ def match_region(
                 density_ratio=metrics["density_ratio"],
                 score=score,
                 donor_source=donor_source,
+                same_coordinate=(
+                    donor_tile_x == region.tile_x
+                    and donor_tile_y == region.tile_y
+                    and offset_row == 0
+                    and offset_col == 0
+                ),
             )
         )
     candidates.sort(
         key=lambda candidate: (
+            -int(candidate.is_same_coordinate),
             -candidate.score,
             -candidate.consensus_chunks,
             candidate.masked_mae,

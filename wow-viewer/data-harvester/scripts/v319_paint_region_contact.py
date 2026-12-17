@@ -38,6 +38,7 @@ MAX_PANEL = 256
 
 def _rank(row: dict) -> tuple:
     return (
+        -int(row.get("same_coordinate", False)),
         -int(row.get("distinctive", False)),
         -float(row.get("rank_score", row["score"])),
         -float(row["score"]),
