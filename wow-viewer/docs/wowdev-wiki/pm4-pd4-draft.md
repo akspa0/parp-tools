@@ -21,6 +21,7 @@ Read this first. Every item below has a local §9.2 receipt; no item rests on bu
 - **`MSLK.Subtype` is a zero-based source polygon edge ordinal; `GroupObjectId` is not a direct point index (`T021`).** Across `502` files (`1,273,335` window links), `source-zero-based` separates strongly (`OtherBnd = 674,013`, `AuxEdge = 143,325`, `AuxPlane = 536,142` vs `source-shift-1-control` `137`/`71`/`3,120`), while all 12 `GroupObjectId` point-index candidates stay ≤ `0.2%` or lose to `source-MSCN-hashed-control` (`source-MSCN` `Both = 1` vs `209`; `source-MPRL-raw` `0`). [Drive report](../../specs/279-decode-pm4-format/evidence/research-drive-T021-2026-12-07.md)
 - **MPRR small-leaf steepness correlation generalizes whole-map (`280` companion ADTs), and the `MVER`/`MCNR` conflict is resolved (`2D residuals`).** Across `502` MPRR tiles (`280` with companion root ADTs; `33_38`/`42_49` absent), `201/207` subdivided steep tiles have `small > large` (`187` at `≥ 2×`), corpus small-leaf steep rate `0.2571` vs large-leaf `0.0251` (`10.24×` enrichment; `14_50` reproduces `57.98×`; all 6 controls pass). Across all `280/280` ADTs (`3,512,320` samples), `MVER` chunk size at `+4` is `4` while `MVER` version payload at `+8` is `18`, and `MCVT` normal Z matches `MCNR` byte `+2` (`MAE = 0.0152` vs `0.8663`/`0.8660`). [Drive report](../../specs/279-decode-pm4-format/evidence/research-drive-2D_residuals-2026-12-07.md)
 - **MPRR is complete, and the terrain signals are now measured.** All 616 files: 114 empty stubs, 502 exact 512×512 partitions, depth 0–5; leaf `+0x00`/`+0x02` is a validated in-bounds MPRL window; no unexplained hidden bit band. MPRR steep correlates with the minimap's baked shadow (`r = -0.1104` vs controls ~0; steep 19% darker). Cross-tile links recover 59 absent tiles, 44 with portal geometry; the portal minimum Z matches the WDL minimum within 5 yd on 13/44. The WDL+MPRL fallback does not reproduce a real ADT (`r ≈ 0` on the `0_0` Rosetta tile), so a merge must be per chunk against the base. See §6. [Receipts](../../specs/306-pm4-mprr-signal-completeness/evidence/museum-pm4-terrain-merge-2026-12-08.md)
+- **Titi's 2026-12-17 upstream delta is recorded.** The upstream `PM4.md` grew from 330 to 1,619 lines (1,504 insertions, 215 deletions). New verified rules: terrain heights are not stored in PM4 (they are the ADT's); chunk order is verified on 502/502 files; MSVI and MSLK windows are back to back in MSUR order (309 files); MSUR `0x1C` is the WMO's MODF `position[1]` (0 for M2s); MSLK flags carry measured horizontal-offset/height-step medians; MPRL position is the nearest leaf cell centre or the perpendicular to the furthest-outside edge line; MPRR steep is 99.98% on the 2×2-cell rule; object cover is the band/inside rule (IoU 0.975/0.974/0.930/0.796). The doc also adds a large *Ruled out: do not retry* register and an 11-item *What is left* list. [Delta](../../specs/279-decode-pm4-format/evidence/titi-upstream-delta-2026-12-17.md)
 
 ## M2 placement reconstruction from PM4 terrain
 
@@ -32,7 +33,7 @@ A read-only probe on 10 tiles with companion `_obj0` placements measured the con
 
 ---
 
-**Status:** current reference, rewritten 2026-12-07 against the current upstream [Titi PM4 reference](https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md) (fetched and diffed this session; [check record](../../specs/279-decode-pm4-format/evidence/titi-upstream-check-2026-12-06.md)). Baseline articles: [PM4](https://wowdev.wiki/PM4) · [PD4](https://wowdev.wiki/PD4). For Mermaid diagrams of chunk relationships, build-out, cross-tile topology, and query flow — plus consolidated flag tables — see [`pm4-data-relationships.md`](pm4-data-relationships.md).
+**Status:** current reference, rewritten 2026-12-07 against the current upstream [Titi PM4 reference](https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md) (fetched and diffed this session; [check record](../../specs/279-decode-pm4-format/evidence/titi-upstream-check-2026-12-06.md)); the 2026-12-17 upstream delta is recorded in [`titi-upstream-delta-2026-12-17.md`](../../specs/279-decode-pm4-format/evidence/titi-upstream-delta-2026-12-17.md). Baseline articles: [PM4](https://wowdev.wiki/PM4) · [PD4](https://wowdev.wiki/PD4). For Mermaid diagrams of chunk relationships, build-out, cross-tile topology, and query flow — plus consolidated flag tables — see [`pm4-data-relationships.md`](pm4-data-relationships.md).
 
 **Sources and citation convention:** `[Titi Verified]` means a claim carrying the Verified label in the current upstream Titi PM4 reference. `[Receipt: …]` means a local §9.2 receipt under `wow-viewer/specs/`. Corpus measurements (`616` PM4 files, `502` structured, `309` with geometry; `2` PD4 v48 files) are cited to [Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md) and the [anomaly sweep](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md). Claims without either citation are labelled Working or moved to Open questions.
 
@@ -94,7 +95,7 @@ Apply `/36.0` to Z only when the source is in internal inches; this corpus is in
 | `0x10` | f32 | signed plane distance `-dot(normal, v0)` in raw `MSVT` space (99.998% exact) |
 | `0x14` | u32 | first index into `MSVI`, window length `0x01` |
 | `0x18` | u32 | first index into `MSLK`, window length `0x02` |
-| `0x1C` | f32 | **Z of the producing ADT placement** for ordinary floors; `0.0f` = unattributed/doodad bucket. On `0x04` WMO liquid floors it is instead the **liquid surface height** (placement height + WMO liquid height). |
+| `0x1C` | f32 | **the WMO's MODF `position[1]` (height)** for WMO floors; `0.0f` for M2s. On `0x04` WMO liquid floors it is the **liquid surface height** (MODF height + MLIQ height). [Titi Verified: 1057/1061 bit-exact against the MODF rows of the tile and its neighbours, the other 4 are bit 0x04] |
 
 A surface is a polygon fan over `MSVI[0x14 .. +0x01)` → `MSVT`. Faces = Σ(count − 2). Steepness is an **MPRR leaf** classification (53°, normal Z `< 0.6018`); it is not an `MSUR` class. [Titi Verified]
 
@@ -147,7 +148,7 @@ Each `MSUR` owns the contiguous run `MSLK[0x18 .. +0x02)`. `RefIndex` names a ne
 
 The upper half of `0x0C` is `0xFFFF` in `1,273,335 / 1,273,335` records: `1,272,221 / 1,272,221` present-target and `1,114 / 1,114` absent-target, with zero rate spread and zero chi-square in the 3x2 contingency. Shuffled-address and wrong-target controls both have delta `0.0000`, so the upper half is a constant marker, not a bit field varying by target presence. The out-of-range group is empty on this corpus. [Receipt: Spec 279 phase 2Y](../../specs/279-decode-pm4-format/evidence/phase-2y-mslk-upper-half-2026-12-07.md)
 
-Connection flags: bit `0` = fully shared edge, no portal; bit `1` = partly shared edge with a 2-yard vertical portal quad; bit `3` (`0x08`) = target is higher (median `+0.98` yd); bit `2` (`0x04`) = non-collinear target edges; bit `4` (`0x10`) = local WMO-only (meaning open). [Titi Verified for bits 0/1/2/3; Working for bit 4] Spec 304 verified `672,246 / 672,246` flag-1 edge ordinals. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)
+Connection flags (Titi 2026-12-17 table: horizontal offset median / 99th pct, height step): bit `0` (`0x01`) = fully shared edge, no portal (0 / 0, 0); bit `1` (`0x02`) = partly shared collinear, 2-yard portal quad (0.001 / 0.09 yd, −1.9 to +0.5 yd); `+0x08` (`0x0A`, `0x0C`) = target higher by >0.5 yd (up to 1.9); bit `2` (`0x04`) = non-collinear, gap 0.3–1.3 yd (0.29 / 1.33 yd); bit `4` (`0x10`) = only between WMO surfaces, never across tiles (open). [Titi Verified for bits 0/1/2/3; Working for bit 4] Spec 304 verified `672,246 / 672,246` flag-1 edge ordinals. [Receipt: Spec 304 Phase 0](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase0-forensic-receipt.md)
 
 `47.03%` of links carry an `MSPI`/`MSPV` portal window — vertical quads (0% Z-dominant). The rest are open passages.
 
@@ -199,7 +200,9 @@ Measured: **4,287,660 nodes** across 502 files — **3,247,873 leaves**, **1,039
 
 Leaf type flags: `0x03` walkable, `0x05` too steep, `0x09` liquid [Titi Verified]; bit `0x10` covered by object, bit `0x20` object-in-liquid, and the combined types `0x11`, `0x19` (liquid under an object floor) and `0x29` (liquid with an object in it) [Titi Working]. Their generation rules are open (§7).
 
-**Per-square (2×2-cell) steepness rule.** Steepness is set per `2×2`-cell square (a quarter of an ADT cell), and a square is too steep when *either* of its two ADT triangles has normal Z `< cos 53° = 0.6018`; otherwise it is walkable. Verified on 14 tiles: `2,795,386 / 2,795,927` of the walkable/too-steep cells. Liquid height equals `4 × MH2O` height for `534,752 / 534,786` cells on 14 tiles. [Titi Verified]
+**Per-square (2×2-cell) steepness rule.** Steepness is set per `2×2`-cell square (a quarter of an ADT cell), and a square is too steep when *either* of its two ADT triangles has normal Z `< cos 53° = 0.6018`; otherwise it is walkable. Verified on 14 tiles: `2,795,386 / 2,795,927` of the walkable/too-steep cells; Titi 2026-12-17 reports 99.98% on the corpus. Liquid height equals `4 × MH2O` height for `534,752 / 534,786` cells on 14 tiles. [Titi Verified]
+
+**Object cover bit `0x10` (Titi 2026-12-17, working).** A cell is covered when, for some placed object (M2 or WMO collision triangles): (1) **band** — a triangle crosses the cell's column box, from the ground at the cell centre to 2 yd above it (triangle–box overlap by separating axes); or (2) **inside** — an odd number of the object's triangles lie over the centre above the ground, and the first is up-facing. Per object. ADT holes are always covered (3328/3328). IoU: 32_23 0.975, 20_38 0.974, 60_1 0.930, 46_52 0.796 (the big WMOs there lose 6000 cells: open). **Liquid depth (open):** no single depth fits; 32_23's river best 1.8 yd, still 6.4% wrong on the shores; 31_22 and 23_18 1.6 and 1.45 yd.
 
 ### 3.6 `MPRL` — terrain contacts (24 bytes)
 
@@ -215,7 +218,9 @@ Leaf type flags: `0x03` walkable, `0x05` too steep, `0x09` liquid [Titi Verified
 
 `PolygonEdgeIndex` is the ordinal of the polygon edge the point lies on; `−1` marks an interior point and `InteriorMarker == 0x3FFF` is its companion sentinel. The controlled local test gives **88.10%** nearest-edge agreement against **26.16%** shuffled on one 7,120-record denominator, with **2,406 / 2,406** interior markers. Polygons have up to 24 vertices. [Receipt: Spec 279 Phase 2E](../../specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md)
 
-Interior points sit on the ADT surface inside the polygon (60–75% within `0.01` yd). Edge points lie on the polygon edge with a step-on margin of `−0.09..+1.33` yd above ground. [Titi Verified] Their sampling rule is open (§7).
+Interior points sit on the ADT surface inside the polygon (60–75% within `0.01` yd). Edge points lie on the polygon edge with a step-on margin of `−0.09..+1.33` yd above ground. [Titi Verified]
+
+**Position (Titi 2026-12-17, verified).** Take the leaf cell whose centre is nearest the polygon's MSCN point. If that centre is inside the polygon it is the contact (interior point). Otherwise drop a perpendicular from it onto the line of the edge it is furthest outside of, **not clamped to the segment**: the edge point (98.1% exact on ten clean tiles). **Height and existence (working).** No contact attaches to a covered leaf (`0x11`). Interior points: at the ground height of the cell centre, present when the polygon lies 0–1 yd under the ground. Edge points: stored at `max(plane, ground)` at the foot (60_1, clean terrain: 283/283), present within a step of the ground (about −1.6 to +1.5 yd). Best existence rule so far: foot on the segment, edge without an MSLK link, within 2.5 cells of the chosen centre, in the step band: Jaccard 0.56. In liquid leaves the contact is on the water surface (the leaf's liquid height, or MH2O). On near-vertical cliffs measure the gap along the ground normal.
 
 `MPRL` height is a local terrain sample: median error `0.202` yd, 80.8% within 1 yd, but only 9.51% cell coverage. [Receipt: Spec 304 Phase 4D](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md)
 
@@ -227,7 +232,7 @@ Present essentially on tile `00_00`. `MDBH` holds a building count (10); each `M
 
 ### 3.8 `MSHD` (32 bytes)
 
-- `0x00`, `0x08`: clamped at `534` (`ceil(533.333)`) in 502/502 files. Values are shared by neighbouring tile groups (e.g. `b=974` across 13 tiles). [Receipt: Spec 304 Phase 3](../../specs/279-decode-pm4-format/evidence/phase-3-mshd-2026-10-20.md)
+- `0x00` (`a`), `0x08` (`c`): clamped at `534` (`ceil(533.333)`) in 502/502 files. Titi 2026-12-17: `a` and `c` follow the object geometry's extent (r = 0.72, about +28 yd margin) and behave like the overlap of a multi-tile rectangle with the tile; `b` is constant over a group of neighbouring tiles (e.g. `b=974` on 27_38…31_42, `b=3262` on 35_42…47_51). No count, span, height or liquid extent explains them. [Receipt: Spec 304 Phase 3](../../specs/279-decode-pm4-format/evidence/phase-3-mshd-2026-10-20.md)
 - `0x04`: `1` marks a tile with no surfaces (140 of 193 empty tiles, 0 of 309 with geometry). [Receipt: Spec 304 anomaly sweep](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md)
 - `0x0C..0x1C`: zero in 502/502 files. [Receipt: Spec 304 Phase 3](../../specs/279-decode-pm4-format/evidence/phase-3-mshd-2026-10-20.md)
 
@@ -446,6 +451,8 @@ byte-identical. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/
 ## 7. Open questions
 
 Each row states the measured status and the receipt that covers it. Rows with no probe finding are marked "no probe finding recorded".
+
+Titi's 2026-12-17 *What is left* list is the current frontier: (1) MSHD a/b/c; (2) MSUR class bit 0x01 and MPRR types 0x20/0x29/0x19; (3) MSLK link existence, flag 4's partner choice, bit 0x10; (4) MPRL edge-point existence (Jaccard 0.56); (5) MSCN 4+ corner z and outliers; (6) object cover on 46_52's big WMOs (IoU 0.80); (7) swim depth for 0x09 and the 1.45–1.61 yd limit for bit 0x04 floors; (8) WMO floor near-miss corner shifts and several-cutter lines; (9) M2 floor cutter order and float32 crossings; (10) MSUR order (prefix and WMO head); (11) why the bake's M2 scales differ from `_obj0`'s and why some objects were not baked. Titi's *Ruled out: do not retry* register is the authority for measured negatives; consult it before any new probe. Spec 324 owns the slack/window/MPRR-Z audit and the MPRR↔MCAL/MCLY/minimap/normals comparison.
 
 | Item | Measured status | Receipt |
 |---|---|---|

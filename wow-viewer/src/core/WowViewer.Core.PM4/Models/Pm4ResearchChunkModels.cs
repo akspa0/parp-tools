@@ -26,6 +26,12 @@ public sealed record Pm4MshdHeader(
     uint Field18,
     uint Field1C)
 {
+    /// <summary>
+    /// Titi's <c>b</c> (<c>0x04</c>): constant over a group of neighbouring tiles, not a region id.
+    /// <c>1</c> marks an empty stub tile.
+    /// </summary>
+    public uint B => Field04;
+
     public uint RegionId => Field04;
 
     public bool IsEmptyStubRegion => RegionId == 1;
@@ -43,6 +49,12 @@ public sealed record Pm4MslkEntry(
     ushort SystemFlag)
 {
     public uint _0x04 => GroupObjectId;
+
+    /// <summary>
+    /// Titi's <c>0x04</c> connection id: dense from 0, shared by the two directions of a link;
+    /// <c>MSCN[len(MSUR) + id]</c> is its portal point.
+    /// </summary>
+    public uint ConnectionId => GroupObjectId;
 }
 
 public sealed record Pm4MsurEntry(
@@ -53,7 +65,7 @@ public sealed record Pm4MsurEntry(
     Vector3 Normal,
     float Height,
     uint MsviFirstIndex,
-    uint _0x18, // wowdev.wiki: _0x18 — index into MSCN (scene nodes), NOT MDOS
+    uint _0x18, // first MSLK index; window length is AttributeMask (0x02)
     uint PackedParams)
 {
     public byte _0x00 => GroupKey;
@@ -67,6 +79,12 @@ public sealed record Pm4MsurEntry(
     public uint MscnRefIndex => _0x18;
 
     public uint _0x1C => PackedParams;
+
+    /// <summary>
+    /// Titi's <c>0x1C</c>: the WMO's MODF <c>position[1]</c> (height) for WMO floors, <c>0</c> for
+    /// M2s, and the liquid surface height on <c>0x04</c> floors.
+    /// </summary>
+    public float PlacementZ => BitConverter.UInt32BitsToSingle(PackedParams);
 
     public uint Ck24 => (PackedParams >> 8) & 0x00FF_FFFF;
 

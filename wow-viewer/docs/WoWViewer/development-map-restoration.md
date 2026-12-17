@@ -1,6 +1,6 @@
 # Restoring the `development` map with PM4 tooling
 
-This is the operator runbook for the v0.7.2 PM4-backed development-map restoration (introduced in
+This is the operator runbook for the v0.7.3 PM4-backed development-map restoration (introduced in
 v0.7.1). It covers the input folders, safe output layout, single-tile smoke run, full batch,
 verification, and loading the result in WoWViewer. The implementation is
 [`Pm4RestoreUnauthoredSupport.cs`](../../tools/inspect/WowViewer.Tool.Inspect/Pm4RestoreUnauthoredSupport.cs#L20).

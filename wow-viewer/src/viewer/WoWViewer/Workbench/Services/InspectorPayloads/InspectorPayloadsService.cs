@@ -82,12 +82,12 @@ internal sealed partial class InspectorPayloadsService
                         : "standalone");
                 idSection.Row("Viewer Part", $"{snap.ObjectPartId}");
                 idSection.Row(
-                    "Placement Z (MSUR.0x1C)",
+                    "Placement Z (MSUR 0x1C, WMO MODF height)",
                     snap.HasPlacementZ
                         ? $"{snap.PlacementZ:F3} yd (raw 0x{snap.RawMsur0x1C:X8})"
                         : $"none (raw 0x{snap.RawMsur0x1C:X8})",
                     isImportant: true);
-                idSection.Row("Surface Class (MSUR.0x00)", snap.SurfaceClassSummary, isImportant: true);
+                idSection.Row("Surface Class (MSUR 0x00)", snap.SurfaceClassSummary, isImportant: true);
                 if (!string.IsNullOrEmpty(snap.SurfaceClassBreakdown))
                     idSection.Row("Surface Breakdown", snap.SurfaceClassBreakdown);
                 idSection.Row(
@@ -110,7 +110,7 @@ internal sealed partial class InspectorPayloadsService
                         "Destructible (MDOS/MDSF)",
                         $"{snap.DestructibleSurfaceCount} surfs, state {snap.FirstDestructionState?.ToString() ?? "?"}{(string.IsNullOrEmpty(snap.DestructibleModelName) ? string.Empty : $", {snap.DestructibleModelName}")}");
                 }
-                idSection.Row("MSHD Header", snap.MshdSummary);
+                idSection.Row("MSHD Header (a/b/c)", snap.MshdSummary);
             }
             else
             {

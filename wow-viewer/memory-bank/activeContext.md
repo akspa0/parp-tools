@@ -1,17 +1,23 @@
 # Active Context — wow-viewer
 
-**Updated 2026-12-17.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release `v0.7.1` (`v0.7.2` prepared, awaiting tag/push). Full pre-compression detail: [`archive/2026-12-17-pre-compression-active-context.md`](archive/2026-12-17-pre-compression-active-context.md).
+**Updated 2026-12-17.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release `v0.7.3` (prepared 2026-12-17, awaiting tag/push). Full pre-compression detail: [`archive/2026-12-17-pre-compression-active-context.md`](archive/2026-12-17-pre-compression-active-context.md).
 
 ## Live state
 
-- **Data-harvesting cleanup Epics 320–323 — all agent work + operator runs PASSED.** 320: one MPQ reader (`MpqArchiveCatalog`/`IArchiveCatalog`), T011 byte-equality 1/1. 321: whole-map native paint dump, native-vs-native matcher, all dumps passed (3.0.1 Northrend 736/0, 0.5.3 all maps 1872/0, dev 466/0); T006 parse verify 736/736 + 1872/1872; T011 same-coordinate preference (dev `2_0` → Azeroth `2_0`); T012 `inspect development-direct-remix` (client MPQ + native PAINT1, no zarr fine read); **full 736-tile Northrend map built** at `output/exports/northrend-direct/` (736 ADTs, WDT 736 tiles, WDL, manifest 189,152 rows, `adt validate` 736/736, two-run byte-identical). 322: `LkAdtWriter` byte-preserving mode, T012 6/6, T013 `adt validate` 1225/1225. 323: single D316→zarr path, T006 end-to-end passed (1555 written, verify `ok:true`). Guard: `MpqReaderConsolidationTests` 3/3.
+- **Restoration target is `development`.** Use `test_data/original_development` as the base and C# reads from the original 3.0.1 Northrend MPQs for matched donor tiles. The 736-tile direct-remix export planned every donor back onto its own coordinates and repacked alpha incorrectly. Tile `40_16` passed validation while 150 of 284 overlays changed. The direct-remix output is historical diagnostic evidence. [Scope correction and proof](../specs/321-epic-native-client-signal-path/evidence/development-target-correction-2026-12-17.md)
+- **Data tooling receipts.** Epic 320 consolidated the MPQ reader and passed T011 byte-equality 1/1. Epic 321 native paint dumps succeeded for 736 Northrend, 1,872 Alpha, and 466 development tiles. Epic 322 byte-preserving writer passed T012 6/6 and T013 structural validation 1,225/1,225. Epic 323 D316→zarr T006 wrote 1,555 frames with `ok:true`.
 - **Automation scripts:** [`scripts/verify-all.ps1`](../scripts/verify-all.ps1) (agent gates: build, focused C#, pytest, ruff) and [`scripts/run-operator-runs.ps1`](../scripts/run-operator-runs.ps1) (operator MPQ reads, writes receipts). Receipt: [`specs/323-.../evidence/verify-all-2026-12-17.md`](../specs/323-epic-harvest-path-consolidation/evidence/verify-all-2026-12-17.md).
 - **Spec 319 A6 paint-region matcher:** same-coordinate preference added (dev `2_0` → Azeroth `2_0`, not `31_49`); 98 pytest, ruff clean. Evidence: [`specs/321-.../evidence/native-match.md`](../specs/321-epic-native-client-signal-path/evidence/native-match.md).
 - **Disk:** ~137 GB freed 2026-12-17; only `output/zarr/donor-archive/` kept as zarr store; `output/exports/development-rebuild/` kept.
+- **PM4 deep dive (Spec 324):** Titi's PM4.md upstream delta 2026-12-17 recorded (1,504 insertions, 215 deletions; 330 → 1,619 lines). The doc now states terrain heights are not stored in PM4 (they are the ADT's), verifies the chunk order on 502/502 files and the MSVI/MSLK window layout on 309 files, and adds a large *Ruled out* register plus an 11-item *What is left* list. Spec 324 (slack/window/MPRR-Z audit) authored; plan/tasks queued. [Delta](../specs/279-decode-pm4-format/evidence/titi-upstream-delta-2026-12-17.md)
 
 ## Next bounded action
 
-Epic 321 T013 (bounded real-client direct-remix run + `adt validate`) and T014 (viewer smoke) are operator-owned. Viewer smoke for Epic 320 T013 and 322 T014 also remains.
+Epic 321 T013 is open. Stage `development_34_44.adt` from 3.0.1.8303 Northrend `27_25` using
+the C# byte-copy mode. A saved relocated control retains identical paint. The original WDT
+already indexes the missing tile. T014 is the development-map viewer check after placements
+are integrated. The original client read and viewer proof are operator-owned.
+[Staged command and integration limits](../specs/321-epic-native-client-signal-path/evidence/development-target-correction-2026-12-17.md#t013-operator-command)
 
 ## Proof owner
 

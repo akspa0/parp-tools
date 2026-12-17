@@ -25,14 +25,14 @@ internal sealed partial class Pm4WorkbenchService
             Pm4OverlayColorMode.SemanticCategory => "Semantic Surface Role (doodad, floors, walls)",
             Pm4OverlayColorMode.ElevationRamp => "World Elevation Z Gradient",
             Pm4OverlayColorMode.MatchStatus => "Curation Match Status (ADT vs PM4)",
-            Pm4OverlayColorMode.PlacementZ => "Placement Z (MSUR._0x1C as float)",
+            Pm4OverlayColorMode.PlacementZ => "Placement Z (MSUR 0x1C, WMO MODF height)",
             Pm4OverlayColorMode.Population => "Population: placed vs doodad",
             Pm4OverlayColorMode.Tile => "Tile",
-            Pm4OverlayColorMode.MshdRegionId => "MSHD RegionId (partial)",
+            Pm4OverlayColorMode.MshdRegionId => "MSHD b (tile group)",
             Pm4OverlayColorMode.SurfaceCount => "Surface count",
-            Pm4OverlayColorMode.GroupKey => "MSUR._0x00 Surface Class",
+            Pm4OverlayColorMode.GroupKey => "MSUR 0x00 Surface Class",
             Pm4OverlayColorMode.Height => "Height",
-            Pm4OverlayColorMode.TypeFlags => "MSLK._0x00 Connection Flags",
+            Pm4OverlayColorMode.TypeFlags => "MSLK 0x00 Connection Flags",
             _ => mode.ToString(),
         };
     }
@@ -42,15 +42,15 @@ internal sealed partial class Pm4WorkbenchService
         if (_worldScene == null || !_worldScene.Pm4Overlay.TryGetSelectedPm4RegionInfo(out Pm4SelectedObjectRegionInfo regionInfo))
             return;
 
-        if (!ImGui.CollapsingHeader($"Selected MSHD Region##{idSuffix}"))
+        if (!ImGui.CollapsingHeader($"Selected MSHD Tile Group##{idSuffix}"))
             return;
 
-        ImGui.TextDisabled("Visible peers from the current camera-window PM4 overlay that share the selected object's MSHD.Field04 region id.");
-        ImGui.TextDisabled($"Region {regionInfo.RegionId} | objects={regionInfo.VisibleObjectCount} tiles={regionInfo.VisibleTileCount} unique height bands={regionInfo.UniqueCk24Count} unique MSLK={regionInfo.UniqueLinkGroupCount} unique MscnRef={regionInfo.UniqueMscnRefCount}");
+        ImGui.TextDisabled("Visible peers from the current camera-window PM4 overlay that share the selected object's MSHD b tile group.");
+        ImGui.TextDisabled($"Group {regionInfo.RegionId} | objects={regionInfo.VisibleObjectCount} tiles={regionInfo.VisibleTileCount} unique height bands={regionInfo.UniqueCk24Count} unique MSLK={regionInfo.UniqueLinkGroupCount} unique MscnRef={regionInfo.UniqueMscnRefCount}");
         ImGui.TextDisabled($"Same height band={regionInfo.SameCk24Count} same MSLK={regionInfo.SameLinkGroupCount} same MscnRef={regionInfo.SameMscnRefCount} avg surfaces={regionInfo.AverageSurfaceCount:F1} avg center Z={regionInfo.AverageCenterHeight:F1}");
         ImGui.TextDisabled($"Type mix: {FormatPm4TypeBuckets(regionInfo.TypeBuckets)}");
 
-        if (ImGui.Button($"Collect Visible Region##{idSuffix}"))
+        if (ImGui.Button($"Collect Visible Group##{idSuffix}"))
             AddPm4VisibleRegionToCollection(regionInfo.RegionId);
 
         if (ImGui.BeginChild($"Pm4RegionPeers##{idSuffix}", new Vector2(0f, 190f), true))
@@ -98,8 +98,8 @@ internal sealed partial class Pm4WorkbenchService
 
         int added = AddPm4ObjectsToCollection(_worldScene.Pm4Overlay.GetVisiblePm4ObjectsForRegion(regionId));
         _statusMessage = added > 0
-            ? $"Added {added} visible PM4 parts from MSHD region {regionId} to the collection."
-            : $"All visible PM4 parts from MSHD region {regionId} were already in the collection.";
+            ? $"Added {added} visible PM4 parts from MSHD tile group {regionId} to the collection."
+            : $"All visible PM4 parts from MSHD tile group {regionId} were already in the collection.";
         SyncPm4CollectionHighlight();
         return added;
     }
@@ -306,7 +306,7 @@ internal sealed partial class Pm4WorkbenchService
         foreach (Pm4VisibleRegionSummary region in visibleSummary.Regions)
         {
             string selectedSuffix = region.IsSelectedRegion ? " [selected region]" : string.Empty;
-            builder.AppendLine($"- Region `{region.RegionId}`: `{region.ObjectCount}` objects across `{region.TileCount}` tiles, `{region.UniqueCk24Count}` height bands, `{region.UniqueLinkGroupCount}` unique MSLK groups, avg center Z `{region.AverageCenterHeight:F1}`{selectedSuffix}. Types: {FormatPm4TypeBuckets(region.TypeBuckets)}");
+            builder.AppendLine($"- Group `{region.RegionId}`: `{region.ObjectCount}` objects across `{region.TileCount}` tiles, `{region.UniqueCk24Count}` height bands, `{region.UniqueLinkGroupCount}` unique MSLK groups, avg center Z `{region.AverageCenterHeight:F1}`{selectedSuffix}. Types: {FormatPm4TypeBuckets(region.TypeBuckets)}");
         }
 
         if (selectedDebugInfo.HasValue && _worldScene.Pm4Overlay.SelectedPm4ObjectKey.HasValue)
@@ -316,7 +316,7 @@ internal sealed partial class Pm4WorkbenchService
             builder.AppendLine("## Selected Object");
             builder.AppendLine();
             builder.AppendLine($"- Tile: `({_worldScene.Pm4Overlay.SelectedPm4ObjectKey.Value.tileX}, {_worldScene.Pm4Overlay.SelectedPm4ObjectKey.Value.tileY})` | Obj `#{_worldScene.Pm4Overlay.SelectedPm4ObjectKey.Value.objectPart}` | Placement Z: `{z:F2} yd`");
-            builder.AppendLine($"- MSHD: field00=`{selectedDebugInfo.Value.MshdField00}` region=`{selectedDebugInfo.Value.MshdRegionId}` field08=`{selectedDebugInfo.Value.MshdField08}`");
+            builder.AppendLine($"- MSHD: a=`{selectedDebugInfo.Value.MshdField00}` b=`{selectedDebugInfo.Value.MshdRegionId}` c=`{selectedDebugInfo.Value.MshdField08}`");
             builder.AppendLine($"- MSLK group=`0x{selectedDebugInfo.Value.LinkGroupObjectId:X8}` MscnRef=`{selectedDebugInfo.Value.DominantMscnRefIndex}` linked refs=`{selectedDebugInfo.Value.LinkedPositionRefCount}` surfaces=`{selectedDebugInfo.Value.SurfaceCount}`");
             builder.AppendLine($"- center=(`{selectedDebugInfo.Value.Center.X:F1}`, `{selectedDebugInfo.Value.Center.Y:F1}`, `{selectedDebugInfo.Value.Center.Z:F1}`)");
         }
@@ -326,7 +326,7 @@ internal sealed partial class Pm4WorkbenchService
             builder.AppendLine();
             builder.AppendLine("## Selected Region Peers");
             builder.AppendLine();
-            builder.AppendLine($"- Region `{selectedRegionInfo.Value.RegionId}` contains `{selectedRegionInfo.Value.VisibleObjectCount}` visible PM4 parts across `{selectedRegionInfo.Value.VisibleTileCount}` tiles.");
+            builder.AppendLine($"- Group `{selectedRegionInfo.Value.RegionId}` contains `{selectedRegionInfo.Value.VisibleObjectCount}` visible PM4 parts across `{selectedRegionInfo.Value.VisibleTileCount}` tiles.");
             builder.AppendLine($"- Same elevation as selection: `{selectedRegionInfo.Value.SameCk24Count}`. Same MSLK group: `{selectedRegionInfo.Value.SameLinkGroupCount}`. Same MscnRef index: `{selectedRegionInfo.Value.SameMscnRefCount}`.");
             builder.AppendLine($"- Type mix: {FormatPm4TypeBuckets(selectedRegionInfo.Value.TypeBuckets)}");
             builder.AppendLine();
@@ -371,7 +371,7 @@ internal sealed partial class Pm4WorkbenchService
             int barWidth = (int)MathF.Round(chartWidth * (region.ObjectCount / (float)maxCount));
             string color = Pm4ColorToHex(Pm4ColorFromSeed(region.RegionId));
             string labelColor = region.IsSelectedRegion ? "#ffe36a" : "#f5f7fa";
-            builder.AppendLine($"""<text x="32" y="{y + 20}" fill="{labelColor}" font-family="Consolas, 'Courier New', monospace" font-size="15">region {region.RegionId}</text>""");
+            builder.AppendLine($"""<text x="32" y="{y + 20}" fill="{labelColor}" font-family="Consolas, 'Courier New', monospace" font-size="15">group {region.RegionId}</text>""");
             builder.AppendLine($"""<rect x="{left}" y="{y}" width="{Math.Max(1, barWidth)}" height="18" fill="{color}" rx="4" ry="4" />""");
             builder.AppendLine($"""<text x="{left + Math.Max(8, barWidth + 10)}" y="{y + 14}" fill="#d8e0e8" font-family="Consolas, 'Courier New', monospace" font-size="13">{EscapeSvgText($"{region.ObjectCount} objs | {region.TileCount} tiles | {FormatPm4TypeBuckets(region.TypeBuckets)}")}</text>""");
         }
@@ -391,7 +391,7 @@ internal sealed partial class Pm4WorkbenchService
         var builder = new StringBuilder();
         builder.AppendLine($"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">""");
         builder.AppendLine("""<rect width="100%" height="100%" fill="#0f1318" />""");
-        builder.AppendLine($"""<text x="32" y="38" fill="#f5f7fa" font-family="Consolas, 'Courier New', monospace" font-size="28">Selected PM4 Region {regionInfo.RegionId}</text>""");
+        builder.AppendLine($"""<text x="32" y="38" fill="#f5f7fa" font-family="Consolas, 'Courier New', monospace" font-size="28">Selected PM4 Tile Group {regionInfo.RegionId}</text>""");
         builder.AppendLine($"""<text x="32" y="64" fill="#aab6c3" font-family="Consolas, 'Courier New', monospace" font-size="16">visible objects={regionInfo.VisibleObjectCount} tiles={regionInfo.VisibleTileCount} sameHeightBand={regionInfo.SameCk24Count} sameMSLK={regionInfo.SameLinkGroupCount} sameMscnRef={regionInfo.SameMscnRefCount}</text>""");
         builder.AppendLine($"""<rect x="32" y="76" width="1216" height="2" fill="{accent}" />""");
 

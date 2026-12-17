@@ -3,6 +3,12 @@
 Release notes for each tagged version live in [`docs/releases/`](docs/releases/) and are what the
 GitHub Release publishes. This file is the index and the short version.
 
+## v0.7.3 — 2026-12-17
+
+PM4 format-comprehension sync with Titi's 2026-12-17 upstream delta, PM4 tooling/doc updates, and the Spec 324 slack/window/MPRR-Z audit spec. Includes the 2026-12-17 Titi delta (chunk order 502/502, MSVI/MSLK windows, MSUR `0x1C` = WMO MODF height, MSLK flag medians, MPRL position rule, MPRR steep/cover rules, MSHD `a`/`b`/`c` lead, *Ruled out* register), the PM4 model aliases (`PlacementZ`, `ConnectionId`, `B`), and the MPRR↔MCAL/MCLY/minimap/normals comparison hypothesis in Spec 324.
+
+Full notes: [`docs/releases/v0.7.3.md`](docs/releases/v0.7.3.md)
+
 ## v0.7.2 — 2026-12-07
 
 Feature release: **evidence-based PM4 format comprehension with a 12-probe automated research harness, renderer performance fixes (ground-effects GPU instancing, cold-start Lighting instrumentation), and a rebuilt weak-signal workflow with explicit tile selection and simplified-layer export.** Includes constant-derived amplifier presets, a direct Weak Signal action-bar entry, and a headless `profile-coldstart` diagnostic. Four platform viewer ZIPs + four 10-tool CLI ZIPs.

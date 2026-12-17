@@ -16,25 +16,25 @@ internal static class Pm4SemanticLabels
 
     public static string DescribeSurfaceClass(byte groupKey) => groupKey switch
     {
-        0x03 => "M2 Doodad / Outdoor Floor (outdoor 0x02 + 0x01; Z=0)",
-        0x10 => "WMO Interior (WMO 0x10)",
-        0x11 => "WMO Interior + 0x01 (WMO 0x10 + 0x01)",
-        0x12 => "WMO Exterior (WMO 0x10 + outdoor 0x02)",
-        0x13 => "WMO Exterior + 0x01 (WMO 0x10 + outdoor 0x02 + 0x01)",
-        0x14 => "WMO Steep Interior (WMO 0x10 + steep 0x04)",
-        0x15 => "WMO Steep Exterior (WMO 0x10 + steep 0x04 + 0x01)",
+        0x03 => "M2 Doodad Floor (key 0; 0x1C = 0)",
+        0x10 => "WMO Surface (0x10)",
+        0x11 => "WMO Surface + 0x01 (0x10 + 0x01)",
+        0x12 => "WMO Outdoor Surface (0x10 + 0x02)",
+        0x13 => "WMO Outdoor Surface + 0x01 (0x10 + 0x02 + 0x01)",
+        0x14 => "WMO Floor Under Liquid (0x10 + 0x04)",
+        0x15 => "WMO Floor Under Liquid + 0x01 (0x10 + 0x04 + 0x01)",
         _ => DecodeSurfaceClassFlags(groupKey),
     };
 
     public static string DescribeSurfaceClassShort(byte groupKey) => groupKey switch
     {
         0x03 => "M2 Doodad",
-        0x10 => "WMO Interior",
-        0x11 => "WMO Interior (+0x01)",
-        0x12 => "WMO Exterior",
-        0x13 => "WMO Exterior (+0x01)",
-        0x14 => "WMO Steep Interior",
-        0x15 => "WMO Steep Exterior",
+        0x10 => "WMO Surface",
+        0x11 => "WMO Surface (+0x01)",
+        0x12 => "WMO Outdoor",
+        0x13 => "WMO Outdoor (+0x01)",
+        0x14 => "WMO Under-Liquid",
+        0x15 => "WMO Under-Liquid (+0x01)",
         _ => $"Class 0x{groupKey:X2}",
     };
 
@@ -42,9 +42,9 @@ internal static class Pm4SemanticLabels
     {
         var parts = new List<string>(4);
         if ((groupKey & 0x10) != 0) parts.Add("WMO 0x10");
-        if ((groupKey & 0x04) != 0) parts.Add("Steep 0x04");
+        if ((groupKey & 0x04) != 0) parts.Add("Under-Liquid 0x04");
         if ((groupKey & 0x02) != 0) parts.Add("Outdoor 0x02");
-        if ((groupKey & 0x01) != 0) parts.Add("Bit0 0x01");
+        if ((groupKey & 0x01) != 0) parts.Add("Working 0x01");
         byte unknown = (byte)(groupKey & ~0x17);
         if (unknown != 0) parts.Add($"Unk 0x{unknown:X2}");
         return parts.Count == 0 ? "Unflagged (0x00)" : string.Join(" + ", parts);
@@ -67,8 +67,8 @@ internal static class Pm4SemanticLabels
         0x05 => "0x05 Too Steep",
         0x09 => "0x09 Swim Liquid",
         0x11 => "0x11 Object-Covered",
-        0x19 => "0x19 Liquid Under MSUR",
-        0x29 => "0x29 Liquid + Object",
+        0x19 => "0x19 Liquid Under Object Floor",
+        0x29 => "0x29 Liquid + Object (M2 in Water)",
         _ => $"0x{mprrLeafType:X2} Other",
     };
 
@@ -78,8 +78,8 @@ internal static class Pm4SemanticLabels
         2 => "0x05 Too Steep",
         3 => "0x09 Swim Liquid",
         4 => "0x11 Object-Covered",
-        5 => "0x19 Liquid Under MSUR",
-        6 => "0x29 Liquid + Object",
+        5 => "0x19 Liquid Under Object Floor",
+        6 => "0x29 Liquid + Object (M2 in Water)",
         _ => "Other",
     };
 
@@ -125,7 +125,7 @@ internal static class Pm4SemanticLabels
         2 => new Vector4(0.95f, 0.25f, 0.25f, 1.0f), // 0x05 Too Steep (red)
         3 => new Vector4(0.20f, 0.55f, 1.00f, 1.0f), // 0x09 Swim Liquid (blue)
         4 => new Vector4(0.95f, 0.70f, 0.20f, 1.0f), // 0x11 Object-Covered (amber)
-        5 => new Vector4(0.15f, 0.88f, 0.92f, 1.0f), // 0x19 Liquid Under MSUR (cyan)
+        5 => new Vector4(0.15f, 0.88f, 0.92f, 1.0f), // 0x19 Liquid Under Object Floor (cyan)
         6 => new Vector4(0.75f, 0.40f, 0.95f, 1.0f), // 0x29 Liquid + Object (violet)
         _ => new Vector4(0.55f, 0.60f, 0.68f, 1.0f), // Other (slate)
     };
@@ -136,11 +136,11 @@ internal static class Pm4SemanticLabels
             return "none";
 
         var sb = new StringBuilder();
-        if ((flags & 0x01) != 0) Append(sb, "0x01 Full Edge");
-        if ((flags & 0x02) != 0) Append(sb, "0x02 Portal Quad");
-        if ((flags & 0x04) != 0) Append(sb, "0x04 Non-Collinear");
-        if ((flags & 0x08) != 0) Append(sb, "0x08 Target Higher");
-        if ((flags & 0x10) != 0) Append(sb, "0x10 Local WMO");
+        if ((flags & 0x01) != 0) Append(sb, "0x01 Fully Shared Edge");
+        if ((flags & 0x02) != 0) Append(sb, "0x02 Partly Shared (Portal Quad)");
+        if ((flags & 0x04) != 0) Append(sb, "0x04 Non-Collinear (Gap)");
+        if ((flags & 0x08) != 0) Append(sb, "0x08 Target Higher (>0.5 yd)");
+        if ((flags & 0x10) != 0) Append(sb, "0x10 WMO-Only (Open)");
         byte extra = (byte)(flags & ~0x1F);
         if (extra != 0) Append(sb, $"0x{extra:X2}");
         return sb.ToString();

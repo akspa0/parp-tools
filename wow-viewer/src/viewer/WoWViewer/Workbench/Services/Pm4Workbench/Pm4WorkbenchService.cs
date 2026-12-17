@@ -196,9 +196,9 @@ internal sealed partial class Pm4WorkbenchService
                 if (ImGui.CollapsingHeader("PM4 Identity & Chunks##RawPm4Inspector"))
                 {
                     ImGui.TextDisabled(snap.HasPlacementZ
-                        ? $"MSUR.0x1C Placement Z = {snap.PlacementZ:F3} yd (raw 0x{snap.RawMsur0x1C:X8})"
-                        : $"MSUR.0x1C Placement Z = none (raw 0x{snap.RawMsur0x1C:X8})");
-                    ImGui.TextDisabled($"MSUR.0x00 Breakdown: {snap.SurfaceClassBreakdown}");
+                        ? $"MSUR 0x1C (WMO MODF height) = {snap.PlacementZ:F3} yd (raw 0x{snap.RawMsur0x1C:X8})"
+                        : $"MSUR 0x1C (WMO MODF height) = none (raw 0x{snap.RawMsur0x1C:X8})");
+                    ImGui.TextDisabled($"MSUR 0x00 Breakdown: {snap.SurfaceClassBreakdown}");
                     ImGui.TextDisabled($"MSLK: {snap.MslkEntryCount} entries ({snap.MslkFlagsSummary}), {snap.MslkPortalQuadCount} portals, {snap.CrossTileLinkCount} cross-tile");
                     ImGui.TextDisabled($"MPRL: {snap.MprlContactCount} contacts ({snap.MprlInteriorContactCount} interior, {snap.MprlEdgeContactCount} edge)");
                     if (snap.DestructibleSurfaceCount > 0)

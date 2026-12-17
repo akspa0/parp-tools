@@ -1875,7 +1875,7 @@ public sealed partial class Pm4OverlayScene
                 ? "no placement height (doodad collision)"
                 : $"placement Z {BitConverter.UInt32BitsToSingle(value << 8):F2}",
             Pm4OverlayColorMode.Population     => value == 0 ? "doodad collision (no placement height)" : "placed object (has placement height)",
-            Pm4OverlayColorMode.MshdRegionId   => $"MSHD region {value}",
+            Pm4OverlayColorMode.MshdRegionId   => $"MSHD group {value}",
             Pm4OverlayColorMode.SurfaceCount   => $"{value} surfaces",
             Pm4OverlayColorMode.GroupKey       => $"MSUR._0x00 = 0x{value:X2} (unmeasured; 9 values corpus-wide)",
             Pm4OverlayColorMode.TypeFlags      => ((byte)value) switch

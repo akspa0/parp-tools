@@ -38,9 +38,9 @@ internal sealed partial class Pm4WorkbenchService
         Pm4VisibleOverlaySummaryInfo summary = _worldScene.Pm4Overlay.GetPm4VisibleOverlaySummary(10, 4);
         if (summary.Regions.Count > 0)
         {
-            sw.WriteLine("## MSHD Regions");
+            sw.WriteLine("## MSHD Tile Groups");
             sw.WriteLine();
-            sw.WriteLine("| Region | Objects | Tiles | Height Bands | MSLK Groups | Avg Z (yd) |");
+            sw.WriteLine("| Group | Objects | Tiles | Height Bands | MSLK Groups | Avg Z (yd) |");
             sw.WriteLine("|--------|---------|-------|--------------|-------------|------------|");
             foreach (var r in summary.Regions)
             {
@@ -57,7 +57,7 @@ internal sealed partial class Pm4WorkbenchService
             sw.WriteLine();
             sw.WriteLine($"- Tile: `({debug.TileX}, {debug.TileY})`");
             sw.WriteLine($"- Placement Z: `{z:F2} yd` (Part `{debug.ObjectPartId}`, raw 0x{debug.Ck24:X6})");
-            sw.WriteLine($"- MSHD: F00=`{debug.MshdField00}` region=`{debug.MshdRegionId}` F08=`{debug.MshdField08}`");
+            sw.WriteLine($"- MSHD: a=`{debug.MshdField00}` b=`{debug.MshdRegionId}` c=`{debug.MshdField08}`");
             sw.WriteLine($"- Surfaces=`{debug.SurfaceCount}` class=`0x{debug.DominantGroupKey:X2}` ({Pm4SemanticLabels.DescribeSurfaceClass(debug.DominantGroupKey)}) attr=`0x{debug.DominantAttributeMask:X2}` avgH=`{debug.AverageSurfaceHeight:F2}`");
             sw.WriteLine($"- Center: `({debug.Center.X:F2}, {debug.Center.Y:F2}, {debug.Center.Z:F2})`");
             sw.WriteLine($"- Bounds: `({debug.BoundsMin.X:F2},{debug.BoundsMin.Y:F2},{debug.BoundsMin.Z:F2})` .. `({debug.BoundsMax.X:F2},{debug.BoundsMax.Y:F2},{debug.BoundsMax.Z:F2})`");

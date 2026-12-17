@@ -217,8 +217,8 @@ internal static class Pm4ObjectIdentityBuilder
         uint mshdRegionId = chunks?.Mshd?.RegionId ?? input.MshdRegionId;
         bool isEmptyStub = chunks?.Mshd?.IsEmptyStubRegion ?? (mshdRegionId == 1);
         string mshdSummary = chunks?.Mshd is { } mshd
-            ? $"Region {mshd.RegionId}{(mshd.IsEmptyStubRegion ? " (empty stub)" : "")} | F00=0x{mshd.Field00:X} F08=0x{mshd.Field08:X} F0C=0x{mshd.Field0C:X} F10=0x{mshd.Field10:X}"
-            : $"Region {mshdRegionId}{(isEmptyStub ? " (empty stub)" : "")} | F00=0x{input.MshdField00:X} F08=0x{input.MshdField08:X}";
+            ? $"Group {mshd.B}{(mshd.IsEmptyStubRegion ? " (empty stub)" : "")} | a=0x{mshd.Field00:X} c=0x{mshd.Field08:X} F0C=0x{mshd.Field0C:X} F10=0x{mshd.Field10:X}"
+            : $"Group {mshdRegionId}{(isEmptyStub ? " (empty stub)" : "")} | a=0x{input.MshdField00:X} c=0x{input.MshdField08:X}";
 
         string mslkFlagsSummary = mslkIndices.Count == 0
             ? "none"

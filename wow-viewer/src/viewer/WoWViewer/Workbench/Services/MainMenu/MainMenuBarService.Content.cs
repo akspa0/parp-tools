@@ -152,30 +152,30 @@ internal sealed partial class MainMenuBarService
 
         if (ImGui.TreeNodeEx("Surfaces & meshes (MSUR / MSVT / MSVI)##ManualPm4Surfaces", ImGuiTreeNodeFlags.DefaultOpen))
         {
-            ImGui.TextWrapped("MSUR (32 B) - walkable floor polygon. 0x00 surface class: 0x01 bit0, 0x02 outdoor, 0x04 steep, 0x10 WMO; 0x03 = M2 doodad/outdoor (Z=0), 0x10..0x15 = WMO interior/exterior/steep. 0x01 + 0x14 = MSVI fan window into MSVT; 0x02 + 0x18 = MSLK adjacency window; 0x04..0x0C + 0x10 = plane; 0x1C = placement Z (float32, 0 for M2 0x03).");
-            ImGui.TextWrapped("MSVT (12 B) vertices and MSVI (4 B) polygon-fan indices use YXZ axis order.");
+            ImGui.TextWrapped("MSUR (32 B) - walkable floor polygon. 0x00 class bits: 0x10 WMO surface, 0x02 outdoor, 0x04 floor under WMO liquid, 0x01 working (tracks MOGP 0x8000). Class 0x03 is M2 doodads (key 0). 0x01 vertex count, 0x02 MSLK count, 0x04 Newell normal, 0x10 plane distance through vertex 0, 0x14 first MSVI index, 0x18 first MSLK index, 0x1C the WMO's MODF position[1] (height; 0 for M2s; liquid surface height on 0x04 floors).");
+            ImGui.TextWrapped("MSVT (12 B) vertices and MSVI (4 B) polygon-fan indices use YXZ axis order. MSVI and MSLK windows are back to back in MSUR order; MSVT holds every vertex once, in first-use order.");
             ImGui.TreePop();
         }
 
-        if (ImGui.TreeNodeEx("Links, walls & contours (MSLK / MSPV / MSPI / MSCN)##ManualPm4Links", ImGuiTreeNodeFlags.DefaultOpen))
+        if (ImGui.TreeNodeEx("Links, portals & path points (MSLK / MSPV / MSPI / MSCN)##ManualPm4Links", ImGuiTreeNodeFlags.DefaultOpen))
         {
-            ImGui.TextWrapped("MSLK (20 B) directed adjacency edge. 0x00 flags: 0x01 full edge, 0x02 portal quad (carries MSPI/MSPV), 0x04 non-collinear, 0x08 target higher, 0x10 local WMO. 0x08..0x0B = MSPI window; 0x0C = target tile; 0x10/0x12 = MSUR polygon index or MSCN anchor when flagged.");
-            ImGui.TextWrapped("MSPV (12 B) / MSPI (4 B) are vertical wall quads on portal-quad links. MSCN (12 B) are exterior contour anchors (cyan).");
+            ImGui.TextWrapped("MSLK (20 B) directed adjacency edge. 0x00 flags: 0x01 fully shared edge, 0x02 partly shared collinear (2 yd portal quad), 0x08 target higher (>0.5 yd), 0x04 non-collinear (gap 0.3-1.3 yd), 0x10 WMO-only (open). 0x01 source edge ordinal, 0x04 connection id (dense from 0), 0x08..0x0B MSPI window, 0x0C target tile, 0x10 target MSUR index, 0x12 0x8000.");
+            ImGui.TextWrapped("MSPV (12 B) / MSPI (4 B) are vertical 2-yard portal quads on partly shared, stepped or non-collinear edges. MSCN (12 B) are path-graph points: MSCN[i] is polygon i's centroid; MSCN[len(MSUR) + connection id] is the portal centre.");
             ImGui.TreePop();
         }
 
         if (ImGui.TreeNodeEx("Terrain, quadtree & destructibles (MPRL / MPRR / MSHD / MDB*)##ManualPm4Terrain", ImGuiTreeNodeFlags.DefaultOpen))
         {
-            ImGui.TextWrapped("MPRL (24 B) ground contact: 0x00 tile id, 0x04 touched MSUR index, 0x08 placement-frame position, 0x14 polygon edge (-1 interior), 0x16 0x3FFF when interior.");
-            ImGui.TextWrapped("MPRR (16 B) implicit 512x512 quadtree: +0x03 node type (0 internal; leaf 0x03 walkable, 0x05 steep, 0x09 swim liquid, 0x11 object-covered, 0x19 liquid under MSUR, 0x29 liquid + object); +0x04 quarter-yard liquid height when bit 0x08 set.");
-            ImGui.TextWrapped("MSHD (32 B) header: 0x00/0x08 spans, 0x04 RegionId == 1 marks an empty stub. MDBH/MDBI/MDBF/MDOS/MDSF are the destructible tables and per-surface state links.");
+            ImGui.TextWrapped("MPRL (24 B) ground contact: 0x00 tile id, 0x04 touched MSUR polygon, 0x08 placement-frame position, 0x14 polygon edge (-1 interior), 0x16 0x3FFF when interior. Each record is a terrain leaf to object polygon connection.");
+            ImGui.TextWrapped("MPRR (16 B) implicit 512x512 quadtree: +0x03 node type (0 internal; leaf 0x03 walkable, 0x05 too steep, 0x09 swim liquid, 0x11 object-covered, 0x19 liquid under an object floor, 0x29 liquid with an object); +0x04 quarter-yard liquid height when bit 0x08 set. Terrain heights are not stored in PM4; they are the ADT's.");
+            ImGui.TextWrapped("MSHD (32 B) header: a (0x00) and c (0x08) follow the object geometry extent; b (0x04) is constant over a group of neighbouring tiles (b = 1 marks an empty stub). MDBH/MDBI/MDBF/MDOS/MDSF are the destructible tables and per-surface state links.");
             ImGui.TreePop();
         }
 
         if (ImGui.TreeNodeEx("Coordinates & viewer grouping##ManualPm4Coords", ImGuiTreeNodeFlags.DefaultOpen))
         {
             ImGui.TextWrapped("MSVT/MSPV/MSCN use YXZ: world = (17066.666 - x, 17066.666 - y, z). MPRL uses ZXY with height in Y: world = (17066.666 - z, 17066.666 - x, y).");
-            ImGui.TextWrapped("MSUR.0x1C is the float32 placement Z. The viewer groups tiles into hulls by its top 24 bits (Ck24) plus connected components (Viewer Part).");
+            ImGui.TextWrapped("MSUR 0x1C is the WMO's MODF position[1] (height), 0 for M2s. The viewer groups tiles into hulls by its top 24 bits (Ck24) plus connected components (Viewer Part).");
             ImGui.TreePop();
         }
 
