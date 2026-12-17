@@ -1,7 +1,0 @@
-{
-    "workbench.colorTheme": "Dark+",
-    "explorer.incrementalNaming": "smart",
-    "chat.tools.terminal.autoApprove": {
-        "dotnet test": true
-    }
-}
