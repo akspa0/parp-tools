@@ -72,6 +72,9 @@ switch (area)
 	case "development-chunk-stitch":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentChunkStitchSupport.Run(tail);
 		break;
+	case "development-direct-remix":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentDirectRemixSupport.Run(tail);
+		break;
 	case "development-swath-reconstruct":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentSwathReconstructSupport.Run(tail);
 		break;

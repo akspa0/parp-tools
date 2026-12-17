@@ -56,7 +56,7 @@ PAINT1 files are written, deterministic, and parse with `load_native_paint`.
 
 - [x] T004 [US1] Run the bounded dump for 3.0.1 Northrend (736 tiles) via `inspect adt native-paint-dump --client <client-root-3.0.1> --map Northrend --output-dir wow-viewer/output/tmp/v319/donor-301-native-northrend` (operator-owned MPQ read) and record the written/skipped counts in `specs/321-epic-native-client-signal-path/evidence/dump-301-northrend.md` — operator ran: `written=736 skipped=0 (missing-adt=0 bad-tile-token=0 parse-error=0)` ([evidence](evidence/dump-301-northrend.md))
 - [x] T005 [US1] Run the bounded dump for 0.5.3 all maps (1,214 tiles) via `inspect adt native-paint-dump --client <client-root-0.5.3> --map <map> --output-dir wow-viewer/output/tmp/v319/donor-053-native` (operator-owned MPQ read) and record the written/skipped counts in `specs/321-epic-native-client-signal-path/evidence/dump-053.md` — operator ran after the Alpha WDT fix: `written=1872 skipped=0 (missing-adt=0 bad-tile-token=0 parse-error=0)` ([evidence](evidence/dump-053.md))
-- [ ] T006 [US1] Verify the dumped PAINT1 files parse with `load_native_paint` and the tile count matches the catalog `alpha_256` count; record the result in `specs/321-epic-native-client-signal-path/evidence/dump-verify.md`
+- [x] T006 [US1] Verify the dumped PAINT1 files parse with `load_native_paint` and the tile count matches the catalog `alpha_256` count; record the result in `specs/321-epic-native-client-signal-path/evidence/dump-verify.md` — 736/736 (3.0.1) and 1872/1872 (0.5.3) parsed, 0 errors, 0 mismatched maps ([evidence](evidence/dump-verify.md))
 
 **Checkpoint**: The native 64×64 paint is on disk for the candidate donor maps.
 
@@ -93,7 +93,7 @@ viewer loads the output.
 
 ### Implementation for User Story 3
 
-- [ ] T012 [US3] Add the direct client → output path (the plan carries the native donor address; the C# writer reads the client MPQ + the native paint) in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentChunkStitchSupport.cs` (or a new bounded command)
+- [x] T012 [US3] Add the direct client → output path (the plan carries the native donor address; the C# writer reads the client MPQ + the native paint) as the new bounded `inspect development-direct-remix` command in `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/DevelopmentDirectRemixSupport.cs` (the proven stitch path is untouched); strict plan contract in `contracts/direct-remix-plan.md`; 9 synthetic-MPQ/PAINT1 tests including the no-coarse-index fine-path guard — build 0 errors, focused 14/14, verify-all ALL GATES PASSED ([evidence](evidence/direct-path.md))
 - [ ] T013 [US3] Run the bounded direct path on one tile and record the output + `adt validate` in `specs/321-epic-native-client-signal-path/evidence/direct-path.md`
 - [ ] T014 [US3] Operator-owned viewer smoke: load the output tile in the viewer and confirm it renders; record the verdict in `specs/321-epic-native-client-signal-path/evidence/viewer-smoke.md`
 
