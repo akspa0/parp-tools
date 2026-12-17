@@ -55,7 +55,7 @@ PAINT1 files are written, deterministic, and parse with `load_native_paint`.
 ### Implementation for User Story 1
 
 - [x] T004 [US1] Run the bounded dump for 3.0.1 Northrend (736 tiles) via `inspect adt native-paint-dump --client <client-root-3.0.1> --map Northrend --output-dir wow-viewer/output/tmp/v319/donor-301-native-northrend` (operator-owned MPQ read) and record the written/skipped counts in `specs/321-epic-native-client-signal-path/evidence/dump-301-northrend.md` — operator ran: `written=736 skipped=0 (missing-adt=0 bad-tile-token=0 parse-error=0)` ([evidence](evidence/dump-301-northrend.md))
-- [ ] T005 [US1] Run the bounded dump for 0.5.3 all maps (1,214 tiles) via `inspect adt native-paint-dump --client <client-root-0.5.3> --map <map> --output-dir wow-viewer/output/tmp/v319/donor-053-native` (operator-owned MPQ read) and record the written/skipped counts in `specs/321-epic-native-client-signal-path/evidence/dump-053.md`
+- [x] T005 [US1] Run the bounded dump for 0.5.3 all maps (1,214 tiles) via `inspect adt native-paint-dump --client <client-root-0.5.3> --map <map> --output-dir wow-viewer/output/tmp/v319/donor-053-native` (operator-owned MPQ read) and record the written/skipped counts in `specs/321-epic-native-client-signal-path/evidence/dump-053.md` — operator ran after the Alpha WDT fix: `written=1872 skipped=0 (missing-adt=0 bad-tile-token=0 parse-error=0)` ([evidence](evidence/dump-053.md))
 - [ ] T006 [US1] Verify the dumped PAINT1 files parse with `load_native_paint` and the tile count matches the catalog `alpha_256` count; record the result in `specs/321-epic-native-client-signal-path/evidence/dump-verify.md`
 
 **Checkpoint**: The native 64×64 paint is on disk for the candidate donor maps.
@@ -77,7 +77,7 @@ pixels.
 - [x] T008 [US2] Add the `donor_source` field to the ledger schema and the summary in `wow-viewer/data-harvester/scripts/v319_paint_region_match.py` — `--donor-paint-dir`, `donor_source` column, summary counts ([evidence](evidence/implementation-slice-2026-12-17.md))
 - [x] T009 [US2] Update the contact sheet to use the native donor field when available and label the donor source in `wow-viewer/data-harvester/scripts/v319_paint_region_contact.py` — `--donor-paint-dir` + donor-source label ([evidence](evidence/implementation-slice-2026-12-17.md))
 - [x] T010 [P] [US2] Add the native-vs-native matcher test in `wow-viewer/data-harvester/tests/v319/test_paint_regions.py` (a synthetic PAINT1 donor tile; the donor field is native 64×64; `donor_source = "native"`) — `test_donor_region_field_native_vs_native`; 97 pytest pass ([evidence](evidence/implementation-slice-2026-12-17.md))
-- [ ] T011 [US2] Re-run the matcher with the native donor paint and record the ledger + contact sheet in `specs/321-epic-native-client-signal-path/evidence/native-match.md`
+- [x] T011 [US2] Re-run the matcher with the native donor paint and record the ledger + contact sheet in `specs/321-epic-native-client-signal-path/evidence/native-match.md` — operator ran: coarse index 215,871 rows (native), 466 dev tiles, 153 regions, 6 matched, 9 rows; contact sheet 9 rows ([evidence](evidence/native-match.md))
 
 **Checkpoint**: The matcher's fine verification is native-vs-native.
 

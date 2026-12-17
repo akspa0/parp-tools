@@ -8,6 +8,8 @@
 
 | File | What it holds |
 |------|---------------|
+| [2026-12-17-pre-compression-active-context.md](2026-12-17-pre-compression-active-context.md) | Full ~1,080-line active context before the 2026-12-17 one-screen dashboard compression |
+| [2026-12-17-pre-compression-progress.md](2026-12-17-pre-compression-progress.md) | Full ~1,357-line progress ledger before the 2026-12-17 compact newest-first compression |
 | [2026-11-05-pre-consolidation-active-context.md](2026-11-05-pre-consolidation-active-context.md) | Full 562-line active context snapshot preserved before the 2026-11-05 status/receipt handoff compression |
 | [2026-11-05-pre-consolidation-progress.md](2026-11-05-pre-consolidation-progress.md) | 512-line October-and-earlier progress ledger preserved before keeping only the current-month entry in `progress.md` |
 | [2026-11-05-workstream-terrain-ml-pre-consolidation.md](2026-11-05-workstream-terrain-ml-pre-consolidation.md) | Historical terrain/minimap ML experiments, measurements, contracts, and negative results; current routing is in `workstream-terrain-ml.md` |
