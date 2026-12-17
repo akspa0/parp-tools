@@ -18,9 +18,13 @@ import json
 import sys
 from pathlib import Path
 
+import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from harvester.v319.native_swaths import load_native_paint
+
+_COLS = ["build_id", "map", "tile_x", "tile_y", "kind", "present"]
 
 
 def _catalog_alpha_tiles(
@@ -29,15 +33,23 @@ def _catalog_alpha_tiles(
     catalog = archive / "catalog.parquet"
     if not catalog.exists():
         raise FileNotFoundError(f"no catalog.parquet under {archive}")
+    # Column projection + pushdown filter: the catalog is ~424 MB, so never to_pylist it.
+    # Count ALL alpha_256 rows (present and recorded-absent): the dump enumerates every
+    # WDT-occupied tile, while the catalog records which ones had alpha available.
+    table = pq.read_table(catalog, columns=_COLS)
+    mask = pc.and_(
+        pc.equal(table["build_id"], build_id),
+        pc.equal(table["kind"], "alpha_256"),
+    )
+    if maps is not None:
+        mask = pc.and_(mask, pc.is_in(table["map"], value_set=pa.array(sorted(maps))))
+    table = table.filter(mask)
     out: dict[str, set[tuple[int, int]]] = {}
-    for row in pq.read_table(catalog).to_pylist():
-        if row["build_id"] != build_id or row["kind"] != "alpha_256":
-            continue
-        if not row.get("present", True):
-            continue
-        if maps is not None and row["map"] not in maps:
-            continue
-        out.setdefault(row["map"], set()).add((int(row["tile_x"]), int(row["tile_y"])))
+    maps_col = table["map"].to_pylist()
+    xs = table["tile_x"].to_pylist()
+    ys = table["tile_y"].to_pylist()
+    for map_name, x, y in zip(maps_col, xs, ys):
+        out.setdefault(map_name, set()).add((int(x), int(y)))
     return out
 
 
