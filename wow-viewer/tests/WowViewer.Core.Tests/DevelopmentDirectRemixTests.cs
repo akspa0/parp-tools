@@ -61,6 +61,22 @@ public sealed class DevelopmentDirectRemixTests
             () => DevelopmentDirectRemixSupport.LoadPlan(json)).Message);
     }
 
+    [Fact]
+    public void LoadPlan_AcceptsMultiTilePlan()
+    {
+        DevelopmentDirectRemixSupport.DirectRemixPlan plan =
+            DevelopmentDirectRemixSupport.LoadPlan(MultiPlanJson("CLIENT_ROOT", "PAINT_DIR", 2));
+        Assert.True(plan.MultiTile);
+        Assert.Equal(2, plan.Tiles.Count);
+        Assert.Equal(5, plan.Tiles[0].TileX);
+        Assert.Equal(7, plan.Tiles[0].TileY);
+        Assert.Equal(6, plan.Tiles[1].TileX);
+        Assert.Equal(7, plan.Tiles[1].TileY);
+        Assert.Equal(3, plan.Tiles[1].Donor.TileX);
+        Assert.Equal(256, plan.Tiles[1].Chunks.Count);
+        Assert.Equal(512, plan.Tiles.Sum(t => t.Sourced));
+    }
+
     // -- direct path ------------------------------------------------------------
 
     [Fact]
@@ -161,6 +177,58 @@ public sealed class DevelopmentDirectRemixTests
     }
 
     [Fact]
+    public void Run_MultiTilePlan_WritesAllTilesAndIsDeterministic()
+    {
+        string root = MpqArchiveCatalogTests.CreateTempDirectory();
+        try
+        {
+            string planPath = CreateMultiFixture(root, 2);
+            string outA = Path.Combine(root, "out-a");
+            string outB = Path.Combine(root, "out-b");
+
+            Assert.Equal(0, DevelopmentDirectRemixSupport.Run(["--plan", planPath, "--out", outA]));
+            Assert.Equal(0, DevelopmentDirectRemixSupport.Run(["--plan", planPath, "--out", outB]));
+
+            string adtDir = Path.Combine(outA, "World", "Maps", OutputMap);
+            foreach ((int x, int y) in new[] { (5, 7), (6, 7) })
+            {
+                string adtPath = Path.Combine(adtDir, $"{OutputMap}_{x}_{y}.adt");
+                Assert.True(File.Exists(adtPath));
+                AdtValidateReport report = AdtValidateSupport.Validate(adtPath);
+                Assert.Equal(1, report.Passed);
+                Assert.Equal(0, report.Failed);
+            }
+
+            WdtSummary wdt = WdtSummaryReader.Read(Path.Combine(outA, $"{OutputMap}.wdt"));
+            Assert.Equal(2, wdt.TilesWithData);
+            Assert.Equal(2, wdt.MainFlags.CellsWithHasAdt);
+
+            string manifest = Path.Combine(outA, "manifest.parquet");
+            using (FileStream stream = File.OpenRead(manifest))
+            using (ParquetReader reader = ParquetReader.CreateAsync(stream).GetAwaiter().GetResult())
+            using (ParquetRowGroupReader group = reader.OpenRowGroupReader(0))
+                Assert.Equal(2 * 257, (int)group.RowCount); // N tile rows + N*256 chunk rows
+
+            foreach (string relative in new[]
+            {
+                $@"World\Maps\{OutputMap}\{OutputMap}_5_7.adt",
+                $@"World\Maps\{OutputMap}\{OutputMap}_6_7.adt",
+                $"{OutputMap}.wdt", $"{OutputMap}.wdl", "manifest.parquet",
+            })
+            {
+                string name = relative.Replace('\\', Path.DirectorySeparatorChar);
+                Assert.Equal(
+                    File.ReadAllBytes(Path.Combine(outA, name)),
+                    File.ReadAllBytes(Path.Combine(outB, name)));
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Run_MissingDonorAdt_IsNamedSkip()
     {
         string root = MpqArchiveCatalogTests.CreateTempDirectory();
@@ -225,14 +293,14 @@ public sealed class DevelopmentDirectRemixTests
         return planPath;
     }
 
-    private static byte[] BuildDonorAdt()
+    private static byte[] BuildDonorAdt(int tileX = 2, int tileY = 0)
     {
-        LkAdtData blank = BlankAdtFactory.CreateBlank(DonorMap, 2, 0);
+        LkAdtData blank = BlankAdtFactory.CreateBlank(DonorMap, tileX, tileY);
         var donor = new LkAdtData
         {
             MapName = DonorMap,
-            TileX = 2,
-            TileY = 0,
+            TileX = tileX,
+            TileY = tileY,
             TextureNames = ["a.blp", "b.blp"],
             ModelNames = blank.ModelNames,
             WorldModelNames = blank.WorldModelNames,
@@ -301,6 +369,70 @@ public sealed class DevelopmentDirectRemixTests
             paint_dir = paintDir ?? "PAINT_DIR",
             chunks,
             coverage = new { sourced = 256 - holes, holes },
+        });
+    }
+
+    private static string CreateMultiFixture(string root, int tileCount)
+    {
+        string clientRoot = Path.Combine(root, "client");
+        Directory.CreateDirectory(clientRoot);
+        string paintDir = Path.Combine(root, "paint");
+        Directory.CreateDirectory(paintDir);
+
+        var entries = new List<MpqArchiveCatalogTests.MpqEntry>(tileCount);
+        for (int i = 0; i < tileCount; i++)
+        {
+            int donorX = 2 + i;
+            entries.Add(new MpqArchiveCatalogTests.MpqEntry(
+                $@"World\Maps\{DonorMap}\{DonorMap}_{donorX}_0.adt",
+                BuildDonorAdt(donorX, 0)));
+            WritePaint(Path.Combine(paintDir, $"{DonorMap}_{donorX}_0_paint.bin"), donorX, 0, 0x80);
+        }
+        MpqArchiveCatalogTests.CreateMpqArchive(
+            Path.Combine(clientRoot, "common.mpq"), entries.ToArray());
+
+        string planPath = Path.Combine(root, "plan.json");
+        File.WriteAllText(planPath, MultiPlanJson(clientRoot, paintDir, tileCount));
+        return planPath;
+    }
+
+    private static string MultiPlanJson(string? clientRoot, string? paintDir, int tileCount)
+    {
+        var tiles = new List<object>(tileCount);
+        for (int i = 0; i < tileCount; i++)
+        {
+            int donorX = 2 + i;
+            var chunks = new List<object>(256);
+            for (int c = 0; c < 256; c++)
+            {
+                chunks.Add(new
+                {
+                    verdict = "sourced",
+                    source = new
+                    {
+                        build = Build, map = DonorMap, tile_x = donorX, tile_y = 0,
+                        chunk_x = c % 16, chunk_y = c / 16,
+                    },
+                });
+            }
+            tiles.Add(new
+            {
+                tile_x = 5 + i,
+                tile_y = 7,
+                donor = new { map = DonorMap, tile_x = donorX, tile_y = 0 },
+                chunks,
+                coverage = new { sourced = 256, holes = 0 },
+            });
+        }
+
+        return JsonSerializer.Serialize(new
+        {
+            spec = Spec,
+            map_name = OutputMap,
+            client_root = clientRoot ?? "CLIENT_ROOT",
+            build = Build,
+            paint_dir = paintDir ?? "PAINT_DIR",
+            tiles,
         });
     }
 

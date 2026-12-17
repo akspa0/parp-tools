@@ -11,17 +11,18 @@ namespace WowViewer.Tool.Inspect;
 /// <summary>
 /// Epic 321 T012 (US3): the direct client → output path for the remix.
 /// <para>
-/// A bounded plan (<c>contracts/direct-remix-plan.md</c>) names one donor tile in a client MPQ
-/// and a native PAINT1 dump. Every fine datum written to the output ADT comes from one of those
-/// two inputs: terrain (MCVT/MCNR/MSH/MCCV/MH2O/flags/hole mask) is read from the donor ADT
-/// bytes through <see cref="MpqArchiveCatalog"/>, and paint (MCLY layer stack + native 64×64
+/// A bounded plan (<c>contracts/direct-remix-plan.md</c>) names one or many donor tiles in a
+/// client MPQ and native PAINT1 dumps. Every fine datum written to the output ADT comes from one
+/// of those two inputs: terrain (MCVT/MCNR/MSH/MCCV/MH2O/flags/hole mask) is read from the donor
+/// ADT bytes through <see cref="MpqArchiveCatalog"/>, and paint (MCLY layer stack + native 64×64
 /// MCAL alpha) is read from the PAINT1 dump. No coarse index, no downsampled alpha field and no
 /// archive root is consulted — the command accepts only <c>--plan</c> and <c>--out</c>.
 /// </para>
 /// <para>
 /// Output shape mirrors <see cref="DevelopmentChunkStitchSupport"/>: a byte-preserving LK ADT
-/// per target tile, a minimal WDT/WDL pair and a per-chunk <c>manifest.parquet</c>. The proven
-/// stitch path is deliberately left untouched.
+/// per target tile, one WDT/WDL pair declaring every written tile and a per-chunk
+/// <c>manifest.parquet</c> with one tile row plus 256 chunk rows per tile. The proven stitch path
+/// is deliberately left untouched.
 /// </para>
 /// </summary>
 internal static class DevelopmentDirectRemixSupport
@@ -51,9 +52,26 @@ internal static class DevelopmentDirectRemixSupport
 
     internal sealed record DirectDonor(string Map, int TileX, int TileY);
 
+    /// <summary>One target tile: its grid coordinate, donor tile and 256 chunk decisions.</summary>
+    internal sealed record DirectTile(
+        int TileX, int TileY, DirectDonor Donor, IReadOnlyList<DirectChunk> Chunks, int Sourced, int Holes);
+
+    /// <summary>
+    /// A plan may carry many tiles. Shared fields (map name, client roots, build, paint dir) live
+    /// at the top level; per-tile fields live in <see cref="Tiles"/>. The convenience members below
+    /// expose the first tile so legacy single-tile callers keep working.
+    /// </summary>
     internal sealed record DirectRemixPlan(
-        string MapName, int TileX, int TileY, string[] ClientRoots, string Build,
-        DirectDonor Donor, string PaintDir, IReadOnlyList<DirectChunk> Chunks, int Sourced, int Holes);
+        string MapName, string[] ClientRoots, string Build, string PaintDir,
+        IReadOnlyList<DirectTile> Tiles, bool MultiTile)
+    {
+        public int TileX => Tiles[0].TileX;
+        public int TileY => Tiles[0].TileY;
+        public DirectDonor Donor => Tiles[0].Donor;
+        public IReadOnlyList<DirectChunk> Chunks => Tiles[0].Chunks;
+        public int Sourced => Tiles[0].Sourced;
+        public int Holes => Tiles[0].Holes;
+    }
 
     internal sealed record DirectResult(
         int TileX, int TileY, string Status, string? Error, int Bytes, string Sha256,
@@ -104,8 +122,12 @@ internal static class DevelopmentDirectRemixSupport
 
     // -- strict plan contract ---------------------------------------------------
 
-    private static readonly HashSet<string> RootKeys = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> MultiRootKeys = new(StringComparer.Ordinal)
+    { "spec", "map_name", "client_root", "build", "paint_dir", "tiles" };
+    private static readonly HashSet<string> SingleRootKeys = new(StringComparer.Ordinal)
     { "spec", "map_name", "tile_x", "tile_y", "client_root", "build", "donor", "paint_dir", "chunks", "coverage" };
+    private static readonly HashSet<string> TileKeys = new(StringComparer.Ordinal)
+    { "tile_x", "tile_y", "donor", "chunks", "coverage" };
     private static readonly HashSet<string> DonorKeys = new(StringComparer.Ordinal)
     { "map", "tile_x", "tile_y" };
     private static readonly HashSet<string> ChunkKeys = new(StringComparer.Ordinal)
@@ -119,29 +141,68 @@ internal static class DevelopmentDirectRemixSupport
     {
         using JsonDocument doc = JsonDocument.Parse(json);
         JsonElement root = doc.RootElement;
-        RequireObjectShape(root, "plan", RootKeys);
+        bool multi = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("tiles", out _);
+        RequireObjectShape(root, "plan", multi ? MultiRootKeys : SingleRootKeys);
         RequireString(root, "spec", PlanSpec, "plan");
         string mapName = RequireNonEmpty(root, "map_name", "plan");
-        int tileX = RequireInt(root, "tile_x", "plan");
-        int tileY = RequireInt(root, "tile_y", "plan");
         string clientRoot = RequireNonEmpty(root, "client_root", "plan");
         string build = RequireNonEmpty(root, "build", "plan");
         string paintDir = RequireNonEmpty(root, "paint_dir", "plan");
 
-        JsonElement donorElement = RequireObject(root, "donor", DonorKeys, "plan.donor");
-        var donor = new DirectDonor(
+        var tiles = new List<DirectTile>();
+        if (multi)
+        {
+            JsonElement tilesElement = RequireArray(root, "tiles", "plan");
+            if (tilesElement.GetArrayLength() == 0)
+                throw new InvalidDataException("plan.tiles must name at least one tile");
+            foreach (JsonElement tileElement in tilesElement.EnumerateArray())
+            {
+                RequireObjectShape(tileElement, "tile", TileKeys);
+                int tileX = RequireInt(tileElement, "tile_x", "tile");
+                int tileY = RequireInt(tileElement, "tile_y", "tile");
+                DirectDonor donor = ParseDonor(tileElement, "tile");
+                (IReadOnlyList<DirectChunk> chunks, int sourced, int holes) =
+                    ParseChunks(tileElement, "tile", build, donor);
+                tiles.Add(new DirectTile(tileX, tileY, donor, chunks, sourced, holes));
+            }
+        }
+        else
+        {
+            int tileX = RequireInt(root, "tile_x", "plan");
+            int tileY = RequireInt(root, "tile_y", "plan");
+            DirectDonor donor = ParseDonor(root, "plan");
+            (IReadOnlyList<DirectChunk> chunks, int sourced, int holes) =
+                ParseChunks(root, "plan", build, donor);
+            tiles.Add(new DirectTile(tileX, tileY, donor, chunks, sourced, holes));
+        }
+
+        string[] roots = clientRoot.Split(
+            ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (roots.Length == 0)
+            throw new InvalidDataException("plan.client_root must name at least one client root");
+        return new DirectRemixPlan(mapName, roots, build, paintDir, tiles, multi);
+    }
+
+    private static DirectDonor ParseDonor(JsonElement owner, string context)
+    {
+        JsonElement donorElement = RequireObject(owner, "donor", DonorKeys, context);
+        return new DirectDonor(
             RequireNonEmpty(donorElement, "map", "donor"),
             RequireInt(donorElement, "tile_x", "donor"),
             RequireInt(donorElement, "tile_y", "donor"));
+    }
 
-        JsonElement coverage = RequireObject(root, "coverage", CoverageKeys, "plan.coverage");
+    private static (IReadOnlyList<DirectChunk> Chunks, int Sourced, int Holes) ParseChunks(
+        JsonElement owner, string context, string build, DirectDonor donor)
+    {
+        JsonElement coverage = RequireObject(owner, "coverage", CoverageKeys, $"{context}.coverage");
         int sourced = RequireInt(coverage, "sourced", "coverage");
         int holes = RequireInt(coverage, "holes", "coverage");
         if (sourced + holes != ChunksPerTile)
             throw new InvalidDataException("plan.coverage must partition 256 chunks");
 
         var chunks = new List<DirectChunk>(ChunksPerTile);
-        JsonElement chunksElement = RequireArray(root, "chunks", "plan");
+        JsonElement chunksElement = RequireArray(owner, "chunks", context);
         foreach (JsonElement chunkElement in chunksElement.EnumerateArray())
         {
             RequireObjectShape(chunkElement, "chunk", ChunkKeys);
@@ -185,11 +246,7 @@ internal static class DevelopmentDirectRemixSupport
             chunks.Count(c => c.Verdict == "hole") != holes)
             throw new InvalidDataException("plan.coverage disagrees with the chunk entries");
 
-        string[] roots = clientRoot.Split(
-            ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (roots.Length == 0)
-            throw new InvalidDataException("plan.client_root must name at least one client root");
-        return new DirectRemixPlan(mapName, tileX, tileY, roots, build, donor, paintDir, chunks, sourced, holes);
+        return (chunks, sourced, holes);
     }
 
     private static void RequireObjectShape(JsonElement element, string context, HashSet<string> allowed)
@@ -260,75 +317,110 @@ internal static class DevelopmentDirectRemixSupport
                 catalogs.Add(catalog);
             }
 
-            byte[]? donorBytes = ReadDonorAdt(catalogs, plan.Donor);
-            if (donorBytes is null)
+            var written = new List<(DirectTile Tile, DirectResult Result)>();
+            var skips = new List<string>();
+            var manifestRows = new List<RemixStitchManifest.ManifestRow>(
+                plan.Tiles.Count * (ChunksPerTile + 1));
+            var placedTiles = new HashSet<(int, int)>();
+            var wdlTiles = new List<WdlHeightTile>(plan.Tiles.Count);
+            bool hasMccv = false, hasBigAlpha = false;
+
+            foreach (DirectTile tile in plan.Tiles)
             {
-                Console.Error.WriteLine(
-                    $"development-direct-remix: donor-adt-missing " +
-                    $"{plan.Donor.Map}_{plan.Donor.TileX}_{plan.Donor.TileY} in the configured clients");
-                return 2;
+                byte[]? donorBytes = ReadDonorAdt(catalogs, tile.Donor);
+                if (donorBytes is null)
+                {
+                    string skip = $"donor-adt-missing {tile.Donor.Map}_{tile.Donor.TileX}_{tile.Donor.TileY}";
+                    if (!plan.MultiTile)
+                    {
+                        Console.Error.WriteLine($"development-direct-remix: {skip} in the configured clients");
+                        return 2;
+                    }
+                    skips.Add(skip);
+                    continue;
+                }
+
+                string paintPath = Path.Combine(
+                    plan.PaintDir, $"{tile.Donor.Map}_{tile.Donor.TileX}_{tile.Donor.TileY}_paint.bin");
+                if (!File.Exists(paintPath))
+                {
+                    string skip = $"native-paint-missing {paintPath}";
+                    if (!plan.MultiTile)
+                    {
+                        Console.Error.WriteLine($"development-direct-remix: {skip}");
+                        return 2;
+                    }
+                    skips.Add(skip);
+                    continue;
+                }
+
+                NativePaintDump paint = NativePaintDump.Read(paintPath);
+                LkAdtData donorAdt = LkAdtReader.Read(
+                    donorBytes, null, null, tile.Donor.TileX, tile.Donor.TileY);
+                var donorBySlot = donorAdt.Chunks
+                    .Where(c => (uint)c.IndexX < 16u && (uint)c.IndexY < 16u)
+                    .ToDictionary(c => (c.IndexY * 16) + c.IndexX);
+
+                DirectResult result = WriteTile(plan, tile, donorAdt, donorBySlot, paint, adtDir);
+                if (result.Status != "written")
+                {
+                    string skip = $"{result.Status} {tile.TileX}_{tile.TileY}: {result.Error}";
+                    if (!plan.MultiTile)
+                    {
+                        Console.Error.WriteLine($"development-direct-remix: {skip}");
+                        return 2;
+                    }
+                    skips.Add(skip);
+                    continue;
+                }
+
+                written.Add((tile, result));
+
+                // WDT/WDL synthesis mirrors DevelopmentChunkStitchSupport: only written tiles are placed.
+                string adtPath = Path.Combine(adtDir, $"{plan.MapName}_{tile.TileX}_{tile.TileY}.adt");
+                byte[] bytes = File.ReadAllBytes(adtPath);
+                LkAdtData outputAdt = LkAdtReader.Read(bytes, null, null, tile.TileX, tile.TileY);
+                hasMccv |= outputAdt.Chunks.Any(c => c.MccvColors is not null);
+                hasBigAlpha |= outputAdt.Chunks.Any(c => c.AlphaMapSize >= AlphaMapBytes);
+                placedTiles.Add((tile.TileX, tile.TileY));
+                wdlTiles.Add(WdlWriter.ExtractTileHeightsFromLk(outputAdt));
+                manifestRows.AddRange(BuildManifestRows(plan, tile, result.Sha256));
             }
 
-            string paintPath = Path.Combine(
-                plan.PaintDir, $"{plan.Donor.Map}_{plan.Donor.TileX}_{plan.Donor.TileY}_paint.bin");
-            if (!File.Exists(paintPath))
-            {
-                Console.Error.WriteLine($"development-direct-remix: native-paint-missing {paintPath}");
-                return 2;
-            }
-
-            NativePaintDump paint = NativePaintDump.Read(paintPath);
-            LkAdtData donorAdt = LkAdtReader.Read(
-                donorBytes, null, null, plan.Donor.TileX, plan.Donor.TileY);
-            var donorBySlot = donorAdt.Chunks
-                .Where(c => (uint)c.IndexX < 16u && (uint)c.IndexY < 16u)
-                .ToDictionary(c => (c.IndexY * 16) + c.IndexX);
-
-            DirectResult result = WriteTile(plan, donorAdt, donorBySlot, paint, adtDir);
-            if (result.Status != "written")
-            {
-                Console.Error.WriteLine($"development-direct-remix: {result.Status} {result.Error}");
-                return 2;
-            }
-
-            // WDT/WDL synthesis mirrors DevelopmentChunkStitchSupport: only a written tile is placed.
-            string adtPath = Path.Combine(adtDir, $"{plan.MapName}_{plan.TileX}_{plan.TileY}.adt");
-            byte[] bytes = File.ReadAllBytes(adtPath);
-            LkAdtData written = LkAdtReader.Read(bytes, null, null, plan.TileX, plan.TileY);
-            bool hasMccv = written.Chunks.Any(c => c.MccvColors is not null);
-            bool hasBigAlpha = written.Chunks.Any(c => c.AlphaMapSize >= AlphaMapBytes);
             File.WriteAllBytes(
                 Path.Combine(outDir, $"{plan.MapName}.wdt"),
-                LkWdtWriter.Build(
-                    new HashSet<(int, int)> { (plan.TileX, plan.TileY) },
-                    new LkWdtWriteOptions { HasMccv = hasMccv, HasBigAlpha = hasBigAlpha }));
+                LkWdtWriter.Build(placedTiles, new LkWdtWriteOptions
+                {
+                    HasMccv = hasMccv, HasBigAlpha = hasBigAlpha,
+                }));
             File.WriteAllBytes(
                 Path.Combine(outDir, $"{plan.MapName}.wdl"),
-                WdlWriter.Build([WdlWriter.ExtractTileHeightsFromLk(written)]));
-
+                WdlWriter.Build(wdlTiles));
             string manifestPath = Path.Combine(outDir, "manifest.parquet");
-            RemixStitchManifest.Write(manifestPath, BuildManifestRows(plan, result.Sha256));
+            RemixStitchManifest.Write(manifestPath, manifestRows);
 
+            int validationFailures = written.Count(w => !w.Result.Valid);
             var summary = new
             {
                 verb = "development-direct-remix",
                 map_name = plan.MapName,
-                tile = $"{plan.TileX}_{plan.TileY}",
+                plan_tiles = plan.Tiles.Count,
+                tiles_written = written.Count,
+                skips,
                 donor_build = plan.Build,
-                donor_tile = $"{plan.Donor.Map}_{plan.Donor.TileX}_{plan.Donor.TileY}",
                 fine_source = "client-mpq+native-paint",
                 coarse_index_reads = 0,
-                chunks_sourced = plan.Sourced,
-                chunks_hole = plan.Holes,
-                adt_bytes = result.Bytes,
-                adt_sha256 = result.Sha256,
-                adt_valid = result.Valid,
+                chunks_sourced = plan.Tiles.Sum(t => t.Sourced),
+                chunks_hole = plan.Tiles.Sum(t => t.Holes),
+                wdt_tiles = placedTiles.Count,
+                adt_valid = validationFailures == 0,
+                validation_failures = validationFailures,
                 wdt = $"{plan.MapName}.wdt",
                 wdl = $"{plan.MapName}.wdl",
                 manifest = manifestPath,
             };
             Console.WriteLine(JsonSerializer.Serialize(summary));
-            return result.Valid ? 0 : 1;
+            return validationFailures == 0 && skips.Count == 0 ? 0 : 1;
         }
         finally
         {
@@ -358,17 +450,17 @@ internal static class DevelopmentDirectRemixSupport
     }
 
     private static DirectResult WriteTile(
-        DirectRemixPlan plan, LkAdtData donorAdt,
+        DirectRemixPlan plan, DirectTile tile, LkAdtData donorAdt,
         IReadOnlyDictionary<int, LkMcnkData> donorBySlot, NativePaintDump paint, string adtDir)
     {
-        string output = Path.Combine(adtDir, $"{plan.MapName}_{plan.TileX}_{plan.TileY}.adt");
+        string output = Path.Combine(adtDir, $"{plan.MapName}_{tile.TileX}_{tile.TileY}.adt");
         try
         {
             var chunks = new List<LkMcnkData>(ChunksPerTile);
             for (int index = 0; index < ChunksPerTile; index++)
             {
                 int cx = index % 16, cy = index / 16;
-                DirectChunk entry = plan.Chunks[index];
+                DirectChunk entry = tile.Chunks[index];
                 if (entry.Verdict == "sourced")
                 {
                     NativeSource source = entry.Source!;
@@ -397,8 +489,8 @@ internal static class DevelopmentDirectRemixSupport
                         MccvColors = donorChunk.MccvColors,
                         MclvLighting = donorChunk.MclvLighting,
                         McseData = donorChunk.McseData,
-                        PosX = ((32 - plan.TileY) * TileWorldSize) - (cy * (TileWorldSize / 16f)),
-                        PosY = ((32 - plan.TileX) * TileWorldSize) - (cx * (TileWorldSize / 16f)),
+                        PosX = ((32 - tile.TileY) * TileWorldSize) - (cy * (TileWorldSize / 16f)),
+                        PosY = ((32 - tile.TileX) * TileWorldSize) - (cx * (TileWorldSize / 16f)),
                         PosZ = donorChunk.PosZ,
                     });
                 }
@@ -425,8 +517,8 @@ internal static class DevelopmentDirectRemixSupport
                         MccvColors = null,
                         MclvLighting = null,
                         McseData = null,
-                        PosX = ((32 - plan.TileY) * TileWorldSize) - (cy * (TileWorldSize / 16f)),
-                        PosY = ((32 - plan.TileX) * TileWorldSize) - (cx * (TileWorldSize / 16f)),
+                        PosX = ((32 - tile.TileY) * TileWorldSize) - (cy * (TileWorldSize / 16f)),
+                        PosY = ((32 - tile.TileX) * TileWorldSize) - (cx * (TileWorldSize / 16f)),
                         PosZ = 0f,
                     });
                 }
@@ -435,8 +527,8 @@ internal static class DevelopmentDirectRemixSupport
             var adt = new LkAdtData
             {
                 MapName = plan.MapName,
-                TileX = plan.TileX,
-                TileY = plan.TileY,
+                TileX = tile.TileX,
+                TileY = tile.TileY,
                 TextureNames = donorAdt.TextureNames,
                 ModelNames = donorAdt.ModelNames,
                 WorldModelNames = donorAdt.WorldModelNames,
@@ -447,18 +539,18 @@ internal static class DevelopmentDirectRemixSupport
                 Chunks = chunks,
             };
             byte[] outputBytes = LkAdtWriter.BuildBytePreserving(
-                LkAdtWriter.Build(adt), plan.TileX, plan.TileY);
+                LkAdtWriter.Build(adt), tile.TileX, tile.TileY);
             LkAdtWriter.WriteBytePreserving(output, outputBytes);
 
             StructuralValidationResult validation = AdtStructuralValidator.Validate(
-                outputBytes, outputBytes, $"{plan.MapName}_{plan.TileX}_{plan.TileY}");
+                outputBytes, outputBytes, $"{plan.MapName}_{tile.TileX}_{tile.TileY}");
             return new DirectResult(
-                plan.TileX, plan.TileY, "written", null, outputBytes.Length,
+                tile.TileX, tile.TileY, "written", null, outputBytes.Length,
                 Sha256(outputBytes), validation.Valid, validation.Violations);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            return new DirectResult(plan.TileX, plan.TileY, "error", e.Message, 0, "", false, []);
+            return new DirectResult(tile.TileX, tile.TileY, "error", e.Message, 0, "", false, []);
         }
     }
 
@@ -499,29 +591,29 @@ internal static class DevelopmentDirectRemixSupport
     }
 
     private static IReadOnlyList<RemixStitchManifest.ManifestRow> BuildManifestRows(
-        DirectRemixPlan plan, string sha)
+        DirectRemixPlan plan, DirectTile tile, string sha)
     {
         var rows = new List<RemixStitchManifest.ManifestRow>(ChunksPerTile + 1)
         {
-            new("tile", plan.TileX, plan.TileY, -1, -1, "direct",
-                plan.Build, plan.Donor.Map, plan.Donor.TileX, plan.Donor.TileY,
+            new("tile", tile.TileX, tile.TileY, -1, -1, "direct",
+                plan.Build, tile.Donor.Map, tile.Donor.TileX, tile.Donor.TileY,
                 null, null, null, null, sha),
         };
         for (int index = 0; index < ChunksPerTile; index++)
         {
-            DirectChunk entry = plan.Chunks[index];
+            DirectChunk entry = tile.Chunks[index];
             int cx = index % 16, cy = index / 16;
             if (entry.Verdict == "sourced")
             {
                 NativeSource s = entry.Source!;
                 rows.Add(new RemixStitchManifest.ManifestRow(
-                    "chunk", plan.TileX, plan.TileY, cx, cy, "sourced",
+                    "chunk", tile.TileX, tile.TileY, cx, cy, "sourced",
                     s.Build, s.Map, s.TileX, s.TileY, s.ChunkX, s.ChunkY, null, null, sha));
             }
             else
             {
                 rows.Add(new RemixStitchManifest.ManifestRow(
-                    "chunk", plan.TileX, plan.TileY, cx, cy, "hole",
+                    "chunk", tile.TileX, tile.TileY, cx, cy, "hole",
                     null, null, null, null, null, null, null, entry.HoleReason, sha));
             }
         }
