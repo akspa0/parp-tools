@@ -19,6 +19,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Accept both `-Only 321T005,321T011` (array) and `-Only "321T005,321T011"` (one string).
+$Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+
 $scriptsDir = $PSScriptRoot
 $wowViewer  = Split-Path -Parent $scriptsDir
 $repoRoot   = Split-Path -Parent $wowViewer
@@ -201,6 +204,10 @@ Write-Host '=== Summary ==='
 foreach ($r in $results) {
     $status = if ($r.ExitCode -eq 0) { 'PASS' } else { 'FAIL' }
     Write-Host ("{0,-10} {1}  {2}" -f $r.Id, $status, $r.Name)
+}
+if ($results.Count -eq 0) {
+    Write-Host 'NO STEPS RAN — check the -Only ids (valid: 321T004, 321T005, 321T011, 323T006, 322T013)'
+    exit 1
 }
 $failed = @($results | Where-Object { $_.ExitCode -ne 0 })
 if ($failed.Count -gt 0) {
