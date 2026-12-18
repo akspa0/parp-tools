@@ -969,3 +969,6 @@ wow-viewer/specs/305-pm4-investigation-regeneration/evidence/a2-test-output/deve
 .roo/
 .vscode/
 plans/
+
+# Local UI layout state
+imgui.ini
