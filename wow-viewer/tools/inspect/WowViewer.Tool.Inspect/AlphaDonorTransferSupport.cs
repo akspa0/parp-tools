@@ -47,6 +47,8 @@ internal static class AlphaDonorTransferSupport
 
             List<string> textureNames = DonorArchiveTransferSupport.ParseStringRows(
                 DonorArchiveReader.ReadRagged(archive, revId, map, "mtex_texture_paths", tileX, tileY));
+            if (textureNames.Count == 0)
+                return Fail($"donor tile {map}_{tileX}_{tileY} has no MTEX texture names (texture-less tile refused)");
             List<string> modelNames = DonorArchiveTransferSupport.ParseStringRows(
                 DonorArchiveReader.ReadRagged(archive, revId, map, "mmdx", tileX, tileY));
             List<string> worldModelNames = DonorArchiveTransferSupport.ParseStringRows(

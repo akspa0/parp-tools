@@ -298,6 +298,7 @@ internal static class DevelopmentSwathReconstructSupport
                         outer.Length != WdlTileSummary.OuterHeightCount ||
                         inner.Length != WdlTileSummary.InnerHeightCount)
                         continue;
+                    if (!HasTextureData(options.Archive, rev, map, x, y)) { flatSkipped++; continue; }
                     float[] centered = Center(outer, inner, out float mean);
                     if (IsFlat(centered)) { flatSkipped++; continue; }
                     donors.Add(new DonorTile(build, rev, map, x, y, centered, mean, null, null));
@@ -359,6 +360,9 @@ internal static class DevelopmentSwathReconstructSupport
                     if (DonorArchiveReader.ReadSignal(options.Archive, rev, map, "minimap_rgb", x, y) is not byte[] rgb ||
                         rgb.Length < 256 * 256 * 3)
                         continue;
+                    // A tile with no texture/layer data (dungeon interiors, empty grid slots) is
+                    // not a usable terrain donor even when its minimap happens to match.
+                    if (!HasTextureData(options.Archive, rev, map, x, y)) { flatSkipped++; continue; }
                     float[] signature = DownsampleRgb(rgb);
                     if (IsFlatSignature(signature)) { flatSkipped++; continue; }
                     donors.Add(new DonorTile(build, rev, map, x, y, null, 0f, null, signature));
@@ -587,6 +591,27 @@ internal static class DevelopmentSwathReconstructSupport
         PosY = c.PosY,
         PosZ = c.PosZ + dz,
     };
+
+    /// <summary>
+    /// A usable donor tile must carry real texture data: at least one MTEX name and a non-zero
+    /// MCLY texture id. Dungeon interior tiles and empty grid slots have a minimap but no
+    /// layers, and pasting them produces a 0-texture ADT.
+    /// </summary>
+    private static bool HasTextureData(string archive, string revId, string map, int tileX, int tileY)
+    {
+        DonorRaggedPayload? mtex = DonorArchiveReader.ReadRagged(
+            archive, revId, map, "mtex_texture_paths", tileX, tileY);
+        if (mtex is null || mtex.RowCount == 0)
+            return false;
+        if (DonorArchiveReader.ReadSignal(archive, revId, map, "mcly_texture_ids", tileX, tileY) is not int[] ids)
+            return false;
+        for (int i = 0; i < ids.Length; i++)
+        {
+            if (ids[i] != 0)
+                return true;
+        }
+        return false;
+    }
 
     private static float[]? LoadMinimapSignature(string path)
     {

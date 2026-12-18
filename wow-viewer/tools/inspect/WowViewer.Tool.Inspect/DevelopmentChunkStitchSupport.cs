@@ -540,7 +540,8 @@ internal static class DevelopmentChunkStitchSupport
                 float[]? mcvt = signals.ReadChunkMcvt(chunk);
                 if (mcvt is null || mcvt.Length < McvtValues)
                     throw new InvalidDataException(
-                        $"donor {source.Map}_{source.TileX}_{source.TileY} chunk {chunk}: mcvt absent");
+                        $"donor {source.Map}_{source.TileX}_{source.TileY} chunk {chunk}: mcvt absent " +
+                        $"(rev={signals.Rev}, height257={(signals.Height257 is null ? "null" : signals.Height257.Length.ToString())})");
                 int cx = chunk % 16, cy = chunk / 16;
                 float devBase = devBases[chunk];
                 int vertex = 0;
@@ -776,36 +777,117 @@ internal static class DevelopmentChunkStitchSupport
         public int[] LayerIds { get; private set; } = [];
         public byte[]? Mccv { get; private set; }
         public float[]? Alpha { get; private set; }
+        public float[]? Height257 { get; private set; }
         public List<string> TextureNames { get; private set; } = [];
 
         public static DonorTileSignals Read(string archive, string rev, string map, int tileX, int tileY)
         {
             var signals = new DonorTileSignals
             {
-                Archive = archive, Rev = rev, Map = map, TileX = tileX, TileY = tileY,
+                Archive = archive, Rev = ResolveRevisionId(archive, rev), Map = map, TileX = tileX, TileY = tileY,
             };
-            if (DonorArchiveReader.ReadSignal(archive, rev, map, "mcnk_flags_16", tileX, tileY) is int[] flags
+            string resolved = signals.Rev;
+            if (DonorArchiveReader.ReadSignal(archive, resolved, map, "mcnk_flags_16", tileX, tileY) is int[] flags
                 && flags.Length >= ChunksPerTile)
                 signals.Flags = flags;
-            if (DonorArchiveReader.ReadSignal(archive, rev, map, "hole_mask_16", tileX, tileY) is ushort[] holes
+            if (DonorArchiveReader.ReadSignal(archive, resolved, map, "hole_mask_16", tileX, tileY) is ushort[] holes
                 && holes.Length >= ChunksPerTile)
                 signals.HoleMask = holes;
-            if (DonorArchiveReader.ReadSignal(archive, rev, map, "mcly_texture_ids", tileX, tileY) is int[] layers
+            if (DonorArchiveReader.ReadSignal(archive, resolved, map, "mcly_texture_ids", tileX, tileY) is int[] layers
                 && layers.Length >= ChunksPerTile * 4)
                 signals.LayerIds = layers;
-            if (DonorArchiveReader.ReadSignal(archive, rev, map, "mccv_rgb", tileX, tileY) is byte[] mccv)
+            if (DonorArchiveReader.ReadSignal(archive, resolved, map, "mccv_rgb", tileX, tileY) is byte[] mccv)
                 signals.Mccv = mccv;
-            if (DonorArchiveReader.ReadSignal(archive, rev, map, "alpha_256", tileX, tileY) is float[] alpha
+            if (DonorArchiveReader.ReadSignal(archive, resolved, map, "alpha_256", tileX, tileY) is float[] alpha
                 && alpha.Length >= 256 * 256 * 4)
                 signals.Alpha = alpha;
+            if (DonorArchiveReader.ReadSignal(archive, resolved, map, "height_257", tileX, tileY) is float[] height
+                && height.Length >= 257 * 257)
+                signals.Height257 = height;
             DonorRaggedPayload? mtex = DonorArchiveReader.ReadRagged(
-                archive, rev, map, "mtex_texture_paths", tileX, tileY);
+                archive, resolved, map, "mtex_texture_paths", tileX, tileY);
             signals.TextureNames = ParseStringRows(mtex);
             return signals;
         }
 
-        public float[]? ReadChunkMcvt(int chunk) =>
-            DonorArchiveReader.ReadChunkSignal(Archive, Rev, Map, "mcvt", TileX, TileY, chunk) as float[];
+        /// <summary>
+        /// The stitch plan records the donor <c>build_id</c> (e.g. <c>0_5_3_3368</c>), while the
+        /// archive is addressed by revision id (<c>01M9Q6PN…</c>). Resolve the build id through
+        /// <c>revisions/<rev>/zarr.json</c> attributes; a value that is already a revision id
+        /// passes through unchanged.
+        /// </summary>
+        private static string ResolveRevisionId(string archive, string rev)
+        {
+            if (File.Exists(Path.Combine(archive, "revisions", rev, "zarr.json")))
+                return rev;
+            string revisionsRoot = Path.Combine(archive, "revisions");
+            if (!Directory.Exists(revisionsRoot))
+                return rev;
+            // Several revision dirs can share a build_id (e.g. a 1-tile smoke harvest and the
+            // full harvest). Pick the one with the most tiles.
+            string best = rev;
+            long bestTiles = -1;
+            foreach (string dir in Directory.EnumerateDirectories(revisionsRoot))
+            {
+                string meta = Path.Combine(dir, "zarr.json");
+                if (!File.Exists(meta))
+                    continue;
+                try
+                {
+                    using JsonDocument doc = JsonDocument.Parse(File.ReadAllBytes(meta));
+                    if (!doc.RootElement.TryGetProperty("attributes", out JsonElement attrs) ||
+                        !attrs.TryGetProperty("build_id", out JsonElement build) ||
+                        build.GetString() != rev)
+                        continue;
+                    long tiles = attrs.TryGetProperty("tile_count", out JsonElement count)
+                        ? count.GetInt64()
+                        : 0;
+                    if (tiles > bestTiles)
+                    {
+                        bestTiles = tiles;
+                        best = Path.GetFileName(dir);
+                    }
+                }
+                catch (JsonException)
+                {
+                    // malformed revision metadata: keep scanning
+                }
+            }
+            return best;
+        }
+
+        public float[]? ReadChunkMcvt(int chunk)
+        {
+            if (DonorArchiveReader.ReadChunkSignal(Archive, Rev, Map, "mcvt", TileX, TileY, chunk) is float[] mcvt)
+                return mcvt;
+            // 0.5.3 stores the dense 257x257 height field, not per-chunk mcvt. Sample the 145
+            // packed chunk vertices and return them relative to the chunk's base height, the
+            // same contract the mcvt signal carries.
+            if (Height257 is null)
+                return null;
+            int cx = chunk % 16, cy = chunk / 16;
+            var values = new float[145];
+            int vertex = 0;
+            for (int row = 0; row <= 16; row++)
+            {
+                int count = row % 2 == 0 ? 9 : 8;
+                for (int j = 0; j < count; j++)
+                {
+                    int lx = row % 2 == 0 ? 2 * j : (2 * j) + 1;
+                    values[vertex++] = Height257[((cy * 16) + row) * 257 + (cx * 16) + lx];
+                }
+            }
+            float min = float.MaxValue;
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (values[i] != 0f && values[i] < min)
+                    min = values[i];
+            }
+            float baseHeight = min == float.MaxValue ? 0f : min;
+            for (int i = 0; i < values.Length; i++)
+                values[i] -= baseHeight;
+            return values;
+        }
 
         public byte[]? ReadChunkMcnr(int chunk) =>
             DonorArchiveReader.ReadChunkSignal(Archive, Rev, Map, "mcnr", TileX, TileY, chunk) as byte[];

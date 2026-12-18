@@ -94,6 +94,14 @@ pixels.
 - [x] T012 [US3] Implemented the historical `inspect development-direct-remix` prototype and [plan contract](contracts/direct-remix-plan.md). Build 0 errors, focused 14/14. The later paint comparison found that it cannot preserve compressed alpha and its plan lacks a development base. [Implementation receipt](evidence/direct-path.md) · [Correction](evidence/development-target-correction-2026-12-17.md)
 - [x] T013 [US3] Stage the qualified early donor into development `62_2` using the C# Alpha reader and a paired source/target transfer. Preserve native paint during conversion, rebase terrain and placement bounds, and prove readback and original base-file equality outside the write. The agent completed the 3.0.1 whole-tile mechanics control and reproduced the Alpha converter regression on the qualified donor. **Operator correction 2026-12-17:** `62_2` is covered by the Spec 317 rebuild output, so the staged tile is a diagnostic control only and must not be integrated; `development-alpha-donor-transfer` now requires `--rebuild-root` and refuses covered targets. [Real file evidence](evidence/paint1-restoration-review-2026-12-17.md) · [T013 receipt](evidence/t013-alpha-transfer-2026-12-17.md) · [Coverage policy](evidence/rebuild-coverage-policy-2026-12-17.md)
 - [ ] T014 [US3] Live viewer acceptance after an uncovered historical tile is staged in a copy of the rebuild output. Pick a target from the 135 truly missing WDT-indexed tiles, qualify a donor, stage it with `--rebuild-root`, then check placement, textures, object bounds, and the transition to the authored neighbor. Record the operator verdict in `evidence/viewer-smoke.md`.
+      **Superseded 2026-12-18 — the Museum corpus covers all 159 rebuild-uncovered slots.** Recounting
+      WDT MAIN against the rebuild output *and* `WoWMuseum/335-dev` gives 1,496/1,496 in the Museum,
+      159 not in the rebuild, 159 with a Museum ADT, **0 with neither**. `42_52` already exists in the
+      Museum (500,319 bytes; 3 textures, 159 layers, 625 MDDF, 8 MODF) and the 0.5.3 `28_28` donor is
+      a weak match (minimap MAE 44.40, WDL MAE 78.92). The `42_52` staging is a diagnostic control
+      only. `development-alpha-donor-transfer` now takes `--museum-root` and refuses
+      `target-covered-by-museum`. **No donor-replacement target exists.** [Correction](evidence/coverage-museum-correction-2026-12-18.md) ·
+      [Superseded staging](evidence/t014-staging-42_52-2026-12-18.md)
 
 **Checkpoint.** Accept the bounded development patch after native paint and target-context checks, with a separate viewer verdict.
 

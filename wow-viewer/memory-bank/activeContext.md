@@ -15,14 +15,40 @@
 
 ## Next bounded action
 
-**Operator policy 2026-12-17:** donor replacement only for tiles the Spec 317 rebuild does not
-cover. The rebuild output has 1,337 tiles; 159 WDT-indexed slots are uncovered, of which 135 have
-neither an original root ADT nor a rebuild tile. `62_2` is covered by the rebuild, so the T013
-staged tile is a diagnostic control only and must not be integrated. `development-alpha-donor-transfer`
-now requires `--rebuild-root` and refuses covered targets. Next: pick a target from the 135 truly
-missing tiles, qualify a donor, stage it with `--rebuild-root`, then T014 viewer acceptance.
-[Coverage policy](../specs/321-epic-native-client-signal-path/evidence/rebuild-coverage-policy-2026-12-17.md) ·
-[T013 receipt](../specs/321-epic-native-client-signal-path/evidence/t013-alpha-transfer-2026-12-17.md)
+**THE MINIMAP → HEIGHT REGRESSION IS STOPPED — the wall is the input, not the trainer
+(2026-12-18).** The operator killed the 200-epoch run at epoch 164; it plateaued at
+`val_total = 2.1033` from epoch 134 (`grad_rel ≈ 1.07`, `grad_corr ≈ 0.16`). Measured on the
+0.5.3 paired tiles: the minimap luma vs the true hillshade correlates **0.20 at best** (az 225° /
+el 60°), 0.01–0.14 at the detail scale, and the luma vs the height is **−0.07**; the hillshade
+modulation (~0.0015) is 24× smaller than the albedo high-pass std (0.036). Alignment is correct
+(D4 k=0 best, best shift (0,−1) 0.224 vs 0.204). The model's plateau is the optimum: it predicts
+the low-frequency elevation prior and zero detail. No trainer, loss or architecture recovers
+information that is not in the minimap. The only strong minimap→height correlation is tile
+identity (the 2026-12-16 minimap-donor match, 170 tiles at corr 0.8–0.997) — a lookup, not a
+regression. [Information-limit receipt](../specs/318-wdl-refiner-v7/evidence/minimap-to-height-information-limit-2026-12-18.md) ·
+[Trainer receipt](../specs/318-wdl-refiner-v7/evidence/minimap-to-height-trainer-2026-12-18.md) ·
+[One-shot receipt](../specs/318-wdl-refiner-v7/evidence/minimap-to-height-oneshot-2026-12-18.md)
+
+**Do not restart the minimap→height training.** The trainer, model and one-shot pipeline remain
+in the tree (`harvester/v318/minimap_to_height.py`, `scripts/v318_minimap_to_height_train.py`,
+`scripts/minimap_to_adt.py`, `inspect minimap-to-adt`); the checkpoint at
+`models/v318-minimap-to-height/best.pt` is a low-frequency prior, not a terrain reconstruction.
+
+**Approach audit + final decision (2026-12-18):** [`docs/WoWViewer/reconstruction-approach-audit.md`](../docs/WoWViewer/reconstruction-approach-audit.md)
+— 22 approaches with measured outcomes and 11 untried gaps. **Final decision: the development-map
+lane uses development-map data only; 0.5.3 is the pre-alpha restoration lane's data and is out of
+scope here.** The audit was 0.5.3-heavy because 0.5.3 is the only revision in the archive with
+paired `minimap_rgb` + `height_257` (1,749 tiles); that is a data-availability bias, not a property
+of the development map. The development map's own paired supervision is its 352 root ADTs + 2,132
+minimaps (development minimaps carry ~2× the shading signal of 0.5.3: raw 0.386 vs 0.2035,
+high-pass 0.44 vs 0.21 at k=41). Development-map gaps: **G2** the target-domain paired set was
+never used; **G3** the alpha-decoupled shadow signal (Spec 264: 78–82 % of minimap luminance is
+MCAL albedo, not shading) was never fed to the model. Next bounded step: a read-only target-domain
+measurement on the 352 root ADTs + minimaps with the alpha-decoupled shadow signal; if held-out
+r ≥ 0.7, train a target-domain model on the 352 tiles; if not, the development map's terrain is
+the Museum base + the 1,337-tile rebuild. G1/G5 are reclassified as pre-alpha-lane gaps.
+
+**Parked (do not extend):** the paste atlas lane, the whole-tile donor lane, the `42_52` staging.
 
 ## Proof owner
 
@@ -36,4 +62,4 @@ Operator owns all live viewer smoke, screenshots, FPS/audio, release ZIP/tag pus
 
 ## Constraints
 
-Preserve working format readers and `AlphaWdtWriter`; Spec Kit first; `[x]` needs a §9.2 receipt; no new `WorldScene`/`ViewerApp` members; no file above ~2,000 lines; data tooling is C# (Python only for ML under `data-harvester/`); client roots are runtime config, never hardcoded; never route work to Terra; default sub-agent model `deepseek/deepseek-v4.1-flash-1017` via OpenRouter; Titi's PM4 doc is the naming authority. Worktree: `imgui.ini` is a pre-existing dirty change — leave it.
+Preserve working format readers and `AlphaWdtWriter`; Spec Kit first; `[x]` needs a §9.2 receipt; no new `WorldScene`/`ViewerApp` members; no file above ~2,000 lines; data tooling is C# (Python only for ML under `data-harvester/`); client roots are runtime config, never hardcoded; never route work to Terra; default sub-agent model `deepseek/deepseek-v4.1-flash-1017` via OpenRouter; Titi's PM4 doc is the naming authority. **No new datastores (operator 2026-12-18): read client data from the MPQs directly (`MpqArchiveCatalog` + `Md5TranslateResolver`), read the development map from the loose `original_development` files, train against that; do not recompress into a zarr/v60 store.** Worktree: `imgui.ini` is a pre-existing dirty change — leave it.

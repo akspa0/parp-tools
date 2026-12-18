@@ -415,16 +415,34 @@ def load_atlas(atlas_dir: Path) -> PasteAtlas:
         if row.get("alpha_sha256"):
             by_alpha[str(row["alpha_sha256"])].append(pattern_id)
     instances: dict[str, list[DonorAddress]] = defaultdict(list)
-    for row in pq.read_table(atlas_dir / "instances.parquet").to_pylist():
-        instances[str(row["pattern_id"])].append(
+    # Column-wise read: the old whole-table to_pylist() built a Python dict per instance
+    # row and dominated load time once the extended atlas reached ~2.7 M instances.
+    table = pq.read_table(
+        atlas_dir / "instances.parquet",
+        columns=["pattern_id", "build_id", "map", "tile_x", "tile_y", "chunk"],
+    )
+    for pid, rev, map_name, tx, ty, chunk in zip(
+        table["pattern_id"].to_pylist(),
+        table["build_id"].to_pylist(),
+        table["map"].to_pylist(),
+        table["tile_x"].to_pylist(),
+        table["tile_y"].to_pylist(),
+        table["chunk"].to_pylist(),
+        strict=True,
+    ):
+        instances[str(pid)].append(
             DonorAddress(
-                rev=str(row["build_id"]),
-                map=str(row["map"]),
-                tile_x=int(row["tile_x"]),
-                tile_y=int(row["tile_y"]),
-                chunk=int(row["chunk"]),
+                rev=str(rev),
+                map=str(map_name),
+                tile_x=int(tx),
+                tile_y=int(ty),
+                chunk=int(chunk),
             )
         )
+    # Sorted per pattern so query_chunk_channel can take the per-pattern smallest
+    # `shortlist_cap` addresses without materializing the whole instance list.
+    for addresses in instances.values():
+        addresses.sort()
     return PasteAtlas(
         by_mcvt=dict(by_mcvt),
         by_mcnr=dict(by_mcnr),
@@ -441,8 +459,11 @@ def merge_atlases(primary: PasteAtlas, extra: PasteAtlas) -> PasteAtlas:
     instances: dict[str, list[DonorAddress]] = {}
     for source in (primary, extra):
         for pattern_id, addresses in source.instances.items():
-            merged = set(instances.get(pattern_id, [])) | set(addresses)
-            instances[pattern_id] = sorted(merged)
+            existing = instances.get(pattern_id)
+            if existing is None:
+                instances[pattern_id] = addresses
+            else:
+                instances[pattern_id] = sorted(set(existing) | set(addresses))
     return PasteAtlas(
         by_mcvt={**primary.by_mcvt, **extra.by_mcvt},
         by_mcnr={**primary.by_mcnr, **extra.by_mcnr},
@@ -748,8 +769,11 @@ def query_chunk_channel(
     # then the seeds' prior addresses when the prefilter found nothing (R5).
     exact_addresses: set[DonorAddress] = set()
     candidates: set[DonorAddress] = set()
+    # Only the per-pattern smallest `shortlist_cap` addresses can land in the global
+    # top-`shortlist_cap`; generic patterns carry tens of thousands of instances, so
+    # materializing the whole list on every query dominated the ledger run time.
     for pattern_id in exact_hits:
-        exact_addresses.update(atlas.instances.get(pattern_id, []))
+        exact_addresses.update(atlas.instances.get(pattern_id, [])[:shortlist_cap])
     candidates.update(exact_addresses)
     for other in CHANNELS:
         if other == channel:
@@ -758,7 +782,7 @@ def query_chunk_channel(
         if other_array is None or DEGENERATE_CHECKS[other](other_array, chunk):
             continue  # a degenerate signature carries no information and never votes
         for pattern_id in index.get(SIGNATURE_CHECKS[other](other_array, chunk), []):
-            candidates.update(atlas.instances.get(pattern_id, []))
+            candidates.update(atlas.instances.get(pattern_id, [])[:shortlist_cap])
     if not candidates and seeds is not None:
         candidates.update(seed_addresses(seeds, tile_x, tile_y, chunk))
     if not candidates:

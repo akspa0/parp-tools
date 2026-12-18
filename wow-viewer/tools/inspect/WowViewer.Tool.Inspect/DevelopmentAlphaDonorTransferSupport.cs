@@ -25,7 +25,8 @@ internal static class DevelopmentAlphaDonorTransferSupport
     private const string Usage =
         "development-alpha-donor-transfer --client-root <dir> --map <donor map> " +
         "--donor-tile <x>_<y> --target-tile <x>_<y> --out <out dir> " +
-        "--rebuild-root <dir> [--base-root <dir>] [--map-name <target map name>] [--allow-covered]";
+        "--rebuild-root <dir> [--base-root <dir>] [--museum-root <dir>] " +
+        "[--map-name <target map name>] [--allow-covered]";
 
     internal sealed record TransferSummary(
         string Verb,
@@ -51,7 +52,7 @@ internal static class DevelopmentAlphaDonorTransferSupport
     public static int Run(string[] args)
     {
         string? clientRoot = null, map = null, donorTile = null, targetTile = null, outDir = null;
-        string? rebuildRoot = null, baseRoot = null;
+        string? rebuildRoot = null, baseRoot = null, museumRoot = null;
         bool allowCovered = false;
         string mapName = "development";
         for (int i = 0; i < args.Length; i++)
@@ -65,6 +66,7 @@ internal static class DevelopmentAlphaDonorTransferSupport
                 case "--out": outDir = Next(args, ref i); break;
                 case "--rebuild-root": rebuildRoot = Next(args, ref i); break;
                 case "--base-root": baseRoot = Next(args, ref i); break;
+                case "--museum-root": museumRoot = Next(args, ref i); break;
                 case "--allow-covered": allowCovered = true; break;
                 case "--map-name": mapName = Next(args, ref i) ?? mapName; break;
                 default:
@@ -101,7 +103,7 @@ internal static class DevelopmentAlphaDonorTransferSupport
         {
             TransferSummary summary = Transfer(
                 clientRoot!, map!, donorX, donorY, targetX, targetY, outDir!, mapName,
-                rebuildRoot, baseRoot, allowCovered);
+                rebuildRoot, baseRoot, museumRoot, allowCovered);
             Console.WriteLine(JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true }));
             return summary.Valid ? 0 : 1;
         }
@@ -115,7 +117,8 @@ internal static class DevelopmentAlphaDonorTransferSupport
     internal static TransferSummary Transfer(
         string clientRoot, string donorMap, int donorX, int donorY,
         int targetX, int targetY, string outDir, string mapName,
-        string? rebuildRoot = null, string? baseRoot = null, bool allowCovered = false)
+        string? rebuildRoot = null, string? baseRoot = null, string? museumRoot = null,
+        bool allowCovered = false)
     {
         int offsetX = targetX - donorX;
         int offsetY = targetY - donorY;
@@ -140,6 +143,16 @@ internal static class DevelopmentAlphaDonorTransferSupport
                 string baseTile = Path.Combine(baseRoot!, $"{mapName}_{targetX}_{targetY}.adt");
                 if (File.Exists(baseTile))
                     refused = "target-covered-by-base";
+            }
+            // The Museum corpus (335-dev) base already carries every WDT-indexed development tile,
+            // so a tile that exists there is not a gap. Refuse it: donor replacement is only for
+            // tiles with no authored tile on hand.
+            if (refused is null && !string.IsNullOrWhiteSpace(museumRoot))
+            {
+                string museumTile = Path.Combine(
+                    museumRoot!, "World", "Maps", mapName, $"{mapName}_{targetX}_{targetY}.adt");
+                if (File.Exists(museumTile))
+                    refused = "target-covered-by-museum";
             }
         }
 

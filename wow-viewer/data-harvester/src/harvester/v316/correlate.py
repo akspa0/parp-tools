@@ -29,6 +29,7 @@ from typing import Any
 
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from .contracts import CHUNKS_PER_TILE, SCHEMA_VERSION, get_signal_spec
@@ -591,15 +592,28 @@ def _tiles_in_revision(archive: Path, rev_id: str, maps: set[str] | None) -> lis
     catalog = archive / "catalog.parquet"
     if not catalog.exists():
         return []
-    rows = pq.read_table(catalog).to_pylist()
-    tiles = {
-        (row["map"], int(row["tile_x"]), int(row["tile_y"]))
-        for row in rows
-        if row["rev_id"] == rev_id
-        and bool(row["present"])
-        and (maps is None or row["map"] in maps)
-    }
-    return sorted(tiles)
+    # Project only the tile-key columns and push the rev_id/present filter into the scan.
+    # The catalog is 424 MB / 21.6 M rows, so the old read_table().to_pylist() scan was
+    # minutes per call and dominated every paste-atlas build.
+    table = pq.read_table(
+        catalog,
+        columns=["rev_id", "map", "tile_x", "tile_y", "present"],
+        filters=[("rev_id", "=", rev_id), ("present", "=", True)],
+    )
+    if table.num_rows == 0:
+        return []
+    if maps is not None:
+        table = table.filter(pc.is_in(table["map"], value_set=pa.array(sorted(maps))))
+        if table.num_rows == 0:
+            return []
+    grouped = (
+        table.select(["map", "tile_x", "tile_y"])
+        .group_by(["map", "tile_x", "tile_y"])
+        .aggregate([])
+    )
+    return sorted(
+        (row["map"], int(row["tile_x"]), int(row["tile_y"])) for row in grouped.to_pylist()
+    )
 
 
 def run_correlation(

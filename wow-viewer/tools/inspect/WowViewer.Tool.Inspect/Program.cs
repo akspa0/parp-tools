@@ -84,6 +84,9 @@ switch (area)
 	case "development-tile-inventory":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentTileInventorySupport.Run(tail);
 		break;
+	case "development-missing-triage":
+		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentMissingTriageSupport.Run(tail);
+		break;
 	case "development-rebuild":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentRebuildSupport.Run(tail);
 		break;
@@ -98,6 +101,9 @@ switch (area)
 		break;
 	case "development-refiner-apply":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DevelopmentRefinerApplySupport.Run(tail);
+		break;
+	case "minimap-to-adt":
+		Environment.ExitCode = WowViewer.Tool.Inspect.MinimapToAdtSupport.Run(tail);
 		break;
 	case "brush-match":
 		Environment.ExitCode = WowViewer.Tool.Inspect.DonorBrushMatchSupport.Run(tail);
@@ -10744,6 +10750,7 @@ static void ShowUsage()
 	Console.WriteLine("  wowviewer-inspect brush-fractal --region <tx_ty[,tx_ty...]> --original-root <dir> [--out <dir>] [--threshold-mae <yd>] [--generators fbm,ridged,domainwarp-fbm] [--seed <n>]");
 	Console.WriteLine("  wowviewer-inspect development-whole-tile-reconstruct --archive <root> --revs <rev1,rev2,...> --dev-wdl <development.wdl> --base <base map dir> --out <out dir> [--tiles x_y,...] [--provenance <csv>] [--max-mae <float>]");
 	Console.WriteLine("  wowviewer-inspect development-swath-reconstruct --archive <root> --original-root <original_development> --dev-wdl <development.wdl> --base <base map dir> --out <out dir> [--revs <rev1,rev2,...>] [--tiles x_y,...] [--provenance <csv>] [--max-mae <float>] [--swath-min <n>]");
+	Console.WriteLine("  wowviewer-inspect development-missing-triage --tiles <x_y,...> --minimap-dir <dir> --wdl <development.wdl> --out <triage.json>");
 	Console.WriteLine("  wowviewer-inspect development-alpha-donor-transfer --client-root <dir> --map <donor map> --donor-tile <x>_<y> --target-tile <x>_<y> --out <out dir> [--map-name <target map name>]");
 }
 

@@ -1,5 +1,14 @@
 # Rebuild coverage policy — donor replacement only for uncovered tiles (2026-12-17)
 
+> **AMENDED 2026-12-18 — the "135 truly missing" count is wrong; the Museum corpus covers all 159
+> rebuild-uncovered slots.** Recounting WDT MAIN against both the rebuild output **and**
+> `WoWMuseum/335-dev` gives: 1,496 WDT tiles, 1,496 in the Museum (100%), 159 not in the rebuild,
+> 159 with a Museum ADT, **0 with neither**. There are **no truly missing WDT-indexed tiles**; the
+> donor-replacement lane is void. `development-alpha-donor-transfer` now also takes
+> `--museum-root` and refuses `target-covered-by-museum`. See
+> [`coverage-museum-correction-2026-12-18.md`](coverage-museum-correction-2026-12-18.md). The list
+> below is retained as the superseded 2026-12-17 record.
+
 **Operator decision (verbatim):** "Stop donor replacement for tiles the rebuild already covers;
 only fill tiles the rebuild does not cover."
 

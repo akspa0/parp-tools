@@ -9,6 +9,7 @@ This folder is the viewer-facing guide layer for the current `wow-viewer` app.
 - [User guide](USERGUIDE.md)
 - [UI reference](UI-REFERENCE.md) — generated list of every documented control, its shortcut and its home surface
 - [Development map restoration](development-map-restoration.md)
+- [Reconstruction efforts](reconstruction-efforts.md) — ghost tiles, PM4 findings and every terrain-restoration attempt
 - [CLI tooling](../../tools/README.md)
 - [Expanded CLI reference](../CLI-TOOLS.md)
 
