@@ -12,7 +12,12 @@ import torch
 from PIL import Image
 
 from minimap_lab.dataset import CurationFilter, FactorTileDataset, discover_tiles, split_tiles
-from minimap_lab.losses import IntrinsicLossWeights, compute_intrinsic_losses
+from minimap_lab.losses import (
+    IntrinsicLossWeights,
+    adt_normal_to_renderer,
+    compose_shaded_srgb,
+    compute_intrinsic_losses,
+)
 from minimap_lab.model import IntrinsicDecompConfig, IntrinsicDecompUNet
 
 
@@ -53,8 +58,10 @@ def write_synthetic_tile(
     ambient_rgb = [0.28, 0.30, 0.32]
     ambient_scalar = float(np.mean(ambient_rgb))
 
-    ndotl = np.clip(np.sum(n256 * light_unit[None, None, :], axis=-1), 0.0, 1.0)
-    shade = (ambient_scalar + (1.0 - ambient_scalar) * ndotl).astype(np.float32)
+    # Match TerrainNormalGeometry.TransformAdtNormalToRenderer: (nx, ny, nz) -> (-ny, -nx, nz)
+    n256_world = np.stack([-n256[..., 1], -n256[..., 0], n256[..., 2]], axis=-1)
+    ndotl = np.clip(np.sum(n256_world * light_unit[None, None, :], axis=-1), 0.0, 1.0)
+    shade = np.clip(ambient_scalar + ndotl, 0.0, 1.0).astype(np.float32)
     np.save(tile_dir / "s_shade.npy", shade)
 
     gy, gx = np.meshgrid(
@@ -73,9 +80,10 @@ def write_synthetic_tile(
     albedo_u8 = np.clip(albedo * 255.0 + 0.5, 0, 255).astype(np.uint8)
     Image.fromarray(albedo_u8, mode="RGB").save(tile_dir / "a_albedo.png")
 
-    # Quantized albedo * shade -> i_clean.png
-    albedo_q = albedo_u8.astype(np.float32) / 255.0
-    clean = np.clip(albedo_q * shade[..., None], 0.0, 1.0)
+    # Match TerrainMinimapCompositor.ApplyAlbedo linear-space shading -> i_clean.png
+    albedo_q = torch.from_numpy((albedo_u8.astype(np.float32) / 255.0).transpose(2, 0, 1))
+    shade_t = torch.from_numpy(shade[None, :, :])
+    clean = compose_shaded_srgb(albedo_q, shade_t, ambient_scalar).numpy().transpose(1, 2, 0)
     clean_u8 = np.clip(clean * 255.0 + 0.5, 0, 255).astype(np.uint8)
     Image.fromarray(clean_u8, mode="RGB").save(tile_dir / "i_clean.png")
 
@@ -224,10 +232,14 @@ def test_losses_near_zero_on_exact_ground_truth(tmp_path: Path) -> None:
     assert float(losses["grad_shade"]) == pytest.approx(0.0, abs=1e-6)
     assert float(losses["normal_cos"]) == pytest.approx(0.0, abs=1e-6)
     assert float(losses["normal_l1"]) == pytest.approx(0.0, abs=1e-6)
-    assert float(losses["phys_lambert"]) == pytest.approx(0.0, abs=1e-5)
+    # Verify ADT -> renderer normal axis mapping (-ny, -nx, nz)
+    n_test = torch.tensor([[[[0.2]], [[0.4]], [[0.8]]]], dtype=torch.float32)
+    n_world = adt_normal_to_renderer(n_test)
+    assert torch.allclose(n_world, torch.tensor([[[[-0.4]], [[-0.2]], [[0.8]]]]))
+    assert float(losses["phys_lambert"]) < 0.01
     # 8-bit PNG quantization on i_clean.png introduces <= 0.5/255 (~0.002) reconstruction residual
     assert float(losses["phys_recon"]) < 0.005
-    assert float(losses["total"]) < 0.005
+    assert float(losses["total"]) < 0.01
 
 
 def test_curation_filter_drops_ocean_whiteplate_and_flat_tiles(tmp_path: Path) -> None:

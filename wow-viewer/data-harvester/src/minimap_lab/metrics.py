@@ -9,6 +9,8 @@ import numpy as np
 import torch
 import torch.nn.functional as nnf
 
+from minimap_lab.losses import compose_shaded_srgb
+
 _FLAT_STD_THRESHOLD = 1e-5
 
 
@@ -42,6 +44,7 @@ def compute_tile_metrics(
     gt_normal: torch.Tensor,
     inp: torch.Tensor,
     water_mask: torch.Tensor,
+    ambient: float = 0.25,
 ) -> dict[str, float]:
     """Compute per-tile evaluation metrics on single (C, H, W) tensors."""
     pa = pred_albedo.detach().float().cpu()
@@ -70,7 +73,7 @@ def compute_tile_metrics(
     dry = (1.0 - wm).clamp(0.0, 1.0)
     if float(dry.sum().item()) < 1.0:
         dry = torch.ones_like(dry)
-    recon = torch.clamp(pa * ps, 0.0, 1.0)
+    recon = compose_shaded_srgb(pa, ps, ambient)
     phys_recon_l1 = float(((recon - x_in).abs() * dry).sum().item() / max(float(dry.sum().item()) * 3.0, 1.0))
 
     return {
@@ -116,7 +119,9 @@ class MetricTracker:
         bsz = int(preds["albedo"].shape[0])
         per_tile: list[dict[str, float]] = []
 
+        amb_batch = batch.get("ambient")
         for idx in range(bsz):
+            amb_val = float(amb_batch[idx].detach().item()) if isinstance(amb_batch, torch.Tensor) else 0.25
             tm = compute_tile_metrics(
                 pred_albedo=preds["albedo"][idx],
                 pred_shade=preds["shade"][idx],
@@ -126,6 +131,7 @@ class MetricTracker:
                 gt_normal=batch["normal"][idx],
                 inp=batch["input"][idx],
                 water_mask=batch["water_mask"][idx],
+                ambient=amb_val,
             )
             per_tile.append(tm)
             self._tile_count += 1

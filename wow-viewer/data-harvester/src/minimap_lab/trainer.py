@@ -66,6 +66,7 @@ class TrainConfig:
     gallery_size: int = 8
     device: str = "auto"
     no_amp: bool = False
+    amp_mode: str = "auto"
     ema_decay: float = 0.995
     overfit_n: int = 0
     curate: bool = True
@@ -128,6 +129,7 @@ def _run_validation(
                         "shade_pred": preds["shade"][idx].detach().float().cpu(),
                         "normal_gt": batch["normal"][idx].detach().cpu(),
                         "normal_pred": preds["normal"][idx].detach().float().cpu(),
+                        "ambient": float(batch["ambient"][idx].detach().item()),
                         "normal_ang_deg": tm["normal_ang_deg"],
                         "shade_pearson_r": tm["shade_pearson_r"],
                     }
@@ -144,7 +146,7 @@ def train(config: TrainConfig, resume: str | None = None) -> dict[str, Any]:
     previews_dir.mkdir(parents=True, exist_ok=True)
 
     device = resolve_device(config.device)
-    amp_dtype, scaler = resolve_amp(device, config.no_amp)
+    amp_dtype, scaler = resolve_amp(device, config.no_amp, config.amp_mode)
     seed_everything(config.seed)
 
     curation_filter = CurationFilter(
@@ -235,6 +237,8 @@ def train(config: TrainConfig, resume: str | None = None) -> dict[str, Any]:
         model.train()
         train_loss_sum = 0.0
         train_samples = 0
+        skipped_nonfinite = 0
+        consecutive_nonfinite = 0
 
         for raw_batch in train_loader:
             batch = _move_batch(raw_batch, device)
@@ -245,22 +249,80 @@ def train(config: TrainConfig, resume: str | None = None) -> dict[str, Any]:
             losses = compute_intrinsic_losses(preds, batch, loss_weights)
             loss = losses["total"]
 
+            if not torch.isfinite(loss):
+                skipped_nonfinite += 1
+                consecutive_nonfinite += 1
+                bad_terms = {k: float(v.detach().item()) for k, v in losses.items()}
+                tile_sample = list(batch.get("tile_id", []))[:4]
+                print(
+                    f"[minimap_lab] WARNING: non-finite loss at epoch {epoch} step {global_step + 1} "
+                    f"(tiles={tile_sample}): {bad_terms} — skipping step"
+                )
+                optimizer.zero_grad(set_to_none=True)
+                if consecutive_nonfinite >= 20:
+                    raise RuntimeError(
+                        f"Aborting: {consecutive_nonfinite} consecutive non-finite training steps at epoch {epoch}."
+                    )
+                continue
+
             if scaler is not None:
                 scaler.scale(loss).backward()
                 scaler.unscale_(optimizer)
-                torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
-                scaler.step(optimizer)
-                scaler.update()
+                grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+                if torch.isfinite(grad_norm):
+                    scaler.step(optimizer)
+                    scaler.update()
+                    ema.update(model)
+                    consecutive_nonfinite = 0
+                else:
+                    bad_params = [
+                        n for n, p in model.named_parameters()
+                        if p.grad is not None and not torch.isfinite(p.grad).all()
+                    ][:4]
+                    skipped_nonfinite += 1
+                    consecutive_nonfinite += 1
+                    scaler.update()
+                    optimizer.zero_grad(set_to_none=True)
+                    print(
+                        f"[minimap_lab] WARNING: non-finite grad_norm={float(grad_norm):.4g} at epoch {epoch} "
+                        f"step {global_step + 1} (bad_params={bad_params}) — skipping step"
+                    )
+                    if consecutive_nonfinite >= 20:
+                        raise RuntimeError(
+                            f"Aborting: {consecutive_nonfinite} consecutive non-finite gradient steps at epoch {epoch}."
+                        )
+                    continue
             else:
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
+                grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+                if not torch.isfinite(grad_norm):
+                    bad_params = [
+                        n for n, p in model.named_parameters()
+                        if p.grad is not None and not torch.isfinite(p.grad).all()
+                    ][:4]
+                    skipped_nonfinite += 1
+                    consecutive_nonfinite += 1
+                    optimizer.zero_grad(set_to_none=True)
+                    print(
+                        f"[minimap_lab] WARNING: non-finite grad_norm={float(grad_norm):.4g} at epoch {epoch} "
+                        f"step {global_step + 1} (bad_params={bad_params}) — skipping step"
+                    )
+                    if consecutive_nonfinite >= 20:
+                        raise RuntimeError(
+                            f"Aborting: {consecutive_nonfinite} consecutive non-finite gradient steps at epoch {epoch}."
+                        )
+                    continue
                 optimizer.step()
+                ema.update(model)
+                consecutive_nonfinite = 0
 
-            ema.update(model)
             bsz = int(batch["input"].shape[0])
             train_loss_sum += float(loss.detach().item()) * bsz
             train_samples += bsz
             global_step += 1
+
+        if skipped_nonfinite > 0:
+            print(f"[minimap_lab] Note: skipped {skipped_nonfinite} non-finite step(s) in epoch {epoch}.")
 
         current_lr = float(optimizer.param_groups[0]["lr"])
         scheduler.step()

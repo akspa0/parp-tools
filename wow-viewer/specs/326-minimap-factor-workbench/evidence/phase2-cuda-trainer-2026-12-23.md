@@ -58,3 +58,18 @@ Working directory: `I:/parp/parp-tools/wow-viewer/data-harvester`
 | `.\.venv\Scripts\ruff.exe check src/minimap_lab scripts/minimap_lab_train.py tests/minimap_lab` | `0` | `All checks passed!` |
 | `.\.venv\Scripts\pytest.exe tests/minimap_lab -v` | `0` | `7 passed in 19.05s` |
 | Read-only `discover_tiles` curation dry-run on `output/minimap-lab/factors-301` | `0` | `{'total': 64, 'kept': 12, 'dropped': 52, 'ocean': 52, 'whiteplate': 0, 'flat': 27}` |
+
+---
+
+## Amendment A5 Receipt (`T010c` — CUDA AMP Stability + Exact `TerrainMinimapCompositor` Physics Alignment, 2026-12-23)
+
+### Root Causes Fixed
+1. **CUDA 13.0 `bf16` backward NaN at `batch_size=16`:** switched default `--amp auto` to `fp16 + GradScaler` with TF32 enabled, ran output head nonlinearities (`sigmoid`/`softplus`/`normalize`) in `float32`, and added explicit non-finite loss & `grad_norm` step guards in `trainer.py`.
+2. **Inverted `Shade Pred` (`sh_r = -0.785` on `Azeroth/30_44`):** `losses.py` previously dotted raw ADT MCNR `(nx, ny, nz)` with renderer-space `light_direction` (giving `r = -0.783`) and multiplied `A * S` directly in sRGB (`L1 = 0.1195` on exact GT). Fixed `losses.py`, `metrics.py`, `visuals.py`, `model.py`, and `trainer.py` to match `TerrainNormalGeometry.TransformAdtNormalToRenderer` (`(-ny, -nx, nz)`) and `TerrainMinimapCompositor.ApplyAlbedo` (`LinearToSrgb(SrgbToLinear(A) * S * ResolveLinearLightGain(ambient))`) verbatim.
+
+### Exact Commands & Exit Status
+| Command | Exit Code | Result |
+|---|---:|---|
+| `.\.venv\Scripts\ruff.exe check src/minimap_lab scripts/minimap_lab_train.py tests/minimap_lab` | `0` | `All checks passed!` |
+| `.\.venv\Scripts\pytest.exe tests/minimap_lab -q` | `0` | `7 passed in 8.67s` |
+| Real GT physics check on `curated-301/Azeroth/30_44` | `0` | `{'total': 0.003, 'phys_recon': 0.00567, 'phys_lambert': 0.00064}` (down from `0.1195` / `r = -0.783`) |

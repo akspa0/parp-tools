@@ -80,13 +80,23 @@ def resolve_device(device_spec: str) -> torch.device:
 def resolve_amp(
     device: torch.device,
     no_amp: bool,
+    amp_mode: str = "auto",
 ) -> tuple[torch.dtype | None, torch.amp.GradScaler | None]:
-    """Select bf16 (preferred) or fp16+GradScaler on CUDA; disabled on CPU or --no-amp."""
-    if no_amp or device.type != "cuda":
+    """Select AMP precision on CUDA ('auto' -> fp16+GradScaler, 'bf16', 'fp16', or 'none')."""
+    if device.type == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+
+    mode = "none" if no_amp else amp_mode.lower().strip()
+    if mode == "none" or device.type != "cuda":
         return None, None
-    if torch.cuda.is_bf16_supported():
+    if mode == "bf16":
+        if not torch.cuda.is_bf16_supported():
+            raise RuntimeError("Requested --amp bf16, but this CUDA device does not support bfloat16.")
         return torch.bfloat16, None
-    return torch.float16, torch.amp.GradScaler("cuda")
+    if mode in ("auto", "fp16"):
+        return torch.float16, torch.amp.GradScaler("cuda")
+    raise ValueError(f"Unsupported amp_mode={amp_mode!r}; expected 'auto', 'fp16', 'bf16', or 'none'.")
 
 
 def seed_everything(seed: int) -> None:

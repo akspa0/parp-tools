@@ -12,10 +12,12 @@ import numpy as np
 import torch
 from PIL import Image, ImageDraw, ImageFont
 
+from minimap_lab.losses import compose_shaded_srgb
+
 PANEL_SIZE = 256
 COL_HEADER_HEIGHT = 32
 ROW_HEADER_HEIGHT = 24
-SHADE_DISPLAY_MAX = 1.5
+SHADE_DISPLAY_MAX = 1.0
 
 COLUMN_TITLES = (
     "Input",
@@ -31,8 +33,10 @@ COLUMN_TITLES = (
 
 def _to_numpy(tensor_or_arr: torch.Tensor | np.ndarray) -> np.ndarray:
     if isinstance(tensor_or_arr, torch.Tensor):
-        return tensor_or_arr.detach().float().cpu().numpy()
-    return np.asarray(tensor_or_arr, dtype=np.float32)
+        arr = tensor_or_arr.detach().float().cpu().numpy()
+    else:
+        arr = np.asarray(tensor_or_arr, dtype=np.float32)
+    return np.nan_to_num(arr, nan=0.0, posinf=1.0, neginf=0.0)
 
 
 def _rgb_panel(chw: torch.Tensor | np.ndarray) -> Image.Image:
@@ -139,7 +143,12 @@ def save_validation_contact_sheet(
             label = f"{tile_id}   |   ang={float(ang):.1f}\u00b0   |   sh_r={float(sh_r):.3f}"
             draw.text((8, y_bar + 6), label, fill=(220, 228, 240), font=font)
 
-            recon = np.clip(albedo_pred * shade_pred, 0.0, 1.0)
+            amb_val = float(sample.get("ambient", 0.25))
+            recon = compose_shaded_srgb(
+                torch.from_numpy(albedo_pred),
+                torch.from_numpy(shade_pred),
+                amb_val,
+            ).numpy()
             panels = (
                 _rgb_panel(sample["input"]),
                 _rgb_panel(sample["albedo_gt"]),

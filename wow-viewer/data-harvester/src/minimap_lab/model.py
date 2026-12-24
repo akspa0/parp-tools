@@ -34,7 +34,7 @@ class ResidualConvBlock(nn.Module):
         self.norm1 = _make_group_norm(out_channels)
         self.conv2 = nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1, bias=False)
         self.norm2 = _make_group_norm(out_channels)
-        self.act = nn.SiLU(inplace=True)
+        self.act = nn.SiLU(inplace=False)
         self.skip: nn.Module = (
             nn.Identity()
             if in_channels == out_channels
@@ -55,7 +55,7 @@ class _DecoderStage(nn.Module):
         super().__init__()
         self.up_conv = nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False)
         self.up_norm = _make_group_norm(out_channels)
-        self.act = nn.SiLU(inplace=True)
+        self.act = nn.SiLU(inplace=False)
         self.fuse = ResidualConvBlock(out_channels + skip_channels, out_channels)
 
     def forward(self, x: torch.Tensor, skip: torch.Tensor) -> torch.Tensor:
@@ -71,7 +71,7 @@ class _PredictionHead(nn.Module):
         super().__init__()
         self.conv1 = nn.Conv2d(in_channels, in_channels, kernel_size=3, padding=1, bias=False)
         self.norm1 = _make_group_norm(in_channels)
-        self.act = nn.SiLU(inplace=True)
+        self.act = nn.SiLU(inplace=False)
         self.proj = nn.Conv2d(in_channels, out_channels, kernel_size=1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -131,10 +131,15 @@ class IntrinsicDecompUNet(nn.Module):
         for decoder, skip in zip(self.decoders, reversed(skips), strict=True):
             h = decoder(h, skip)
 
-        albedo = torch.sigmoid(self.albedo_head(h))
-        shade = 2.0 * torch.sigmoid(self.shade_head(h))
+        # Run final head activations and normal unit-length normalization in float32
+        # to avoid bf16 precision collapse in softplus / normalize backward.
+        albedo_logits = self.albedo_head(h).float()
+        shade_logits = self.shade_head(h).float()
+        raw_normal = self.normal_head(h).float()
 
-        raw_normal = self.normal_head(h)
+        albedo = torch.sigmoid(albedo_logits)
+        shade = torch.sigmoid(shade_logits)
+
         nx_ny = raw_normal[:, :2, :, :]
         nz = nnf.softplus(raw_normal[:, 2:3, :, :]) + 1e-3
         normal = nnf.normalize(torch.cat([nx_ny, nz], dim=1), dim=1, eps=1e-6)

@@ -8,6 +8,12 @@ from typing import Any
 import torch
 import torch.nn.functional as nnf
 
+# Mirror TerrainLightingMath.cs constants verbatim so forward physics match C# FactorExportWriter.
+_LINEAR_GAIN_REF_ALBEDO = 0.5
+_FLAT_GROUND_NOON_LAMBERT = 0.601815
+_LEGACY_CALIBRATED_AMBIENT = 0.25
+_TONE_MAP_EXPOSURE = 20.0
+
 
 @dataclass(frozen=True)
 class IntrinsicLossWeights:
@@ -21,6 +27,67 @@ class IntrinsicLossWeights:
     normal_l1: float = 0.5
     phys_recon: float = 0.5
     phys_lambert: float = 0.25
+
+
+def adt_normal_to_renderer(normal_b3hw: torch.Tensor) -> torch.Tensor:
+    """Convert ADT grid-space MCNR normal (nx, ny, nz) -> renderer world axes (-ny, -nx, nz).
+
+    Matches TerrainNormalGeometry.TransformAdtNormalToRenderer in WowViewer.Core verbatim:
+    terrain grid X advances along -world Y and grid Y advances along -world X.
+    """
+    return torch.stack(
+        (-normal_b3hw[:, 1], -normal_b3hw[:, 0], normal_b3hw[:, 2]),
+        dim=1,
+    )
+
+
+def srgb_to_linear(srgb: torch.Tensor) -> torch.Tensor:
+    """Differentiable piecewise sRGB -> linear light conversion matching TerrainLightingMath.SrgbToLinear."""
+    x = srgb.clamp(0.0, 1.0)
+    low = x / 12.92
+    high = torch.pow(((x + 0.055) / 1.055).clamp_min(1e-6), 2.4)
+    return torch.where(x <= 0.04045, low, high)
+
+
+def linear_to_srgb(linear: torch.Tensor) -> torch.Tensor:
+    """Differentiable piecewise linear light -> sRGB conversion matching TerrainLightingMath.LinearToSrgb."""
+    x = linear.clamp(0.0, 1.0)
+    low = x * 12.92
+    high = 1.055 * torch.pow(x.clamp_min(1e-6), 1.0 / 2.4) - 0.055
+    return torch.where(x <= 0.0031308, low, high).clamp(0.0, 1.0)
+
+
+def resolve_linear_light_gain(ambient: torch.Tensor) -> torch.Tensor:
+    """Compute TerrainLightingMath.ResolveLinearLightGain for each tile's ambient value."""
+    safe_amb = ambient.float().clamp(0.0, 4.0)
+    raw = (safe_amb + _FLAT_GROUND_NOON_LAMBERT).clamp_min(1e-4)
+    legacy_raw = _LEGACY_CALIBRATED_AMBIENT + _FLAT_GROUND_NOON_LAMBERT
+    exposed = legacy_raw * _TONE_MAP_EXPOSURE
+    legacy_out = _LINEAR_GAIN_REF_ALBEDO * (exposed / (1.0 + exposed))
+    ref_lin = ((_LINEAR_GAIN_REF_ALBEDO + 0.055) / 1.055) ** 2.4
+    out_lin = ((legacy_out + 0.055) / 1.055) ** 2.4
+    return (out_lin / (ref_lin * raw)).clamp(0.1, 4.0)
+
+
+def compose_shaded_srgb(
+    albedo_srgb: torch.Tensor,
+    shade_linear: torch.Tensor,
+    ambient: torch.Tensor | float = _LEGACY_CALIBRATED_AMBIENT,
+) -> torch.Tensor:
+    """Apply linear-space shading matching TerrainMinimapCompositor.ApplyAlbedo."""
+    if not isinstance(ambient, torch.Tensor):
+        amb_t = albedo_srgb.new_tensor(float(ambient))
+    else:
+        amb_t = ambient.to(device=albedo_srgb.device, dtype=torch.float32)
+
+    gain = resolve_linear_light_gain(amb_t)
+    if albedo_srgb.ndim == 4:
+        gain = gain.reshape(-1, 1, 1, 1)
+    elif albedo_srgb.ndim == 3:
+        gain = gain.reshape(1, 1, 1)
+
+    linear_lit = srgb_to_linear(albedo_srgb.float()) * shade_linear.float().clamp_min(0.0) * gain
+    return linear_to_srgb(linear_lit)
 
 
 def _spatial_gradient_l1(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
@@ -43,14 +110,16 @@ def _normalized_shade_lambert_loss(
     s_zero = s_flat - s_flat.mean(dim=1, keepdim=True)
     l_zero = l_flat - l_flat.mean(dim=1, keepdim=True)
 
-    s_std = torch.sqrt((s_zero * s_zero).mean(dim=1) + 1e-12)
-    l_std = torch.sqrt((l_zero * l_zero).mean(dim=1) + 1e-12)
-    valid = (s_std > 1e-4) & (l_std > 1e-4)
+    s_var = (s_zero * s_zero).mean(dim=1)
+    l_var = (l_zero * l_zero).mean(dim=1)
+    valid = (s_var.detach() > 2.5e-5) & (l_var.detach() > 2.5e-5)
     if not torch.any(valid):
         return pred_shade.new_zeros(())
 
-    s_norm = s_zero[valid] / s_std[valid].unsqueeze(1)
-    l_norm = l_zero[valid] / l_std[valid].unsqueeze(1)
+    s_std = torch.sqrt(s_var[valid] + 1e-10)
+    l_std = torch.sqrt(l_var[valid] + 1e-10)
+    s_norm = s_zero[valid] / s_std.unsqueeze(1)
+    l_norm = l_zero[valid] / l_std.unsqueeze(1)
     corr = (s_norm * l_norm).mean(dim=1).clamp(-1.0, 1.0)
     return (1.0 - corr).mean()
 
@@ -73,6 +142,7 @@ def compute_intrinsic_losses(
     gt_normal = batch["normal"].float()
     water_mask = batch["water_mask"].float()
     light_dir = batch["light_dir"].float()
+    ambient = batch.get("ambient", _LEGACY_CALIBRATED_AMBIENT)
 
     l1_albedo = nnf.l1_loss(pred_albedo, gt_albedo)
     grad_albedo = _spatial_gradient_l1(pred_albedo, gt_albedo)
@@ -87,16 +157,26 @@ def compute_intrinsic_losses(
     dry = (1.0 - water_mask).clamp(0.0, 1.0)
     if float(dry.sum().detach().item()) < 1.0:
         dry = torch.ones_like(dry)
-    recon = torch.clamp(pred_albedo * pred_shade, 0.0, 1.0)
+    recon = compose_shaded_srgb(pred_albedo, pred_shade, ambient)
     recon_abs = (recon - inp).abs() * dry
     phys_recon = recon_abs.sum() / (dry.sum() * recon.shape[1]).clamp_min(1.0)
 
     light = light_dir[:, :, None, None]
-    lambert_pred = (pred_normal * light).sum(dim=1, keepdim=True).clamp(0.0, 1.0)
-    lambert_gt = (gt_normal * light).sum(dim=1, keepdim=True).clamp(0.0, 1.0)
-    lambert_l1 = nnf.l1_loss(lambert_pred, lambert_gt)
-    lambert_corr = _normalized_shade_lambert_loss(pred_shade, lambert_pred)
-    phys_lambert = lambert_l1 + 0.5 * lambert_corr
+    if isinstance(ambient, torch.Tensor):
+        amb_4d = ambient.to(device=pred_shade.device, dtype=torch.float32).reshape(-1, 1, 1, 1)
+    else:
+        amb_4d = pred_shade.new_tensor(float(ambient)).reshape(1, 1, 1, 1)
+
+    pred_world_n = adt_normal_to_renderer(pred_normal)
+    gt_world_n = adt_normal_to_renderer(gt_normal)
+    lambert_pred = (pred_world_n * light).sum(dim=1, keepdim=True).clamp(0.0, 1.0)
+    lambert_gt = (gt_world_n * light).sum(dim=1, keepdim=True).clamp(0.0, 1.0)
+    shade_from_n_pred = (amb_4d + lambert_pred).clamp(0.0, 1.0)
+    shade_from_n_gt = (amb_4d + lambert_gt).clamp(0.0, 1.0)
+    lambert_l1 = nnf.l1_loss(shade_from_n_pred, shade_from_n_gt)
+    lambert_corr = _normalized_shade_lambert_loss(pred_shade, shade_from_n_pred)
+    shade_consistency_l1 = nnf.l1_loss(pred_shade, shade_from_n_pred)
+    phys_lambert = lambert_l1 + 0.5 * lambert_corr + 0.5 * shade_consistency_l1
 
     total = (
         w.albedo * l1_albedo

@@ -57,7 +57,13 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         help="Target device ('cuda' fails loudly if CUDA is unavailable).",
     )
-    parser.add_argument("--no-amp", action="store_true", help="Disable automatic mixed precision on CUDA.")
+    parser.add_argument("--no-amp", action="store_true", help="Disable automatic mixed precision on CUDA (alias for --amp none).")
+    parser.add_argument(
+        "--amp",
+        choices=("auto", "fp16", "bf16", "none"),
+        default="auto",
+        help="Mixed precision mode on CUDA (default: auto -> fp16+GradScaler; use 'none' for TF32 fp32).",
+    )
     parser.add_argument("--ema-decay", type=float, default=0.995, help="EMA shadow weight decay.")
     parser.add_argument(
         "--resume",
@@ -148,6 +154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         gallery_size=args.gallery_size,
         device=args.device,
         no_amp=args.no_amp,
+        amp_mode=args.amp,
         ema_decay=args.ema_decay,
         overfit_n=args.overfit_n,
         curate=not args.no_curate,
