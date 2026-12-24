@@ -8,11 +8,15 @@ import json
 import os
 import re
 import sys
-from collections.abc import Sequence
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 import torch
@@ -215,7 +219,43 @@ def discover_loose_minimap_tiles(
     return tiles
 
 
-@functools.lru_cache(maxsize=256)
+_T = TypeVar("_T")
+
+
+def _threadsafe_lru_cache(maxsize: int) -> Callable[[Callable[..., _T]], Callable[..., _T]]:
+    """Bounded thread-safe LRU cache locking only on lookup/insert, never during disk I/O."""
+
+    def decorator(fn: Callable[..., _T]) -> Callable[..., _T]:
+        cache: OrderedDict[tuple[Any, ...], _T] = OrderedDict()
+        lock = threading.Lock()
+
+        @functools.wraps(fn)
+        def wrapper(*args: Any) -> _T:
+            with lock:
+                if args in cache:
+                    cache.move_to_end(args)
+                    return cache[args]
+            value = fn(*args)
+            with lock:
+                if args in cache:
+                    cache.move_to_end(args)
+                    return cache[args]
+                cache[args] = value
+                if len(cache) > maxsize:
+                    cache.popitem(last=False)
+                return value
+
+        def cache_clear() -> None:
+            with lock:
+                cache.clear()
+
+        wrapper.cache_clear = cache_clear  # type: ignore[attr-defined]
+        return wrapper
+
+    return decorator
+
+
+@_threadsafe_lru_cache(maxsize=256)
 def _load_rgb_cached(path_str: str) -> np.ndarray:
     with Image.open(path_str) as img:
         rgb = img.convert("RGB")
@@ -224,7 +264,7 @@ def _load_rgb_cached(path_str: str) -> np.ndarray:
         return np.asarray(rgb, dtype=np.float32) / 255.0
 
 
-@functools.lru_cache(maxsize=256)
+@_threadsafe_lru_cache(maxsize=256)
 def _load_wdl_256_cached(path_str: str) -> np.ndarray:
     """Load exact unsmoothed WDL grid at `(256, 256)` so coastline heights are not blurred."""
     raw = np.load(path_str).astype(np.float32, copy=False)
@@ -236,7 +276,7 @@ def _load_wdl_256_cached(path_str: str) -> np.ndarray:
     raise ValueError(f"Unsupported WDL grid shape {clean.shape} in {path_str}")
 
 
-@functools.lru_cache(maxsize=256)
+@_threadsafe_lru_cache(maxsize=256)
 def _load_mprr_4ch_cached(mprr_str: str | None, wl_str: str | None) -> np.ndarray:
     masks = np.zeros((4, TILE_SIZE, TILE_SIZE), dtype=np.float32)
     if mprr_str is not None:
@@ -254,7 +294,7 @@ def _load_mprr_4ch_cached(mprr_str: str | None, wl_str: str | None) -> np.ndarra
     return masks
 
 
-@functools.lru_cache(maxsize=128)
+@_threadsafe_lru_cache(maxsize=128)
 def _load_donor_cached(dh_str: str, dm_str: str) -> tuple[np.ndarray, np.ndarray]:
     dh = np.nan_to_num(np.load(dh_str).astype(np.float32, copy=False), nan=0.0)
     dm = np.clip(np.nan_to_num(np.load(dm_str).astype(np.float32, copy=False), nan=0.0), 0.0, 1.0)
@@ -489,6 +529,112 @@ def _find_reusable_albedo(albedo_dir: Path | None, tile: GuidePackTile) -> Path 
     return None
 
 
+def _load_pil_rgb_256(path: Path) -> Image.Image:
+    with Image.open(path) as img:
+        alb_img = img.convert("RGB")
+        if alb_img.size != (TILE_SIZE, TILE_SIZE):
+            alb_img = alb_img.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.BILINEAR)
+        return alb_img
+
+
+def _prepare_tile_input(
+    tile: GuidePackTile,
+    neighbor_lookup: dict[tuple[str, int, int], GuidePackTile],
+    halo: int,
+    height_norm_yards: float,
+    albedo_root: Path | None,
+    has_stage2: bool,
+) -> tuple[np.ndarray, float, bool, float, np.ndarray, Image.Image | None]:
+    inp_13, z_ref, has_wdl = assemble_halo_13ch(
+        tile, neighbor_lookup, halo=halo, height_norm_yards=height_norm_yards
+    )
+    center_dm = inp_13[12, halo : halo + TILE_SIZE, halo : halo + TILE_SIZE]
+    donor_cov = float(np.mean(center_dm > 1e-4))
+    center_rgb = _load_rgb_cached(str(tile.input_path))
+
+    preloaded_albedo: Image.Image | None = None
+    reuse_path = _find_reusable_albedo(albedo_root, tile)
+    if reuse_path is not None:
+        preloaded_albedo = _load_pil_rgb_256(reuse_path)
+    elif not has_stage2:
+        if tile.albedo_path is not None:
+            preloaded_albedo = _load_pil_rgb_256(tile.albedo_path)
+        else:
+            preloaded_albedo = _rgb_float_to_pil(center_rgb)
+
+    return inp_13, z_ref, has_wdl, donor_cov, center_rgb, preloaded_albedo
+
+
+def _write_tile_outputs(
+    idx: int,
+    tile: GuidePackTile,
+    dest_root: Path,
+    h_257: np.ndarray,
+    albedo_img: Image.Image,
+    center_rgb: np.ndarray,
+    has_wdl: bool,
+    donor_cov: float,
+    halo: int,
+    preview_limit: int,
+) -> tuple[dict[str, Any], dict[str, float] | None]:
+    tile_out = dest_root / tile.map_name / f"{tile.tile_x:02d}_{tile.tile_y:02d}"
+    tile_out.mkdir(parents=True, exist_ok=True)
+
+    n_257 = compute_central_diff_normals_257(h_257)
+    outer_17, inner_16 = extract_wdl_grids(h_257)
+
+    _atomic_npy_save(h_257.astype("<f4", copy=False), tile_out / "h_mcvt_pred.npy")
+    _atomic_npy_save(n_257.astype("<f4", copy=False), tile_out / "n_mcnr_pred.npy")
+    _atomic_npy_save(outer_17.astype("<i2", copy=False), tile_out / "wdl_outer_17.npy")
+    _atomic_npy_save(inner_16.astype("<i2", copy=False), tile_out / "wdl_inner_16.npy")
+    _atomic_png_save(albedo_img, tile_out / "a_albedo_pred.png")
+    _atomic_png_save(_rgb_float_to_pil(center_rgb), tile_out / "i_input.png")
+
+    atomic_json_save(
+        {
+            "map": tile.map_name,
+            "tile_x": tile.tile_x,
+            "tile_y": tile.tile_y,
+            "stage": "stage3c",
+            "halo_px": halo,
+            "has_wdl": has_wdl,
+            "has_donor": donor_cov > 0.0,
+            "donor_coverage": donor_cov,
+            "source_input": str(tile.input_path),
+        },
+        tile_out / "meta.json",
+    )
+
+    tile_metrics: dict[str, float] | None = None
+    gt_height: np.ndarray | None = None
+    if tile.gt_height_path is not None and tile.gt_height_path.is_file():
+        loaded_gt = np.load(tile.gt_height_path).astype(np.float32, copy=False)
+        if loaded_gt.shape == (257, 257):
+            gt_height = loaded_gt
+            tile_metrics = evaluate_height_recovery(h_257, gt_height)
+
+    if preview_limit > 0 and idx < preview_limit:
+        save_height_preview(
+            input_rgb_hw3=center_rgb,
+            gt_height_257=gt_height,
+            pred_height_257=h_257,
+            out_path=tile_out / "height_preview.png",
+        )
+
+    record = {
+        "tile_id": tile.tile_id,
+        "map": tile.map_name,
+        "tile_x": tile.tile_x,
+        "tile_y": tile.tile_y,
+        "output_dir": str(tile_out),
+        "has_wdl": has_wdl,
+        "has_donor": donor_cov > 0.0,
+        "donor_coverage": donor_cov,
+        "metrics": tile_metrics,
+    }
+    return record, tile_metrics
+
+
 def run_stage3c_inference(
     ckpt_path: str | Path,
     out_dir: str | Path,
@@ -496,7 +642,8 @@ def run_stage3c_inference(
     minimap_dir: str | Path | None = None,
     map_name: str | None = None,
     halo: int = 64,
-    batch_size: int = 4,
+    batch_size: int = 16,
+    io_workers: int = 8,
     device: str = "auto",
     amp_mode: str = "auto",
     no_amp: bool = False,
@@ -515,8 +662,11 @@ def run_stage3c_inference(
         raise ValueError(f"halo must be a multiple of 16 in [0, 128], got {halo}.")
     if batch_size < 1:
         raise ValueError(f"batch_size must be >= 1, got {batch_size}.")
+    io_workers = max(1, int(io_workers))
 
+    t_total_start = time.perf_counter()
     exec_device = resolve_device(device)
+    use_cuda = exec_device.type == "cuda"
     amp_dtype, _ = resolve_amp(exec_device, no_amp=no_amp, amp_mode=amp_mode)
     model, model_cfg, _ = _load_stage3c_model(Path(ckpt_path), exec_device)
     stage2_model = _load_optional_stage2(stage2_ckpt, exec_device)
@@ -532,6 +682,7 @@ def run_stage3c_inference(
         raise RuntimeError("No input tiles discovered for Stage 3C inference.")
 
     selected = all_tiles[:limit] if (limit is not None and limit > 0) else list(all_tiles)
+    total_tiles = len(selected)
     neighbor_lookup: dict[tuple[str, int, int], GuidePackTile] = {
         (t.map_name.lower(), t.tile_x, t.tile_y): t for t in all_tiles
     }
@@ -539,8 +690,9 @@ def run_stage3c_inference(
     dest_root = Path(out_dir)
     dest_root.mkdir(parents=True, exist_ok=True)
     print(
-        f"[stage3c-infer] Tiles={len(selected)} | halo={halo}px | stitch={stitch} | "
-        f"device={exec_device} | amp={amp_dtype}"
+        f"[stage3c-infer] Tiles={total_tiles} | halo={halo}px | batch={batch_size} | "
+        f"io_workers={io_workers} | stitch={stitch} | device={exec_device} | amp={amp_dtype}",
+        flush=True,
     )
 
     heights_257_list: list[np.ndarray] = []
@@ -549,28 +701,43 @@ def run_stage3c_inference(
     albedo_images: list[Image.Image] = []
     rgb_cache_for_preview: list[np.ndarray] = []
 
-    with torch.no_grad():
-        for start in range(0, len(selected), batch_size):
-            chunk = selected[start : start + batch_size]
-            batch_inputs: list[np.ndarray] = []
-            batch_zrefs: list[float] = []
-            batch_has_wdl: list[bool] = []
-            batch_donor_cov: list[float] = []
+    batches = [selected[i : i + batch_size] for i in range(0, total_tiles, batch_size)]
+    has_stage2 = stage2_model is not None
 
-            for tile in chunk:
-                inp_13, z_ref, has_wdl = assemble_halo_13ch(
-                    tile, neighbor_lookup, halo=halo, height_norm_yards=model_cfg.height_norm_yards
-                )
-                center_dm = inp_13[12, halo : halo + TILE_SIZE, halo : halo + TILE_SIZE]
-                donor_cov = float(np.mean(center_dm > 1e-4))
-                batch_inputs.append(inp_13)
-                batch_zrefs.append(z_ref)
-                batch_has_wdl.append(has_wdl)
-                batch_donor_cov.append(donor_cov)
-
-            batch_t = torch.from_numpy(np.ascontiguousarray(np.stack(batch_inputs, axis=0))).to(
-                exec_device
+    def _submit_batch(
+        pool: ThreadPoolExecutor,
+        chunk: list[GuidePackTile],
+    ) -> list[Future[tuple[np.ndarray, float, bool, float, np.ndarray, Image.Image | None]]]:
+        return [
+            pool.submit(
+                _prepare_tile_input,
+                tile,
+                neighbor_lookup,
+                halo,
+                model_cfg.height_norm_yards,
+                albedo_root,
+                has_stage2,
             )
+            for tile in chunk
+        ]
+
+    t_infer_start = time.perf_counter()
+    processed_tiles = 0
+    last_infer_log = 0
+
+    with torch.no_grad(), ThreadPoolExecutor(max_workers=io_workers) as pool:
+        pending_futs = _submit_batch(pool, batches[0])
+        for batch_idx, chunk in enumerate(batches):
+            prepared = [fut.result() for fut in pending_futs]
+            if batch_idx + 1 < len(batches):
+                pending_futs = _submit_batch(pool, batches[batch_idx + 1])
+
+            batch_inputs = [item[0] for item in prepared]
+            batch_cpu = torch.from_numpy(np.ascontiguousarray(np.stack(batch_inputs, axis=0)))
+            if use_cuda:
+                batch_cpu = batch_cpu.pin_memory()
+            batch_t = batch_cpu.to(exec_device, non_blocking=use_cuda)
+
             ctx = (
                 torch.amp.autocast(device_type=exec_device.type, dtype=amp_dtype)
                 if amp_dtype is not None
@@ -598,32 +765,39 @@ def run_stage3c_inference(
                     alb_t = alb_t[:, :, halo : halo + TILE_SIZE, halo : halo + TILE_SIZE]
                 stage2_albedos = alb_t.cpu().numpy()
 
-            for local_idx, tile in enumerate(chunk):
-                h_257 = (dense_t[local_idx, 0] + batch_zrefs[local_idx]).astype(np.float32)
+            for local_idx, (_inp, z_ref, has_wdl, donor_cov, center_rgb, preloaded_alb) in enumerate(
+                prepared
+            ):
+                h_257 = (dense_t[local_idx, 0] + z_ref).astype(np.float32)
                 heights_257_list.append(h_257)
-                has_wdl_flags.append(batch_has_wdl[local_idx])
-                donor_coverages.append(batch_donor_cov[local_idx])
-
-                center_rgb = _load_rgb_cached(str(tile.input_path))
+                has_wdl_flags.append(has_wdl)
+                donor_coverages.append(donor_cov)
                 rgb_cache_for_preview.append(center_rgb)
 
-                reuse_path = _find_reusable_albedo(albedo_root, tile)
-                if reuse_path is not None:
-                    with Image.open(reuse_path) as img:
-                        alb_img = img.convert("RGB")
-                        if alb_img.size != (TILE_SIZE, TILE_SIZE):
-                            alb_img = alb_img.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.BILINEAR)
-                        albedo_images.append(alb_img)
+                if preloaded_alb is not None:
+                    albedo_images.append(preloaded_alb)
                 elif stage2_albedos is not None:
-                    albedo_images.append(_rgb_float_to_pil(stage2_albedos[local_idx].transpose(1, 2, 0)))
-                elif tile.albedo_path is not None:
-                    with Image.open(tile.albedo_path) as img:
-                        alb_img = img.convert("RGB")
-                        if alb_img.size != (TILE_SIZE, TILE_SIZE):
-                            alb_img = alb_img.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.BILINEAR)
-                        albedo_images.append(alb_img)
+                    albedo_images.append(
+                        _rgb_float_to_pil(stage2_albedos[local_idx].transpose(1, 2, 0))
+                    )
                 else:
                     albedo_images.append(_rgb_float_to_pil(center_rgb))
+
+            processed_tiles += len(chunk)
+            if (
+                total_tiles <= 64
+                or processed_tiles == total_tiles
+                or (processed_tiles - last_infer_log) >= 64
+            ):
+                infer_elapsed = max(time.perf_counter() - t_infer_start, 1e-6)
+                rate = processed_tiles / infer_elapsed
+                eta = max(total_tiles - processed_tiles, 0) / rate if rate > 0.0 else 0.0
+                print(
+                    f"[infer {processed_tiles}/{total_tiles} | {rate:.1f} tiles/s | "
+                    f"elapsed {infer_elapsed:.1f}s | ETA {eta:.1f}s]",
+                    flush=True,
+                )
+                last_infer_log = processed_tiles
 
     # Optional multi-tile stitching + seam feathering per map
     if stitch:
@@ -644,69 +818,47 @@ def run_stage3c_inference(
             for coord, i in coord_to_idx.items():
                 heights_257_list[i] = stitched[coord]
 
-    per_tile_records: list[dict[str, Any]] = []
-    gt_metrics_list: list[dict[str, float]] = []
+    records_by_idx: list[dict[str, Any] | None] = [None] * total_tiles
+    metrics_by_idx: list[dict[str, float] | None] = [None] * total_tiles
 
-    for idx, tile in enumerate(selected):
-        tile_out = dest_root / tile.map_name / f"{tile.tile_x:02d}_{tile.tile_y:02d}"
-        tile_out.mkdir(parents=True, exist_ok=True)
+    t_write_start = time.perf_counter()
+    write_log_step = 250 if total_tiles > 250 else (64 if total_tiles > 64 else total_tiles)
+    written_count = 0
+    last_write_log = 0
 
-        h_257 = heights_257_list[idx]
-        n_257 = compute_central_diff_normals_257(h_257)
-        outer_17, inner_16 = extract_wdl_grids(h_257)
+    with ThreadPoolExecutor(max_workers=io_workers) as write_pool:
+        future_to_idx: dict[Future[tuple[dict[str, Any], dict[str, float] | None]], int] = {
+            write_pool.submit(
+                _write_tile_outputs,
+                idx,
+                tile,
+                dest_root,
+                heights_257_list[idx],
+                albedo_images[idx],
+                rgb_cache_for_preview[idx],
+                has_wdl_flags[idx],
+                donor_coverages[idx],
+                halo,
+                preview_limit,
+            ): idx
+            for idx, tile in enumerate(selected)
+        }
+        for fut in as_completed(future_to_idx):
+            idx = future_to_idx[fut]
+            record, tile_metrics = fut.result()
+            records_by_idx[idx] = record
+            metrics_by_idx[idx] = tile_metrics
+            written_count += 1
+            if written_count == total_tiles or (written_count - last_write_log) >= write_log_step:
+                write_elapsed = max(time.perf_counter() - t_write_start, 1e-6)
+                print(
+                    f"[write {written_count}/{total_tiles} | elapsed {write_elapsed:.1f}s]",
+                    flush=True,
+                )
+                last_write_log = written_count
 
-        _atomic_npy_save(h_257.astype("<f4", copy=False), tile_out / "h_mcvt_pred.npy")
-        _atomic_npy_save(n_257.astype("<f4", copy=False), tile_out / "n_mcnr_pred.npy")
-        _atomic_npy_save(outer_17.astype("<i2", copy=False), tile_out / "wdl_outer_17.npy")
-        _atomic_npy_save(inner_16.astype("<i2", copy=False), tile_out / "wdl_inner_16.npy")
-        _atomic_png_save(albedo_images[idx], tile_out / "a_albedo_pred.png")
-        _atomic_png_save(_rgb_float_to_pil(rgb_cache_for_preview[idx]), tile_out / "i_input.png")
-
-        atomic_json_save(
-            {
-                "map": tile.map_name,
-                "tile_x": tile.tile_x,
-                "tile_y": tile.tile_y,
-                "stage": "stage3c",
-                "halo_px": halo,
-                "has_wdl": has_wdl_flags[idx],
-                "has_donor": donor_coverages[idx] > 0.0,
-                "donor_coverage": donor_coverages[idx],
-                "source_input": str(tile.input_path),
-            },
-            tile_out / "meta.json",
-        )
-
-        tile_metrics: dict[str, float] | None = None
-        gt_height: np.ndarray | None = None
-        if tile.gt_height_path is not None and tile.gt_height_path.is_file():
-            loaded_gt = np.load(tile.gt_height_path).astype(np.float32, copy=False)
-            if loaded_gt.shape == (257, 257):
-                gt_height = loaded_gt
-                tile_metrics = evaluate_height_recovery(h_257, gt_height)
-                gt_metrics_list.append(tile_metrics)
-
-        if preview_limit > 0 and idx < preview_limit:
-            save_height_preview(
-                input_rgb_hw3=rgb_cache_for_preview[idx],
-                gt_height_257=gt_height,
-                pred_height_257=h_257,
-                out_path=tile_out / "height_preview.png",
-            )
-
-        per_tile_records.append(
-            {
-                "tile_id": tile.tile_id,
-                "map": tile.map_name,
-                "tile_x": tile.tile_x,
-                "tile_y": tile.tile_y,
-                "output_dir": str(tile_out),
-                "has_wdl": has_wdl_flags[idx],
-                "has_donor": donor_coverages[idx] > 0.0,
-                "donor_coverage": donor_coverages[idx],
-                "metrics": tile_metrics,
-            }
-        )
+    per_tile_records: list[dict[str, Any]] = [r for r in records_by_idx if r is not None]
+    gt_metrics_list: list[dict[str, float]] = [m for m in metrics_by_idx if m is not None]
 
     donor_tile_count = sum(1 for cov in donor_coverages if cov > 0.0)
     mean_donor_coverage = float(np.mean(donor_coverages)) if donor_coverages else 0.0
@@ -726,7 +878,7 @@ def run_stage3c_inference(
         "halo_px": halo,
         "stitched": bool(stitch),
         "seam_feathered": bool(stitch and seam_feather),
-        "tile_count": len(selected),
+        "tile_count": total_tiles,
         "donor_tile_count": donor_tile_count,
         "mean_donor_coverage": mean_donor_coverage,
         "gt_tile_count": len(gt_metrics_list),
@@ -735,10 +887,13 @@ def run_stage3c_inference(
     }
     summary_path = dest_root / "stage3c_infer_summary.json"
     atomic_json_save(summary, summary_path)
+    total_elapsed = time.perf_counter() - t_total_start
     print(
-        f"[stage3c-infer] Wrote {len(selected)} tile(s) "
-        f"(donor_tiles={donor_tile_count}/{len(selected)}, "
-        f"mean_donor_coverage={mean_donor_coverage:.1%}) -> {summary_path}"
+        f"[stage3c-infer] Wrote {total_tiles} tile(s) "
+        f"(donor_tiles={donor_tile_count}/{total_tiles}, "
+        f"mean_donor_coverage={mean_donor_coverage:.1%}, "
+        f"total={total_elapsed:.1f}s) -> {summary_path}",
+        flush=True,
     )
     return summary
 
@@ -772,7 +927,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=64,
         help="8-neighbor overlap halo in pixels (multiple of 16 in [0, 128], default: 64).",
     )
-    parser.add_argument("--batch-size", type=int, default=4, help="Inference batch size (default: 4).")
+    parser.add_argument("--batch-size", type=int, default=16, help="Inference batch size (default: 16).")
+    parser.add_argument(
+        "--io-workers",
+        type=int,
+        default=8,
+        help="Worker threads for parallel halo assembly prefetch and disk writes (default: 8, clamped >= 1).",
+    )
     parser.add_argument(
         "--device",
         choices=("auto", "cuda", "cpu"),
@@ -830,6 +991,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         map_name=args.map_name,
         halo=args.halo,
         batch_size=args.batch_size,
+        io_workers=max(1, args.io_workers),
         device=args.device,
         amp_mode=args.amp,
         no_amp=args.no_amp,

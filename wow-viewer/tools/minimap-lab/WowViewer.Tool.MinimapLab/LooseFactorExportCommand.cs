@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
@@ -145,8 +147,10 @@ public static class LooseFactorExportCommand
         string mapOutDir = Path.Combine(fullOutDir, mapName);
         Directory.CreateDirectory(mapOutDir);
 
-        TextWriter logOut = output ?? Console.Out;
-        TextWriter logErr = error ?? Console.Error;
+        TextWriter rawLogOut = output ?? Console.Out;
+        TextWriter rawLogErr = error ?? Console.Error;
+        TextWriter logOut = ReferenceEquals(rawLogOut, TextWriter.Null) ? rawLogOut : TextWriter.Synchronized(rawLogOut);
+        TextWriter logErr = ReferenceEquals(rawLogErr, TextWriter.Null) ? rawLogErr : TextWriter.Synchronized(rawLogErr);
 
         Dictionary<(int TileX, int TileY), string> rootAdtPaths = ScanRootAdts(fullMapDir, mapName);
         WdlSummary? wdl = TryLoadWdl(fullMapDir, mapName, logErr);
@@ -195,6 +199,8 @@ public static class LooseFactorExportCommand
             ? new DonorSessionPool(logErr)
             : null;
 
+        Stopwatch exportSw = Stopwatch.StartNew();
+
         try
         {
             Func<DonorCandidateMatch, float[,]?> resolvedWholeLoader = wholeTileLoader
@@ -202,259 +208,265 @@ public static class LooseFactorExportCommand
             Func<DonorChunkCandidateMatch, float[,]?> resolvedChunkLoader = chunkPatchLoader
                 ?? (match => LoadChunkDonorFromSession(donorSessions!, match, logErr));
 
-            foreach ((int tx, int ty) coord in orderedCoords)
-            {
-                string tileOutDir = Path.Combine(mapOutDir, $"{coord.tx:D2}_{coord.ty:D2}");
-                string metaPath = Path.Combine(tileOutDir, "meta.json");
-
-                bool hasAdtFile = rootAdtPaths.TryGetValue(coord, out string? adtPath);
-                if (options.RequireRealAdt && !hasAdtFile)
+            Parallel.ForEach(
+                orderedCoords,
+                new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
+                coord =>
                 {
-                    skippedNoAdt++;
-                    continue;
-                }
+                    string tileOutDir = Path.Combine(mapOutDir, $"{coord.TileX:D2}_{coord.TileY:D2}");
+                    string metaPath = Path.Combine(tileOutDir, "meta.json");
 
-                if (options.SkipExisting && File.Exists(metaPath))
-                {
-                    skippedExisting++;
-                    continue;
-                }
-
-                // 1. Validate and read real root ADT (skipping 0-byte stubs or ADTs with < 256 MCNK chunks).
-                LkAdtData? realAdt = null;
-                if (hasAdtFile && adtPath is not null)
-                    realAdt = TryReadValidRootAdt(adtPath, coord.tx, coord.ty, logErr);
-
-                if (options.RequireRealAdt && realAdt is null)
-                {
-                    skippedNoAdt++;
-                    continue;
-                }
-
-                // 2. Load minimap PNG (optional when RequireMinimap == false).
-                minimapPaths.TryGetValue(coord, out string? minimapPath);
-                if (minimapPath is null && options.RequireMinimap)
-                {
-                    skippedNoMinimap++;
-                    continue;
-                }
-
-                Image<Rgb24>? minimapImage = null;
-                try
-                {
-                    if (minimapPath is not null)
+                    bool hasAdtFile = rootAdtPaths.TryGetValue(coord, out string? adtPath);
+                    if (options.RequireRealAdt && !hasAdtFile)
                     {
-                        minimapImage = TryLoadMinimap256(minimapPath, logErr);
-                        if (minimapImage is null && options.RequireMinimap)
-                        {
-                            skippedNoMinimap++;
-                            continue;
-                        }
+                        Interlocked.Increment(ref skippedNoAdt);
+                        return;
                     }
 
-                    if (minimapImage is not null && options.SkipWhiteplates && IsWhiteplate(minimapImage))
+                    if (options.SkipExisting && File.Exists(metaPath))
                     {
-                        skippedWhiteplate++;
-                        continue;
+                        Interlocked.Increment(ref skippedExisting);
+                        return;
                     }
 
-                    // 3. Decode real ADT heightmap and normals.
-                    float[,]? height257 = null;
-                    float[,,]? normals257 = null;
-                    float? heightMin = null;
-                    float? heightMax = null;
+                    // 1. Validate and read real root ADT (skipping 0-byte stubs or ADTs with < 256 MCNK chunks).
+                    LkAdtData? realAdt = null;
+                    if (hasAdtFile && adtPath is not null)
+                        realAdt = TryReadValidRootAdt(adtPath, coord.TileX, coord.TileY, logErr);
 
-                    if (realAdt is not null)
+                    if (options.RequireRealAdt && realAdt is null)
                     {
-                        height257 = AssembleDenseAdtHeight257(realAdt, out float adtMin, out float adtMax);
-                        if (!float.IsFinite(adtMin) || !float.IsFinite(adtMax))
+                        Interlocked.Increment(ref skippedNoAdt);
+                        return;
+                    }
+
+                    // 2. Load minimap PNG (optional when RequireMinimap == false).
+                    minimapPaths.TryGetValue(coord, out string? minimapPath);
+                    if (minimapPath is null && options.RequireMinimap)
+                    {
+                        Interlocked.Increment(ref skippedNoMinimap);
+                        return;
+                    }
+
+                    Image<Rgb24>? minimapImage = null;
+                    try
+                    {
+                        if (minimapPath is not null)
                         {
-                            if (options.RequireRealAdt)
+                            minimapImage = TryLoadMinimap256(minimapPath, logErr);
+                            if (minimapImage is null && options.RequireMinimap)
                             {
-                                skippedNoAdt++;
-                                continue;
+                                Interlocked.Increment(ref skippedNoMinimap);
+                                return;
                             }
-
-                            realAdt = null;
-                            height257 = null;
                         }
-                        else
+
+                        if (minimapImage is not null && options.SkipWhiteplates && IsWhiteplate(minimapImage))
                         {
-                            if (options.RequireRealAdt && options.SkipFlatAdts && (adtMax - adtMin) < options.MinHeightRangeYd)
+                            Interlocked.Increment(ref skippedWhiteplate);
+                            return;
+                        }
+
+                        // 3. Decode real ADT heightmap and normals.
+                        float[,]? height257 = null;
+                        float[,,]? normals257 = null;
+                        float? heightMin = null;
+                        float? heightMax = null;
+
+                        if (realAdt is not null)
+                        {
+                            height257 = AssembleDenseAdtHeight257(realAdt, out float adtMin, out float adtMax);
+                            if (!float.IsFinite(adtMin) || !float.IsFinite(adtMax))
                             {
-                                skippedFlat++;
-                                continue;
-                            }
+                                if (options.RequireRealAdt)
+                                {
+                                    Interlocked.Increment(ref skippedNoAdt);
+                                    return;
+                                }
 
-                            normals257 = AssembleDenseAdtNormals257(realAdt);
-                            heightMin = adtMin;
-                            heightMax = adtMax;
-                        }
-                    }
-
-                    // 4. Expand WDL heightmap (257x257) if present for this tile.
-                    float[,]? wdl257 = null;
-                    if (wdl is not null && wdl.TryGetTile(coord.tx, coord.ty, out WdlTileSummary? wdlTile) && wdlTile is not null)
-                    {
-                        wdl257 = ExpandWdl257(wdlTile, out float wdlMin, out float wdlMax);
-                        if (!heightMin.HasValue && float.IsFinite(wdlMin) && float.IsFinite(wdlMax))
-                        {
-                            heightMin = wdlMin;
-                            heightMax = wdlMax;
-                        }
-                    }
-
-                    // 5. Build PM4 MPRR 256x256x4 masks if PM4 MPRR exists for this tile.
-                    float[,,]? mprrMasks256 = null;
-                    bool hasPm4Liquid = false;
-                    if (pm4Paths.TryGetValue(coord, out string? pm4Path))
-                    {
-                        MprrTerrainGrid? mprrGrid = TryLoadMprrGrid(pm4Path, logErr);
-                        if (mprrGrid is not null)
-                            mprrMasks256 = DownsampleMprrMasks256(mprrGrid, out hasPm4Liquid);
-                    }
-
-                    // 6. Rasterize WL* liquid surface height (256x256, NaN where uncovered) if present for this tile.
-                    float[,]? wlMask256 = null;
-                    float[,]? wlHeight256 = null;
-                    bool hasWl = false;
-                    if (wlBuckets.TryGetValue(coord, out List<WlFileDocument>? wlDocs) && wlDocs.Count > 0)
-                    {
-                        if (WlLiquidRasterizer.TryRasterize(
-                                wlDocs,
-                                coord.tx,
-                                coord.ty,
-                                out float[,]? rawMask,
-                                out float[,]? rawHeights,
-                                out _,
-                                resolution: TileImageSize)
-                            && rawMask is not null
-                            && rawHeights is not null)
-                        {
-                            wlHeight256 = BuildWlHeightGrid256(rawMask, rawHeights, out int coveredCount);
-                            if (coveredCount > 0)
-                            {
-                                wlMask256 = rawMask;
-                                hasWl = true;
+                                realAdt = null;
+                                height257 = null;
                             }
                             else
                             {
-                                wlHeight256 = null;
+                                if (options.RequireRealAdt && options.SkipFlatAdts && (adtMax - adtMin) < options.MinHeightRangeYd)
+                                {
+                                    Interlocked.Increment(ref skippedFlat);
+                                    return;
+                                }
+
+                                normals257 = AssembleDenseAdtNormals257(realAdt);
+                                heightMin = adtMin;
+                                heightMax = adtMax;
                             }
                         }
+
+                        // 4. Expand WDL heightmap (257x257) if present for this tile.
+                        float[,]? wdl257 = null;
+                        if (wdl is not null && wdl.TryGetTile(coord.TileX, coord.TileY, out WdlTileSummary? wdlTile) && wdlTile is not null)
+                        {
+                            wdl257 = ExpandWdl257(wdlTile, out float wdlMin, out float wdlMax);
+                            if (!heightMin.HasValue && float.IsFinite(wdlMin) && float.IsFinite(wdlMax))
+                            {
+                                heightMin = wdlMin;
+                                heightMax = wdlMax;
+                            }
+                        }
+
+                        // 5. Build PM4 MPRR 256x256x4 masks if PM4 MPRR exists for this tile.
+                        float[,,]? mprrMasks256 = null;
+                        bool hasPm4Liquid = false;
+                        if (pm4Paths.TryGetValue(coord, out string? pm4Path))
+                        {
+                            MprrTerrainGrid? mprrGrid = TryLoadMprrGrid(pm4Path, logErr);
+                            if (mprrGrid is not null)
+                                mprrMasks256 = DownsampleMprrMasks256(mprrGrid, out hasPm4Liquid);
+                        }
+
+                        // 6. Rasterize WL* liquid surface height (256x256, NaN where uncovered) if present for this tile.
+                        float[,]? wlMask256 = null;
+                        float[,]? wlHeight256 = null;
+                        bool hasWl = false;
+                        if (wlBuckets.TryGetValue(coord, out List<WlFileDocument>? wlDocs) && wlDocs.Count > 0)
+                        {
+                            if (WlLiquidRasterizer.TryRasterize(
+                                    wlDocs,
+                                    coord.TileX,
+                                    coord.TileY,
+                                    out float[,]? rawMask,
+                                    out float[,]? rawHeights,
+                                    out _,
+                                    resolution: TileImageSize)
+                                && rawMask is not null
+                                && rawHeights is not null)
+                            {
+                                wlHeight256 = BuildWlHeightGrid256(rawMask, rawHeights, out int coveredCount);
+                                if (coveredCount > 0)
+                                {
+                                    wlMask256 = rawMask;
+                                    hasWl = true;
+                                }
+                                else
+                                {
+                                    wlHeight256 = null;
+                                }
+                            }
+                        }
+
+                        // 7. Bake matched Blizzard donor terrain height + confidence mask if present for this tile.
+                        DonorGuideTileData? donorGuide = null;
+                        if (donorRowsByTile.TryGetValue(coord, out TargetDonorMatchRow? donorRow))
+                        {
+                            donorGuide = BuildDonorGuideForTile(
+                                donorRow,
+                                wdl257,
+                                wlHeight256,
+                                options.DonorMinScore,
+                                options.DonorVerbatimScore,
+                                resolvedWholeLoader,
+                                resolvedChunkLoader);
+                        }
+
+                        bool hasRealAdt = realAdt is not null && height257 is not null && normals257 is not null;
+                        bool hasWdl = wdl257 is not null;
+                        bool hasMprr = mprrMasks256 is not null;
+                        bool hasRealMinimap = minimapImage is not null;
+                        bool hasDonor = donorGuide is not null;
+
+                        // In inference mode without any remaining valid asset (e.g. only a 0-byte stub ADT existed), skip empty folder.
+                        if (!hasRealAdt && !hasRealMinimap && !hasWdl && !hasMprr && !hasWl && !hasDonor)
+                        {
+                            Interlocked.Increment(ref skippedNoAdt);
+                            return;
+                        }
+
+                        // 8. Write tile factor pack files.
+                        Directory.CreateDirectory(tileOutDir);
+
+                        if (hasRealMinimap && minimapImage is not null)
+                            minimapImage.SaveAsPng(Path.Combine(tileOutDir, "i_real.png"));
+
+                        if (hasRealAdt && height257 is not null && normals257 is not null)
+                        {
+                            NpyWriter.Write(Path.Combine(tileOutDir, "h_mcvt.npy"), height257);
+                            NpyWriter.Write(Path.Combine(tileOutDir, "n_mcnr.npy"), normals257);
+                        }
+
+                        if (hasWdl && wdl257 is not null)
+                        {
+                            NpyWriter.Write(Path.Combine(tileOutDir, "h_wdl_257.npy"), wdl257);
+                            Interlocked.Increment(ref tilesWithWdl);
+                        }
+
+                        if (hasMprr && mprrMasks256 is not null)
+                        {
+                            NpyWriter.Write(Path.Combine(tileOutDir, "mprr_masks_256.npy"), mprrMasks256);
+                            Interlocked.Increment(ref tilesWithMprr);
+                        }
+
+                        if (hasWl && wlHeight256 is not null)
+                        {
+                            NpyWriter.Write(Path.Combine(tileOutDir, "wl_height_256.npy"), wlHeight256);
+                            Interlocked.Increment(ref tilesWithWl);
+                        }
+
+                        if (hasDonor && donorGuide is not null)
+                        {
+                            NpyWriter.Write(Path.Combine(tileOutDir, "donor_height_257.npy"), donorGuide.DonorHeight257);
+                            NpyWriter.Write(Path.Combine(tileOutDir, "donor_mask_256.npy"), donorGuide.DonorMask256);
+                            Interlocked.Increment(ref tilesWithDonor);
+                        }
+
+                        if (hasWl || hasPm4Liquid)
+                        {
+                            using Image<L8> waterMask = BuildCombinedWaterMask256(mprrMasks256, wlMask256);
+                            waterMask.SaveAsPng(Path.Combine(tileOutDir, "m_water.png"));
+                        }
+
+                        var meta = new
+                        {
+                            map = mapName,
+                            tile_x = coord.TileX,
+                            tile_y = coord.TileY,
+                            has_real_adt = hasRealAdt,
+                            has_wdl = hasWdl,
+                            has_mprr = hasMprr,
+                            has_wl = hasWl,
+                            has_real_minimap = hasRealMinimap,
+                            has_donor = hasDonor,
+                            donor_coverage = hasDonor ? donorGuide!.Coverage : 0f,
+                            donor_best_score = hasDonor ? donorGuide!.BestScore : 0f,
+                            height_min = heightMin,
+                            height_max = heightMax,
+                            source_adt = hasRealAdt ? adtPath : null,
+                            source_minimap = hasRealMinimap ? minimapPath : null,
+                        };
+
+                        File.WriteAllText(metaPath, JsonSerializer.Serialize(meta, JsonOptions));
+                        int done = Interlocked.Increment(ref exportedTiles);
+
+                        if (done % 100 == 0)
+                        {
+                            double elapsedSec = Math.Max(1e-3, exportSw.Elapsed.TotalSeconds);
+                            double rate = done / elapsedSec;
+                            logOut.WriteLine(
+                                $"  exported {done} tiles ({rate:F1} tiles/s | elapsed {elapsedSec:F1}s | wdl={Volatile.Read(ref tilesWithWdl)}, mprr={Volatile.Read(ref tilesWithMprr)}, wl={Volatile.Read(ref tilesWithWl)}, donor={Volatile.Read(ref tilesWithDonor)})...");
+                        }
                     }
-
-                    // 7. Bake matched Blizzard donor terrain height + confidence mask if present for this tile.
-                    DonorGuideTileData? donorGuide = null;
-                    if (donorRowsByTile.TryGetValue(coord, out TargetDonorMatchRow? donorRow))
+                    finally
                     {
-                        donorGuide = BuildDonorGuideForTile(
-                            donorRow,
-                            wdl257,
-                            wlHeight256,
-                            options.DonorMinScore,
-                            options.DonorVerbatimScore,
-                            resolvedWholeLoader,
-                            resolvedChunkLoader);
+                        minimapImage?.Dispose();
                     }
-
-                    bool hasRealAdt = realAdt is not null && height257 is not null && normals257 is not null;
-                    bool hasWdl = wdl257 is not null;
-                    bool hasMprr = mprrMasks256 is not null;
-                    bool hasRealMinimap = minimapImage is not null;
-                    bool hasDonor = donorGuide is not null;
-
-                    // In inference mode without any remaining valid asset (e.g. only a 0-byte stub ADT existed), skip empty folder.
-                    if (!hasRealAdt && !hasRealMinimap && !hasWdl && !hasMprr && !hasWl && !hasDonor)
-                    {
-                        skippedNoAdt++;
-                        continue;
-                    }
-
-                    // 8. Write tile factor pack files.
-                    Directory.CreateDirectory(tileOutDir);
-
-                    if (hasRealMinimap && minimapImage is not null)
-                        minimapImage.SaveAsPng(Path.Combine(tileOutDir, "i_real.png"));
-
-                    if (hasRealAdt && height257 is not null && normals257 is not null)
-                    {
-                        NpyWriter.Write(Path.Combine(tileOutDir, "h_mcvt.npy"), height257);
-                        NpyWriter.Write(Path.Combine(tileOutDir, "n_mcnr.npy"), normals257);
-                    }
-
-                    if (hasWdl && wdl257 is not null)
-                    {
-                        NpyWriter.Write(Path.Combine(tileOutDir, "h_wdl_257.npy"), wdl257);
-                        tilesWithWdl++;
-                    }
-
-                    if (hasMprr && mprrMasks256 is not null)
-                    {
-                        NpyWriter.Write(Path.Combine(tileOutDir, "mprr_masks_256.npy"), mprrMasks256);
-                        tilesWithMprr++;
-                    }
-
-                    if (hasWl && wlHeight256 is not null)
-                    {
-                        NpyWriter.Write(Path.Combine(tileOutDir, "wl_height_256.npy"), wlHeight256);
-                        tilesWithWl++;
-                    }
-
-                    if (hasDonor && donorGuide is not null)
-                    {
-                        NpyWriter.Write(Path.Combine(tileOutDir, "donor_height_257.npy"), donorGuide.DonorHeight257);
-                        NpyWriter.Write(Path.Combine(tileOutDir, "donor_mask_256.npy"), donorGuide.DonorMask256);
-                        tilesWithDonor++;
-                    }
-
-                    if (hasWl || hasPm4Liquid)
-                    {
-                        using Image<L8> waterMask = BuildCombinedWaterMask256(mprrMasks256, wlMask256);
-                        waterMask.SaveAsPng(Path.Combine(tileOutDir, "m_water.png"));
-                    }
-
-                    var meta = new
-                    {
-                        map = mapName,
-                        tile_x = coord.tx,
-                        tile_y = coord.ty,
-                        has_real_adt = hasRealAdt,
-                        has_wdl = hasWdl,
-                        has_mprr = hasMprr,
-                        has_wl = hasWl,
-                        has_real_minimap = hasRealMinimap,
-                        has_donor = hasDonor,
-                        donor_coverage = hasDonor ? donorGuide!.Coverage : 0f,
-                        donor_best_score = hasDonor ? donorGuide!.BestScore : 0f,
-                        height_min = heightMin,
-                        height_max = heightMax,
-                        source_adt = hasRealAdt ? adtPath : null,
-                        source_minimap = hasRealMinimap ? minimapPath : null,
-                    };
-
-                    File.WriteAllText(metaPath, JsonSerializer.Serialize(meta, JsonOptions));
-                    exportedTiles++;
-
-                    if (exportedTiles % 100 == 0)
-                    {
-                        logOut.WriteLine(
-                            $"  exported {exportedTiles} tiles (wdl={tilesWithWdl}, mprr={tilesWithMprr}, wl={tilesWithWl}, donor={tilesWithDonor})...");
-                    }
-                }
-                finally
-                {
-                    minimapImage?.Dispose();
-                }
-            }
+                });
         }
         finally
         {
             donorSessions?.Dispose();
         }
 
+        double totalSec = Math.Max(1e-3, exportSw.Elapsed.TotalSeconds);
         logOut.WriteLine(
-            $"LooseFactorExport complete [{mapName}]: exported={exportedTiles}, skippedExisting={skippedExisting}, skippedNoAdt={skippedNoAdt}, skippedNoMinimap={skippedNoMinimap}, skippedWhiteplate={skippedWhiteplate}, skippedFlat={skippedFlat}, wdl={tilesWithWdl}, mprr={tilesWithMprr}, wl={tilesWithWl}, donor={tilesWithDonor}, out={fullOutDir}");
+            $"LooseFactorExport complete [{mapName}]: exported={exportedTiles} in {totalSec:F1}s ({exportedTiles / totalSec:F1} tiles/s), skippedExisting={skippedExisting}, skippedNoAdt={skippedNoAdt}, skippedNoMinimap={skippedNoMinimap}, skippedWhiteplate={skippedWhiteplate}, skippedFlat={skippedFlat}, wdl={tilesWithWdl}, mprr={tilesWithMprr}, wl={tilesWithWl}, donor={tilesWithDonor}, out={fullOutDir}");
 
         return new LooseFactorExportResult(
             OutputDir: fullOutDir,
@@ -947,7 +959,8 @@ public static class LooseFactorExportCommand
 
     private sealed class DonorSessionPool : IDisposable
     {
-        private readonly Dictionary<string, ViewerClientSession?> _sessions = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, ViewerClientSession?> _sessions = new(StringComparer.OrdinalIgnoreCase);
+        private readonly object _createLock = new();
         private readonly TextWriter _logErr;
 
         public DonorSessionPool(TextWriter logErr)
@@ -964,24 +977,30 @@ public static class LooseFactorExportCommand
             if (_sessions.TryGetValue(key, out ViewerClientSession? existing))
                 return existing;
 
-            if (!Directory.Exists(key))
+            lock (_createLock)
             {
-                _logErr.WriteLine($"Warning: donor client root '{key}' does not exist; skipping its donor matches.");
-                _sessions[key] = null;
-                return null;
-            }
+                if (_sessions.TryGetValue(key, out existing))
+                    return existing;
 
-            try
-            {
-                ViewerClientSession opened = new(key);
-                _sessions[key] = opened;
-                return opened;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
-            {
-                _logErr.WriteLine($"Warning: failed to open donor client root '{key}': {ex.Message}");
-                _sessions[key] = null;
-                return null;
+                if (!Directory.Exists(key))
+                {
+                    _logErr.WriteLine($"Warning: donor client root '{key}' does not exist; skipping its donor matches.");
+                    _sessions[key] = null;
+                    return null;
+                }
+
+                try
+                {
+                    ViewerClientSession opened = new(key);
+                    _sessions[key] = opened;
+                    return opened;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+                {
+                    _logErr.WriteLine($"Warning: failed to open donor client root '{key}': {ex.Message}");
+                    _sessions[key] = null;
+                    return null;
+                }
             }
         }
 

@@ -871,3 +871,87 @@ def test_donor_seam_loss_and_wdl_less_donor_inference(tmp_path: Path) -> None:
     h0_pred = np.load(out_dir / "development" / "30_40" / "h_mcvt_pred.npy")
     assert np.all(np.isfinite(h0_pred))
     assert float(np.mean(h0_pred)) > 300.0
+
+
+def test_stage3c_infer_parallel_prefetch_and_disk_write_parity(tmp_path: Path) -> None:
+    parser = stage3c_infer.build_parser()
+    parsed = parser.parse_args(["--ckpt", "m.pt", "--out", "o", "--guide-pack-dir", "g"])
+    assert parsed.batch_size == 16
+    assert parsed.io_workers == 8
+
+    guide_root = tmp_path / "guide_parallel"
+    for idx, tx in enumerate((20, 21, 22)):
+        _write_stage3c_synthetic_tile(
+            guide_root,
+            "development",
+            tx,
+            30,
+            seed=70 + idx,
+            include_wdl_and_mprr=True,
+            height_offset=100.0 + 4.0 * idx,
+        )
+
+    ckpt_path = tmp_path / "stage3c_parallel_tiny.pt"
+    torch.manual_seed(1234)
+    model_cfg = TerrainRefinerConfig(in_channels=13, base_channels=8, levels=2)
+    model = TerrainRefinerUNet(model_cfg)
+    torch.save(
+        {
+            "stage": "stage3c",
+            "config": {
+                "in_channels": 13,
+                "base_channels": 8,
+                "levels": 2,
+                "height_norm_yards": 100.0,
+                "max_inner_dev_yards": 6.0,
+            },
+            "model_state": model.state_dict(),
+            "ema_state": model.state_dict(),
+        },
+        ckpt_path,
+    )
+
+    out_serial = tmp_path / "pred_serial"
+    out_parallel = tmp_path / "pred_parallel"
+
+    # Use batch_size=2 across 3 tiles so multi-batch prefetching executes in both modes.
+    s_serial = stage3c_infer.run_stage3c_inference(
+        ckpt_path=ckpt_path,
+        out_dir=out_serial,
+        guide_pack_dir=guide_root,
+        halo=32,
+        batch_size=2,
+        io_workers=0,  # clamps cleanly to 1
+        device="cpu",
+        no_amp=True,
+        stitch=True,
+        seam_feather=True,
+    )
+    s_parallel = stage3c_infer.run_stage3c_inference(
+        ckpt_path=ckpt_path,
+        out_dir=out_parallel,
+        guide_pack_dir=guide_root,
+        halo=32,
+        batch_size=2,
+        io_workers=4,
+        device="cpu",
+        no_amp=True,
+        stitch=True,
+        seam_feather=True,
+    )
+
+    assert [t["tile_id"] for t in s_serial["tiles"]] == [
+        "development/20_30",
+        "development/21_30",
+        "development/22_30",
+    ]
+    assert [t["tile_id"] for t in s_parallel["tiles"]] == [t["tile_id"] for t in s_serial["tiles"]]
+    assert s_parallel["aggregate_metrics"] == s_serial["aggregate_metrics"]
+
+    for tx in (20, 21, 22):
+        sub = Path("development") / f"{tx:02d}_30"
+        for fname in ("h_mcvt_pred.npy", "n_mcnr_pred.npy", "wdl_outer_17.npy", "wdl_inner_16.npy"):
+            a = np.load(out_serial / sub / fname)
+            b = np.load(out_parallel / sub / fname)
+            assert np.array_equal(a, b), f"Mismatch in {sub / fname}"
+

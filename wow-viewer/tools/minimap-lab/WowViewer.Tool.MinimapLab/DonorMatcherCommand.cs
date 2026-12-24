@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
@@ -128,17 +129,9 @@ public static partial class DonorMatcherCommand
     private const int MaxChunkStart = TerrainVertexLattice.ChunksPerAxis - ChunkPatchSizeChunks;
     private const float FlatTargetHeightStd = 2.0f;
     private const float FlatTargetMinimapStd = 4.0f;
-    private const float FlatChunkHeightStd = 2.0f;
-    private const float FlatChunkVisualStd = 5.0f;
-    private const float ChunkHeightOnlyMinCorr = 0.88f;
-    private const float Chunk2HeightOnlyMinCorr = 0.93f;
-    private const float Chunk2HeightOnlyMinStd = 4.0f;
-    private const float Chunk2VisualHeightMinHeightCorr = 0.50f;
-    private const float Chunk2VisualHeightMinVisualCorr = 0.35f;
-    private const float Chunk2VisualOnlyMinCorr = 0.85f;
-    private const float MinVectorNorm = 1e-4f;
-    private const float MinZScale = 0.5f;
-    private const float MaxZScale = 2.0f;
+    private const float MinVectorNorm = DonorChunkMatcherKernel.MinVectorNorm;
+    private const float MinZScale = DonorChunkMatcherKernel.MinZScale;
+    private const float MaxZScale = DonorChunkMatcherKernel.MaxZScale;
 
     public static DonorMatchGranularity ParseGranularity(string? raw)
     {
@@ -207,7 +200,7 @@ public static partial class DonorMatcherCommand
         List<TargetTileSignals> targets = LoadTargetSignals(options, mapName, logOut, logErr);
         logOut.WriteLine($"Target tiles collected for '{mapName}': {targets.Count} tile(s).");
 
-        DonorMatchManifest manifest = MatchInMemory(
+        DonorMatchManifest manifest = MatchInMemoryInternal(
             mapName,
             donorPool,
             targets,
@@ -215,7 +208,8 @@ public static partial class DonorMatcherCommand
             options.MinCombinedScore,
             options.AllowD4Rotations,
             options.Granularity,
-            options.ChunkStride);
+            options.ChunkStride,
+            logOut);
 
         if (!string.IsNullOrWhiteSpace(options.OutputManifestPath))
         {
@@ -240,7 +234,28 @@ public static partial class DonorMatcherCommand
         float minCombinedScore = 0.72f,
         bool allowD4Rotations = true,
         DonorMatchGranularity granularity = DonorMatchGranularity.Both,
-        int chunkStride = 4)
+        int chunkStride = 4) =>
+        MatchInMemoryInternal(
+            targetMap,
+            donorPool,
+            targets,
+            topK,
+            minCombinedScore,
+            allowD4Rotations,
+            granularity,
+            chunkStride,
+            logOut: null);
+
+    private static DonorMatchManifest MatchInMemoryInternal(
+        string targetMap,
+        IReadOnlyList<DonorTileDescriptor> donorPool,
+        IReadOnlyList<TargetTileSignals> targets,
+        int topK,
+        float minCombinedScore,
+        bool allowD4Rotations,
+        DonorMatchGranularity granularity,
+        int chunkStride,
+        TextWriter? logOut)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(targetMap);
         ArgumentNullException.ThrowIfNull(donorPool);
@@ -260,9 +275,29 @@ public static partial class DonorMatcherCommand
         if (granularity is DonorMatchGranularity.Tile or DonorMatchGranularity.Both or DonorMatchGranularity.Multi)
         {
             PreparedDonor[] preparedDonors = PrepareDonors(donorPool, transforms);
-            Parallel.For(0, orderedTargets.Count, i =>
+            Stopwatch tileSw = Stopwatch.StartNew();
+            object logLock = new();
+            int completed = 0;
+            int totalTargets = orderedTargets.Count;
+
+            Parallel.For(0, totalTargets, i =>
             {
                 tileRows[i] = MatchSingleTarget(orderedTargets[i], preparedDonors, transforms, topK, minCombinedScore);
+
+                int done = Interlocked.Increment(ref completed);
+                if (logOut is not null && (done % 100 == 0 || done == totalTargets))
+                {
+                    double elapsedSec = Math.Max(1e-3, tileSw.Elapsed.TotalSeconds);
+                    double rate = done / elapsedSec;
+                    string etaSuffix = done < totalTargets && rate > 1e-6
+                        ? $" | eta {(totalTargets - done) / rate:F1}s"
+                        : string.Empty;
+                    lock (logLock)
+                    {
+                        logOut.WriteLine(
+                            $"  [tile {done}/{totalTargets} | {rate:F1} tiles/s | elapsed {elapsedSec:F1}s{etaSuffix}]");
+                    }
+                }
             });
         }
 
@@ -286,7 +321,8 @@ public static partial class DonorMatcherCommand
                     allowD4Rotations,
                     chunkStride,
                     ChunkPatchSizeChunks,
-                    excludeChunk4ByTile: null);
+                    excludeChunk4ByTile: null,
+                    logOut: logOut);
             }
         }
 
@@ -338,7 +374,8 @@ public static partial class DonorMatcherCommand
                     allowD4Rotations,
                     chunkStride,
                     FineChunkPatchSizeChunks,
-                    excludeChunk4ByTile);
+                    excludeChunk4ByTile,
+                    logOut: logOut);
             }
         }
 
@@ -438,7 +475,8 @@ public static partial class DonorMatcherCommand
         bool allowD4Rotations,
         int chunkStride,
         int sizeChunks,
-        IReadOnlyDictionary<(int TileX, int TileY), HashSet<(int ChunkX, int ChunkY)>>? excludeChunk4ByTile)
+        IReadOnlyDictionary<(int TileX, int TileY), HashSet<(int ChunkX, int ChunkY)>>? excludeChunk4ByTile,
+        TextWriter? logOut = null)
     {
         ArgumentNullException.ThrowIfNull(donorPool);
         ArgumentNullException.ThrowIfNull(targets);
@@ -448,52 +486,17 @@ public static partial class DonorMatcherCommand
             throw new ArgumentOutOfRangeException(nameof(sizeChunks), $"sizeChunks must be {ChunkPatchSizeChunks} or {FineChunkPatchSizeChunks}, got {sizeChunks}.");
         ValidateChunkStride(chunkStride);
 
-        Dictionary<(int TileX, int TileY), IReadOnlyList<TargetChunkPatchMatchRow>> result = new();
-        if (donorPool.Count == 0 || targets.Count == 0)
-            return result;
-
         DonorDihedralTransform[] transforms = allowD4Rotations ? AllD4Transforms : IdentityOnlyTransforms;
-        DonorDihedralTransform[] inverseTransforms = new DonorDihedralTransform[transforms.Length];
-        for (int i = 0; i < transforms.Length; i++)
-            inverseTransforms[i] = DonorClientIndex.GetInverseTransform(transforms[i]);
-
-        PreparedDonorChunk[] preparedChunks = PrepareDonorChunks(donorPool, chunkStride, sizeChunks);
-        if (preparedChunks.Length == 0)
-            return result;
-
-        List<TargetTileSignals> orderedTargets = targets
-            .OrderBy(static t => t.TileY)
-            .ThenBy(static t => t.TileX)
-            .ToList();
-
-        List<TargetChunkPatchMatchRow>?[] matchedPerTarget = new List<TargetChunkPatchMatchRow>?[orderedTargets.Count];
-
-        Parallel.For(0, orderedTargets.Count, i =>
-        {
-            TargetTileSignals target = orderedTargets[i];
-            HashSet<(int ChunkX, int ChunkY)>? excludedQuads = null;
-            excludeChunk4ByTile?.TryGetValue((target.TileX, target.TileY), out excludedQuads);
-
-            List<TargetChunkPatchMatchRow> patches = MatchTargetChunkPatches(
-                target,
-                preparedChunks,
-                transforms,
-                inverseTransforms,
-                topK,
-                minCombinedScore,
-                sizeChunks,
-                excludedQuads);
-            if (patches.Count > 0)
-                matchedPerTarget[i] = patches;
-        });
-
-        for (int i = 0; i < orderedTargets.Count; i++)
-        {
-            if (matchedPerTarget[i] is { Count: > 0 } patches)
-                result[(orderedTargets[i].TileX, orderedTargets[i].TileY)] = patches;
-        }
-
-        return result;
+        return DonorChunkMatcherKernel.MatchChunkPatches(
+            donorPool,
+            targets,
+            transforms,
+            topK,
+            minCombinedScore,
+            chunkStride,
+            sizeChunks,
+            excludeChunk4ByTile,
+            logOut);
     }
 
     private static IReadOnlyList<TargetChunkPatchMatchRow>? CombineChunkPatchLists(
@@ -838,341 +841,6 @@ public static partial class DonorMatcherCommand
         return prepared;
     }
 
-    private static PreparedDonorChunk[] PrepareDonorChunks(
-        IReadOnlyList<DonorTileDescriptor> donorPool,
-        int chunkStride,
-        int sizeChunks)
-    {
-        int maxStart = TerrainVertexLattice.ChunksPerAxis - sizeChunks;
-        int effectiveStride = sizeChunks == FineChunkPatchSizeChunks
-            ? Math.Min(chunkStride, FineChunkPatchSizeChunks)
-            : chunkStride;
-        float minHeightOnlyStd = sizeChunks == FineChunkPatchSizeChunks ? Chunk2HeightOnlyMinStd : FlatChunkHeightStd;
-        List<PreparedDonorChunk>[] perTile = new List<PreparedDonorChunk>[donorPool.Count];
-
-        Parallel.For(0, donorPool.Count, i =>
-        {
-            DonorTileDescriptor d = donorPool[i];
-            bool tileHasHeight = d.Outer17 is { Length: DonorClientIndex.OuterHeightCount };
-            byte[]? thumb32 = DonorClientIndex.ResolveThumb32Rgb(d);
-            bool tileHasThumb = thumb32 is { Length: DonorClientIndex.ThumbRgbByteCount };
-
-            if (!tileHasHeight && !tileHasThumb)
-            {
-                perTile[i] = [];
-                return;
-            }
-
-            List<PreparedDonorChunk> tileChunks = [];
-            for (int dcy = 0; dcy <= maxStart; dcy += effectiveStride)
-            {
-                for (int dcx = 0; dcx <= maxStart; dcx += effectiveStride)
-                {
-                    float[]? heightPatch = tileHasHeight
-                        ? DonorClientIndex.ExtractOuterSubGrid(d.Outer17!, dcx, dcy, sizeChunks)
-                        : null;
-                    float hMean = 0f;
-                    float hStd = 0f;
-                    if (heightPatch is not null)
-                        DonorClientIndex.ComputeHeightStats(heightPatch, out hMean, out hStd);
-
-                    byte[]? thumbPatch = tileHasThumb
-                        ? DonorClientIndex.ExtractThumbSubPatch(thumb32!, DonorClientIndex.ThumbSize, dcx, dcy, sizeChunks)
-                        : null;
-                    float thumbStd = thumbPatch is not null
-                        ? DonorClientIndex.ComputeThumbLumaStd(thumbPatch)
-                        : 0f;
-
-                    if (thumbPatch is null && hStd < minHeightOnlyStd)
-                        continue;
-                    if (hStd < FlatChunkHeightStd && thumbStd < FlatChunkVisualStd)
-                        continue;
-
-                    float[]? heightUnit = heightPatch is not null && hStd >= MinVectorNorm
-                        ? BuildUnitCenteredVector(heightPatch, out hMean, out hStd)
-                        : null;
-                    float[]? visualUnit = thumbPatch is not null
-                        ? BuildUnitCenteredRgbVector(thumbPatch)
-                        : null;
-
-                    if (heightUnit is null && visualUnit is null)
-                        continue;
-
-                    tileChunks.Add(new PreparedDonorChunk(
-                        Descriptor: d,
-                        DonorChunkX: dcx,
-                        DonorChunkY: dcy,
-                        HasHeight: heightUnit is not null,
-                        HeightMean: hMean,
-                        HeightStd: hStd,
-                        HeightUnit: heightUnit,
-                        HasVisual: visualUnit is not null,
-                        VisualUnit: visualUnit));
-                }
-            }
-
-            perTile[i] = tileChunks;
-        });
-
-        int total = 0;
-        for (int i = 0; i < perTile.Length; i++)
-            total += perTile[i].Count;
-
-        PreparedDonorChunk[] flattened = new PreparedDonorChunk[total];
-        int offset = 0;
-        for (int i = 0; i < perTile.Length; i++)
-        {
-            List<PreparedDonorChunk> list = perTile[i];
-            for (int j = 0; j < list.Count; j++)
-                flattened[offset++] = list[j];
-        }
-
-        return flattened;
-    }
-
-    private static List<TargetChunkPatchMatchRow> MatchTargetChunkPatches(
-        TargetTileSignals target,
-        PreparedDonorChunk[] donorChunks,
-        DonorDihedralTransform[] transforms,
-        DonorDihedralTransform[] inverseTransforms,
-        int topK,
-        float minCombinedScore,
-        int sizeChunks,
-        HashSet<(int ChunkX, int ChunkY)>? matchedChunk4Quadrants)
-    {
-        bool hasTargetWdl = target.TargetWdl17 is { Length: DonorClientIndex.OuterHeightCount };
-        bool hasTargetPred = target.TargetPredHeight17 is { Length: DonorClientIndex.OuterHeightCount };
-        float[]? targetHeight17 = hasTargetWdl ? target.TargetWdl17 : (hasTargetPred ? target.TargetPredHeight17 : null);
-        byte[]? targetMm32 = DonorClientIndex.NormalizeThumbTo32Rgb(target.TargetMinimap32Rgb);
-        byte[]? targetAlb32 = DonorClientIndex.NormalizeThumbTo32Rgb(target.TargetAlbedo32Rgb);
-
-        if (targetHeight17 is null && targetMm32 is null && targetAlb32 is null)
-            return [];
-
-        int maxStart = TerrainVertexLattice.ChunksPerAxis - sizeChunks;
-        int heightSide = sizeChunks + 1;
-        int thumbSide = sizeChunks * (DonorClientIndex.ThumbSize / TerrainVertexLattice.ChunksPerAxis);
-        float minHeightOnlyCorr = sizeChunks == FineChunkPatchSizeChunks ? Chunk2HeightOnlyMinCorr : ChunkHeightOnlyMinCorr;
-        float minHeightOnlyStd = sizeChunks == FineChunkPatchSizeChunks ? Chunk2HeightOnlyMinStd : FlatChunkHeightStd;
-        int tCount = transforms.Length;
-        List<TargetChunkPatchMatchRow> acceptedRows = [];
-
-        for (int tcy = 0; tcy <= maxStart; tcy += sizeChunks)
-        {
-            for (int tcx = 0; tcx <= maxStart; tcx += sizeChunks)
-            {
-                if (sizeChunks == FineChunkPatchSizeChunks && matchedChunk4Quadrants is not null)
-                {
-                    int parentQx = (tcx / ChunkPatchSizeChunks) * ChunkPatchSizeChunks;
-                    int parentQy = (tcy / ChunkPatchSizeChunks) * ChunkPatchSizeChunks;
-                    if (matchedChunk4Quadrants.Contains((parentQx, parentQy)))
-                        continue;
-                }
-
-                float[]? targetPatchH = targetHeight17 is not null
-                    ? DonorClientIndex.ExtractOuterSubGrid(targetHeight17, tcx, tcy, sizeChunks)
-                    : null;
-                float targetHMean = 0f;
-                float targetHStd = 0f;
-                if (targetPatchH is not null)
-                    DonorClientIndex.ComputeHeightStats(targetPatchH, out targetHMean, out targetHStd);
-
-                byte[]? targetPatchMm = targetMm32 is not null
-                    ? DonorClientIndex.ExtractThumbSubPatch(targetMm32, DonorClientIndex.ThumbSize, tcx, tcy, sizeChunks)
-                    : null;
-                byte[]? targetPatchAlb = targetAlb32 is not null
-                    ? DonorClientIndex.ExtractThumbSubPatch(targetAlb32, DonorClientIndex.ThumbSize, tcx, tcy, sizeChunks)
-                    : null;
-
-                float targetMmStd = targetPatchMm is not null ? DonorClientIndex.ComputeThumbLumaStd(targetPatchMm) : 0f;
-                float targetAlbStd = targetPatchAlb is not null ? DonorClientIndex.ComputeThumbLumaStd(targetPatchAlb) : 0f;
-                float targetVisStd = MathF.Max(targetMmStd, targetAlbStd);
-
-                if (targetHStd < FlatChunkHeightStd && targetVisStd < FlatChunkVisualStd)
-                    continue;
-
-                // Precompute target vectors across all inverse D4 orientations once:
-                // dot(target, T(donor)) == dot(T^-1(target), donor) because D4 is an orthogonal permutation group.
-                float[]?[]? targetHeightUnits = null;
-                if (targetPatchH is not null && targetHStd >= MinVectorNorm)
-                {
-                    targetHeightUnits = new float[]?[tCount];
-                    for (int ti = 0; ti < tCount; ti++)
-                    {
-                        float[] oriented = DonorClientIndex.TransformFlatGrid(targetPatchH, heightSide, inverseTransforms[ti]);
-                        targetHeightUnits[ti] = BuildUnitCenteredVector(oriented, out _, out _);
-                    }
-                }
-
-                float[]?[]? targetMmUnits = null;
-                if (targetPatchMm is not null)
-                {
-                    float[]? probe = BuildUnitCenteredRgbVector(targetPatchMm);
-                    if (probe is not null)
-                    {
-                        targetMmUnits = new float[]?[tCount];
-                        for (int ti = 0; ti < tCount; ti++)
-                        {
-                            byte[] oriented = DonorClientIndex.TransformThumb(targetPatchMm, thumbSide, inverseTransforms[ti]);
-                            targetMmUnits[ti] = BuildUnitCenteredRgbVector(oriented);
-                        }
-                    }
-                }
-
-                float[]?[]? targetAlbUnits = null;
-                if (targetPatchAlb is not null)
-                {
-                    float[]? probe = BuildUnitCenteredRgbVector(targetPatchAlb);
-                    if (probe is not null)
-                    {
-                        targetAlbUnits = new float[]?[tCount];
-                        for (int ti = 0; ti < tCount; ti++)
-                        {
-                            byte[] oriented = DonorClientIndex.TransformThumb(targetPatchAlb, thumbSide, inverseTransforms[ti]);
-                            targetAlbUnits[ti] = BuildUnitCenteredRgbVector(oriented);
-                        }
-                    }
-                }
-
-                bool targetHasVisual = targetMmUnits is not null || targetAlbUnits is not null;
-                if (targetHeightUnits is null && !targetHasVisual)
-                    continue;
-
-                List<DonorChunkCandidateMatch> bestCandidates = new(topK + 1);
-                float varT = targetHStd * targetHStd;
-
-                for (int di = 0; di < donorChunks.Length; di++)
-                {
-                    PreparedDonorChunk donor = donorChunks[di];
-                    bool canCompareHeight = targetHeightUnits is not null && donor.HasHeight;
-                    bool canCompareMm = targetMmUnits is not null && donor.HasVisual;
-                    bool canCompareAlb = targetAlbUnits is not null && donor.HasVisual;
-                    bool canCompareVis = canCompareMm || canCompareAlb;
-
-                    if (!canCompareHeight && !canCompareVis)
-                        continue;
-
-                    // Early skip for height-only pairs where either side lacks sufficient patch relief.
-                    if (!canCompareVis && (targetHStd < minHeightOnlyStd || donor.HeightStd < minHeightOnlyStd))
-                        continue;
-
-                    DonorChunkCandidateMatch? bestForPatch = null;
-                    float varD = donor.HeightStd * donor.HeightStd;
-
-                    for (int ti = 0; ti < tCount; ti++)
-                    {
-                        float heightCorr = 0f;
-                        float heightRmseYd = 0f;
-                        float shiftRmseYd = 0f;
-                        float zScale = 1f;
-                        float zOffset = 0f;
-
-                        if (canCompareHeight)
-                        {
-                            float[]? tUnit = targetHeightUnits![ti];
-                            if (tUnit is not null && donor.HeightUnit is not null)
-                            {
-                                heightCorr = Math.Clamp(DotProduct(tUnit, donor.HeightUnit), -1f, 1f);
-                                if (!canCompareVis && heightCorr < minHeightOnlyCorr)
-                                    continue;
-
-                                float rawScale = donor.HeightStd > MinVectorNorm
-                                    ? heightCorr * (targetHStd / donor.HeightStd)
-                                    : 1f;
-                                zScale = Math.Clamp(rawScale, MinZScale, MaxZScale);
-                                zOffset = targetHMean - (zScale * donor.HeightMean);
-
-                                float cross = 2f * heightCorr * targetHStd * donor.HeightStd;
-                                float fitMse = varT + (zScale * zScale * varD) - (zScale * cross);
-                                heightRmseYd = fitMse > 0f ? MathF.Sqrt(fitMse) : 0f;
-
-                                float shiftMse = varT + varD - cross;
-                                shiftRmseYd = shiftMse > 0f ? MathF.Sqrt(shiftMse) : 0f;
-                            }
-                        }
-
-                        float minimapCorr = 0f;
-                        float albedoCorr = 0f;
-                        if (canCompareVis && donor.VisualUnit is not null)
-                        {
-                            if (canCompareMm && targetMmUnits![ti] is { } tMm)
-                                minimapCorr = Math.Clamp(DotProduct(tMm, donor.VisualUnit), -1f, 1f);
-                            if (canCompareAlb && targetAlbUnits![ti] is { } tAlb)
-                                albedoCorr = Math.Clamp(DotProduct(tAlb, donor.VisualUnit), -1f, 1f);
-                        }
-
-                        float visualCorr = (canCompareMm && canCompareAlb)
-                            ? MathF.Max(minimapCorr, albedoCorr)
-                            : (canCompareMm ? minimapCorr : albedoCorr);
-
-                        float combinedScore = ComputeChunkCombinedScore(
-                            hasTargetWdl,
-                            targetHasVisual,
-                            canCompareHeight,
-                            canCompareVis,
-                            heightCorr,
-                            shiftRmseYd,
-                            visualCorr,
-                            targetHStd,
-                            donor.HeightStd,
-                            sizeChunks);
-
-                        string confidence = ClassifyChunkConfidence(
-                            hasTargetWdl,
-                            canCompareHeight,
-                            canCompareVis,
-                            heightCorr,
-                            shiftRmseYd,
-                            combinedScore,
-                            minCombinedScore,
-                            targetHStd,
-                            donor.HeightStd,
-                            sizeChunks);
-
-                        DonorChunkCandidateMatch candidate = new(
-                            ClientRoot: donor.Descriptor.ClientRoot,
-                            ClientTag: donor.Descriptor.ClientTag,
-                            DonorMap: donor.Descriptor.MapName,
-                            DonorFormat: donor.Descriptor.Format,
-                            DonorTileX: donor.Descriptor.TileX,
-                            DonorTileY: donor.Descriptor.TileY,
-                            DonorChunkX: donor.DonorChunkX,
-                            DonorChunkY: donor.DonorChunkY,
-                            SizeChunks: sizeChunks,
-                            Transform: transforms[ti].ToString(),
-                            HeightCorr: heightCorr,
-                            HeightRmseYd: heightRmseYd,
-                            ZScale: zScale,
-                            ZOffset: zOffset,
-                            MinimapCorr: minimapCorr,
-                            AlbedoCorr: albedoCorr,
-                            CombinedScore: combinedScore,
-                            Confidence: confidence);
-
-                        if (bestForPatch is null || IsBetterChunkCandidate(candidate, bestForPatch))
-                            bestForPatch = candidate;
-                    }
-
-                    if (bestForPatch is not null)
-                        InsertTopKChunk(bestCandidates, bestForPatch, topK);
-                }
-
-                if (bestCandidates.Count > 0 && bestCandidates[0].Confidence != "None")
-                {
-                    acceptedRows.Add(new TargetChunkPatchMatchRow(
-                        TargetChunkX: tcx,
-                        TargetChunkY: tcy,
-                        SizeChunks: sizeChunks,
-                        HasTargetWdl: hasTargetWdl,
-                        Best: bestCandidates[0],
-                        TopCandidates: bestCandidates));
-                }
-            }
-        }
-
-        return acceptedRows;
-    }
-
     private static TargetDonorMatchRow? MatchSingleTarget(
         TargetTileSignals target,
         PreparedDonor[] donors,
@@ -1433,184 +1101,8 @@ public static partial class DonorMatcherCommand
         return a.DonorTileX < b.DonorTileX;
     }
 
-    private static int ConfidenceRank(string confidence) => confidence switch
-    {
-        "Exact" => 3,
-        "High" => 2,
-        "Medium" => 1,
-        _ => 0,
-    };
-
-    private static float ComputeChunkCombinedScore(
-        bool hasTargetWdl,
-        bool targetHasVisual,
-        bool canCompareHeight,
-        bool canCompareVis,
-        float heightCorr,
-        float shiftRmseYd,
-        float visualCorr,
-        float targetHeightStd,
-        float donorHeightStd,
-        int sizeChunks)
-    {
-        float posHeightCorr = Math.Clamp(heightCorr, 0f, 1f);
-        float posVisCorr = Math.Clamp(visualCorr, 0f, 1f);
-        bool isFine2 = sizeChunks == FineChunkPatchSizeChunks;
-        float minHeightOnlyCorr = isFine2 ? Chunk2HeightOnlyMinCorr : ChunkHeightOnlyMinCorr;
-        float minHeightOnlyStd = isFine2 ? Chunk2HeightOnlyMinStd : FlatChunkHeightStd;
-
-        if (hasTargetWdl && canCompareHeight)
-        {
-            if (canCompareVis)
-            {
-                if (isFine2 && (posHeightCorr < Chunk2VisualHeightMinHeightCorr || posVisCorr < Chunk2VisualHeightMinVisualCorr))
-                    return 0f;
-
-                float heightScore = posHeightCorr * MathF.Exp(-shiftRmseYd / 60.0f);
-                return isFine2
-                    ? (0.55f * heightScore) + (0.45f * posVisCorr)
-                    : (0.60f * heightScore) + (0.40f * posVisCorr);
-            }
-
-            // Stricter false-positive guard on height-only patches (25 pts for 4x4, 9 pts for 2x2).
-            if (heightCorr < minHeightOnlyCorr ||
-                targetHeightStd < minHeightOnlyStd ||
-                donorHeightStd < minHeightOnlyStd)
-            {
-                return 0f;
-            }
-
-            float wdlOnly = posHeightCorr * MathF.Exp(-shiftRmseYd / 45.0f);
-            return targetHasVisual ? (0.95f * wdlOnly) : wdlOnly;
-        }
-
-        if (canCompareVis && canCompareHeight)
-        {
-            if (isFine2)
-            {
-                if (posHeightCorr < Chunk2VisualHeightMinHeightCorr || posVisCorr < Chunk2VisualHeightMinVisualCorr)
-                    return 0f;
-                return (0.55f * posHeightCorr) + (0.45f * posVisCorr);
-            }
-
-            return (0.60f * posVisCorr) + (0.40f * posHeightCorr);
-        }
-
-        if (canCompareVis)
-        {
-            if (isFine2 && posVisCorr < Chunk2VisualOnlyMinCorr)
-                return 0f;
-            return posVisCorr;
-        }
-
-        if (canCompareHeight)
-        {
-            if (heightCorr < minHeightOnlyCorr ||
-                targetHeightStd < minHeightOnlyStd ||
-                donorHeightStd < minHeightOnlyStd)
-            {
-                return 0f;
-            }
-
-            return posHeightCorr * MathF.Exp(-shiftRmseYd / 60.0f);
-        }
-
-        return 0f;
-    }
-
-    private static string ClassifyChunkConfidence(
-        bool hasTargetWdl,
-        bool canCompareHeight,
-        bool canCompareVis,
-        float heightCorr,
-        float shiftRmseYd,
-        float combinedScore,
-        float minCombinedScore,
-        float targetHeightStd,
-        float donorHeightStd,
-        int sizeChunks)
-    {
-        bool isFine2 = sizeChunks == FineChunkPatchSizeChunks;
-        float minHeightOnlyCorr = isFine2 ? Chunk2HeightOnlyMinCorr : ChunkHeightOnlyMinCorr;
-        float minHeightOnlyStd = isFine2 ? Chunk2HeightOnlyMinStd : FlatChunkHeightStd;
-
-        if (!canCompareVis && canCompareHeight &&
-            (heightCorr < minHeightOnlyCorr ||
-             targetHeightStd < minHeightOnlyStd ||
-             donorHeightStd < minHeightOnlyStd))
-        {
-            return "None";
-        }
-
-        if ((hasTargetWdl && canCompareHeight &&
-             heightCorr >= 0.985f && shiftRmseYd <= 3.0f &&
-             targetHeightStd >= minHeightOnlyStd && donorHeightStd >= minHeightOnlyStd &&
-             combinedScore >= minCombinedScore) ||
-            combinedScore >= 0.92f)
-        {
-            return "Exact";
-        }
-
-        if (combinedScore >= 0.82f)
-            return "High";
-
-        if (combinedScore >= minCombinedScore)
-            return "Medium";
-
-        return "None";
-    }
-
-    private static bool IsBetterChunkCandidate(DonorChunkCandidateMatch a, DonorChunkCandidateMatch b)
-    {
-        int confRankA = ConfidenceRank(a.Confidence);
-        int confRankB = ConfidenceRank(b.Confidence);
-        if (confRankA != confRankB && (confRankA == 3 || confRankB == 3))
-            return confRankA > confRankB;
-
-        if (MathF.Abs(a.CombinedScore - b.CombinedScore) > 1e-6f)
-            return a.CombinedScore > b.CombinedScore;
-
-        if (MathF.Abs(a.HeightCorr - b.HeightCorr) > 1e-6f)
-            return a.HeightCorr > b.HeightCorr;
-
-        if (MathF.Abs(a.HeightRmseYd - b.HeightRmseYd) > 1e-5f)
-            return a.HeightRmseYd < b.HeightRmseYd;
-
-        int mapCmp = string.Compare(a.DonorMap, b.DonorMap, StringComparison.OrdinalIgnoreCase);
-        if (mapCmp != 0)
-            return mapCmp < 0;
-
-        if (a.DonorTileY != b.DonorTileY)
-            return a.DonorTileY < b.DonorTileY;
-
-        if (a.DonorTileX != b.DonorTileX)
-            return a.DonorTileX < b.DonorTileX;
-
-        if (a.DonorChunkY != b.DonorChunkY)
-            return a.DonorChunkY < b.DonorChunkY;
-
-        return a.DonorChunkX < b.DonorChunkX;
-    }
-
-    private static void InsertTopKChunk(List<DonorChunkCandidateMatch> list, DonorChunkCandidateMatch candidate, int topK)
-    {
-        int insertAt = list.Count;
-        for (int i = 0; i < list.Count; i++)
-        {
-            if (IsBetterChunkCandidate(candidate, list[i]))
-            {
-                insertAt = i;
-                break;
-            }
-        }
-
-        if (insertAt >= topK)
-            return;
-
-        list.Insert(insertAt, candidate);
-        if (list.Count > topK)
-            list.RemoveAt(list.Count - 1);
-    }
+    private static int ConfidenceRank(string confidence) =>
+        DonorChunkMatcherKernel.ConfidenceRank(confidence);
 
     private static bool HasNonFlatTargetSignals(TargetTileSignals target)
     {
@@ -1665,80 +1157,14 @@ public static partial class DonorMatcherCommand
             list.RemoveAt(list.Count - 1);
     }
 
-    private static float[]? BuildUnitCenteredVector(ReadOnlySpan<float> values, out float mean, out float std)
-    {
-        DonorClientIndex.ComputeHeightStats(values, out mean, out std);
-        if (std < MinVectorNorm)
-            return null;
+    private static float[]? BuildUnitCenteredVector(ReadOnlySpan<float> values, out float mean, out float std) =>
+        DonorChunkMatcherKernel.BuildUnitCenteredVector(values, out mean, out std);
 
-        float[] unit = new float[values.Length];
-        double normSq = 0.0;
-        for (int i = 0; i < values.Length; i++)
-        {
-            float centered = (float.IsFinite(values[i]) ? values[i] : mean) - mean;
-            unit[i] = centered;
-            normSq += (double)centered * centered;
-        }
+    private static float[]? BuildUnitCenteredRgbVector(ReadOnlySpan<byte> rgbBytes) =>
+        DonorChunkMatcherKernel.BuildUnitCenteredRgbVector(rgbBytes);
 
-        float invNorm = normSq > 1e-12 ? (float)(1.0 / Math.Sqrt(normSq)) : 0f;
-        if (invNorm == 0f)
-            return null;
-
-        for (int i = 0; i < unit.Length; i++)
-            unit[i] *= invNorm;
-
-        return unit;
-    }
-
-    private static float[]? BuildUnitCenteredRgbVector(ReadOnlySpan<byte> rgbBytes)
-    {
-        if (rgbBytes.Length == 0)
-            return null;
-
-        double sum = 0.0;
-        for (int i = 0; i < rgbBytes.Length; i++)
-            sum += rgbBytes[i];
-
-        float mean = (float)(sum / rgbBytes.Length);
-        float[] unit = new float[rgbBytes.Length];
-        double normSq = 0.0;
-        for (int i = 0; i < rgbBytes.Length; i++)
-        {
-            float c = rgbBytes[i] - mean;
-            unit[i] = c;
-            normSq += (double)c * c;
-        }
-
-        if (normSq < 1e-4)
-            return null;
-
-        float invNorm = (float)(1.0 / Math.Sqrt(normSq));
-        for (int i = 0; i < unit.Length; i++)
-            unit[i] *= invNorm;
-
-        return unit;
-    }
-
-    private static float DotProduct(float[] a, float[] b)
-    {
-        int len = a.Length;
-        int simdLen = Vector<float>.Count;
-        int i = 0;
-        Vector<float> acc = Vector<float>.Zero;
-
-        for (; i <= len - simdLen; i += simdLen)
-        {
-            Vector<float> va = new(a, i);
-            Vector<float> vb = new(b, i);
-            acc += va * vb;
-        }
-
-        float sum = Vector.Sum(acc);
-        for (; i < len; i++)
-            sum += a[i] * b[i];
-
-        return sum;
-    }
+    private static float DotProduct(float[] a, float[] b) =>
+        DonorChunkMatcherKernel.DotProduct(a, b);
 
     private static void PrintSummaryTable(DonorMatchManifest manifest, TextWriter logOut)
     {
@@ -1963,17 +1389,6 @@ public static partial class DonorMatcherCommand
         float[]?[] HeightUnits,
         bool HasVisual,
         float[]?[] VisualUnits);
-
-    private sealed record PreparedDonorChunk(
-        DonorTileDescriptor Descriptor,
-        int DonorChunkX,
-        int DonorChunkY,
-        bool HasHeight,
-        float HeightMean,
-        float HeightStd,
-        float[]? HeightUnit,
-        bool HasVisual,
-        float[]? VisualUnit);
 
     private readonly record struct SummaryMatchEntry(
         string TargetLabel,

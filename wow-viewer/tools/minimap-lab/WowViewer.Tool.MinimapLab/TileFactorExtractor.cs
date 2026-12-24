@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using SereniaBLPLib;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -28,9 +29,10 @@ public sealed record ExtractedTileFactors(
 public sealed class TileFactorExtractor
 {
     private readonly ViewerClientSession _session;
-    private readonly Dictionary<string, byte[,,]?> _textureCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, byte[]?> _wdtCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, uint> _mphdCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _sessionLock = new();
+    private readonly ConcurrentDictionary<string, byte[,,]?> _textureCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte[]?> _wdtCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, uint> _mphdCache = new(StringComparer.OrdinalIgnoreCase);
 
     public int CachedUniqueTextureCount => _textureCache.Count;
 
@@ -49,7 +51,12 @@ public sealed class TileFactorExtractor
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(mapDirectory);
 
-        byte[]? minimapBytes = _session.TryReadMinimapBlp(mapDirectory, tileX, tileY, out string? minimapSource);
+        byte[]? minimapBytes;
+        string? minimapSource;
+        lock (_sessionLock)
+        {
+            minimapBytes = _session.TryReadMinimapBlp(mapDirectory, tileX, tileY, out minimapSource);
+        }
         if (requireMinimap && minimapBytes is null)
             return null;
 
@@ -107,12 +114,7 @@ public sealed class TileFactorExtractor
     private TerrainTileTensorPack? ExtractAlphaPack(string mapDirectory, int tileX, int tileY)
     {
         string wdtPath = $"World\\Maps\\{mapDirectory}\\{mapDirectory}.wdt";
-        if (!_wdtCache.TryGetValue(wdtPath, out byte[]? wdtBytes))
-        {
-            wdtBytes = _session.ReadFile(wdtPath);
-            _wdtCache[wdtPath] = wdtBytes;
-        }
-
+        byte[]? wdtBytes = GetOrReadWdtBytes(wdtPath);
         if (wdtBytes is not { Length: > 0 })
             return null;
 
@@ -131,15 +133,29 @@ public sealed class TileFactorExtractor
     {
         string basePath = $"World\\Maps\\{mapDirectory}\\{mapDirectory}_{tileX}_{tileY}";
         string adtPath = $"{basePath}.adt";
-        byte[]? adtBytes = _session.ReadFile(adtPath);
+        string tex0Path = $"{basePath}_tex0.adt";
+        string obj0Path = $"{basePath}_obj0.adt";
+
+        byte[]? adtBytes;
+        byte[]? tex0Bytes;
+        byte[]? obj0Bytes;
+        lock (_sessionLock)
+        {
+            adtBytes = _session.ReadFile(adtPath);
+            if (adtBytes is { Length: > 0 })
+            {
+                tex0Bytes = _session.ReadFile(tex0Path);
+                obj0Bytes = _session.ReadFile(obj0Path);
+            }
+            else
+            {
+                tex0Bytes = null;
+                obj0Bytes = null;
+            }
+        }
+
         if (adtBytes is not { Length: > 0 })
             return null;
-
-        string tex0Path = $"{basePath}_tex0.adt";
-        byte[]? tex0Bytes = _session.ReadFile(tex0Path);
-
-        string obj0Path = $"{basePath}_obj0.adt";
-        byte[]? obj0Bytes = _session.ReadFile(obj0Path);
 
         TerrainTileTensorPack pack = AdtTensorPackBuilder.BuildFromBytes(
             adtPath,
@@ -149,7 +165,7 @@ public sealed class TileFactorExtractor
             buildVersion: buildVersion,
             textureSourcePath: tex0Bytes is not null ? tex0Path : null,
             placementSourcePath: obj0Bytes is not null ? obj0Path : null,
-            assetReader: _session.ReadFile,
+            assetReader: ReadFileThreadSafe,
             useBigAlpha: useBigAlpha);
 
         // BuildFromBytes does not populate LiquidBasicType257; derive it through the shared Core.IO builder.
@@ -165,19 +181,36 @@ public sealed class TileFactorExtractor
 
     private uint GetWdtMphdFlags(string mapDirectory)
     {
-        if (_mphdCache.TryGetValue(mapDirectory, out uint cached))
-            return cached;
-
-        string wdtPath = $"World\\Maps\\{mapDirectory}\\{mapDirectory}.wdt";
-        if (!_wdtCache.TryGetValue(wdtPath, out byte[]? wdtBytes))
+        return _mphdCache.GetOrAdd(mapDirectory, dir =>
         {
+            string wdtPath = $"World\\Maps\\{dir}\\{dir}.wdt";
+            byte[]? wdtBytes = GetOrReadWdtBytes(wdtPath);
+            return wdtBytes is { Length: >= 12 } ? ReadWdtMphdFlags(wdtBytes) : 0u;
+        });
+    }
+
+    private byte[]? GetOrReadWdtBytes(string wdtPath)
+    {
+        if (_wdtCache.TryGetValue(wdtPath, out byte[]? wdtBytes))
+            return wdtBytes;
+
+        lock (_sessionLock)
+        {
+            if (_wdtCache.TryGetValue(wdtPath, out wdtBytes))
+                return wdtBytes;
+
             wdtBytes = _session.ReadFile(wdtPath);
             _wdtCache[wdtPath] = wdtBytes;
+            return wdtBytes;
         }
+    }
 
-        uint flags = wdtBytes is { Length: >= 12 } ? ReadWdtMphdFlags(wdtBytes) : 0u;
-        _mphdCache[mapDirectory] = flags;
-        return flags;
+    private byte[]? ReadFileThreadSafe(string virtualPath)
+    {
+        lock (_sessionLock)
+        {
+            return _session.ReadFile(virtualPath);
+        }
     }
 
     internal static uint ReadWdtMphdFlags(byte[] wdtBytes)
@@ -210,10 +243,17 @@ public sealed class TileFactorExtractor
         if (_textureCache.TryGetValue(normalized, out byte[,,]? cached))
             return cached;
 
-        byte[]? blpBytes = _session.ReadFile(normalized);
+        byte[]? blpBytes;
+        lock (_sessionLock)
+        {
+            if (_textureCache.TryGetValue(normalized, out cached))
+                return cached;
+
+            blpBytes = _session.ReadFile(normalized);
+        }
+
         byte[,,]? decoded = blpBytes is { Length: > 0 } ? DecodeBlpToRgbArray(blpBytes) : null;
-        _textureCache[normalized] = decoded;
-        return decoded;
+        return _textureCache.GetOrAdd(normalized, decoded);
     }
 
     private static byte[,,]? DecodeBlpToRgbArray(byte[] blpBytes)

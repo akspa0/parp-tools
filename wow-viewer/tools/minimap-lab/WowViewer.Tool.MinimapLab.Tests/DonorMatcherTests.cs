@@ -1197,6 +1197,64 @@ public sealed class DonorMatcherTests
         }
     }
 
+    [Fact]
+    public void LoadDonorHeight257_SessionCache_IsMutationSafeAndThreadSafeUnderParallelReads()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            const string mapName = "CacheTestMap";
+            const int tileX = 14;
+            const int tileY = 18;
+
+            float[,] src257 = BuildAsymmetricHeight257(seed: 2026);
+            string mapDir = Path.Combine(tempDir, "World", "Maps", mapName);
+            Directory.CreateDirectory(mapDir);
+            string adtPath = Path.Combine(mapDir, $"{mapName}_{tileX}_{tileY}.adt");
+            LkAdtWriter.Write(adtPath, BuildSyntheticLkAdt(mapName, tileX, tileY, src257), MapConversionTargetFormat.LkAdtV18);
+
+            using ViewerClientSession session = new(tempDir);
+
+            // First read populates cache; mutate returned grid in-place to verify cache isolation.
+            float[,]? first = DonorClientIndex.LoadDonorHeight257(
+                session, mapName, nameof(ClientMapFormat.StandardLK), tileX, tileY, DonorDihedralTransform.Identity);
+            Assert.NotNull(first);
+            float expectedCorner = first![0, 0];
+            float expectedCenter = first[128, 128];
+
+            first[0, 0] = -99999f;
+            first[128, 128] = 99999f;
+
+            // Second read must return pristine cached heights unaffected by caller mutation.
+            float[,]? second = DonorClientIndex.LoadDonorHeight257(
+                session, mapName, nameof(ClientMapFormat.StandardLK), tileX, tileY, DonorDihedralTransform.Identity);
+            Assert.NotNull(second);
+            Assert.Equal(expectedCorner, second![0, 0], precision: 5);
+            Assert.Equal(expectedCenter, second[128, 128], precision: 5);
+
+            // Concurrent parallel reads of whole tiles and chunk patches across all 8 transforms must match identically.
+            Parallel.For(0, 64, i =>
+            {
+                DonorDihedralTransform xform = AllD4[i % AllD4.Length];
+                float[,]? whole = DonorClientIndex.LoadDonorHeight257(
+                    session, mapName, nameof(ClientMapFormat.StandardLK), tileX, tileY, xform);
+                Assert.NotNull(whole);
+                Assert.Equal(expectedCenter, whole![128, 128], precision: 4);
+
+                float[,]? patch = DonorClientIndex.LoadDonorChunkPatch(
+                    session, mapName, nameof(ClientMapFormat.StandardLK), tileX, tileY,
+                    donorChunkX: (i % 4) * 4, donorChunkY: ((i / 4) % 4) * 4, sizeChunks: 4, transform: xform);
+                Assert.NotNull(patch);
+                Assert.Equal(65, patch!.GetLength(0));
+                Assert.Equal(65, patch.GetLength(1));
+            });
+        }
+        finally
+        {
+            TryDeleteDir(tempDir);
+        }
+    }
+
     private static List<DonorTileDescriptor> BuildSyntheticDonorPool(int count)
     {
         List<DonorTileDescriptor> pool = new(count);

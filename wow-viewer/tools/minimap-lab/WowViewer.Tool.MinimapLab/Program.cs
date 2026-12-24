@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 
@@ -251,6 +252,93 @@ public static class Program
 
         string fullOutRoot = Path.GetFullPath(outDir);
         Directory.CreateDirectory(fullOutRoot);
+        Stopwatch totalSw = Stopwatch.StartNew();
+        object consoleLock = new();
+
+        void ProcessTile(DiscoveredMapInfo mapInfo, string mapOutRoot, int totalMapTiles, int x, int y, bool parallelMode)
+        {
+            string tileDir = Path.Combine(mapOutRoot, $"{x:D2}_{y:D2}");
+            if (skipExisting && File.Exists(Path.Combine(tileDir, "meta.json")))
+            {
+                Interlocked.Increment(ref skippedExisting);
+                return;
+            }
+
+            try
+            {
+                using ExtractedTileFactors? extracted = extractor.ExtractTile(
+                    mapInfo.Directory,
+                    mapInfo.Format,
+                    x,
+                    y,
+                    build,
+                    requireMinimap);
+
+                if (extracted is null)
+                {
+                    Interlocked.Increment(ref skipped);
+                    return;
+                }
+
+                if (curate && TileCurationEvaluator.TryQuickReject(extracted.Pack, extracted.TexturesById, curationOptions, out IReadOnlyList<string> quickReasons))
+                {
+                    Interlocked.Increment(ref rejectedTotal);
+                    TallyRejectReasonsConcurrent(quickReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat);
+                    return;
+                }
+
+                FactorExportOptions exportOptions = new(
+                    BuildVersion: build,
+                    DetailTexels: detailTexels,
+                    Format: extracted.Format,
+                    DecodedTextureCount: extracted.DecodedTextureCount,
+                    WdtMphdFlags: extracted.WdtMphdFlags,
+                    UseWeightedAlpha: extracted.UseWeightedAlpha,
+                    EnforceCuration: curate,
+                    Curation: curationOptions,
+                    SunAzimuthDegrees: sunAzimuth,
+                    SunElevationDegrees: sunElevation);
+
+                FactorExportResult result = FactorExportWriter.WriteTile(
+                    extracted.Pack,
+                    extracted.TexturesById,
+                    tileDir,
+                    exportOptions,
+                    extracted.RealMinimap,
+                    extracted.RealMinimapSource);
+
+                if (!result.Written)
+                {
+                    Interlocked.Increment(ref rejectedTotal);
+                    if (result.Curation is not null)
+                        TallyRejectReasonsConcurrent(result.Curation.RejectReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat);
+                    return;
+                }
+
+                int newExported = Interlocked.Increment(ref exported);
+                if (result.HasRealMinimap)
+                    Interlocked.Increment(ref withRealMinimap);
+
+                if (!parallelMode || totalMapTiles <= 25 || newExported % 25 == 0)
+                {
+                    double elapsedSec = Math.Max(1e-3, totalSw.Elapsed.TotalSeconds);
+                    double rate = newExported / elapsedSec;
+                    lock (consoleLock)
+                    {
+                        Console.WriteLine(
+                            $"  [{newExported}] {mapInfo.Directory}/{x:D2}_{y:D2} real={result.HasRealMinimap} liquidPx={result.LiquidPixelCount} objPx={result.ObjectPixelCount} tex={extracted.DecodedTextureCount}/{extracted.DecodedTextureCount + extracted.MissingTextureCount} ({rate:F1} tiles/s | elapsed {elapsedSec:F1}s)");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Interlocked.Increment(ref skipped);
+                lock (consoleLock)
+                {
+                    Console.Error.WriteLine($"  [WARN] skipping {mapInfo.Directory}/{x:D2}_{y:D2}: {ex.Message}");
+                }
+            }
+        }
 
         foreach (DiscoveredMapInfo mapInfo in targetMaps)
         {
@@ -265,86 +353,28 @@ public static class Program
             Console.WriteLine(
                 $"Exporting factors for '{mapInfo.Directory}' ({mapInfo.Format}, {mapInfo.OccupiedTileCount} tiles, {mapInfo.WdtTileCount} WDT, {mapInfo.HiddenAdtTileCount} hidden ADTs, {mapInfo.ResolvableMinimapCount}/{mapInfo.TotalMapMinimapCount} minimaps, curate={curate}) -> {mapOutRoot}");
 
-            foreach ((int x, int y) in targetTiles)
+            if (limit.HasValue)
             {
-                if (limit.HasValue && exported >= limit.Value)
-                    break;
-
-                string tileDir = Path.Combine(mapOutRoot, $"{x:D2}_{y:D2}");
-                if (skipExisting && File.Exists(Path.Combine(tileDir, "meta.json")))
+                foreach ((int x, int y) in targetTiles)
                 {
-                    skippedExisting++;
-                    continue;
+                    if (exported >= limit.Value)
+                        break;
+
+                    ProcessTile(mapInfo, mapOutRoot, targetTiles.Count, x, y, parallelMode: false);
                 }
-
-                try
-                {
-                    using ExtractedTileFactors? extracted = extractor.ExtractTile(
-                        mapInfo.Directory,
-                        mapInfo.Format,
-                        x,
-                        y,
-                        build,
-                        requireMinimap);
-
-                    if (extracted is null)
-                    {
-                        skipped++;
-                        continue;
-                    }
-
-                    if (curate && TileCurationEvaluator.TryQuickReject(extracted.Pack, extracted.TexturesById, curationOptions, out IReadOnlyList<string> quickReasons))
-                    {
-                        rejectedTotal++;
-                        TallyRejectReasons(quickReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat);
-                        continue;
-                    }
-
-                    FactorExportOptions exportOptions = new(
-                        BuildVersion: build,
-                        DetailTexels: detailTexels,
-                        Format: extracted.Format,
-                        DecodedTextureCount: extracted.DecodedTextureCount,
-                        WdtMphdFlags: extracted.WdtMphdFlags,
-                        UseWeightedAlpha: extracted.UseWeightedAlpha,
-                        EnforceCuration: curate,
-                        Curation: curationOptions,
-                        SunAzimuthDegrees: sunAzimuth,
-                        SunElevationDegrees: sunElevation);
-
-                    FactorExportResult result = FactorExportWriter.WriteTile(
-                        extracted.Pack,
-                        extracted.TexturesById,
-                        tileDir,
-                        exportOptions,
-                        extracted.RealMinimap,
-                        extracted.RealMinimapSource);
-
-                    if (!result.Written)
-                    {
-                        rejectedTotal++;
-                        if (result.Curation is not null)
-                            TallyRejectReasons(result.Curation.RejectReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat);
-                        continue;
-                    }
-
-                    exported++;
-                    if (result.HasRealMinimap)
-                        withRealMinimap++;
-
-                    Console.WriteLine(
-                        $"  [{exported}] {mapInfo.Directory}/{x:D2}_{y:D2} real={result.HasRealMinimap} liquidPx={result.LiquidPixelCount} objPx={result.ObjectPixelCount} tex={extracted.DecodedTextureCount}/{extracted.DecodedTextureCount + extracted.MissingTextureCount}");
-                }
-                catch (Exception ex)
-                {
-                    skipped++;
-                    Console.Error.WriteLine($"  [WARN] skipping {mapInfo.Directory}/{x:D2}_{y:D2}: {ex.Message}");
-                }
+            }
+            else
+            {
+                Parallel.ForEach(
+                    targetTiles,
+                    new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
+                    tile => ProcessTile(mapInfo, mapOutRoot, targetTiles.Count, tile.X, tile.Y, parallelMode: true));
             }
         }
 
+        double totalElapsed = Math.Max(1e-3, totalSw.Elapsed.TotalSeconds);
         Console.WriteLine(
-            $"Done: exported {exported} tile(s) ({withRealMinimap} with i_real), existing_skipped={skippedExisting}, unreadable_skipped={skipped}, curated_out={rejectedTotal} (ocean={rejectedOcean}, whiteplate={rejectedWhiteplate}, flat={rejectedFlat}), cached ground BLPs={extractor.CachedUniqueTextureCount}.");
+            $"Done: exported {exported} tile(s) ({withRealMinimap} with i_real) in {totalElapsed:F1}s ({exported / totalElapsed:F1} tiles/s), existing_skipped={skippedExisting}, unreadable_skipped={skipped}, curated_out={rejectedTotal} (ocean={rejectedOcean}, whiteplate={rejectedWhiteplate}, flat={rejectedFlat}), cached ground BLPs={extractor.CachedUniqueTextureCount}.");
 
         return (exported > 0 || skippedExisting > 0) ? 0 : 1;
     }
@@ -587,16 +617,16 @@ public static class Program
         return maps;
     }
 
-    private static void TallyRejectReasons(IReadOnlyList<string> reasons, ref int ocean, ref int whiteplate, ref int flat)
+    private static void TallyRejectReasonsConcurrent(IReadOnlyList<string> reasons, ref int ocean, ref int whiteplate, ref int flat)
     {
         foreach (string reason in reasons)
         {
             if (string.Equals(reason, "ocean", StringComparison.OrdinalIgnoreCase))
-                ocean++;
+                Interlocked.Increment(ref ocean);
             else if (string.Equals(reason, "whiteplate", StringComparison.OrdinalIgnoreCase))
-                whiteplate++;
+                Interlocked.Increment(ref whiteplate);
             else if (string.Equals(reason, "flat", StringComparison.OrdinalIgnoreCase))
-                flat++;
+                Interlocked.Increment(ref flat);
         }
     }
 

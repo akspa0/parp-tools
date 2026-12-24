@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SereniaBLPLib;
@@ -57,6 +59,8 @@ public static class DonorClientIndex
     private const float FlatMinimapLumaStdThreshold = 4.0f;
     private const float FlatZeroEpsilon = 1e-4f;
     private const int BlpDecodeBatchSize = 64;
+
+    private static readonly ConditionalWeakTable<ViewerClientSession, SessionDonorCache> SessionCaches = new();
 
     private static readonly JsonSerializerOptions IndexJsonOptions = new()
     {
@@ -182,6 +186,8 @@ public static class DonorClientIndex
     /// Reads a donor tile's full 257x257 MCVT heightfield directly from a client MPQ session
     /// (supporting both StandardLK root ADTs and Alpha 0.5.3 WDT-embedded tiles), interpolates
     /// checkerboard mixed-parity cells cleanly, and applies <paramref name="transform"/> into target space.
+    /// Per-session Alpha WDT payloads and decoded native 257x257 heightfields are cached in a thread-safe
+    /// cache keyed by <see cref="ViewerClientSession"/>; callers always receive a fresh mutable copy.
     /// </summary>
     public static float[,]? LoadDonorHeight257(
         ViewerClientSession session,
@@ -194,22 +200,13 @@ public static class DonorClientIndex
         ArgumentNullException.ThrowIfNull(session);
         ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
 
-        if ((uint)tileX >= 64 || (uint)tileY >= 64)
-            return null;
-
-        bool isAlpha = string.Equals(format?.Trim(), nameof(ClientMapFormat.Alpha053), StringComparison.OrdinalIgnoreCase)
-            || string.Equals(format?.Trim(), "alpha", StringComparison.OrdinalIgnoreCase);
-
-        float[,]? dense = isAlpha
-            ? LoadAlphaHeight257(session, mapName.Trim(), tileX, tileY)
-            : LoadStandardLkHeight257(session, mapName.Trim(), tileX, tileY);
-
-        if (dense is null)
+        float[,]? cachedNative = GetOrLoadNativeDonorHeight257(session, mapName, format, tileX, tileY);
+        if (cachedNative is null)
             return null;
 
         return transform == DonorDihedralTransform.Identity
-            ? dense
-            : TransformGrid257(dense, transform);
+            ? (float[,])cachedNative.Clone()
+            : TransformGrid257(cachedNative, transform);
     }
 
     /// <summary>
@@ -332,7 +329,7 @@ public static class DonorClientIndex
         if (donorChunkY < 0 || donorChunkY + sizeChunks > TerrainVertexLattice.ChunksPerAxis)
             throw new ArgumentOutOfRangeException(nameof(donorChunkY), $"donorChunkY={donorChunkY} with sizeChunks={sizeChunks} exceeds 0..{TerrainVertexLattice.ChunksPerAxis}.");
 
-        float[,]? dense257 = LoadDonorHeight257(session, mapName, format, tileX, tileY, DonorDihedralTransform.Identity);
+        float[,]? dense257 = GetOrLoadNativeDonorHeight257(session, mapName, format, tileX, tileY);
         if (dense257 is null)
             return null;
 
@@ -732,11 +729,12 @@ public static class DonorClientIndex
         WdlSummary? wdl = null;
         byte[]? alphaWdtBytes = null;
         string alphaWdtPath = $"World\\Maps\\{map}\\{map}.wdt";
+        SessionDonorCache sessionCache = SessionCaches.GetOrCreateValue(session);
 
         List<(int X, int Y)> coords;
         if (mapInfo.Format == ClientMapFormat.Alpha053)
         {
-            alphaWdtBytes = session.ReadFile(alphaWdtPath);
+            alphaWdtBytes = GetOrReadAlphaWdtBytes(session, sessionCache, alphaWdtPath);
             if (alphaWdtBytes is not { Length: > 0 })
                 return;
 
@@ -827,7 +825,7 @@ public static class DonorClientIndex
                     }
                     else
                     {
-                        float[,]? dense = LoadStandardLkHeight257(session, map, tx, ty);
+                        float[,]? dense = LoadStandardLkHeight257(session, sessionCache, map, tx, ty);
                         if (dense is not null)
                         {
                             outer17 = DownsampleHeight257ToOuter17(dense);
@@ -927,10 +925,60 @@ public static class DonorClientIndex
         return outer17;
     }
 
-    private static float[,]? LoadStandardLkHeight257(ViewerClientSession session, string mapName, int tileX, int tileY)
+    private static float[,]? GetOrLoadNativeDonorHeight257(
+        ViewerClientSession session,
+        string mapName,
+        string format,
+        int tileX,
+        int tileY)
+    {
+        if ((uint)tileX >= 64 || (uint)tileY >= 64)
+            return null;
+
+        string trimmedMap = mapName.Trim();
+        bool isAlpha = string.Equals(format?.Trim(), nameof(ClientMapFormat.Alpha053), StringComparison.OrdinalIgnoreCase)
+            || string.Equals(format?.Trim(), "alpha", StringComparison.OrdinalIgnoreCase);
+
+        SessionDonorCache cache = SessionCaches.GetOrCreateValue(session);
+        (string Map, bool IsAlpha, int TileX, int TileY) key = (trimmedMap.ToLowerInvariant(), isAlpha, tileX, tileY);
+
+        return cache.NativeHeights257.GetOrAdd(
+            key,
+            _ => isAlpha
+                ? LoadAlphaHeight257(session, cache, trimmedMap, tileX, tileY)
+                : LoadStandardLkHeight257(session, cache, trimmedMap, tileX, tileY));
+    }
+
+    private static byte[]? GetOrReadAlphaWdtBytes(ViewerClientSession session, SessionDonorCache cache, string wdtPath)
+    {
+        if (cache.AlphaWdtBytes.TryGetValue(wdtPath, out byte[]? existing))
+            return existing;
+
+        lock (cache.ReadLock)
+        {
+            if (cache.AlphaWdtBytes.TryGetValue(wdtPath, out existing))
+                return existing;
+
+            byte[]? bytes = session.ReadFile(wdtPath);
+            cache.AlphaWdtBytes[wdtPath] = bytes;
+            return bytes;
+        }
+    }
+
+    private static float[,]? LoadStandardLkHeight257(
+        ViewerClientSession session,
+        SessionDonorCache cache,
+        string mapName,
+        int tileX,
+        int tileY)
     {
         string adtPath = $"World\\Maps\\{mapName}\\{mapName}_{tileX}_{tileY}.adt";
-        byte[]? adtBytes = session.ReadFile(adtPath);
+        byte[]? adtBytes;
+        lock (cache.ReadLock)
+        {
+            adtBytes = session.ReadFile(adtPath);
+        }
+
         if (adtBytes is not { Length: > 0 })
             return null;
 
@@ -948,10 +996,15 @@ public static class DonorClientIndex
         }
     }
 
-    private static float[,]? LoadAlphaHeight257(ViewerClientSession session, string mapName, int tileX, int tileY)
+    private static float[,]? LoadAlphaHeight257(
+        ViewerClientSession session,
+        SessionDonorCache cache,
+        string mapName,
+        int tileX,
+        int tileY)
     {
         string wdtPath = $"World\\Maps\\{mapName}\\{mapName}.wdt";
-        byte[]? wdtBytes = session.ReadFile(wdtPath);
+        byte[]? wdtBytes = GetOrReadAlphaWdtBytes(session, cache, wdtPath);
         if (wdtBytes is not { Length: > 0 })
             return null;
 
@@ -971,6 +1024,13 @@ public static class DonorClientIndex
         {
             return null;
         }
+    }
+
+    private sealed class SessionDonorCache
+    {
+        public object ReadLock { get; } = new();
+        public ConcurrentDictionary<string, byte[]?> AlphaWdtBytes { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public ConcurrentDictionary<(string Map, bool IsAlpha, int TileX, int TileY), float[,]?> NativeHeights257 { get; } = new();
     }
 
     internal static float[,] AssembleDenseLkHeight257(LkAdtData adt)
