@@ -26,7 +26,8 @@
 - [x] T010c **[Amendment A5, 2026-12-23]** Fix CUDA 13.0 `bf16` NaN instability (default `fp16 + GradScaler`, TF32, float32 output heads, non-finite loss/grad step guards) and align Stage 2 physics losses/metrics/visuals with `TerrainNormalGeometry.TransformAdtNormalToRenderer` (`(-ny, -nx, nz)`) and linear-space sRGB shading (`TerrainMinimapCompositor.ApplyAlbedo`); verified real `Azeroth/30_44` GT total loss `0.003`. ([receipt](evidence/phase2-cuda-trainer-2026-12-23.md))
 - [ ] T011 **[Operator-owned]** Run `--overfit-n 4` CUDA smoke + bounded CUDA Stage 2 synthetic proof on exported 3.3.5 / 0.5.3 / 3.0.1 tiles and visually inspect `previews/val_epoch_*.png`.
 
-## Phase 3: Stage 1 Canonicalizer + Stage 3A/3B Recovery (Queued)
+## Phase 3: Stage 1 Canonicalizer + Stage 3A/3B Recovery
 
-- [ ] T012 Stage 1 (`I_real → M_obj, M_water, I_clean`) with real/synthetic domain randomization.
-- [ ] T013 Stage 3A (`A_hat → MCLY/MCAL`) and Stage 3B (`N_hat + M_water [+ WDL] → MCVT` via Poisson integration + residual refiner).
+- [x] T012 Implement Stage 1 Canonicalizer (`I_real → I_clean, M_obj, M_water`) under `src/minimap_lab/stage1/` + `scripts/minimap_lab_stage1_train.py` + `tests/minimap_lab/test_stage1.py` (object-weighted L1 + gradient + BCE/Dice, training-only photometric jitter, zero D4 flips, 6-panel contact sheet, resume/eval-only). ([receipt](evidence/phase3-stage1-height-wdl-2026-12-23.md))
+- [x] T013b Implement Stage 3B DCT-II Poisson Normal→Height integrator (`N_hat → h_mcvt_pred.npy`), sparse least-squares multi-tile border stitcher, WDL `17×17`/`16×16` grid extractor (`src/minimap_lab/height_recovery.py` + `scripts/minimap_lab_recover_height.py`), and C# `WowViewer.Tool.MinimapLab build-wdl` (`NpyReader.cs` + `WdlBuilderCommand.cs` via `WdlWriter`). ([receipt](evidence/phase3-stage1-height-wdl-2026-12-23.md))
+- [ ] T013a Stage 3A (`A_hat → MCLY/MCAL`) material/alpha recovery and optional Stage 3B learned residual height refiner (queued pending Stage 2 + Poisson + WDL operator evaluation).

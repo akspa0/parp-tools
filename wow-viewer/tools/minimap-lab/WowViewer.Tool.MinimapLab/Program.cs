@@ -33,6 +33,7 @@ public static class Program
             {
                 "probe" => RunProbe(subArgs),
                 "export-factors" => RunExportFactors(subArgs),
+                "build-wdl" => RunBuildWdl(subArgs),
                 _ => UnknownCommand(command),
             };
         }
@@ -319,6 +320,31 @@ public static class Program
         return (exported > 0 || skippedExisting > 0) ? 0 : 1;
     }
 
+    private static int RunBuildWdl(string[] args)
+    {
+        string? heightsDir = GetOption(args, "--heights-dir");
+        string? outPath = GetOption(args, "--out", "-o");
+        string? mapFilter = GetOption(args, "--map", "-m");
+        string? filePattern = GetOption(args, "--file") ?? GetOption(args, "--pattern");
+        bool preferGt = HasFlag(args, "--prefer-gt");
+
+        if (string.IsNullOrWhiteSpace(heightsDir) || string.IsNullOrWhiteSpace(outPath))
+        {
+            Console.Error.WriteLine("Error: 'build-wdl' requires --heights-dir <dir> and --out <file.wdl>.");
+            return 2;
+        }
+
+        WdlBuilderOptions options = new(
+            HeightsDir: heightsDir,
+            OutputPath: outPath,
+            MapFilter: mapFilter,
+            FilePattern: filePattern,
+            PreferGroundTruth: preferGt);
+
+        WdlBuilderCommand.Build(options);
+        return 0;
+    }
+
     private static List<DiscoveredMapInfo> ResolveTargetMaps(ViewerClientSession session, string mapSpec, string? build)
     {
         if (string.Equals(mapSpec.Trim(), "all", StringComparison.OrdinalIgnoreCase))
@@ -405,5 +431,9 @@ public static class Program
         Console.WriteLine("                 [--curate] [--max-water 0.90] [--min-height-range 1.0]");
         Console.WriteLine("                 [--min-shade-std 0.008] [--max-untextured-chunks 0.25] [--max-flat-chunks 0.90]");
         Console.WriteLine("      Export per-tile PNG + NumPy v1.0 (.npy) factor packs and preview strips.");
+        Console.WriteLine();
+        Console.WriteLine("  build-wdl --heights-dir <dir> --out <file.wdl> [--map <name>]");
+        Console.WriteLine("            [--file <name> | --pattern <glob>] [--prefer-gt]");
+        Console.WriteLine("      Assemble an authentic binary WoW .wdl file from 257x257 float32 .npy heightmaps.");
     }
 }

@@ -1,0 +1,363 @@
+"""CPU-only tests for Spec 326 Stage 1 Canonicalizer (dataset, model, losses, train/resume/eval)."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+from PIL import Image
+
+from minimap_lab.dataset import CurationFilter
+from minimap_lab.stage1 import (
+    CanonicalizerConfig,
+    CanonicalizerUNet,
+    Stage1LossWeights,
+    Stage1TileDataset,
+    Stage1TrainConfig,
+    compute_stage1_losses,
+    discover_stage1_tiles,
+    evaluate_stage1_checkpoint,
+    save_stage1_contact_sheet,
+    train_stage1,
+)
+from scripts.minimap_lab_stage1_train import main as stage1_cli_main
+
+
+def _write_stage1_synthetic_tile(
+    root: Path,
+    map_name: str,
+    tile_x: int,
+    tile_y: int,
+    seed: int,
+    include_real: bool = True,
+    include_masks: bool = True,
+    water_pixels: int = 256,
+) -> Path:
+    """Create a synthetic FactorExportWriter tile folder for Stage 1 tests."""
+    tile_dir = root / map_name / f"{map_name}_{tile_x}_{tile_y}"
+    tile_dir.mkdir(parents=True, exist_ok=True)
+
+    rng = np.random.default_rng(seed)
+    phase = float(rng.uniform(0.0, 2.0 * math.pi))
+
+    # Minimal valid Stage 2 factor files required by discover_tiles()
+    normals_257 = np.zeros((257, 257, 3), dtype=np.float32)
+    normals_257[..., 2] = 1.0
+    np.save(tile_dir / "n_mcnr.npy", normals_257)
+
+    yy, xx = np.meshgrid(
+        np.linspace(0.15, 0.85, 256, dtype=np.float32),
+        np.linspace(0.20, 0.80, 256, dtype=np.float32),
+        indexing="ij",
+    )
+    shade = np.clip(0.55 + 0.15 * np.sin(3.0 * xx + phase), 0.1, 1.0).astype(np.float32)
+    np.save(tile_dir / "s_shade.npy", shade)
+
+    clean = np.stack(
+        [
+            np.clip(xx + 0.05 * np.sin(4.0 * yy + phase), 0.05, 0.95),
+            np.clip(yy + 0.05 * np.cos(3.0 * xx - phase), 0.05, 0.95),
+            np.clip(0.35 + 0.25 * np.sin(xx + yy + phase), 0.05, 0.95),
+        ],
+        axis=-1,
+    )
+    clean_u8 = np.clip(clean * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    Image.fromarray(clean_u8, mode="RGB").save(tile_dir / "a_albedo.png")
+    Image.fromarray(clean_u8, mode="RGB").save(tile_dir / "i_clean.png")
+
+    if include_real:
+        # Simulate a darker baked object patch + slight lighting tint on i_real.png
+        real = clean.copy()
+        real[20:44, 20:44, :] = np.array([0.65, 0.25, 0.20], dtype=np.float32)
+        real = np.clip(real * 0.95 + 0.02, 0.0, 1.0)
+        real_u8 = np.clip(real * 255.0 + 0.5, 0, 255).astype(np.uint8)
+        Image.fromarray(real_u8, mode="RGB").save(tile_dir / "i_real.png")
+
+    if include_masks:
+        water = np.zeros((256, 256, 4), dtype=np.uint8)
+        water[0:16, 0:16, 0] = 255
+        water[0:16, 0:16, 1] = 1
+        water[:, :, 3] = 255
+        Image.fromarray(water, mode="RGBA").save(tile_dir / "m_water.png")
+
+        obj = np.zeros((256, 256, 4), dtype=np.uint8)
+        obj[20:44, 20:44, :3] = 255
+        obj[:, :, 3] = 255
+        Image.fromarray(obj, mode="RGBA").save(tile_dir / "m_obj.png")
+
+    meta = {
+        "map": map_name,
+        "tile_name": f"{map_name}_{tile_x}_{tile_y}",
+        "tile_x": tile_x,
+        "tile_y": tile_y,
+        "mtex_names": ["tileset/test/grass.blp"],
+        "decoded_texture_count": 1,
+        "height_stats": {"min": 0.0, "max": 80.0, "mean": 40.0},
+        "liquid_pixel_count": water_pixels if include_masks else 0,
+        "water_mask_pixel_count": water_pixels if include_masks else 0,
+        "object_pixel_count": 576 if include_masks else 0,
+        "has_i_real": include_real,
+        "has_mcnr": True,
+        "has_height": True,
+        "has_mcal": True,
+    }
+    (tile_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return tile_dir
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_stage1_dataset_loading_curation_and_photometric_jitter(tmp_path: Path) -> None:
+    _write_stage1_synthetic_tile(tmp_path, "Azeroth", 30, 40, seed=1, include_real=True, include_masks=True)
+    _write_stage1_synthetic_tile(tmp_path, "Azeroth", 31, 40, seed=2, include_real=False, include_masks=True)
+    _write_stage1_synthetic_tile(tmp_path, "Azeroth", 32, 40, seed=3, include_real=True, include_masks=False)
+    # Ocean tile dropped by CurationFilter
+    _write_stage1_synthetic_tile(
+        tmp_path, "Azeroth", 33, 40, seed=4, include_real=True, include_masks=True, water_pixels=65536
+    )
+
+    stats: dict[str, int] = {}
+    tiles = discover_stage1_tiles([tmp_path], curation=CurationFilter(), curation_stats=stats)
+    assert [t.tile_id for t in tiles] == ["Azeroth/30_40", "Azeroth/32_40"]
+    assert stats["dropped"] == 1
+    assert stats["ocean"] == 1
+
+    eval_ds = Stage1TileDataset(tiles, crop_size=256, is_train=False, photometric_jitter=True)
+    sample_a = eval_ds[0]
+    sample_b = eval_ds[0]
+    assert set(sample_a.keys()) == {"i_real", "i_clean", "m_obj", "m_water", "tile_id"}
+    assert sample_a["i_real"].shape == (3, 256, 256)
+    assert sample_a["i_clean"].shape == (3, 256, 256)
+    assert sample_a["m_obj"].shape == (1, 256, 256)
+    assert sample_a["m_water"].shape == (1, 256, 256)
+    assert sample_a["tile_id"] == "Azeroth/30_40"
+    assert torch.equal(sample_a["i_real"], sample_b["i_real"])
+
+    # Missing masks fall back cleanly to zeros
+    sample_no_mask = eval_ds[1]
+    assert float(sample_no_mask["m_obj"].abs().max()) == 0.0
+    assert float(sample_no_mask["m_water"].abs().max()) == 0.0
+
+    # Training-only photometric jitter modifies i_real only, never targets, and preserves [0, 1]
+    torch.manual_seed(123)
+    train_ds = Stage1TileDataset(
+        tiles, crop_size=256, is_train=True, photometric_jitter=True, jitter_strength=0.08
+    )
+    train_sample = train_ds[0]
+    assert float(train_sample["i_real"].min()) >= 0.0
+    assert float(train_sample["i_real"].max()) <= 1.0
+    assert not torch.equal(train_sample["i_real"], sample_a["i_real"])
+    assert torch.equal(train_sample["i_clean"], sample_a["i_clean"])
+    assert torch.equal(train_sample["m_obj"], sample_a["m_obj"])
+    assert torch.equal(train_sample["m_water"], sample_a["m_water"])
+
+
+def test_canonicalizer_model_output_shapes_and_ranges() -> None:
+    cfg = CanonicalizerConfig(in_channels=3, base_channels=8, levels=2)
+    model = CanonicalizerUNet(cfg)
+    x = torch.rand(2, 3, 64, 64)
+    with torch.no_grad():
+        out = model(x)
+
+    assert set(out.keys()) == {"clean", "obj_logits", "water_logits"}
+    assert out["clean"].shape == (2, 3, 64, 64)
+    assert out["obj_logits"].shape == (2, 1, 64, 64)
+    assert out["water_logits"].shape == (2, 1, 64, 64)
+    assert out["clean"].dtype == torch.float32
+    assert out["obj_logits"].dtype == torch.float32
+    assert out["water_logits"].dtype == torch.float32
+    assert float(out["clean"].min()) >= 0.0 and float(out["clean"].max()) <= 1.0
+    assert torch.isfinite(out["obj_logits"]).all()
+    assert torch.isfinite(out["water_logits"]).all()
+
+
+def test_stage1_losses_near_zero_on_exact_ground_truth_and_object_weighting(tmp_path: Path) -> None:
+    _write_stage1_synthetic_tile(tmp_path, "Kalimdor", 22, 33, seed=7)
+    tiles = discover_stage1_tiles([tmp_path], curation=CurationFilter(enabled=False))
+    ds = Stage1TileDataset(tiles, crop_size=256, is_train=False)
+    item = ds[0]
+
+    batch = {
+        k: (v.unsqueeze(0) if isinstance(v, torch.Tensor) else [v])
+        for k, v in item.items()
+    }
+    preds = {
+        "clean": batch["i_clean"].clone(),
+        "obj_logits": torch.where(batch["m_obj"] >= 0.5, torch.tensor(20.0), torch.tensor(-20.0)),
+        "water_logits": torch.where(batch["m_water"] >= 0.5, torch.tensor(20.0), torch.tensor(-20.0)),
+    }
+    losses = compute_stage1_losses(preds, batch, Stage1LossWeights())
+
+    assert float(losses["clean_l1"]) == pytest.approx(0.0, abs=1e-6)
+    assert float(losses["clean_grad"]) == pytest.approx(0.0, abs=1e-6)
+    assert float(losses["obj_bce"]) < 1e-5
+    assert float(losses["obj_dice"]) < 1e-5
+    assert float(losses["water_bce"]) < 1e-5
+    assert float(losses["water_dice"]) < 1e-5
+    assert float(losses["total"]) < 1e-4
+
+    # Verify object pixels receive 3x weight (1 + 2 * 1) vs background pixels (1 + 2 * 0)
+    err_on_obj = batch["i_clean"].clone()
+    err_on_obj[:, :, 20:44, 20:44] = (err_on_obj[:, :, 20:44, 20:44] + 0.1).clamp(0.0, 1.0)
+    err_on_bg = batch["i_clean"].clone()
+    err_on_bg[:, :, 100:124, 100:124] = (err_on_bg[:, :, 100:124, 100:124] + 0.1).clamp(0.0, 1.0)
+
+    loss_obj = compute_stage1_losses({**preds, "clean": err_on_obj}, batch)["clean_l1"]
+    loss_bg = compute_stage1_losses({**preds, "clean": err_on_bg}, batch)["clean_l1"]
+    assert float(loss_obj) > float(loss_bg) * 2.5
+
+
+def test_stage1_train_resume_eval_only_and_contact_sheet_end_to_end(tmp_path: Path) -> None:
+    data_root = tmp_path / "data"
+    for idx in range(4):
+        _write_stage1_synthetic_tile(
+            data_root,
+            map_name="Azeroth",
+            tile_x=10 + idx,
+            tile_y=20 + idx,
+            seed=300 + idx,
+            include_real=True,
+            include_masks=True,
+        )
+
+    run_dir = tmp_path / "stage1_run"
+
+    # 1. Train for 2 epochs
+    cfg = Stage1TrainConfig(
+        data_roots=[str(data_root)],
+        out_dir=str(run_dir),
+        epochs=2,
+        batch_size=2,
+        lr=1e-3,
+        warmup_epochs=1,
+        base_channels=8,
+        levels=2,
+        crop_size=64,
+        num_workers=0,
+        seed=42,
+        val_fraction=0.25,
+        val_every=1,
+        save_every=2,
+        gallery_size=4,
+        device="cpu",
+        no_amp=True,
+    )
+    summary_1 = train_stage1(cfg)
+    assert summary_1["final_epoch"] == 2
+    assert summary_1["global_step"] > 0
+
+    assert (run_dir / "config.json").is_file()
+    assert (run_dir / "last.pt").is_file()
+    assert (run_dir / "best.pt").is_file()
+    assert (run_dir / "epoch_0002.pt").is_file()
+    assert (run_dir / "metrics.jsonl").is_file()
+    assert (run_dir / "metrics.csv").is_file()
+
+    preview_1 = run_dir / "previews" / "val_epoch_0001.png"
+    preview_2 = run_dir / "previews" / "val_epoch_0002.png"
+    assert preview_1.is_file()
+    assert preview_2.is_file()
+    with Image.open(preview_1) as img1, Image.open(preview_2) as img2:
+        assert img1.size[0] == 256 * 6
+        assert img2.size[0] == 256 * 6
+
+    rows_1 = _read_jsonl(run_dir / "metrics.jsonl")
+    assert [r["epoch"] for r in rows_1] == [1, 2]
+    step_at_epoch_2 = rows_1[-1]["global_step"]
+
+    # 2. Resume from last.pt and extend to 4 epochs
+    cfg_resume = Stage1TrainConfig(
+        data_roots=[str(data_root)],
+        out_dir=str(run_dir),
+        epochs=4,
+        batch_size=2,
+        lr=1e-3,
+        warmup_epochs=1,
+        base_channels=8,
+        levels=2,
+        crop_size=64,
+        num_workers=0,
+        seed=42,
+        val_fraction=0.25,
+        val_every=1,
+        save_every=2,
+        gallery_size=4,
+        device="cpu",
+        no_amp=True,
+    )
+    summary_2 = train_stage1(cfg_resume, resume=str(run_dir / "last.pt"))
+    assert summary_2["final_epoch"] == 4
+    assert summary_2["global_step"] > step_at_epoch_2
+
+    rows_2 = _read_jsonl(run_dir / "metrics.jsonl")
+    assert [r["epoch"] for r in rows_2] == [1, 2, 3, 4]
+    steps = [r["global_step"] for r in rows_2]
+    assert steps == sorted(steps) and len(set(steps)) == 4
+    assert rows_2[2]["global_step"] > step_at_epoch_2
+
+    # 3. Standalone --eval-only via CLI without touching checkpoints
+    best_mtime_before = (run_dir / "best.pt").stat().st_mtime_ns
+    last_mtime_before = (run_dir / "last.pt").stat().st_mtime_ns
+    eval_out = tmp_path / "eval_out"
+    rc = stage1_cli_main(
+        [
+            "--eval-only",
+            str(run_dir / "best.pt"),
+            "--out",
+            str(eval_out),
+            "--device",
+            "cpu",
+            "--no-amp",
+            "--gallery-size",
+            "4",
+        ]
+    )
+    assert rc == 0
+    assert (eval_out / "eval_metrics.json").is_file()
+    assert (eval_out / "eval_contact_sheet.png").is_file()
+    assert (run_dir / "best.pt").stat().st_mtime_ns == best_mtime_before
+    assert (run_dir / "last.pt").stat().st_mtime_ns == last_mtime_before
+
+    eval_payload = json.loads((eval_out / "eval_metrics.json").read_text(encoding="utf-8"))
+    eval_metrics = eval_payload["metrics"]
+    for key in ("clean_l1", "clean_psnr", "obj_iou", "water_iou", "loss_total"):
+        assert key in eval_metrics
+        assert math.isfinite(eval_metrics[key])
+
+    with Image.open(eval_out / "eval_contact_sheet.png") as eval_img:
+        assert eval_img.size[0] == 256 * 6
+
+    # Also verify direct evaluate_stage1_checkpoint API and contact sheet NaN safety
+    direct_out = tmp_path / "eval_direct"
+    direct_metrics = evaluate_stage1_checkpoint(
+        ckpt_path=run_dir / "best.pt",
+        out_dir=direct_out,
+        device="cpu",
+        no_amp=True,
+    )
+    assert math.isfinite(direct_metrics["loss_total"])
+
+    nan_sheet = save_stage1_contact_sheet(
+        [
+            {
+                "tile_id": "nan_check/0_0",
+                "i_real": np.full((3, 32, 32), np.nan, dtype=np.float32),
+                "i_clean_gt": np.zeros((3, 32, 32), dtype=np.float32),
+                "i_clean_pred": np.full((3, 32, 32), np.inf, dtype=np.float32),
+                "m_obj_gt": np.zeros((1, 32, 32), dtype=np.float32),
+                "m_obj_pred": np.full((1, 32, 32), np.nan, dtype=np.float32),
+                "m_water_gt": np.zeros((1, 32, 32), dtype=np.float32),
+                "m_water_pred": np.zeros((1, 32, 32), dtype=np.float32),
+            }
+        ],
+        tmp_path / "nan_sheet.png",
+    )
+    assert nan_sheet.is_file()
+    with Image.open(nan_sheet) as nan_img:
+        assert nan_img.size == (256 * 6, 32 + 24 + 256)
