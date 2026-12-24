@@ -56,6 +56,10 @@
   <Folder Name="/tools/wdl-read/">
     <Project Path="tools/wdl-read/WowViewer.Tool.WdlRead/WowViewer.Tool.WdlRead.csproj" />
   </Folder>
+  <Folder Name="/tools/minimap-lab/">
+    <Project Path="tools/minimap-lab/WowViewer.Tool.MinimapLab/WowViewer.Tool.MinimapLab.csproj" />
+    <Project Path="tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/WowViewer.Tool.MinimapLab.Tests.csproj" />
+  </Folder>
   <Folder Name="/tools/wmo-minimap/">
     <Project Path="tools/wmo-minimap/WowViewer.Tool.WmoMinimap/WowViewer.Tool.WmoMinimap.csproj" />
   </Folder>
