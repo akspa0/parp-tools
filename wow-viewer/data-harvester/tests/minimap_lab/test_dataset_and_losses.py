@@ -11,7 +11,7 @@ import pytest
 import torch
 from PIL import Image
 
-from minimap_lab.dataset import FactorTileDataset, discover_tiles, split_tiles
+from minimap_lab.dataset import CurationFilter, FactorTileDataset, discover_tiles, split_tiles
 from minimap_lab.losses import IntrinsicLossWeights, compute_intrinsic_losses
 from minimap_lab.model import IntrinsicDecompConfig, IntrinsicDecompUNet
 
@@ -228,3 +228,66 @@ def test_losses_near_zero_on_exact_ground_truth(tmp_path: Path) -> None:
     # 8-bit PNG quantization on i_clean.png introduces <= 0.5/255 (~0.002) reconstruction residual
     assert float(losses["phys_recon"]) < 0.005
     assert float(losses["total"]) < 0.005
+
+
+def test_curation_filter_drops_ocean_whiteplate_and_flat_tiles(tmp_path: Path) -> None:
+    good_dir = write_synthetic_tile(tmp_path, map_name="Northrend", tile_x=31, tile_y=19, seed=1)
+    ocean_dir = write_synthetic_tile(tmp_path, map_name="Northrend", tile_x=25, tile_y=13, seed=2)
+    wp_dir = write_synthetic_tile(tmp_path, map_name="Northrend", tile_x=10, tile_y=10, seed=3)
+    flat_dir = write_synthetic_tile(tmp_path, map_name="Northrend", tile_x=11, tile_y=10, seed=4)
+
+    def _patch_meta(tile_dir: Path, extra: dict) -> None:
+        p = tile_dir / "meta.json"
+        meta = json.loads(p.read_text(encoding="utf-8"))
+        meta.update(extra)
+        p.write_text(json.dumps(meta), encoding="utf-8")
+
+    _patch_meta(
+        good_dir,
+        {
+            "decoded_texture_count": 6,
+            "mtex_names": ["rock.blp", "snow.blp"],
+            "water_mask_pixel_count": 0,
+            "height_stats": {"min": 100.0, "max": 420.0, "mean": 250.0},
+        },
+    )
+    _patch_meta(
+        ocean_dir,
+        {
+            "decoded_texture_count": 3,
+            "mtex_names": ["sand.blp"],
+            "water_mask_pixel_count": 65536,
+            "height_stats": {"min": -652.9, "max": -652.9, "mean": -652.9},
+        },
+    )
+    _patch_meta(
+        wp_dir,
+        {
+            "decoded_texture_count": 0,
+            "mtex_names": [],
+            "water_mask_pixel_count": 0,
+            "height_stats": {"min": 0.0, "max": 25.0, "mean": 10.0},
+        },
+    )
+    _patch_meta(
+        flat_dir,
+        {
+            "decoded_texture_count": 2,
+            "mtex_names": ["grass.blp"],
+            "water_mask_pixel_count": 0,
+            "height_stats": {"min": 10.0, "max": 10.05, "mean": 10.02},
+        },
+    )
+
+    stats: dict[str, int] = {}
+    kept = discover_tiles([tmp_path], input_mode="clean", curation=CurationFilter(), curation_stats=stats)
+    assert [t.tile_id for t in kept] == ["Northrend/31_19"]
+    assert stats["total"] == 4
+    assert stats["kept"] == 1
+    assert stats["dropped"] == 3
+    assert stats["ocean"] == 1
+    assert stats["whiteplate"] == 1
+    assert stats["flat"] == 2  # ocean tile + flat tile both have near-zero height range
+
+    unfiltered = discover_tiles([tmp_path], input_mode="clean", curation=CurationFilter(enabled=False))
+    assert len(unfiltered) == 4

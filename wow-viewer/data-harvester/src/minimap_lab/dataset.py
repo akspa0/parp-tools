@@ -95,9 +95,87 @@ def _resolve_tile_id(meta: dict[str, Any], tile_dir: Path, root: Path) -> str:
     return tile_dir.name
 
 
+@dataclass(frozen=True)
+class CurationFilter:
+    """Dataset-level tile filter removing ocean tiles, whiteplates, and flat planes."""
+
+    enabled: bool = True
+    max_water_fraction: float = 0.90
+    min_height_range: float = 1.0
+    min_shade_std: float = 0.008
+    max_untextured_chunk_fraction: float = 0.25
+    max_flat_chunk_fraction: float = 0.90
+    reject_whiteplates: bool = True
+
+
+def evaluate_meta_curation(meta: dict[str, Any], filt: CurationFilter) -> list[str]:
+    """Return curation rejection reasons ('ocean', 'whiteplate', 'flat') for a tile's meta.json."""
+    if not filt.enabled:
+        return []
+
+    reasons: list[str] = []
+    cur = meta.get("curation") if isinstance(meta.get("curation"), dict) else None
+
+    # 1. Ocean / liquid-dominated tile check
+    water_frac: float | None = None
+    if cur is not None and isinstance(cur.get("water_fraction"), (int, float)):
+        water_frac = float(cur["water_fraction"])
+    elif isinstance(meta.get("water_mask_pixel_count"), (int, float)):
+        water_frac = float(meta["water_mask_pixel_count"]) / float(TILE_SIZE * TILE_SIZE)
+    elif isinstance(meta.get("liquid_pixel_count"), (int, float)):
+        water_frac = float(meta["liquid_pixel_count"]) / float(TILE_SIZE * TILE_SIZE)
+    if water_frac is not None and math.isfinite(water_frac) and water_frac >= filt.max_water_fraction:
+        reasons.append("ocean")
+
+    # 2. Whiteplate / untextured placeholder check
+    if filt.reject_whiteplates:
+        is_whiteplate = False
+        if cur is not None:
+            if cur.get("is_whiteplate") is True:
+                is_whiteplate = True
+            untex = cur.get("untextured_chunk_fraction")
+            if isinstance(untex, (int, float)) and float(untex) > filt.max_untextured_chunk_fraction:
+                is_whiteplate = True
+        decoded_tex = meta.get("decoded_texture_count")
+        mtex_names = meta.get("mtex_names")
+        if isinstance(decoded_tex, int) and decoded_tex == 0:
+            is_whiteplate = True
+        if isinstance(mtex_names, list) and len(mtex_names) == 0:
+            is_whiteplate = True
+        if is_whiteplate:
+            reasons.append("whiteplate")
+
+    # 3. Flat / zero-relief tile check
+    is_flat = False
+    height_range: float | None = None
+    if cur is not None and isinstance(cur.get("height_range"), (int, float)):
+        height_range = float(cur["height_range"])
+    elif isinstance(meta.get("height_stats"), dict):
+        hs = meta["height_stats"]
+        if isinstance(hs.get("min"), (int, float)) and isinstance(hs.get("max"), (int, float)):
+            height_range = float(hs["max"]) - float(hs["min"])
+    if height_range is not None and math.isfinite(height_range) and height_range < filt.min_height_range:
+        is_flat = True
+
+    if cur is not None:
+        flat_frac = cur.get("flat_chunk_fraction")
+        if isinstance(flat_frac, (int, float)) and float(flat_frac) >= filt.max_flat_chunk_fraction:
+            is_flat = True
+        shade_std = cur.get("shade_std")
+        if isinstance(shade_std, (int, float)) and float(shade_std) < filt.min_shade_std:
+            is_flat = True
+
+    if is_flat:
+        reasons.append("flat")
+
+    return reasons
+
+
 def discover_tiles(
     data_roots: Sequence[str | Path],
     input_mode: str = "clean",
+    curation: CurationFilter | None = None,
+    curation_stats: dict[str, int] | None = None,
 ) -> list[TileRecord]:
     """Recursively discover valid factor-pack tile folders across one or more roots."""
     if input_mode not in ("clean", "real"):
@@ -106,6 +184,7 @@ def discover_tiles(
     input_filename = "i_clean.png" if input_mode == "clean" else "i_real.png"
     records: list[TileRecord] = []
     seen_dirs: set[Path] = set()
+    stats = {"total": 0, "kept": 0, "dropped": 0, "ocean": 0, "whiteplate": 0, "flat": 0}
 
     for root_raw in data_roots:
         root = Path(root_raw)
@@ -138,9 +217,21 @@ def discover_tiles(
             if not isinstance(meta, dict):
                 continue
 
+            seen_dirs.add(resolved_dir)
+            stats["total"] += 1
+
+            if curation is not None and curation.enabled:
+                reasons = evaluate_meta_curation(meta, curation)
+                if reasons:
+                    stats["dropped"] += 1
+                    for reason in reasons:
+                        if reason in stats:
+                            stats[reason] += 1
+                    continue
+
             water_candidate = tile_dir / "m_water.png"
             obj_candidate = tile_dir / "m_obj.png"
-            seen_dirs.add(resolved_dir)
+            stats["kept"] += 1
             records.append(
                 TileRecord(
                     tile_id=_resolve_tile_id(meta, tile_dir, root),
@@ -156,6 +247,10 @@ def discover_tiles(
                     ambient=_parse_ambient(meta),
                 )
             )
+
+    if curation_stats is not None:
+        curation_stats.clear()
+        curation_stats.update(stats)
 
     records.sort(key=lambda r: (r.tile_id, r.tile_dir.as_posix()))
     return records

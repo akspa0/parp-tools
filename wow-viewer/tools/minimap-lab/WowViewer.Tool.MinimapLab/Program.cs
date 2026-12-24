@@ -166,12 +166,19 @@ public static class Program
         string? limitText = GetOption(args, "--limit");
         bool detailTexels = HasFlag(args, "--detail-texels");
         bool requireMinimap = HasFlag(args, "--require-minimap");
+        bool curate = HasFlag(args, "--curate");
+        bool skipExisting = HasFlag(args, "--skip-existing");
+        float maxWater = ParseFloatOption(args, "--max-water", TileCurationOptions.Default.MaxWaterFraction);
+        float minHeightRange = ParseFloatOption(args, "--min-height-range", TileCurationOptions.Default.MinHeightRange);
+        float minShadeStd = ParseFloatOption(args, "--min-shade-std", TileCurationOptions.Default.MinShadeStd);
+        float maxUntexturedChunks = ParseFloatOption(args, "--max-untextured-chunks", TileCurationOptions.Default.MaxUntexturedChunkFraction);
+        float maxFlatChunks = ParseFloatOption(args, "--max-flat-chunks", TileCurationOptions.Default.MaxFlatChunkFraction);
 
         if (string.IsNullOrWhiteSpace(clientRoot) ||
             string.IsNullOrWhiteSpace(mapName) ||
             string.IsNullOrWhiteSpace(outDir))
         {
-            Console.Error.WriteLine("Error: 'export-factors' requires --client-root <dir>, --map <name>, and --out <dir>.");
+            Console.Error.WriteLine("Error: 'export-factors' requires --client-root <dir>, --map <name|list|all>, and --out <dir>.");
             return 2;
         }
 
@@ -191,74 +198,171 @@ public static class Program
         if (!string.IsNullOrWhiteSpace(tilesSpec))
             requestedTiles = ParseTileList(tilesSpec);
 
+        TileCurationOptions curationOptions = new(
+            MaxWaterFraction: maxWater,
+            MinHeightRange: minHeightRange,
+            MinShadeStd: minShadeStd,
+            MaxUntexturedChunkFraction: maxUntexturedChunks,
+            MaxFlatChunkFraction: maxFlatChunks);
+
         using ViewerClientSession session = new(clientRoot);
-        DiscoveredMapInfo? mapInfo = session.TryInspectMap(mapName, build);
-        if (mapInfo is null)
+        List<DiscoveredMapInfo> targetMaps = ResolveTargetMaps(session, mapName, build);
+        if (targetMaps.Count == 0)
         {
-            Console.Error.WriteLine($"Error: Could not find any WDT, ADT tiles, or minimaps for map '{mapName}' in '{session.ClientRoot}'.");
+            Console.Error.WriteLine($"Error: Could not find any loadable map(s) matching '{mapName}' in '{session.ClientRoot}'.");
             return 1;
         }
 
-        IReadOnlyList<(int X, int Y)> targetTiles = requestedTiles ?? mapInfo.OccupiedTiles;
-        string mapOutRoot = Path.Combine(Path.GetFullPath(outDir), mapInfo.Directory);
-        Directory.CreateDirectory(mapOutRoot);
-
-        Console.WriteLine(
-            $"Exporting factors for '{mapInfo.Directory}' ({mapInfo.Format}, {mapInfo.OccupiedTileCount} tiles, {mapInfo.WdtTileCount} WDT, {mapInfo.HiddenAdtTileCount} hidden ADTs, {mapInfo.ResolvableMinimapCount}/{mapInfo.TotalMapMinimapCount} minimaps) -> {mapOutRoot}");
+        if (requestedTiles is not null && targetMaps.Count > 1)
+        {
+            Console.Error.WriteLine("Error: --tiles can only be used with a single --map.");
+            return 2;
+        }
 
         TileFactorExtractor extractor = new(session);
         int exported = 0;
         int skipped = 0;
+        int skippedExisting = 0;
+        int rejectedTotal = 0;
+        int rejectedOcean = 0;
+        int rejectedWhiteplate = 0;
+        int rejectedFlat = 0;
         int withRealMinimap = 0;
 
-        foreach ((int x, int y) in targetTiles)
+        string fullOutRoot = Path.GetFullPath(outDir);
+        Directory.CreateDirectory(fullOutRoot);
+
+        foreach (DiscoveredMapInfo mapInfo in targetMaps)
         {
             if (limit.HasValue && exported >= limit.Value)
                 break;
 
-            using ExtractedTileFactors? extracted = extractor.ExtractTile(
-                mapInfo.Directory,
-                mapInfo.Format,
-                x,
-                y,
-                build,
-                requireMinimap);
-
-            if (extracted is null)
-            {
-                skipped++;
+            IReadOnlyList<(int X, int Y)> targetTiles = requestedTiles ?? mapInfo.OccupiedTiles;
+            if (targetTiles.Count == 0)
                 continue;
-            }
 
-            string tileDir = Path.Combine(mapOutRoot, $"{x:D2}_{y:D2}");
-            FactorExportOptions exportOptions = new(
-                BuildVersion: build,
-                DetailTexels: detailTexels,
-                Format: extracted.Format,
-                DecodedTextureCount: extracted.DecodedTextureCount,
-                WdtMphdFlags: extracted.WdtMphdFlags,
-                UseWeightedAlpha: extracted.UseWeightedAlpha);
-
-            FactorExportResult result = FactorExportWriter.WriteTile(
-                extracted.Pack,
-                extracted.TexturesById,
-                tileDir,
-                exportOptions,
-                extracted.RealMinimap,
-                extracted.RealMinimapSource);
-
-            exported++;
-            if (result.HasRealMinimap)
-                withRealMinimap++;
-
+            string mapOutRoot = Path.Combine(fullOutRoot, mapInfo.Directory);
             Console.WriteLine(
-                $"  [{exported}] tile ({x:D2},{y:D2}) real={result.HasRealMinimap} liquidPx={result.LiquidPixelCount} objPx={result.ObjectPixelCount} tex={extracted.DecodedTextureCount}/{extracted.DecodedTextureCount + extracted.MissingTextureCount}");
+                $"Exporting factors for '{mapInfo.Directory}' ({mapInfo.Format}, {mapInfo.OccupiedTileCount} tiles, {mapInfo.WdtTileCount} WDT, {mapInfo.HiddenAdtTileCount} hidden ADTs, {mapInfo.ResolvableMinimapCount}/{mapInfo.TotalMapMinimapCount} minimaps, curate={curate}) -> {mapOutRoot}");
+
+            foreach ((int x, int y) in targetTiles)
+            {
+                if (limit.HasValue && exported >= limit.Value)
+                    break;
+
+                string tileDir = Path.Combine(mapOutRoot, $"{x:D2}_{y:D2}");
+                if (skipExisting && File.Exists(Path.Combine(tileDir, "meta.json")))
+                {
+                    skippedExisting++;
+                    continue;
+                }
+
+                using ExtractedTileFactors? extracted = extractor.ExtractTile(
+                    mapInfo.Directory,
+                    mapInfo.Format,
+                    x,
+                    y,
+                    build,
+                    requireMinimap);
+
+                if (extracted is null)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                if (curate && TileCurationEvaluator.TryQuickReject(extracted.Pack, extracted.TexturesById, curationOptions, out IReadOnlyList<string> quickReasons))
+                {
+                    rejectedTotal++;
+                    TallyRejectReasons(quickReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat);
+                    continue;
+                }
+
+                FactorExportOptions exportOptions = new(
+                    BuildVersion: build,
+                    DetailTexels: detailTexels,
+                    Format: extracted.Format,
+                    DecodedTextureCount: extracted.DecodedTextureCount,
+                    WdtMphdFlags: extracted.WdtMphdFlags,
+                    UseWeightedAlpha: extracted.UseWeightedAlpha,
+                    EnforceCuration: curate,
+                    Curation: curationOptions);
+
+                FactorExportResult result = FactorExportWriter.WriteTile(
+                    extracted.Pack,
+                    extracted.TexturesById,
+                    tileDir,
+                    exportOptions,
+                    extracted.RealMinimap,
+                    extracted.RealMinimapSource);
+
+                if (!result.Written)
+                {
+                    rejectedTotal++;
+                    if (result.Curation is not null)
+                        TallyRejectReasons(result.Curation.RejectReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat);
+                    continue;
+                }
+
+                exported++;
+                if (result.HasRealMinimap)
+                    withRealMinimap++;
+
+                Console.WriteLine(
+                    $"  [{exported}] {mapInfo.Directory}/{x:D2}_{y:D2} real={result.HasRealMinimap} liquidPx={result.LiquidPixelCount} objPx={result.ObjectPixelCount} tex={extracted.DecodedTextureCount}/{extracted.DecodedTextureCount + extracted.MissingTextureCount}");
+            }
         }
 
         Console.WriteLine(
-            $"Done: exported {exported} tile(s) ({withRealMinimap} with i_real), skipped {skipped}, cached ground BLPs={extractor.CachedUniqueTextureCount}.");
+            $"Done: exported {exported} tile(s) ({withRealMinimap} with i_real), existing_skipped={skippedExisting}, unreadable_skipped={skipped}, curated_out={rejectedTotal} (ocean={rejectedOcean}, whiteplate={rejectedWhiteplate}, flat={rejectedFlat}), cached ground BLPs={extractor.CachedUniqueTextureCount}.");
 
-        return exported > 0 ? 0 : 1;
+        return (exported > 0 || skippedExisting > 0) ? 0 : 1;
+    }
+
+    private static List<DiscoveredMapInfo> ResolveTargetMaps(ViewerClientSession session, string mapSpec, string? build)
+    {
+        if (string.Equals(mapSpec.Trim(), "all", StringComparison.OrdinalIgnoreCase))
+        {
+            return session.DiscoverMaps(build)
+                .Where(static m => m.OccupiedTileCount > 0)
+                .ToList();
+        }
+
+        string[] requestedNames = mapSpec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        List<DiscoveredMapInfo> maps = [];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string name in requestedNames)
+        {
+            DiscoveredMapInfo? info = session.TryInspectMap(name, build);
+            if (info is not null && seen.Add(info.Directory))
+                maps.Add(info);
+        }
+
+        return maps;
+    }
+
+    private static void TallyRejectReasons(IReadOnlyList<string> reasons, ref int ocean, ref int whiteplate, ref int flat)
+    {
+        foreach (string reason in reasons)
+        {
+            if (string.Equals(reason, "ocean", StringComparison.OrdinalIgnoreCase))
+                ocean++;
+            else if (string.Equals(reason, "whiteplate", StringComparison.OrdinalIgnoreCase))
+                whiteplate++;
+            else if (string.Equals(reason, "flat", StringComparison.OrdinalIgnoreCase))
+                flat++;
+        }
+    }
+
+    private static float ParseFloatOption(string[] args, string name, float defaultValue)
+    {
+        string? raw = GetOption(args, name);
+        if (string.IsNullOrWhiteSpace(raw))
+            return defaultValue;
+        if (!float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) || !float.IsFinite(parsed))
+            throw new ArgumentException($"Option '{name}' requires a valid finite number, got '{raw}'.");
+        return parsed;
     }
 
     private static int UnknownCommand(string command)
@@ -295,9 +399,11 @@ public static class Program
         Console.WriteLine("  probe --client-root <dir> [--build <ver>] [--map <name>] [--json <path>]");
         Console.WriteLine("      Inspect archives, internal listfiles, layered md5translate, WDT/ADT tiles, and maps.");
         Console.WriteLine();
-        Console.WriteLine("  export-factors --client-root <dir> --map <name> --out <dir>");
+        Console.WriteLine("  export-factors --client-root <dir> --map <name|list|all> --out <dir>");
         Console.WriteLine("                 [--build <ver>] [--tiles x_y,...] [--limit N]");
-        Console.WriteLine("                 [--detail-texels] [--require-minimap]");
+        Console.WriteLine("                 [--detail-texels] [--require-minimap] [--skip-existing]");
+        Console.WriteLine("                 [--curate] [--max-water 0.90] [--min-height-range 1.0]");
+        Console.WriteLine("                 [--min-shade-std 0.008] [--max-untextured-chunks 0.25] [--max-flat-chunks 0.90]");
         Console.WriteLine("      Export per-tile PNG + NumPy v1.0 (.npy) factor packs and preview strips.");
     }
 }

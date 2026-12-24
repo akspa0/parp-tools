@@ -22,6 +22,7 @@
 
 - [x] T009 Create clean PyTorch CUDA trainer package under `wow-viewer/data-harvester/src/minimap_lab/` (zero imports from legacy `v50`/`v60`/`v318` trainers): atomic checkpoints, `--resume`, `--eval-only`, `--overfit-n 4`, 8-panel visual contact sheets, metrics JSONL/CSV. ([receipt](evidence/phase2-cuda-trainer-2026-12-23.md))
 - [x] T010 Implement Stage 2 Intrinsic Decomposer (`I_clean → A_albedo, S_shade, N_mcnr`) with physics losses (`||A⊙S - I||`, `||S - Lambert(N, L)||`) and zero D4 directional-shading bugs. ([receipt](evidence/phase2-cuda-trainer-2026-12-23.md))
+- [x] T010b **[Amendment A4, 2026-12-23]** Fix CUDA `--resume` RNG `ByteTensor` coercion, add `ModelEMA` step warmup, add deterministic ocean/whiteplate/flat tile curation in both C# (`TileCurationEvaluator.cs`, `--curate`, `--map all`, `--skip-existing`) and Python (`CurationFilter` in `dataset.py`), and verify on real `factors-301` (`64` tiles → `12` kept, `52` ocean dropped). ([receipt](evidence/phase2-cuda-trainer-2026-12-23.md))
 - [ ] T011 **[Operator-owned]** Run `--overfit-n 4` CUDA smoke + bounded CUDA Stage 2 synthetic proof on exported 3.3.5 / 0.5.3 / 3.0.1 tiles and visually inspect `previews/val_epoch_*.png`.
 
 ## Phase 3: Stage 1 Canonicalizer + Stage 3A/3B Recovery (Queued)

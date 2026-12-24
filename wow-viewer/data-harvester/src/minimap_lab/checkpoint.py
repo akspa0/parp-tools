@@ -19,10 +19,11 @@ CHECKPOINT_VERSION = 1
 
 
 class ModelEMA:
-    """Float32 exponential moving average shadow copy of model weights."""
+    """Float32 exponential moving average shadow copy with step warmup."""
 
     def __init__(self, model: nn.Module, decay: float = 0.995) -> None:
         self.decay = float(decay)
+        self.num_updates = 0
         self.module = copy.deepcopy(model).float()
         self.module.eval()
         for param in self.module.parameters():
@@ -30,7 +31,8 @@ class ModelEMA:
 
     @torch.no_grad()
     def update(self, model: nn.Module) -> None:
-        d = self.decay
+        self.num_updates += 1
+        d = min(self.decay, (1.0 + self.num_updates) / (10.0 + self.num_updates))
         for ema_p, src_p in zip(self.module.parameters(), model.parameters(), strict=True):
             ema_p.mul_(d).add_(src_p.detach().float(), alpha=1.0 - d)
         for ema_b, src_b in zip(self.module.buffers(), model.buffers(), strict=True):
@@ -106,6 +108,11 @@ def capture_rng_state() -> dict[str, Any]:
     return state
 
 
+def _as_cpu_byte_tensor(value: Any) -> torch.Tensor:
+    tensor = value if isinstance(value, torch.Tensor) else torch.as_tensor(value)
+    return tensor.detach().to(device="cpu", dtype=torch.uint8).contiguous()
+
+
 def restore_rng_state(state: dict[str, Any] | None) -> None:
     if not state:
         return
@@ -114,10 +121,11 @@ def restore_rng_state(state: dict[str, Any] | None) -> None:
     if "numpy" in state:
         np.random.set_state(state["numpy"])
     if "torch_cpu" in state:
-        torch.set_rng_state(state["torch_cpu"])
+        torch.set_rng_state(_as_cpu_byte_tensor(state["torch_cpu"]))
     if "torch_cuda" in state and torch.cuda.is_available():
         try:
-            torch.cuda.set_rng_state_all(state["torch_cuda"])
+            cuda_states = [_as_cpu_byte_tensor(s) for s in state["torch_cuda"]]
+            torch.cuda.set_rng_state_all(cuda_states)
         except RuntimeError:
             pass
 

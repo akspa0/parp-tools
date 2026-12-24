@@ -28,7 +28,13 @@ from minimap_lab.checkpoint import (
     seed_everything,
     write_history,
 )
-from minimap_lab.dataset import FactorTileDataset, TileRecord, discover_tiles, split_tiles
+from minimap_lab.dataset import (
+    CurationFilter,
+    FactorTileDataset,
+    TileRecord,
+    discover_tiles,
+    split_tiles,
+)
 from minimap_lab.losses import IntrinsicLossWeights, compute_intrinsic_losses
 from minimap_lab.metrics import MetricTracker
 from minimap_lab.model import IntrinsicDecompConfig, IntrinsicDecompUNet
@@ -62,6 +68,10 @@ class TrainConfig:
     no_amp: bool = False
     ema_decay: float = 0.995
     overfit_n: int = 0
+    curate: bool = True
+    max_water_fraction: float = 0.90
+    min_height_range: float = 1.0
+    min_shade_std: float = 0.008
     loss_weights: dict[str, float] = field(default_factory=lambda: asdict(IntrinsicLossWeights()))
 
     def to_dict(self) -> dict[str, Any]:
@@ -137,7 +147,25 @@ def train(config: TrainConfig, resume: str | None = None) -> dict[str, Any]:
     amp_dtype, scaler = resolve_amp(device, config.no_amp)
     seed_everything(config.seed)
 
-    all_tiles = discover_tiles(config.data_roots, input_mode=config.input_mode)
+    curation_filter = CurationFilter(
+        enabled=config.curate,
+        max_water_fraction=config.max_water_fraction,
+        min_height_range=config.min_height_range,
+        min_shade_std=config.min_shade_std,
+    )
+    curation_stats: dict[str, int] = {}
+    all_tiles = discover_tiles(
+        config.data_roots,
+        input_mode=config.input_mode,
+        curation=curation_filter,
+        curation_stats=curation_stats,
+    )
+    if config.curate:
+        print(
+            f"[minimap_lab] Curation: kept={curation_stats.get('kept', 0)}/{curation_stats.get('total', 0)} "
+            f"(dropped={curation_stats.get('dropped', 0)}: ocean={curation_stats.get('ocean', 0)}, "
+            f"whiteplate={curation_stats.get('whiteplate', 0)}, flat={curation_stats.get('flat', 0)})"
+        )
     if not all_tiles:
         raise RuntimeError(f"No valid factor tiles discovered under {config.data_roots} (mode={config.input_mode}).")
 
@@ -174,6 +202,7 @@ def train(config: TrainConfig, resume: str | None = None) -> dict[str, Any]:
         model.load_state_dict(ckpt["model_state"])
         if ckpt.get("ema_state") is not None:
             ema.load_state_dict(ckpt["ema_state"])
+            ema.num_updates = int(ckpt.get("ema_num_updates", ckpt.get("global_step", 0)))
         optimizer.load_state_dict(ckpt["optimizer_state"])
         ckpt_epoch = int(ckpt["epoch"])
         ckpt_orig_epochs = int(ckpt.get("config", {}).get("epochs", ckpt_epoch))
@@ -284,6 +313,7 @@ def train(config: TrainConfig, resume: str | None = None) -> dict[str, Any]:
             "best_val_loss": best_val_loss,
             "model_state": model.state_dict(),
             "ema_state": ema.state_dict(),
+            "ema_num_updates": ema.num_updates,
             "optimizer_state": optimizer.state_dict(),
             "scheduler_state": scheduler.state_dict(),
             "scaler_state": scaler.state_dict() if scaler is not None else None,
@@ -335,7 +365,13 @@ def evaluate_checkpoint(
     eff_val_frac = ckpt_cfg.val_fraction if val_fraction is None else val_fraction
     eff_overfit = ckpt_cfg.overfit_n if overfit_n is None else overfit_n
 
-    all_tiles = discover_tiles(roots, input_mode=eff_mode)
+    eval_curation = CurationFilter(
+        enabled=ckpt_cfg.curate,
+        max_water_fraction=ckpt_cfg.max_water_fraction,
+        min_height_range=ckpt_cfg.min_height_range,
+        min_shade_std=ckpt_cfg.min_shade_std,
+    )
+    all_tiles = discover_tiles(roots, input_mode=eff_mode, curation=eval_curation)
     if not all_tiles:
         raise RuntimeError(f"No valid factor tiles discovered under {roots} (mode={eff_mode}).")
 

@@ -77,6 +77,29 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help="Sanity mode: train and validate on the first N sorted tiles.",
     )
+    parser.add_argument(
+        "--no-curate",
+        action="store_true",
+        help="Disable automatic ocean/whiteplate/flat tile curation during discovery.",
+    )
+    parser.add_argument(
+        "--max-water",
+        type=float,
+        default=0.90,
+        help="Drop tiles with water coverage >= this fraction when curation is enabled (default: 0.90).",
+    )
+    parser.add_argument(
+        "--min-height-range",
+        type=float,
+        default=1.0,
+        help="Drop tiles with height (max-min) < this value when curation is enabled (default: 1.0).",
+    )
+    parser.add_argument(
+        "--min-shade-std",
+        type=float,
+        default=0.008,
+        help="Drop tiles with shade std < this value when curation is enabled (default: 0.008).",
+    )
     return parser
 
 
@@ -127,6 +150,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         no_amp=args.no_amp,
         ema_decay=args.ema_decay,
         overfit_n=args.overfit_n,
+        curate=not args.no_curate,
+        max_water_fraction=args.max_water,
+        min_height_range=args.min_height_range,
+        min_shade_std=args.min_shade_std,
     )
     train(config, resume=args.resume)
     return 0

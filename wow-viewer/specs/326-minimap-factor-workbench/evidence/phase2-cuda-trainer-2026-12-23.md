@@ -41,3 +41,20 @@ Working directory: `I:/parp/parp-tools/wow-viewer/data-harvester`
 ## Open / Operator-Owned Proof
 
 - **T011 (Operator-owned GPU/CUDA run)**: Real CUDA execution (`--device cuda`), `--overfit-n 4` sanity run, and bounded Stage 2 training + visual contact sheet review on real exported 3.3.5 / 0.5.3 / 3.0.1 factor packs. CPU unit tests do not prove real CUDA throughput or real-terrain generalization.
+
+---
+
+## Amendment A4 Receipt (`T010b` — CUDA Resume RNG Fix, EMA Warmup, and Ocean/Whiteplate/Flat Tile Curation, 2026-12-23)
+
+### Files Created / Modified
+- Created: `wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab/TileCurationEvaluator.cs`
+- Modified: `wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab/FactorExportWriter.cs`, `Program.cs`, `WowViewer.Tool.MinimapLab.Tests/FactorExportTests.cs`
+- Modified: `wow-viewer/data-harvester/src/minimap_lab/checkpoint.py`, `dataset.py`, `trainer.py`, `scripts/minimap_lab_train.py`, `tests/minimap_lab/test_dataset_and_losses.py`, `tests/minimap_lab/test_trainer_checkpoint_resume.py`
+
+### Exact Commands & Exit Status
+| Command | Exit Code | Result |
+|---|---:|---|
+| `dotnet test I:/parp/parp-tools/wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/WowViewer.Tool.MinimapLab.Tests.csproj -c Debug --logger "console;verbosity=detailed"` | `0` | `Total tests: 37, Passed: 37` (2.51 s) |
+| `.\.venv\Scripts\ruff.exe check src/minimap_lab scripts/minimap_lab_train.py tests/minimap_lab` | `0` | `All checks passed!` |
+| `.\.venv\Scripts\pytest.exe tests/minimap_lab -v` | `0` | `7 passed in 19.05s` |
+| Read-only `discover_tiles` curation dry-run on `output/minimap-lab/factors-301` | `0` | `{'total': 64, 'kept': 12, 'dropped': 52, 'ocean': 52, 'whiteplate': 0, 'flat': 27}` |

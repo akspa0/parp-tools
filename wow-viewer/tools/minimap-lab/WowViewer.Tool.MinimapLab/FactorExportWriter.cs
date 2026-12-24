@@ -15,14 +15,18 @@ public sealed record FactorExportOptions(
     ClientMapFormat Format = ClientMapFormat.StandardLK,
     int DecodedTextureCount = 0,
     uint WdtMphdFlags = 0u,
-    bool UseWeightedAlpha = false);
+    bool UseWeightedAlpha = false,
+    bool EnforceCuration = false,
+    TileCurationOptions? Curation = null);
 
 public sealed record FactorExportResult(
     string OutputDirectory,
     bool HasRealMinimap,
     int LiquidPixelCount,
     int ObjectPixelCount,
-    string EraProfileName);
+    string EraProfileName,
+    bool Written = true,
+    TileCurationMetrics? Curation = null);
 
 /// <summary>
 /// Writes per-tile intrinsic factor packs (PNGs, NumPy v1.0 .npy tensors, meta.json, and 4-panel preview.png).
@@ -50,8 +54,7 @@ public static class FactorExportWriter
         ArgumentException.ThrowIfNullOrWhiteSpace(outputDir);
         ArgumentNullException.ThrowIfNull(options);
 
-        Directory.CreateDirectory(outputDir);
-
+        TileCurationOptions curationOptions = options.Curation ?? TileCurationOptions.Default;
         (MinimapEraProfile era, bool exactEraMatch, string effectiveBuild) = ResolveEra(options);
         Vector3 lightDirection = era.ResolveLightDirection(0.5f);
 
@@ -78,9 +81,34 @@ public static class FactorExportWriter
             options.UseWeightedAlpha);
 
         using Image<Rgba32> albedoImage = TerrainMinimapCompositor.Compose(pack, texturesById, albedoOptions);
-        albedoImage.SaveAsPng(Path.Combine(outputDir, "a_albedo.png"));
-
         float[,] shadeArray = TerrainMinimapCompositor.ComposeShadowArray(pack, shadedOptions);
+        using Image<Rgba32> waterMask = BuildWaterMaskImage(pack, out int waterMaskPixels);
+        using Image<Rgba32> objectMask = BuildObjectMaskImage(pack, out int objectPixelCount);
+
+        TileCurationMetrics curation = TileCurationEvaluator.Evaluate(
+            pack,
+            texturesById,
+            albedoImage,
+            shadeArray,
+            waterMaskPixels,
+            objectPixelCount,
+            curationOptions);
+
+        if (options.EnforceCuration && !curation.Accepted)
+        {
+            return new FactorExportResult(
+                outputDir,
+                HasRealMinimap: realMinimap is not null,
+                LiquidPixelCount: waterMaskPixels,
+                ObjectPixelCount: objectPixelCount,
+                EraProfileName: era.Name,
+                Written: false,
+                Curation: curation);
+        }
+
+        Directory.CreateDirectory(outputDir);
+
+        albedoImage.SaveAsPng(Path.Combine(outputDir, "a_albedo.png"));
         NpyWriter.Write(Path.Combine(outputDir, "s_shade.npy"), shadeArray);
         using Image<Rgba32> shadeImage = BuildGrayscaleImage(shadeArray);
         shadeImage.SaveAsPng(Path.Combine(outputDir, "s_shade.png"));
@@ -105,10 +133,7 @@ public static class FactorExportWriter
                 normalizedReal.SaveAsPng(Path.Combine(outputDir, "i_real.png"));
             }
 
-            using Image<Rgba32> waterMask = BuildWaterMaskImage(pack, out int waterMaskPixels);
             waterMask.SaveAsPng(Path.Combine(outputDir, "m_water.png"));
-
-            using Image<Rgba32> objectMask = BuildObjectMaskImage(pack, out int objectPixelCount);
             objectMask.SaveAsPng(Path.Combine(outputDir, "m_obj.png"));
 
             float[,,] normals = pack.McnrNormalXyz ?? new float[VertexGridSize, VertexGridSize, 3];
@@ -160,6 +185,25 @@ public static class FactorExportWriter
                 has_mcal = pack.McalAlphaPack256 is not null,
                 placement_mddf_count = pack.PlacementMddfCount,
                 placement_modf_count = pack.PlacementModfCount,
+                curation = new
+                {
+                    accepted = curation.Accepted,
+                    reject_reasons = curation.RejectReasons,
+                    is_ocean = curation.IsOcean,
+                    is_whiteplate = curation.IsWhiteplate,
+                    is_flat = curation.IsFlat,
+                    height_range = curation.HeightRange,
+                    height_std = curation.HeightStd,
+                    water_fraction = curation.WaterFraction,
+                    object_fraction = curation.ObjectFraction,
+                    textured_chunk_count = curation.TexturedChunkCount,
+                    untextured_chunk_fraction = curation.UntexturedChunkFraction,
+                    flat_chunk_fraction = curation.FlatChunkFraction,
+                    albedo_luma_mean = curation.AlbedoLumaMean,
+                    albedo_luma_std = curation.AlbedoLumaStd,
+                    albedo_white_fraction = curation.AlbedoWhiteFraction,
+                    shade_std = curation.ShadeStd,
+                },
             };
 
             File.WriteAllText(
@@ -171,7 +215,9 @@ public static class FactorExportWriter
                 HasRealMinimap: normalizedReal is not null,
                 LiquidPixelCount: liquidPixelCount,
                 ObjectPixelCount: objectPixelCount,
-                EraProfileName: era.Name);
+                EraProfileName: era.Name,
+                Written: true,
+                Curation: curation);
         }
         finally
         {

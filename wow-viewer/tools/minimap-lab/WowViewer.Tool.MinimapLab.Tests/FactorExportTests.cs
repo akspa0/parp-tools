@@ -125,6 +125,83 @@ public sealed class FactorExportTests
             Assert.Equal(2, root.GetProperty("decoded_texture_count").GetInt32());
             Assert.Equal(0u, root.GetProperty("wdt_mphd_flags").GetUInt32());
             Assert.False(root.GetProperty("use_weighted_alpha").GetBoolean());
+            Assert.True(root.GetProperty("curation").GetProperty("accepted").GetBoolean());
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Curation_RejectsOceanAndWhiteplatesWithoutWritingAndAcceptsSnowyMountains()
+    {
+        // 1. Flat 100% ocean tile -> rejected as ocean + flat; EnforceCuration skips writing to disk.
+        TerrainTileTensorPack oceanPack = BuildSyntheticPack(out Dictionary<int, byte[,,]> oceanTextures);
+        for (int y = 0; y < 257; y++)
+        {
+            for (int x = 0; x < 257; x++)
+            {
+                oceanPack.Height257![y, x] = -652.9f;
+                oceanPack.UnifiedLiquidMask![y, x] = 1.0f;
+                oceanPack.UnifiedLiquidHeight![y, x] = 0.0f;
+            }
+        }
+
+        Assert.True(TileCurationEvaluator.TryQuickReject(oceanPack, oceanTextures, TileCurationOptions.Default, out IReadOnlyList<string> oceanReasons));
+        Assert.Contains("ocean", oceanReasons);
+        Assert.Contains("flat", oceanReasons);
+
+        string tempDir = Path.Combine(AppContext.BaseDirectory, "test-tmp", $"minimaplab_curate_{Guid.NewGuid():N}");
+        try
+        {
+            FactorExportResult skippedOcean = FactorExportWriter.WriteTile(
+                oceanPack,
+                oceanTextures,
+                tempDir,
+                new FactorExportOptions(EnforceCuration: true));
+            Assert.False(skippedOcean.Written);
+            Assert.False(Directory.Exists(tempDir));
+
+            // 2. Untextured whiteplate -> rejected as whiteplate.
+            TerrainTileTensorPack emptyTexPack = BuildSyntheticPack(out _);
+            TerrainTileTensorPack untexturedPack = new()
+            {
+                TileName = "Whiteplate_0_0",
+                MapName = "Test",
+                Height257 = emptyTexPack.Height257,
+                McnrNormalXyz = emptyTexPack.McnrNormalXyz,
+                MclyTextureNames = [],
+            };
+            Assert.True(TileCurationEvaluator.TryQuickReject(untexturedPack, new Dictionary<int, byte[,,]>(), TileCurationOptions.Default, out IReadOnlyList<string> wpReasons));
+            Assert.Contains("whiteplate", wpReasons);
+
+            // 3. Textured uniform solid whiteplate -> rejected by full evaluation (white albedo + near-zero std).
+            TerrainTileTensorPack solidWhitePack = BuildSyntheticPack(out Dictionary<int, byte[,,]> whiteTextures);
+            whiteTextures[0] = CreateSolidTexture(8, 8, 255, 255, 255);
+            whiteTextures[1] = CreateSolidTexture(8, 8, 255, 255, 255);
+            FactorExportResult skippedWhite = FactorExportWriter.WriteTile(
+                solidWhitePack,
+                whiteTextures,
+                tempDir,
+                new FactorExportOptions(EnforceCuration: true));
+            Assert.False(skippedWhite.Written);
+            Assert.NotNull(skippedWhite.Curation);
+            Assert.True(skippedWhite.Curation!.IsWhiteplate);
+
+            // 4. Snowy mountain with dark rock contrast -> ACCEPTED (not false-positive whiteplate).
+            TerrainTileTensorPack snowMountainPack = BuildSyntheticPack(out Dictionary<int, byte[,,]> snowTextures);
+            snowTextures[0] = CreateSolidTexture(8, 8, 250, 252, 255); // bright snow
+            snowTextures[1] = CreateSolidTexture(8, 8, 45, 50, 58);    // dark mountain rock
+            FactorExportResult keptSnow = FactorExportWriter.WriteTile(
+                snowMountainPack,
+                snowTextures,
+                tempDir,
+                new FactorExportOptions(EnforceCuration: true));
+            Assert.True(keptSnow.Written);
+            Assert.NotNull(keptSnow.Curation);
+            Assert.True(keptSnow.Curation!.Accepted);
         }
         finally
         {

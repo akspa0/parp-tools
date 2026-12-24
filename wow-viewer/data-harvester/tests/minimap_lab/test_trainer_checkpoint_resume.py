@@ -6,9 +6,11 @@ import json
 import math
 from pathlib import Path
 
+import torch
 from PIL import Image
 from test_dataset_and_losses import write_synthetic_tile
 
+from minimap_lab.checkpoint import capture_rng_state, restore_rng_state
 from minimap_lab.trainer import TrainConfig, evaluate_checkpoint, train
 
 
@@ -174,3 +176,19 @@ def test_overfit_sanity_converges(tmp_path: Path) -> None:
     initial_loss = float(rows[0]["train_loss"])
     final_loss = float(rows[-1]["train_loss"])
     assert final_loss < initial_loss
+
+
+def test_restore_rng_state_normalizes_non_byte_tensor_to_cpu_uint8() -> None:
+    state = capture_rng_state()
+    expected = torch.rand(4)
+
+    # Simulate a checkpoint where torch.load(..., map_location=device) or dtype conversion
+    # leaves torch_cpu / torch_cuda as a non-ByteTensor (e.g., int64 or non-CPU tensor).
+    mutated = dict(state)
+    mutated["torch_cpu"] = state["torch_cpu"].to(dtype=torch.int64)
+    if "torch_cuda" in state:
+        mutated["torch_cuda"] = [s.to(dtype=torch.int64) for s in state["torch_cuda"]]
+
+    restore_rng_state(mutated)
+    restored = torch.rand(4)
+    assert torch.equal(expected, restored)
