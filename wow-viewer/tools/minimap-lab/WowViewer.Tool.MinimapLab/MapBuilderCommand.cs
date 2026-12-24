@@ -862,6 +862,10 @@ public static class MapBuilderCommand
         Dictionary<(int TileX, int TileY), (float[,] HeightSum, int[,] Count, bool[,] Mask, bool[,] AnchoredMask)> patchAccum = new();
         Dictionary<(int TileX, int TileY), (float[,] DetailWeightedSum, float[,] BlendWeightSum, float[,] MaxWeight)> detailAccum = new();
         int wholeLoaded = 0, patchLoaded = 0, wholeDetailLoaded = 0, patchDetailLoaded = 0, failed = 0;
+        int totalDonorItems = wholeAccepted.Count + patchAccepted.Count + wholeDetailAccepted.Count + patchDetailAccepted.Count;
+        int processedDonorItems = 0;
+        var donorWatch = System.Diagnostics.Stopwatch.StartNew();
+        logOut.WriteLine($"Loading {totalDonorItems} donor item(s) across {clientRoots.Count} client root(s) (whole={wholeAccepted.Count}, patch={patchAccepted.Count}, wholeDetail={wholeDetailAccepted.Count}, patchDetail={patchDetailAccepted.Count})...");
 
         foreach (string clientRoot in clientRoots.OrderBy(static c => c, StringComparer.OrdinalIgnoreCase))
         {
@@ -869,6 +873,7 @@ public static class MapBuilderCommand
             var clientPatches = patchAccepted.Where(x => string.Equals(x.Patch.Best!.ClientRoot, clientRoot, StringComparison.OrdinalIgnoreCase)).ToList();
             var clientWholeDetail = wholeDetailAccepted.Where(r => string.Equals(r.Best!.ClientRoot, clientRoot, StringComparison.OrdinalIgnoreCase)).ToList();
             var clientPatchDetail = patchDetailAccepted.Where(x => string.Equals(x.Patch.Best!.ClientRoot, clientRoot, StringComparison.OrdinalIgnoreCase)).ToList();
+            logOut.WriteLine($"  Donor client '{Path.GetFileName(clientRoot.TrimEnd('\\', '/'))}': {clientWhole.Count + clientPatches.Count + clientWholeDetail.Count + clientPatchDetail.Count} item(s)...");
 
             if (string.IsNullOrWhiteSpace(clientRoot) || !Directory.Exists(clientRoot))
             {
@@ -913,6 +918,8 @@ public static class MapBuilderCommand
 
                 result[(row.TileX, row.TileY)] = new GuidedDonorTile(h257, row.HasTargetWdl);
                 wholeLoaded++;
+                if (++processedDonorItems % 500 == 0)
+                    logOut.WriteLine($"    donor load {processedDonorItems}/{totalDonorItems} ({donorWatch.Elapsed.TotalSeconds:F1}s)...");
             }
 
             foreach ((TargetDonorMatchRow row, TargetChunkPatchMatchRow patch) in clientPatches)
@@ -981,6 +988,8 @@ public static class MapBuilderCommand
                 }
 
                 patchLoaded++;
+                if (++processedDonorItems % 500 == 0)
+                    logOut.WriteLine($"    donor load {processedDonorItems}/{totalDonorItems} ({donorWatch.Elapsed.TotalSeconds:F1}s)...");
             }
 
             foreach (TargetDonorMatchRow row in clientWholeDetail)
@@ -1010,6 +1019,8 @@ public static class MapBuilderCommand
                 float confidenceWeight = ComputeDonorDetailConfidenceWeight(best.CombinedScore, detailMinScore, detailBandSpan, detailStrength);
                 StampDonorDetailPatch(detailAccum, (row.TileX, row.TileY), detail257, dstX0: 0, dstY0: 0, confidenceWeight);
                 wholeDetailLoaded++;
+                if (++processedDonorItems % 500 == 0)
+                    logOut.WriteLine($"    donor load {processedDonorItems}/{totalDonorItems} ({donorWatch.Elapsed.TotalSeconds:F1}s)...");
             }
 
             foreach ((TargetDonorMatchRow row, TargetChunkPatchMatchRow patch) in clientPatchDetail)
@@ -1049,6 +1060,8 @@ public static class MapBuilderCommand
                 float confidenceWeight = ComputeDonorDetailConfidenceWeight(best.CombinedScore, detailMinScore, detailBandSpan, detailStrength);
                 StampDonorDetailPatch(detailAccum, (row.TileX, row.TileY), detailSub, patch.TargetChunkX * 16, patch.TargetChunkY * 16, confidenceWeight);
                 patchDetailLoaded++;
+                if (++processedDonorItems % 500 == 0)
+                    logOut.WriteLine($"    donor load {processedDonorItems}/{totalDonorItems} ({donorWatch.Elapsed.TotalSeconds:F1}s)...");
             }
         }
 
