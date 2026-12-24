@@ -269,7 +269,8 @@ public static class AdtTensorPackBuilder
         string? buildVersion = null,
         string? textureSourcePath = null,
         string? placementSourcePath = null,
-        Func<string, byte[]?>? assetReader = null)
+        Func<string, byte[]?>? assetReader = null,
+        bool? useBigAlpha = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceAdtPath);
         ArgumentNullException.ThrowIfNull(adtBytes);
@@ -298,7 +299,7 @@ public static class AdtTensorPackBuilder
         int[,,]? mfboFlightBounds = ReadMfbo(stream, fileSummary, availableSignals);
 
         (int[,,]? mclyTextureIds, IReadOnlyList<string> mclyTextureNames, bool[,,]? mclyLayerMask, byte[,,]? mcmtMaterialIds, byte[]? mampValue, float[,,]? mcalAlphaPack, float[,]? mcshShadowMask256) =
-            ReadTextureDataFromBytes(sourceAdtPath, adtBytes, textureSourcePath, textureSourceBytes, profile, availableSignals);
+            ReadTextureDataFromBytes(sourceAdtPath, adtBytes, textureSourcePath, textureSourceBytes, profile, availableSignals, useBigAlpha);
 
         (float[,]? mh2oHeight, float[,]? mh2oDepth, int[,]? mh2oType, bool[,]? mh2oPresence) =
             ReadMh2o(stream, fileSummary, profile, availableSignals, out bool mh2oParseFailed);
@@ -1028,7 +1029,8 @@ public static class AdtTensorPackBuilder
             string? textureSourcePath,
             byte[]? textureSourceBytes,
             AdtFormatProfile profile,
-            HashSet<string> signals)
+            HashSet<string> signals,
+            bool? useBigAlpha = null)
     {
         string? effectiveTextureSourcePath = textureSourcePath;
         byte[]? effectiveTextureBytes = textureSourceBytes;
@@ -1041,7 +1043,7 @@ public static class AdtTensorPackBuilder
                 effectiveTextureSourcePath ??= $"{sourceAdtPath}_tex0";
                 using MemoryStream textureStream = new(effectiveTextureBytes, writable: false);
                 MapFileSummary textureSummary = MapFileSummaryReader.Read(textureStream, effectiveTextureSourcePath);
-                textureFile = AdtTextureReader.Read(textureStream, textureSummary, profile.DecodeProfile);
+                textureFile = AdtTextureReader.Read(textureStream, textureSummary, profile.DecodeProfile, defaultBigAlpha: useBigAlpha);
             }
             else
             {
@@ -1050,7 +1052,7 @@ public static class AdtTensorPackBuilder
                 // builder behavior by falling back to the root bytes in that case.
                 using MemoryStream rootStream = new(adtBytes, writable: false);
                 MapFileSummary rootSummary = MapFileSummaryReader.Read(rootStream, sourceAdtPath);
-                textureFile = AdtTextureReader.Read(rootStream, rootSummary, profile.DecodeProfile);
+                textureFile = AdtTextureReader.Read(rootStream, rootSummary, profile.DecodeProfile, defaultBigAlpha: useBigAlpha);
             }
 
             if (textureFile.Chunks.Count == 0)

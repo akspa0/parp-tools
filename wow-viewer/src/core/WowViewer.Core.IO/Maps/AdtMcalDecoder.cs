@@ -23,8 +23,11 @@ public static class AdtMcalDecoder
             return null;
 
         int? nextOffset = ResolveNextOffset(layer, nextLayer, mcalData.Length);
-        bool layerBigAlpha = ResolveLayerBigAlpha(offset, nextOffset, mcalData.Length, useBigAlpha);
-        if (!nextOffset.HasValue)
+        bool isCompressed = (layer.Flags & CompressedAlphaFlag) != 0;
+        bool layerBigAlpha = isCompressed
+            ? useBigAlpha
+            : ResolveLayerBigAlpha(offset, nextOffset, mcalData.Length, useBigAlpha);
+        if (!nextOffset.HasValue && !isCompressed)
         {
             int expectedSpan = layerBigAlpha ? 4096 : 2048;
             int expectedNext = offset + expectedSpan;
@@ -83,19 +86,29 @@ public static class AdtMcalDecoder
         if ((flags & CompressedAlphaFlag) != 0)
         {
             (byte[] alpha, int bytesConsumed) = ReadCompressedAlpha(mcalData, offset, maxLength);
-            ApplyLegacyEdgeFix(alpha);
-            return new AdtMcalDecodedLayer(layer.Index, layer.TextureId, layer.Flags, offset, bytesConsumed, AdtMcalAlphaEncoding.Compressed, appliedFixup: true, alpha);
+            bool appliedCompressedFixup = !doNotFixAlphaMap;
+            if (appliedCompressedFixup)
+                ApplyLegacyEdgeFix(alpha);
+            return new AdtMcalDecodedLayer(layer.Index, layer.TextureId, layer.Flags, offset, bytesConsumed, AdtMcalAlphaEncoding.Compressed, appliedCompressedFixup, alpha);
         }
 
         if (useBigAlpha)
         {
             int available = Math.Min(4096, Math.Min(maxLength, mcalData.Length - offset));
+            if (!doNotFixAlphaMap && available >= 63 * 63 && available < 64 * 64)
+            {
+                byte[] fixedAlpha = ExpandFixedBigAlpha(mcalData, offset, available);
+                return new AdtMcalDecodedLayer(layer.Index, layer.TextureId, layer.Flags, offset, available, AdtMcalAlphaEncoding.BigAlphaFixed, appliedFixup: true, fixedAlpha);
+            }
+
             byte[] alpha = new byte[64 * 64];
             if (available > 0)
                 Buffer.BlockCopy(mcalData, offset, alpha, 0, available);
 
-            ApplyLegacyEdgeFix(alpha);
-            return new AdtMcalDecodedLayer(layer.Index, layer.TextureId, layer.Flags, offset, available, AdtMcalAlphaEncoding.BigAlpha, appliedFixup: true, alpha);
+            bool appliedBigFixup = !doNotFixAlphaMap;
+            if (appliedBigFixup)
+                ApplyLegacyEdgeFix(alpha);
+            return new AdtMcalDecodedLayer(layer.Index, layer.TextureId, layer.Flags, offset, available, AdtMcalAlphaEncoding.BigAlpha, appliedBigFixup, alpha);
         }
 
         (byte[] packedAlpha, int packedBytesConsumed) = ReadPackedAlpha(mcalData, offset, maxLength);

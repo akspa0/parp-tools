@@ -125,3 +125,25 @@ Modified:
 
 ### Operator-Owned Proof
 - Launch rebuilt `WoWViewer` on 3.0.1 Northrend and visually confirm: (1) Crystalsong Forest tile `31_19` snow contour rings disappear, and (2) Icecrown Glacier tile `27_19` chunk-border texture seams blend cleanly. *(Confirmed 2026-12-23 by operator live visual check: "looks perfect".)*
+
+---
+
+## Amendment A3 Receipt (`T007d` — Core.IO `AdtMcalDecoder` RLE Tail-Truncation & `useBigAlpha` Plumbing Fix, 2026-12-23)
+
+### Visual Diagnosis on Real 3.0.1 Northrend `preview.png`
+- First real-client smoke export on 3.0.1 Northrend (`31_19`, `27_19`) showed ~25 horizontal dark bars along chunk bottom rows in `27_19` and 1 thin black bar in `31_19` (`i_clean` / `a_albedo`), absent in `i_real` and `WoWViewer`.
+- Root cause: `AdtTextureReader.Read` hardcoded `defaultBigAlpha: false` for monolithic ADTs, and `AdtMcalDecoder.DecodeLayer` clamped `nextOffset = offset + 2048` on last-layer RLE-compressed (`0x200`) streams whose compressed payloads were `2049..4095` bytes, truncating the bottom alpha rows to `0`.
+
+### Files Modified
+- `wow-viewer/src/core/WowViewer.Core.IO/Maps/AdtMcalDecoder.cs` (never clamp `nextOffset` on `0x200` compressed layers; respect `doNotFixAlphaMap` on `Compressed`/`BigAlpha`; support `63x63` `ExpandFixedBigAlpha` in `LichKingStrict` when `!doNotFixAlphaMap`)
+- `wow-viewer/src/core/WowViewer.Core.IO/Maps/AdtTextureReader.cs` (added optional `bool? defaultBigAlpha = null`)
+- `wow-viewer/src/core/WowViewer.Core.IO/Maps/AdtTensorPackBuilder.cs` (added optional `bool? useBigAlpha = null` forwarded to `AdtTextureReader.Read`)
+- `wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab/TileFactorExtractor.cs` (forwards WDT `MPHD & 0x04` as `useBigAlpha` into `AdtTensorPackBuilder.BuildFromBytes`)
+- `wow-viewer/tests/WowViewer.Core.Tests/AdtMcalDecoderTests.cs` (added `DecodeLayer_CompressedLastLayerExceeding2048Bytes_DoesNotTruncateTailRows`)
+
+### Exact Commands & Exit Status
+| Command | Exit Code | Result |
+|---|---:|---|
+| `dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug --filter "FullyQualifiedName~AdtMcal\|FullyQualifiedName~AdtTexture\|FullyQualifiedName~TerrainMinimapCompositor" --logger "console;verbosity=detailed"` | `0` | `Total tests: 44, Passed: 44` (1.22 s) |
+| `dotnet test I:/parp/parp-tools/wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/WowViewer.Tool.MinimapLab.Tests.csproj -c Debug --logger "console;verbosity=detailed"` | `0` | `Total tests: 36, Passed: 36` (1.12 s) |
+| `WowViewer.Tool.MinimapLab.exe export-factors --client-root <3.0.1-root> --build 3.0.1.8303 --map Northrend --tiles 31_19,27_19 --out .../output/minimap-lab/factors-smoke` | `0` | `2/2` tiles exported (`6/6`, `7/7` BLPs); visual inspection of `31_19/preview.png` & `27_19/preview.png` confirms all horizontal dark bars eliminated |

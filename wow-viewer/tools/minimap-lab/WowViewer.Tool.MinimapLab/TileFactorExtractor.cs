@@ -53,9 +53,12 @@ public sealed class TileFactorExtractor
         if (requireMinimap && minimapBytes is null)
             return null;
 
+        uint mphdFlags = format == ClientMapFormat.Alpha053 ? 0u : GetWdtMphdFlags(mapDirectory);
+        bool useWeightedAlpha = (mphdFlags & 0x4u) != 0;
+
         TerrainTileTensorPack? pack = format == ClientMapFormat.Alpha053
             ? ExtractAlphaPack(mapDirectory, tileX, tileY)
-            : ExtractStandardPack(mapDirectory, tileX, tileY, buildVersion);
+            : ExtractStandardPack(mapDirectory, tileX, tileY, buildVersion, useBigAlpha: useWeightedAlpha);
 
         if (pack is null)
             return null;
@@ -88,9 +91,6 @@ public sealed class TileFactorExtractor
 
         if (requireMinimap && realMinimap is null)
             return null;
-
-        uint mphdFlags = format == ClientMapFormat.Alpha053 ? 0u : GetWdtMphdFlags(mapDirectory);
-        bool useWeightedAlpha = (mphdFlags & 0x4u) != 0;
 
         return new ExtractedTileFactors(
             pack,
@@ -126,7 +126,8 @@ public sealed class TileFactorExtractor
         string mapDirectory,
         int tileX,
         int tileY,
-        string? buildVersion)
+        string? buildVersion,
+        bool useBigAlpha)
     {
         string basePath = $"World\\Maps\\{mapDirectory}\\{mapDirectory}_{tileX}_{tileY}";
         string adtPath = $"{basePath}.adt";
@@ -148,7 +149,8 @@ public sealed class TileFactorExtractor
             buildVersion: buildVersion,
             textureSourcePath: tex0Bytes is not null ? tex0Path : null,
             placementSourcePath: obj0Bytes is not null ? obj0Path : null,
-            assetReader: _session.ReadFile);
+            assetReader: _session.ReadFile,
+            useBigAlpha: useBigAlpha);
 
         // BuildFromBytes does not populate LiquidBasicType257; derive it through the shared Core.IO builder.
         pack.LiquidBasicType257 ??= LiquidBasicTypePackBuilder.Build(

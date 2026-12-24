@@ -29,7 +29,7 @@ public static class AdtTextureReader
         return Read(stream, fileSummary, decodeProfile);
     }
 
-    public static AdtTextureFile Read(Stream stream, MapFileSummary fileSummary, AdtMcalDecodeProfile? decodeProfile = null)
+    public static AdtTextureFile Read(Stream stream, MapFileSummary fileSummary, AdtMcalDecodeProfile? decodeProfile = null, bool? defaultBigAlpha = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(fileSummary);
@@ -56,7 +56,7 @@ public static class AdtTextureReader
                     fileSummary.Kind,
                     splitTextureNames,
                     effectiveProfile,
-                    defaultBigAlpha: true));
+                    defaultBigAlpha ?? true));
             }
 
             byte? splitMampValue = TryReadTopLevelByteChunk(stream, fileSummary, MapChunkIds.Mamp);
@@ -70,7 +70,7 @@ public static class AdtTextureReader
         foreach (IndexedMcnkLocation indexedMcnk in ResolveTextureChunkLocations(stream, fileSummary))
         {
             byte[] payload = MapSummaryReaderCommon.ReadChunkPayload(stream, indexedMcnk.Location);
-            chunks.Add(AdtTextureChunkReader.Read(indexedMcnk.Slot, payload, fileSummary.Kind, textureNames, effectiveProfile, defaultBigAlpha: false));
+            chunks.Add(AdtTextureChunkReader.Read(indexedMcnk.Slot, payload, fileSummary.Kind, textureNames, effectiveProfile, defaultBigAlpha ?? false));
         }
 
         byte? mampValue = TryReadTopLevelByteChunk(stream, fileSummary, MapChunkIds.Mamp);
