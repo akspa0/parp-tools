@@ -28,9 +28,27 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", type=str, default=None, help="Output run directory.")
     parser.add_argument(
         "--input-mode",
-        choices=("clean", "real"),
+        choices=("clean", "real", "mix"),
         default=None,
-        help="Select i_clean.png or i_real.png as model input (default: clean; inferred in --eval-only).",
+        help="Input mode: 'clean' (i_clean), 'real' (i_real), or 'mix' (50/50 i_real + sun-matched i_clean; val on i_real).",
+    )
+    parser.add_argument(
+        "--sun-mode",
+        choices=("auto", "meta", "real_matched"),
+        default="auto",
+        help="Sun direction source: 'meta' (meta.json), 'real_matched' (fit to i_real), or 'auto' (real_matched for real/mix).",
+    )
+    parser.add_argument(
+        "--map-filter",
+        type=str,
+        default=None,
+        help="Optional comma-separated map allowlist (e.g. 'Azeroth,Kalimdor,Expansion01').",
+    )
+    parser.add_argument(
+        "--init-from",
+        type=str,
+        default=None,
+        help="Warm-start model/EMA weights from an existing checkpoint with a fresh optimizer & schedule.",
     )
     parser.add_argument("--epochs", type=int, default=50, help="Total training epochs.")
     parser.add_argument("--batch-size", type=int, default=None, help="Batch size (default: 8).")
@@ -134,10 +152,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.out:
         parser.error("--out is required for training.")
 
+    eff_input_mode = args.input_mode or "clean"
+    if args.sun_mode == "auto":
+        eff_sun_mode = "real_matched" if eff_input_mode in ("real", "mix") else "meta"
+    else:
+        eff_sun_mode = args.sun_mode
+    map_filter = (
+        [m.strip() for m in args.map_filter.split(",") if m.strip()]
+        if args.map_filter
+        else []
+    )
+
     config = TrainConfig(
         data_roots=list(args.data_root),
         out_dir=args.out,
-        input_mode=args.input_mode or "clean",
+        input_mode=eff_input_mode,
+        sun_mode=eff_sun_mode,
+        map_filter=map_filter,
         epochs=args.epochs,
         batch_size=args.batch_size if args.batch_size is not None else 8,
         lr=args.lr,
@@ -162,7 +193,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         min_height_range=args.min_height_range,
         min_shade_std=args.min_shade_std,
     )
-    train(config, resume=args.resume)
+    train(config, resume=args.resume, init_from=args.init_from)
     return 0
 
 

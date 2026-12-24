@@ -5,6 +5,7 @@ using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using WowViewer.Core.IO.Maps;
 using WowViewer.Core.Maps;
+using WowViewer.Core.Terrain;
 
 namespace WowViewer.Tool.MinimapLab;
 
@@ -17,7 +18,9 @@ public sealed record FactorExportOptions(
     uint WdtMphdFlags = 0u,
     bool UseWeightedAlpha = false,
     bool EnforceCuration = false,
-    TileCurationOptions? Curation = null);
+    TileCurationOptions? Curation = null,
+    float? SunAzimuthDegrees = null,
+    float? SunElevationDegrees = null);
 
 public sealed record FactorExportResult(
     string OutputDirectory,
@@ -56,7 +59,11 @@ public static class FactorExportWriter
 
         TileCurationOptions curationOptions = options.Curation ?? TileCurationOptions.Default;
         (MinimapEraProfile era, bool exactEraMatch, string effectiveBuild) = ResolveEra(options);
-        Vector3 lightDirection = era.ResolveLightDirection(0.5f);
+        Vector3 lightDirection = (options.SunAzimuthDegrees.HasValue || options.SunElevationDegrees.HasValue)
+            ? TerrainSolarDirection.FromSpherical(
+                options.SunAzimuthDegrees ?? 225f,
+                options.SunElevationDegrees ?? 45f)
+            : era.ResolveLightDirection(0.5f);
 
         TerrainMinimapLighting shadedLighting = TerrainMinimapLighting.CreateShadedTerrain(
             0.5f,

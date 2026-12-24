@@ -11,7 +11,13 @@ import pytest
 import torch
 from PIL import Image
 
-from minimap_lab.dataset import CurationFilter, FactorTileDataset, discover_tiles, split_tiles
+from minimap_lab.dataset import (
+    CurationFilter,
+    FactorTileDataset,
+    discover_tiles,
+    fit_real_sun_direction,
+    split_tiles,
+)
 from minimap_lab.losses import (
     IntrinsicLossWeights,
     adt_normal_to_renderer,
@@ -303,3 +309,27 @@ def test_curation_filter_drops_ocean_whiteplate_and_flat_tiles(tmp_path: Path) -
 
     unfiltered = discover_tiles([tmp_path], input_mode="clean", curation=CurationFilter(enabled=False))
     assert len(unfiltered) == 4
+
+
+def test_real_matched_sun_direction_and_mix_mode(tmp_path: Path) -> None:
+    write_synthetic_tile(tmp_path, map_name="Azeroth", tile_x=30, tile_y=44, seed=9, include_real=True)
+    tiles = discover_tiles([tmp_path], input_mode="mix", map_filter=["Azeroth"])
+    assert len(tiles) == 1
+    assert discover_tiles([tmp_path], input_mode="mix", map_filter=["Northrend"]) == []
+
+    ds_val = FactorTileDataset(tiles, crop_size=256, is_train=False, input_mode="mix", sun_mode="real_matched")
+    sample = ds_val[0]
+    # Val in mix mode always evaluates on real i_real.png
+    assert float(sample["is_real"].item()) == 1.0
+    assert torch.isclose(torch.linalg.norm(sample["light_dir"]), torch.tensor(1.0), atol=1e-5)
+
+    # Fit sun direction directly on synthetic tile whose i_real matches light_unit
+    fitted = fit_real_sun_direction(
+        sample["input"],
+        sample["albedo"],
+        sample["normal"],
+        sample["water_mask"],
+        sample["obj_mask"],
+        map_name="Azeroth",
+    )
+    assert math.isclose(math.sqrt(sum(v * v for v in fitted)), 1.0, abs_tol=1e-4)

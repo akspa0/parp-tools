@@ -27,6 +27,92 @@ DEFAULT_LIGHT_DIR: tuple[float, float, float] = (
 DEFAULT_AMBIENT = 0.25
 
 
+def _spherical_light_dir(azimuth_deg: float, elevation_deg: float) -> tuple[float, float, float]:
+    az = math.radians(azimuth_deg)
+    el = math.radians(elevation_deg)
+    horiz = math.cos(el)
+    return (horiz * math.cos(az), horiz * math.sin(az), math.sin(el))
+
+
+# Empirically measured on 3.0.1 curated-301 real Blizzard minimaps (against Nw = (-ny, -nx, nz)):
+# Azeroth/Kalimdor/Expansion01: ~90% peak at az=225 deg, el~45-50 deg (med_r=0.73..0.76, mountains 0.95).
+# Northrend (3.0.1 beta): ~84% peak at az=120-135 deg, el~30 deg (med_r=0.62).
+_REAL_SUN_DEFAULTS_BY_MAP: dict[str, tuple[float, float, float]] = {
+    "northrend": _spherical_light_dir(128.0, 30.0),
+}
+_DEFAULT_REAL_SUN_DIR: tuple[float, float, float] = _spherical_light_dir(225.0, 45.0)
+_SUN_CANDIDATE_DIRS: np.ndarray = np.asarray(
+    [
+        _spherical_light_dir(float(az), float(el))
+        for az in range(0, 360, 15)
+        for el in (25, 37, 48, 60)
+    ],
+    dtype=np.float32,
+)
+
+
+def default_real_sun_for_map(map_name: str | None) -> tuple[float, float, float]:
+    """Return empirically verified real-Blizzard minimap sun vector (in Nw coords) for a map."""
+    if map_name:
+        hit = _REAL_SUN_DEFAULTS_BY_MAP.get(map_name.strip().lower())
+        if hit is not None:
+            return hit
+    return _DEFAULT_REAL_SUN_DIR
+
+
+def fit_real_sun_direction(
+    real_rgb_chw: torch.Tensor,
+    albedo_rgb_chw: torch.Tensor,
+    normal_adt_chw: torch.Tensor,
+    water_mask_1hw: torch.Tensor | None = None,
+    obj_mask_1hw: torch.Tensor | None = None,
+    map_name: str | None = None,
+) -> tuple[float, float, float]:
+    """Fit the real minimap's sun direction (in Nw=(-ny,-nx,nz) space) via vectorized correlation sweep.
+
+    Falls back cleanly to the continent's measured real-minimap sun vector when a tile has
+    too few dry/unoccluded textured pixels or weak shading relief.
+    """
+    fallback = default_real_sun_for_map(map_name)
+    # Stride by 4 (64x64 = 4096 pixels) -> ~0.3 ms per tile
+    ir = real_rgb_chw[:, ::4, ::4].numpy().mean(axis=0)
+    alb = albedo_rgb_chw[:, ::4, ::4].numpy().mean(axis=0)
+    n = normal_adt_chw[:, ::4, ::4].numpy()
+    nw = np.stack([-n[1], -n[0], n[2]], axis=-1)  # (64, 64, 3)
+
+    mask = alb > 0.18
+    if water_mask_1hw is not None:
+        mask &= water_mask_1hw[0, ::4, ::4].numpy() < 0.1
+    if obj_mask_1hw is not None:
+        mask &= obj_mask_1hw[0, ::4, ::4].numpy() < 0.1
+
+    if int(mask.sum()) < 256:
+        return fallback
+
+    ratio = ir[mask] / np.maximum(alb[mask], 1e-3)
+    ratio_zero = ratio - ratio.mean()
+    ratio_norm = float(np.linalg.norm(ratio_zero))
+    if ratio_norm < 1e-4:
+        return fallback
+
+    nw_m = nw[mask]  # (M, 3)
+    # Score all 96 candidate sun directions in one matrix multiply
+    lams = np.clip(nw_m @ _SUN_CANDIDATE_DIRS.T, 0.0, 1.0)  # (M, K)
+    lams_zero = lams - lams.mean(axis=0, keepdims=True)
+    lams_norms = np.linalg.norm(lams_zero, axis=0)
+    valid = lams_norms > 1e-4
+    if not np.any(valid):
+        return fallback
+
+    corrs = np.full(lams.shape[1], -2.0, dtype=np.float32)
+    corrs[valid] = (ratio_zero @ lams_zero[:, valid]) / (ratio_norm * lams_norms[valid])
+    best_idx = int(np.argmax(corrs))
+    if float(corrs[best_idx]) < 0.35:
+        return fallback
+    vec = _SUN_CANDIDATE_DIRS[best_idx]
+    return (float(vec[0]), float(vec[1]), float(vec[2]))
+
+
 @dataclass(frozen=True)
 class TileRecord:
     """Metadata and file paths for a single exported intrinsic factor tile."""
@@ -42,6 +128,9 @@ class TileRecord:
     meta_path: Path
     light_dir: tuple[float, float, float]
     ambient: float
+    map_name: str = ""
+    real_input_path: Path | None = None
+    clean_input_path: Path | None = None
 
 
 def _parse_light_dir(meta: dict[str, Any]) -> tuple[float, float, float]:
@@ -176,12 +265,14 @@ def discover_tiles(
     input_mode: str = "clean",
     curation: CurationFilter | None = None,
     curation_stats: dict[str, int] | None = None,
+    map_filter: Sequence[str] | None = None,
 ) -> list[TileRecord]:
     """Recursively discover valid factor-pack tile folders across one or more roots."""
-    if input_mode not in ("clean", "real"):
-        raise ValueError(f"Unsupported input_mode={input_mode!r}; expected 'clean' or 'real'.")
+    if input_mode not in ("clean", "real", "mix"):
+        raise ValueError(f"Unsupported input_mode={input_mode!r}; expected 'clean', 'real', or 'mix'.")
 
     input_filename = "i_clean.png" if input_mode == "clean" else "i_real.png"
+    allowed_maps = {m.strip().lower() for m in map_filter if m.strip()} if map_filter else None
     records: list[TileRecord] = []
     seen_dirs: set[Path] = set()
     stats = {"total": 0, "kept": 0, "dropped": 0, "ocean": 0, "whiteplate": 0, "flat": 0}
@@ -217,6 +308,10 @@ def discover_tiles(
             if not isinstance(meta, dict):
                 continue
 
+            map_name = str(meta.get("map") or "").strip()
+            if allowed_maps is not None and map_name.lower() not in allowed_maps:
+                continue
+
             seen_dirs.add(resolved_dir)
             stats["total"] += 1
 
@@ -231,6 +326,8 @@ def discover_tiles(
 
             water_candidate = tile_dir / "m_water.png"
             obj_candidate = tile_dir / "m_obj.png"
+            real_candidate = tile_dir / "i_real.png"
+            clean_candidate = tile_dir / "i_clean.png"
             stats["kept"] += 1
             records.append(
                 TileRecord(
@@ -245,6 +342,9 @@ def discover_tiles(
                     meta_path=meta_path,
                     light_dir=_parse_light_dir(meta),
                     ambient=_parse_ambient(meta),
+                    map_name=map_name,
+                    real_input_path=real_candidate if real_candidate.is_file() else None,
+                    clean_input_path=clean_candidate if clean_candidate.is_file() else None,
                 )
             )
 
@@ -378,24 +478,93 @@ class FactorTileDataset(Dataset[dict[str, Any]]):
         tiles: Sequence[TileRecord],
         crop_size: int = TILE_SIZE,
         is_train: bool = False,
+        input_mode: str = "clean",
+        sun_mode: str = "meta",
     ) -> None:
         if crop_size <= 0 or crop_size > TILE_SIZE:
             raise ValueError(f"crop_size must be in [1, {TILE_SIZE}], got {crop_size}")
+        if input_mode not in ("clean", "real", "mix"):
+            raise ValueError(f"Unsupported input_mode={input_mode!r}; expected 'clean', 'real', or 'mix'.")
+        if sun_mode not in ("meta", "real_matched"):
+            raise ValueError(f"Unsupported sun_mode={sun_mode!r}; expected 'meta' or 'real_matched'.")
         self.tiles = list(tiles)
         self.crop_size = int(crop_size)
         self.is_train = bool(is_train)
+        self.input_mode = input_mode
+        self.sun_mode = sun_mode
+        self._fitted_sun_cache: dict[str, tuple[float, float, float]] = {}
 
     def __len__(self) -> int:
         return len(self.tiles)
 
+    def _resolve_sun_dir(
+        self,
+        tile: TileRecord,
+        real_img: torch.Tensor | None,
+        albedo: torch.Tensor,
+        normal: torch.Tensor,
+        water_mask: torch.Tensor,
+        obj_mask: torch.Tensor,
+    ) -> tuple[float, float, float]:
+        if self.sun_mode != "real_matched":
+            return tile.light_dir
+        cached = self._fitted_sun_cache.get(tile.tile_id)
+        if cached is not None:
+            return cached
+        if real_img is not None:
+            fitted = fit_real_sun_direction(
+                real_img, albedo, normal, water_mask, obj_mask, map_name=tile.map_name
+            )
+        else:
+            fitted = default_real_sun_for_map(tile.map_name)
+        self._fitted_sun_cache[tile.tile_id] = fitted
+        return fitted
+
     def __getitem__(self, index: int) -> dict[str, Any]:
+        from minimap_lab.losses import compose_shaded_srgb
+
         tile = self.tiles[index]
-        inp = _load_rgb_tensor(tile.input_path)
         albedo = _load_rgb_tensor(tile.albedo_path)
-        shade = _load_shade_tensor(tile.shade_path)
         normal = _load_normal_tensor(tile.normal_path)
         water_mask = _load_single_channel_mask(tile.water_mask_path)
         obj_mask = _load_single_channel_mask(tile.obj_mask_path)
+
+        real_img = _load_rgb_tensor(tile.real_input_path) if tile.real_input_path is not None else None
+        light_dir = self._resolve_sun_dir(tile, real_img, albedo, normal, water_mask, obj_mask)
+
+        if self.sun_mode == "real_matched":
+            # Compute matched linear shade directly from Nw = (-ny, -nx, nz) . light_dir
+            nw_x = -normal[1]
+            nw_y = -normal[0]
+            nw_z = normal[2]
+            lam = (nw_x * light_dir[0] + nw_y * light_dir[1] + nw_z * light_dir[2]).clamp(0.0, 1.0)
+            shade = (tile.ambient + lam).clamp(0.0, 1.0).unsqueeze(0)
+        else:
+            shade = _load_shade_tensor(tile.shade_path)
+
+        use_synthetic_matched = (
+            self.input_mode == "mix"
+            and self.is_train
+            and float(torch.rand(1).item()) < 0.5
+        )
+        if self.input_mode == "clean":
+            inp = (
+                compose_shaded_srgb(albedo, shade, tile.ambient)
+                if self.sun_mode == "real_matched"
+                else _load_rgb_tensor(tile.input_path)
+            )
+            is_real = 0.0
+        elif use_synthetic_matched:
+            # On-the-fly sun-matched clean terrain (preserve water pixels from i_real when wet)
+            synth = compose_shaded_srgb(albedo, shade, tile.ambient)
+            if real_img is not None:
+                inp = synth * (1.0 - water_mask) + real_img * water_mask
+            else:
+                inp = synth
+            is_real = 0.0
+        else:
+            inp = real_img if real_img is not None else _load_rgb_tensor(tile.input_path)
+            is_real = 1.0
 
         if self.crop_size < TILE_SIZE:
             max_offset = TILE_SIZE - self.crop_size
@@ -421,7 +590,8 @@ class FactorTileDataset(Dataset[dict[str, Any]]):
             "normal": normal,
             "water_mask": water_mask,
             "obj_mask": obj_mask,
-            "light_dir": torch.tensor(tile.light_dir, dtype=torch.float32),
+            "light_dir": torch.tensor(light_dir, dtype=torch.float32),
             "ambient": torch.tensor([tile.ambient], dtype=torch.float32),
+            "is_real": torch.tensor([is_real], dtype=torch.float32),
             "tile_id": tile.tile_id,
         }

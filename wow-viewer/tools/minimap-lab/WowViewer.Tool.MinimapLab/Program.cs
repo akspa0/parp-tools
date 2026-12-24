@@ -169,6 +169,14 @@ public static class Program
         bool requireMinimap = HasFlag(args, "--require-minimap");
         bool curate = HasFlag(args, "--curate");
         bool skipExisting = HasFlag(args, "--skip-existing");
+        bool realSun = HasFlag(args, "--real-sun");
+        float? sunAzimuth = ParseNullableFloatOption(args, "--sun-azimuth");
+        float? sunElevation = ParseNullableFloatOption(args, "--sun-elevation");
+        if (realSun)
+        {
+            sunAzimuth ??= 225f;
+            sunElevation ??= 45f;
+        }
         float maxWater = ParseFloatOption(args, "--max-water", TileCurationOptions.Default.MaxWaterFraction);
         float minHeightRange = ParseFloatOption(args, "--min-height-range", TileCurationOptions.Default.MinHeightRange);
         float minShadeStd = ParseFloatOption(args, "--min-shade-std", TileCurationOptions.Default.MinShadeStd);
@@ -287,7 +295,9 @@ public static class Program
                     WdtMphdFlags: extracted.WdtMphdFlags,
                     UseWeightedAlpha: extracted.UseWeightedAlpha,
                     EnforceCuration: curate,
-                    Curation: curationOptions);
+                    Curation: curationOptions,
+                    SunAzimuthDegrees: sunAzimuth,
+                    SunElevationDegrees: sunElevation);
 
                 FactorExportResult result = FactorExportWriter.WriteTile(
                     extracted.Pack,
@@ -381,6 +391,16 @@ public static class Program
         }
     }
 
+    private static float? ParseNullableFloatOption(string[] args, string name)
+    {
+        string? raw = GetOption(args, name);
+        if (string.IsNullOrWhiteSpace(raw))
+            return null;
+        if (!float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) || !float.IsFinite(parsed))
+            throw new ArgumentException($"Option '{name}' requires a valid finite number, got '{raw}'.");
+        return parsed;
+    }
+
     private static float ParseFloatOption(string[] args, string name, float defaultValue)
     {
         string? raw = GetOption(args, name);
@@ -428,6 +448,7 @@ public static class Program
         Console.WriteLine("  export-factors --client-root <dir> --map <name|list|all> --out <dir>");
         Console.WriteLine("                 [--build <ver>] [--tiles x_y,...] [--limit N]");
         Console.WriteLine("                 [--detail-texels] [--require-minimap] [--skip-existing]");
+        Console.WriteLine("                 [--real-sun] [--sun-azimuth <deg>] [--sun-elevation <deg>]");
         Console.WriteLine("                 [--curate] [--max-water 0.90] [--min-height-range 1.0]");
         Console.WriteLine("                 [--min-shade-std 0.008] [--max-untextured-chunks 0.25] [--max-flat-chunks 0.90]");
         Console.WriteLine("      Export per-tile PNG + NumPy v1.0 (.npy) factor packs and preview strips.");

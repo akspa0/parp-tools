@@ -50,6 +50,8 @@ class TrainConfig:
     data_roots: list[str]
     out_dir: str
     input_mode: str = "clean"
+    sun_mode: str = "meta"
+    map_filter: list[str] = field(default_factory=list)
     epochs: int = 50
     batch_size: int = 8
     lr: float = 3e-4
@@ -138,7 +140,11 @@ def _run_validation(
     return tracker.compute(), gallery
 
 
-def train(config: TrainConfig, resume: str | None = None) -> dict[str, Any]:
+def train(
+    config: TrainConfig,
+    resume: str | None = None,
+    init_from: str | None = None,
+) -> dict[str, Any]:
     """Run full intrinsic decomposition training with EMA, atomic checkpoints, and resume."""
     out_dir = Path(config.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -161,6 +167,7 @@ def train(config: TrainConfig, resume: str | None = None) -> dict[str, Any]:
         input_mode=config.input_mode,
         curation=curation_filter,
         curation_stats=curation_stats,
+        map_filter=config.map_filter or None,
     )
     if config.curate:
         print(
@@ -174,8 +181,20 @@ def train(config: TrainConfig, resume: str | None = None) -> dict[str, Any]:
     train_tiles, val_tiles = split_tiles(all_tiles, val_fraction=config.val_fraction, overfit_n=config.overfit_n)
     val_tile_ids = [t.tile_id for t in val_tiles]
 
-    train_ds = FactorTileDataset(train_tiles, crop_size=config.crop_size, is_train=True)
-    val_ds = FactorTileDataset(val_tiles, crop_size=config.crop_size, is_train=False)
+    train_ds = FactorTileDataset(
+        train_tiles,
+        crop_size=config.crop_size,
+        is_train=True,
+        input_mode=config.input_mode,
+        sun_mode=config.sun_mode,
+    )
+    val_ds = FactorTileDataset(
+        val_tiles,
+        crop_size=config.crop_size,
+        is_train=False,
+        input_mode=config.input_mode,
+        sun_mode=config.sun_mode,
+    )
     pin = device.type == "cuda"
     train_loader = DataLoader(train_ds, batch_size=config.batch_size, shuffle=True, num_workers=config.num_workers, pin_memory=pin)
     val_loader = DataLoader(val_ds, batch_size=config.batch_size, shuffle=False, num_workers=config.num_workers, pin_memory=pin)
@@ -221,11 +240,21 @@ def train(config: TrainConfig, resume: str | None = None) -> dict[str, Any]:
         last_val_metrics = dict(ckpt.get("last_val_metrics", {}))
         history_rows = load_existing_history(metrics_jsonl, max_epoch=ckpt_epoch)
         print(f"[minimap_lab] Resumed from {resume_path} at epoch {ckpt_epoch} (global_step={global_step})")
+    elif init_from is not None:
+        init_path = Path(init_from)
+        if not init_path.is_file():
+            raise FileNotFoundError(f"Init checkpoint not found: {init_path}")
+        init_ckpt = torch.load(init_path, map_location="cpu", weights_only=False)
+        init_weights = init_ckpt.get("ema_state") or init_ckpt["model_state"]
+        model.load_state_dict(init_weights)
+        ema.load_state_dict(init_weights)
+        ema.num_updates = 0
+        print(f"[minimap_lab] Warm-started weights from {init_path} (fresh optimizer & schedule)")
 
     atomic_json_save(config.to_dict(), out_dir / "config.json")
     print(
         f"[minimap_lab] Tiles: total={len(all_tiles)} train={len(train_tiles)} val={len(val_tiles)} | "
-        f"epochs={start_epoch}..{config.epochs} | amp={amp_dtype}"
+        f"input={config.input_mode} sun={config.sun_mode} | epochs={start_epoch}..{config.epochs} | amp={amp_dtype}"
     )
     print(
         f"{'Epoch':>7} {'LR':>10} {'TrLoss':>9} {'ValLoss':>9} {'AlbPSNR':>8} "
@@ -433,7 +462,12 @@ def evaluate_checkpoint(
         min_height_range=ckpt_cfg.min_height_range,
         min_shade_std=ckpt_cfg.min_shade_std,
     )
-    all_tiles = discover_tiles(roots, input_mode=eff_mode, curation=eval_curation)
+    all_tiles = discover_tiles(
+        roots,
+        input_mode=eff_mode,
+        curation=eval_curation,
+        map_filter=ckpt_cfg.map_filter or None,
+    )
     if not all_tiles:
         raise RuntimeError(f"No valid factor tiles discovered under {roots} (mode={eff_mode}).")
 
@@ -444,7 +478,13 @@ def evaluate_checkpoint(
     else:
         _, val_tiles = split_tiles(all_tiles, val_fraction=eff_val_frac, overfit_n=eff_overfit)
 
-    val_ds = FactorTileDataset(val_tiles, crop_size=ckpt_cfg.crop_size, is_train=False)
+    val_ds = FactorTileDataset(
+        val_tiles,
+        crop_size=ckpt_cfg.crop_size,
+        is_train=False,
+        input_mode=eff_mode,
+        sun_mode=ckpt_cfg.sun_mode,
+    )
     val_loader = DataLoader(val_ds, batch_size=eff_batch, shuffle=False, num_workers=num_workers)
 
     model_cfg = IntrinsicDecompConfig(

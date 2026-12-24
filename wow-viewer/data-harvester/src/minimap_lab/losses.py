@@ -141,6 +141,8 @@ def compute_intrinsic_losses(
     gt_shade = batch["shade"].float()
     gt_normal = batch["normal"].float()
     water_mask = batch["water_mask"].float()
+    obj_mask = batch.get("obj_mask")
+    is_real_raw = batch.get("is_real")
     light_dir = batch["light_dir"].float()
     ambient = batch.get("ambient", _LEGACY_CALIBRATED_AMBIENT)
 
@@ -155,11 +157,22 @@ def compute_intrinsic_losses(
     normal_l1 = nnf.l1_loss(pred_normal, gt_normal)
 
     dry = (1.0 - water_mask).clamp(0.0, 1.0)
-    if float(dry.sum().detach().item()) < 1.0:
-        dry = torch.ones_like(dry)
+    # On real Blizzard minimaps (i_real), mask out M2/WMO object pixels and downweight
+    # raw RGB reconstruction so zone Light.dbc color grading doesn't fight true gt_albedo.
+    if isinstance(is_real_raw, torch.Tensor):
+        is_real_4d = is_real_raw.to(device=pred_albedo.device, dtype=torch.float32).reshape(-1, 1, 1, 1)
+    else:
+        is_real_4d = pred_albedo.new_zeros((pred_albedo.shape[0], 1, 1, 1))
+    if isinstance(obj_mask, torch.Tensor):
+        unoccluded = (1.0 - obj_mask.float()).clamp(0.0, 1.0)
+        recon_mask = dry * ((1.0 - is_real_4d) + is_real_4d * unoccluded * 0.25)
+    else:
+        recon_mask = dry * ((1.0 - is_real_4d) + is_real_4d * 0.25)
+    if float(recon_mask.sum().detach().item()) < 1.0:
+        recon_mask = torch.ones_like(dry)
     recon = compose_shaded_srgb(pred_albedo, pred_shade, ambient)
-    recon_abs = (recon - inp).abs() * dry
-    phys_recon = recon_abs.sum() / (dry.sum() * recon.shape[1]).clamp_min(1.0)
+    recon_abs = (recon - inp).abs() * recon_mask
+    phys_recon = recon_abs.sum() / (recon_mask.sum() * recon.shape[1]).clamp_min(1.0)
 
     light = light_dir[:, :, None, None]
     if isinstance(ambient, torch.Tensor):
