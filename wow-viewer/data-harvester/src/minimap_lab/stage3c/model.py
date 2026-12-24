@@ -374,10 +374,22 @@ class TerrainRefinerUNet(nn.Module):
             has_wdl_outer = nnf.interpolate(
                 x_f32[:, 6:7], size=outer_size, mode="bilinear", align_corners=True
             ).clamp(0.0, 1.0)
+            wdl_base = wdl_outer_norm * has_wdl_outer
 
-            outer_yards = (
-                wdl_outer_norm * has_wdl_outer + outer_delta
-            ) * float(self.config.height_norm_yards)
+            if self.config.in_channels >= 13:
+                donor_outer_norm = nnf.interpolate(
+                    x_f32[:, 11:12], size=outer_size, mode="bilinear", align_corners=True
+                )
+                donor_mask_outer = nnf.interpolate(
+                    x_f32[:, 12:13], size=outer_size, mode="bilinear", align_corners=True
+                ).clamp(0.0, 1.0)
+                base_outer = (
+                    wdl_base * (1.0 - donor_mask_outer) + donor_outer_norm * donor_mask_outer
+                )
+            else:
+                base_outer = wdl_base
+
+            outer_yards = (base_outer + outer_delta) * float(self.config.height_norm_yards)
 
             h_inner_feat = nnf.interpolate(
                 h_f32, size=inner_size, mode="bilinear", align_corners=False

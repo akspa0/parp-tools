@@ -21,6 +21,7 @@ from minimap_lab.stage3c.dataset import (
     discover_stage3c_tiles,
     expand_wdl_float,
     resample_257_to_256_align_corners,
+    simulate_donor_patches,
     smooth_wdl_grid,
     split_stage3c_tiles,
 )
@@ -620,3 +621,253 @@ def test_stage3c_infer_halo32_and_zero_seam_diff(tmp_path: Path) -> None:
     # Bitwise zero seam diff across shared border (right edge of 30_40 == left edge of 31_40)
     max_seam_diff = float(np.max(np.abs(h0[:, -1] - h1[:, 0])))
     assert max_seam_diff == 0.0
+
+
+def test_donor_prior_shortcut_tracks_donor_and_matches_baseline_without_donor() -> None:
+    torch.manual_seed(21)
+    cfg = TerrainRefinerConfig(in_channels=13, base_channels=16, levels=4, height_norm_yards=100.0)
+    model = TerrainRefinerUNet(cfg)
+    model.eval()
+
+    x_base = torch.zeros(1, 13, 256, 256, dtype=torch.float32)
+    x_base[:, 0] = 0.25
+    x_base[:, 1] = 0.45
+    x_base[:, 2] = 0.20
+    x_base[:, 3] = 0.30  # wdl_norm = +30 yd
+    x_base[:, 6] = 1.0  # has_wdl = 1
+    x_base[:, 11] = 0.0
+    x_base[:, 12] = 0.0  # donor_mask = 0
+
+    with torch.no_grad():
+        out_no_donor = model(x_base)
+
+    # When donor_mask == 0, base_outer is strictly wdl_base (matches exact formula)
+    expected_no_donor = (0.30 + out_no_donor["outer_delta"]) * 100.0
+    assert torch.allclose(out_no_donor["outer_129"], expected_no_donor, atol=1e-5)
+
+    # When donor_mask == 1 with a shifted donor height (+1.75 => +175 yd), outer_129 directly
+    # anchors on donor_outer_norm without corner artifacts.
+    x_donor = x_base.clone()
+    x_donor[:, 11] = 1.75
+    x_donor[:, 12] = 1.0
+    with torch.no_grad():
+        out_donor = model(x_donor)
+
+    expected_donor = (1.75 + out_donor["outer_delta"]) * 100.0
+    assert torch.allclose(out_donor["outer_129"], expected_donor, atol=1e-5)
+
+    # Verify zero corner artifact on constant donor input (within float32 FMA tolerance)
+    arr = out_donor["outer_129"][0, 0]
+    center_val = arr[64, 64]
+    assert float((arr[:16, :16] - center_val).abs().max().item()) < 1e-2
+    assert float(arr[:16, :16].std().item()) < 1e-2
+
+    # Verify blended mask (donor_mask == 0.5) with matching WDL & donor produces exact blend
+    x_blend = x_base.clone()
+    x_blend[:, 3] = -1.2
+    x_blend[:, 11] = -1.2
+    x_blend[:, 12] = 0.5
+    with torch.no_grad():
+        out_blend = model(x_blend)
+    expected_blend = (-1.2 + out_blend["outer_delta"]) * 100.0
+    assert torch.allclose(out_blend["outer_129"], expected_blend, atol=1e-5)
+
+
+def test_donor_patch_simulation_all_four_regimes_and_d4_consistency(tmp_path: Path) -> None:
+    _write_stage3c_synthetic_tile(
+        tmp_path / "data", "development", 29, 41, seed=31, include_wdl_and_mprr=True
+    )
+    tiles = discover_stage3c_tiles([tmp_path / "data"])
+    assert len(tiles) == 1
+
+    # Verify lowered default donor_drop_prob == 0.35 on both dataset and train config
+    default_ds = Stage3CDataset(tiles, is_train=True)
+    assert math.isclose(default_ds.donor_drop_prob, 0.35, rel_tol=0.0, abs_tol=1e-9)
+    default_cfg = Stage3CTrainConfig(data_roots=[str(tmp_path / "data")], out_dir=str(tmp_path / "o"))
+    assert math.isclose(default_cfg.donor_drop_prob, 0.35, rel_tol=0.0, abs_tol=1e-9)
+
+    h_raw = np.load(tiles[0].height_path).astype(np.float32)
+    h_rel_256 = resample_257_to_256_align_corners(h_raw - float(np.mean(h_raw)))
+
+    torch.manual_seed(99)
+    for regime in ("2x2", "4x4", "half_quadrant", "whole_tile"):
+        dh_norm, dmask = simulate_donor_patches(h_rel_256, height_norm_yards=100.0, regime=regime)
+        assert dh_norm.shape == (256, 256) and dh_norm.dtype == np.float32
+        assert dmask.shape == (256, 256) and dmask.dtype == np.float32
+        assert np.all(np.isfinite(dh_norm)) and np.all(np.isfinite(dmask))
+        assert float(dmask.min()) >= 0.0 and float(dmask.max()) <= 1.0
+        assert float(dmask.max()) >= 0.45
+
+        uncovered = dmask <= 1e-4
+        if np.any(uncovered):
+            assert float(np.max(np.abs(dh_norm[uncovered]))) == 0.0
+
+        covered = dmask > 1e-4
+        if regime == "whole_tile":
+            assert bool(np.all(covered))
+            # Uniform confidence across whole tile (no internal border feathering)
+            assert float(dmask.max() - dmask.min()) < 1e-6
+        else:
+            # Partial regimes must have both covered interior and internal seam transition values
+            assert bool(np.any(covered)) and bool(np.any(uncovered))
+            assert bool(np.any((dmask > 0.02) & (dmask < dmask.max() - 1e-3)))
+
+    # Verify exact D4 augmentation consistency for donor channels (11 & 12)
+    val_ds = Stage3CDataset(tiles, is_train=False, d4_augment=False)
+    sample = val_ds[0]
+    torch.manual_seed(77)
+    dh_norm, dmask = simulate_donor_patches(h_rel_256, height_norm_yards=100.0, regime="half_quadrant")
+    sample["input"][11] = torch.from_numpy(dh_norm)
+    sample["input"][12] = torch.from_numpy(dmask)
+
+    for flip_c in (False, True):
+        for rot_k in range(4):
+            aug = apply_d4_to_sample(sample, flip_c=flip_c, rot_k=rot_k)
+            exp_dh = torch.from_numpy(dh_norm)
+            exp_dm = torch.from_numpy(dmask)
+            if flip_c:
+                exp_dh = torch.flip(exp_dh, dims=(-1,))
+                exp_dm = torch.flip(exp_dm, dims=(-1,))
+            if rot_k % 4 > 0:
+                exp_dh = torch.rot90(exp_dh, k=rot_k % 4, dims=(-2, -1))
+                exp_dm = torch.rot90(exp_dm, k=rot_k % 4, dims=(-2, -1))
+            assert torch.allclose(aug["input"][11], exp_dh, atol=1e-6)
+            assert torch.allclose(aug["input"][12], exp_dm, atol=1e-6)
+
+
+def test_donor_seam_loss_and_wdl_less_donor_inference(tmp_path: Path) -> None:
+    # 1. Verify l_donor_seam behavior on no-donor, whole-tile, and partial-donor seam error
+    guide_root = tmp_path / "guide_donor"
+    t0_dir = _write_stage3c_synthetic_tile(
+        guide_root, "development", 30, 40, seed=40, include_wdl_and_mprr=False, height_offset=420.0
+    )
+    t1_dir = _write_stage3c_synthetic_tile(
+        guide_root, "development", 31, 40, seed=41, include_wdl_and_mprr=True, height_offset=425.0
+    )
+
+    # Write real donor_height_257.npy + feathered partial donor_mask_256.npy onto WDL-less tile (30, 40)
+    # and whole-tile donor onto neighbor tile (31, 40).
+    h0_gt = np.load(t0_dir / "h_mcvt.npy").astype(np.float32)
+    h1_gt = np.load(t1_dir / "h_mcvt.npy").astype(np.float32)
+
+    dmask_0 = np.zeros((256, 256), dtype=np.float32)
+    dmask_0[:, :128] = 1.0
+    # 4-px cosine feather along internal col 124..127
+    ramp = 0.5 * (1.0 - np.cos(np.pi * np.arange(1, 5, dtype=np.float32) / 5.0))
+    dmask_0[:, 124:128] = ramp[::-1][None, :]
+    np.save(t0_dir / "donor_height_257.npy", h0_gt)
+    np.save(t0_dir / "donor_mask_256.npy", dmask_0)
+
+    dmask_1 = np.full((256, 256), 0.9, dtype=np.float32)
+    np.save(t1_dir / "donor_height_257.npy", h1_gt)
+    np.save(t1_dir / "donor_mask_256.npy", dmask_1)
+
+    tiles = discover_stage3c_tiles([guide_root])
+    ds = Stage3CDataset(tiles, is_train=False, d4_augment=False)
+    sample_partial = ds[0]  # (30, 40) partial feathered donor
+    batch_partial = {
+        k: (v.unsqueeze(0) if isinstance(v, torch.Tensor) else [v])
+        for k, v in sample_partial.items()
+    }
+
+    # Exact match -> l_donor_seam == 0
+    preds_exact = {
+        "outer_129": batch_partial["gt_outer_129"].clone(),
+        "inner_dev_128": batch_partial["gt_inner_dev_128"].clone(),
+        "normal_256": batch_partial["gt_normal_256"].clone(),
+    }
+    losses_exact = compute_stage3c_generator_losses(preds_exact, batch_partial, Stage3CLossConfig())
+    assert "donor_seam" in losses_exact
+    assert float(losses_exact["donor_seam"].item()) == 0.0
+
+    # Introduce a step error across the donor seam -> l_donor_seam > 0 and differentiable
+    pred_outer_err = batch_partial["gt_outer_129"].clone()
+    pred_outer_err[:, :, :, 64:] += 8.0
+    pred_outer_err.requires_grad_(True)
+    preds_err = {
+        "outer_129": pred_outer_err,
+        "inner_dev_128": batch_partial["gt_inner_dev_128"].clone(),
+        "normal_256": batch_partial["gt_normal_256"].clone(),
+    }
+    losses_err = compute_stage3c_generator_losses(preds_err, batch_partial, Stage3CLossConfig())
+    assert torch.isfinite(losses_err["donor_seam"])
+    assert float(losses_err["donor_seam"].item()) > 0.5
+    losses_err["donor_seam"].backward()
+    assert pred_outer_err.grad is not None and float(pred_outer_err.grad.abs().max().item()) > 0.0
+
+    # No donor or uniform whole-tile donor -> l_donor_seam == 0
+    batch_no_donor = dict(batch_partial)
+    inp_zero = batch_partial["input"].clone()
+    inp_zero[:, 12] = 0.0
+    batch_no_donor["input"] = inp_zero
+    losses_no_donor = compute_stage3c_generator_losses(preds_err, batch_no_donor, Stage3CLossConfig())
+    assert float(losses_no_donor["donor_seam"].item()) == 0.0
+
+    batch_whole = dict(batch_partial)
+    inp_whole = batch_partial["input"].clone()
+    inp_whole[:, 12] = 0.85
+    batch_whole["input"] = inp_whole
+    losses_whole = compute_stage3c_generator_losses(preds_err, batch_whole, Stage3CLossConfig())
+    assert float(losses_whole["donor_seam"].item()) == 0.0
+
+    # 2. Verify assemble_halo_13ch & run_stage3c_inference with WDL-less donor tile + neighbor donor
+    guide_tiles = stage3c_infer.discover_guide_pack_tiles(guide_root)
+    assert len(guide_tiles) == 2
+    nbr_lookup = {(t.map_name.lower(), t.tile_x, t.tile_y): t for t in guide_tiles}
+    tile_30 = next(t for t in guide_tiles if t.tile_x == 30)
+
+    inp_13, z_ref_30, has_wdl_30 = stage3c_infer.assemble_halo_13ch(
+        tile_30, nbr_lookup, halo=32, height_norm_yards=100.0
+    )
+    assert has_wdl_30 is False
+    # WDL-less tile must anchor z_ref to covered donor pixels (~420 yd), NOT 0.0!
+    expected_dh_256 = resample_257_to_256_align_corners(h0_gt)
+    expected_z_ref = float(np.mean(expected_dh_256[dmask_0 > 1e-4]))
+    assert abs(z_ref_30 - expected_z_ref) < 1e-3
+    assert z_ref_30 > 350.0
+    # Right halo (cols 32+256 .. 32+256+32) must contain neighbor (31, 40) donor mask == 0.9
+    right_halo_dm = inp_13[12, 32 : 32 + 256, 32 + 256 :]
+    assert np.allclose(right_halo_dm, 0.9, atol=1e-5)
+
+    # End-to-end inference writes summary with donor_tile_count and preserves real world Z (~420 yd)
+    ckpt_path = tmp_path / "stage3c_donor_tiny.pt"
+    model_cfg = TerrainRefinerConfig(in_channels=13, base_channels=8, levels=2)
+    model = TerrainRefinerUNet(model_cfg)
+    torch.save(
+        {
+            "stage": "stage3c",
+            "config": {
+                "in_channels": 13,
+                "base_channels": 8,
+                "levels": 2,
+                "height_norm_yards": 100.0,
+                "max_inner_dev_yards": 12.0,
+            },
+            "model_state": model.state_dict(),
+            "ema_state": model.state_dict(),
+        },
+        ckpt_path,
+    )
+
+    out_dir = tmp_path / "pred_donor_out"
+    summary = stage3c_infer.run_stage3c_inference(
+        ckpt_path=ckpt_path,
+        out_dir=out_dir,
+        guide_pack_dir=guide_root,
+        halo=32,
+        batch_size=2,
+        device="cpu",
+        no_amp=True,
+        stitch=True,
+    )
+    assert summary["tile_count"] == 2
+    assert summary["donor_tile_count"] == 2
+    assert math.isclose(summary["mean_donor_coverage"], 0.75, rel_tol=0.0, abs_tol=1e-3)
+
+    summary_disk = json.loads((out_dir / "stage3c_infer_summary.json").read_text(encoding="utf-8"))
+    assert summary_disk["donor_tile_count"] == 2
+    assert math.isclose(summary_disk["mean_donor_coverage"], 0.75, rel_tol=0.0, abs_tol=1e-3)
+
+    h0_pred = np.load(out_dir / "development" / "30_40" / "h_mcvt_pred.npy")
+    assert np.all(np.isfinite(h0_pred))
+    assert float(np.mean(h0_pred)) > 300.0

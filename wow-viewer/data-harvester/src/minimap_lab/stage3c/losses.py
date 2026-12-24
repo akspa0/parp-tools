@@ -36,6 +36,7 @@ class Stage3CLossConfig:
     w_normal: float = 0.25
     w_steep_hinge: float = 1.0
     w_wdl_anchor: float = 0.5
+    w_donor_seam: float = 1.5
     w_adv: float = 0.15
     w_fm: float = 2.0
     adv_start_epoch: int = 4
@@ -257,6 +258,39 @@ def compute_stage3c_generator_losses(
     else:
         l_wdl_anchor = pred_outer.new_zeros(())
 
+    # 9b. Donor seam transition continuity loss (height L1 + outer gradient L1 on seam band)
+    inp = batch.get("input")
+    if isinstance(inp, torch.Tensor) and inp.ndim == 4 and inp.shape[1] >= 13:
+        donor_mask_129 = nnf.interpolate(
+            inp[:, 12:13].float(),
+            size=pred_outer.shape[-2:],
+            mode="bilinear",
+            align_corners=True,
+        ).clamp(0.0, 1.0)
+        local_max = nnf.max_pool2d(donor_mask_129, kernel_size=3, stride=1, padding=1)
+        local_min = -nnf.max_pool2d(-donor_mask_129, kernel_size=3, stride=1, padding=1)
+        has_transition = (local_max - local_min) > 0.02
+        partial_band = (donor_mask_129 > 0.05) & (donor_mask_129 < 0.95)
+        raw_seam = ((partial_band & has_transition) | (has_transition & (local_max > 0.05))).float()
+        seam_band = nnf.max_pool2d(raw_seam, kernel_size=5, stride=1, padding=2)
+    else:
+        seam_band = pred_outer.new_zeros(pred_outer.shape)
+
+    seam_sum = seam_band.sum()
+    if float(seam_sum.detach().item()) > 0.0:
+        seam_h_err = (
+            ((pred_outer - gt_outer).abs() * inv_ds * seam_band).sum() / seam_sum.clamp_min(1.0)
+        )
+        dx_p, dy_p = _outer_gradients(pred_outer, ds)
+        dx_t, dy_t = _outer_gradients(gt_outer, ds)
+        seam_x = 0.5 * (seam_band[:, :, :, :-1] + seam_band[:, :, :, 1:])
+        seam_y = 0.5 * (seam_band[:, :, :-1, :] + seam_band[:, :, 1:, :])
+        seam_gx = ((dx_p - dx_t).abs() * seam_x).sum() / seam_x.sum().clamp_min(1.0)
+        seam_gy = ((dy_p - dy_t).abs() * seam_y).sum() / seam_y.sum().clamp_min(1.0)
+        l_donor_seam = seam_h_err + 0.5 * (seam_gx + seam_gy)
+    else:
+        l_donor_seam = pred_outer.new_zeros(())
+
     # 10. Optional Hinge GAN generator loss + Pix2PixHD feature matching loss
     if use_adv and fake_logits is not None and c.w_adv > 0.0:
         l_adv = hinge_g_loss(fake_logits)
@@ -283,6 +317,7 @@ def compute_stage3c_generator_losses(
         + c.w_normal * l_normal
         + c.w_steep_hinge * l_steep_hinge
         + c.w_wdl_anchor * l_wdl_anchor
+        + c.w_donor_seam * l_donor_seam
         + adv_term
         + fm_term
     )
@@ -299,6 +334,7 @@ def compute_stage3c_generator_losses(
         "normal": l_normal,
         "steep_hinge": l_steep_hinge,
         "wdl_anchor": l_wdl_anchor,
+        "donor_seam": l_donor_seam,
         "adv": l_adv,
         "fm": l_fm,
     }

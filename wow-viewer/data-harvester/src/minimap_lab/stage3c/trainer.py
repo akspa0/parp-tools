@@ -107,7 +107,7 @@ class Stage3CTrainConfig:
     min_shade_std: float = 0.008
     wdl_drop_prob: float = 0.35
     mprr_drop_prob: float = 0.40
-    donor_drop_prob: float = 0.65
+    donor_drop_prob: float = 0.35
     d4_augment: bool = True
     loss_config: dict[str, Any] = field(default_factory=lambda: asdict(Stage3CLossConfig()))
 

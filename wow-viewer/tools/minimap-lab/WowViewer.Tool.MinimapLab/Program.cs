@@ -345,6 +345,9 @@ public static class Program
         bool skipFlat = !HasFlag(args, "--keep-flat");
         float minHeightRange = ParseFloatOption(args, "--min-height-range", 1.0f);
         bool skipExisting = HasFlag(args, "--skip-existing");
+        string? donorManifestPath = GetOption(args, "--donor-manifest");
+        float donorMinScore = ParseFloatOption(args, "--donor-min-score", 0.65f);
+        float donorVerbatimScore = ParseFloatOption(args, "--donor-verbatim-score", 0.82f);
 
         if (string.IsNullOrWhiteSpace(mapDir) ||
             string.IsNullOrWhiteSpace(mapName) ||
@@ -364,7 +367,10 @@ public static class Program
             SkipWhiteplates: skipWhiteplates,
             SkipFlatAdts: skipFlat,
             MinHeightRangeYd: minHeightRange,
-            SkipExisting: skipExisting);
+            SkipExisting: skipExisting,
+            DonorManifestPath: donorManifestPath,
+            DonorMinScore: donorMinScore,
+            DonorVerbatimScore: donorVerbatimScore);
 
         LooseFactorExportResult result = LooseFactorExportCommand.Export(options);
         return (result.ExportedTiles > 0 || result.SkippedExisting > 0) ? 0 : 1;
@@ -660,7 +666,9 @@ public static class Program
         Console.WriteLine("                       [--minimap-dir <dir>] [--include-non-adt | --guide-packs]");
         Console.WriteLine("                       [--no-require-minimap] [--keep-whiteplates] [--keep-flat]");
         Console.WriteLine("                       [--min-height-range 1.0] [--skip-existing]");
-        Console.WriteLine("      Export loose WoW map directories (root ADTs, WDL, PM4 MPRR masks, WL* liquid, minimap PNGs)");
+        Console.WriteLine("                       [--donor-manifest <manifest.json>] [--donor-min-score 0.65]");
+        Console.WriteLine("                       [--donor-verbatim-score 0.82]");
+        Console.WriteLine("      Export loose WoW map directories (root ADTs, WDL, PM4 MPRR masks, WL* liquid, minimap PNGs, matched donor guides)");
         Console.WriteLine("      into Stage 3C training packs (default) or full-map inference guide packs (--guide-packs).");
         Console.WriteLine();
         Console.WriteLine("  build-wdl --heights-dir <dir> --out <file.wdl> [--map <name>]");

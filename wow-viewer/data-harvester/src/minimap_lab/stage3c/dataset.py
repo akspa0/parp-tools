@@ -618,6 +618,154 @@ def apply_d4_to_sample(
     return out
 
 
+_DONOR_FEATHER_PX = 4
+_DONOR_SIM_REGIMES: tuple[str, ...] = ("2x2", "4x4", "half_quadrant", "whole_tile")
+
+
+def _make_raised_cosine_patch_weight(
+    top: int,
+    left: int,
+    patch_h: int,
+    patch_w: int,
+    tile_size: int = TILE_SIZE,
+    feather_px: int = _DONOR_FEATHER_PX,
+) -> np.ndarray:
+    """Build `(patch_h, patch_w)` raised-cosine weight with internal-only border feathering."""
+    wy = np.ones((patch_h,), dtype=np.float32)
+    wx = np.ones((patch_w,), dtype=np.float32)
+    f_h = min(int(feather_px), patch_h // 2)
+    f_w = min(int(feather_px), patch_w // 2)
+
+    if f_h > 0:
+        ramp_h = (
+            0.5
+            * (1.0 - np.cos(np.pi * np.arange(1, f_h + 1, dtype=np.float32) / float(f_h + 1)))
+        ).astype(np.float32)
+        if top > 0:
+            wy[:f_h] = np.minimum(wy[:f_h], ramp_h)
+        if top + patch_h < tile_size:
+            wy[-f_h:] = np.minimum(wy[-f_h:], ramp_h[::-1])
+
+    if f_w > 0:
+        ramp_w = (
+            0.5
+            * (1.0 - np.cos(np.pi * np.arange(1, f_w + 1, dtype=np.float32) / float(f_w + 1)))
+        ).astype(np.float32)
+        if left > 0:
+            wx[:f_w] = np.minimum(wx[:f_w], ramp_w)
+        if left + patch_w < tile_size:
+            wx[-f_w:] = np.minimum(wx[-f_w:], ramp_w[::-1])
+
+    return (wy[:, None] * wx[None, :]).astype(np.float32)
+
+
+def simulate_donor_patches(
+    h_rel_256: np.ndarray,
+    height_norm_yards: float,
+    regime: str | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Simulate realistic multi-scale Blizzard donor patches matching `match-donors --granularity multi`.
+
+    Regimes:
+      - `2x2` (35%): 2..8 scattered 32x32 patches aligned to 16-px chunk boundaries
+      - `4x4` (30%): 1..4 scattered 64x64 patches aligned to 32-px boundaries
+      - `half_quadrant` (20%): 128x128, 128x256, or 256x128 donor region
+      - `whole_tile` (15%): full 256x256 donor with realistic Z-offset, scale jitter, and smooth noise
+    """
+    if regime is None:
+        u = float(torch.rand(1).item())
+        if u < 0.35:
+            chosen = "2x2"
+        elif u < 0.65:
+            chosen = "4x4"
+        elif u < 0.85:
+            chosen = "half_quadrant"
+        else:
+            chosen = "whole_tile"
+    else:
+        if regime not in _DONOR_SIM_REGIMES:
+            raise ValueError(f"Unknown donor simulation regime {regime!r}; expected one of {_DONOR_SIM_REGIMES}")
+        chosen = regime
+
+    h_sz, w_sz = h_rel_256.shape
+    if chosen == "whole_tile":
+        conf = 0.70 + 0.30 * float(torch.rand(1).item())
+        bias_yd = (float(torch.rand(1).item()) * 2.0 - 1.0) * 2.5
+        scale_jitter = 0.96 + 0.08 * float(torch.rand(1).item())
+        noise_std = 0.10 + 0.30 * float(torch.rand(1).item())
+        raw_noise = torch.randn((h_sz, w_sz), dtype=torch.float32).numpy()
+        smooth_noise = smooth_wdl_grid(raw_noise, passes=2)
+        sn_std = float(np.std(smooth_noise))
+        if sn_std > 1e-6:
+            smooth_noise = smooth_noise * (noise_std / sn_std)
+        donor_h_rel = h_rel_256 * scale_jitter + bias_yd + smooth_noise
+        donor_mask = np.full((h_sz, w_sz), conf, dtype=np.float32)
+        donor_h_norm = np.clip(
+            donor_h_rel / float(height_norm_yards), -_HEIGHT_NORM_CLAMP, _HEIGHT_NORM_CLAMP
+        ).astype(np.float32)
+        return donor_h_norm, donor_mask
+
+    weight_sum = np.zeros((h_sz, w_sz), dtype=np.float32)
+    height_weighted_sum = np.zeros((h_sz, w_sz), dtype=np.float32)
+    donor_mask = np.zeros((h_sz, w_sz), dtype=np.float32)
+
+    patches: list[tuple[int, int, int, int, float]] = []
+    if chosen == "2x2":
+        n_patches = int(torch.randint(2, 9, (1,)).item())
+        max_step_y = (h_sz - 32) // 16
+        max_step_x = (w_sz - 32) // 16
+        for _ in range(n_patches):
+            top = int(torch.randint(0, max_step_y + 1, (1,)).item()) * 16
+            left = int(torch.randint(0, max_step_x + 1, (1,)).item()) * 16
+            conf = 0.45 + 0.55 * float(torch.rand(1).item())
+            patches.append((top, left, 32, 32, conf))
+    elif chosen == "4x4":
+        n_patches = int(torch.randint(1, 5, (1,)).item())
+        max_step_y = (h_sz - 64) // 32
+        max_step_x = (w_sz - 64) // 32
+        for _ in range(n_patches):
+            top = int(torch.randint(0, max_step_y + 1, (1,)).item()) * 32
+            left = int(torch.randint(0, max_step_x + 1, (1,)).item()) * 32
+            conf = 0.55 + 0.45 * float(torch.rand(1).item())
+            patches.append((top, left, 64, 64, conf))
+    else:  # half_quadrant
+        shape_choices = ((128, 128), (128, 256), (256, 128))
+        ph, pw = shape_choices[int(torch.randint(0, len(shape_choices), (1,)).item())]
+        top = int(torch.randint(0, 2, (1,)).item()) * 128 if ph < h_sz else 0
+        left = int(torch.randint(0, 2, (1,)).item()) * 128 if pw < w_sz else 0
+        conf = 0.75 + 0.25 * float(torch.rand(1).item())
+        patches.append((top, left, ph, pw, conf))
+
+    for top, left, ph, pw, conf in patches:
+        patch_w = (
+            _make_raised_cosine_patch_weight(
+                top, left, ph, pw, tile_size=h_sz, feather_px=_DONOR_FEATHER_PX
+            )
+            * float(conf)
+        )
+        bias_yd = (float(torch.rand(1).item()) * 2.0 - 1.0) * 1.5
+        noise_std = 0.05 + 0.30 * float(torch.rand(1).item())
+        noise = torch.randn((ph, pw), dtype=torch.float32).numpy() * noise_std
+        patch_h = h_rel_256[top : top + ph, left : left + pw] + bias_yd + noise
+
+        sl_r = slice(top, top + ph)
+        sl_c = slice(left, left + pw)
+        weight_sum[sl_r, sl_c] += patch_w
+        height_weighted_sum[sl_r, sl_c] += patch_w * patch_h
+        donor_mask[sl_r, sl_c] = np.maximum(donor_mask[sl_r, sl_c], patch_w)
+
+    covered = weight_sum > 1e-4
+    donor_h_rel = np.zeros((h_sz, w_sz), dtype=np.float32)
+    donor_h_rel[covered] = height_weighted_sum[covered] / weight_sum[covered]
+    donor_h_norm = np.where(
+        covered,
+        np.clip(donor_h_rel / float(height_norm_yards), -_HEIGHT_NORM_CLAMP, _HEIGHT_NORM_CLAMP),
+        0.0,
+    ).astype(np.float32)
+    donor_mask = np.clip(donor_mask, 0.0, 1.0).astype(np.float32)
+    return donor_h_norm, donor_mask
+
+
 class Stage3CDataset(Dataset[dict[str, Any]]):
     """Multi-signal 13-channel dataset with modality dropout, donor simulation, and D4 augmentation."""
 
@@ -628,7 +776,7 @@ class Stage3CDataset(Dataset[dict[str, Any]]):
         height_norm_yards: float = 100.0,
         wdl_drop_prob: float = 0.35,
         mprr_drop_prob: float = 0.40,
-        donor_drop_prob: float = 0.65,
+        donor_drop_prob: float = 0.35,
         d4_augment: bool = True,
         real_minimap_prob: float = 0.80,
     ) -> None:
@@ -736,35 +884,21 @@ class Stage3CDataset(Dataset[dict[str, Any]]):
                 dh_256 = dh_raw[:TILE_SIZE, :TILE_SIZE] - z_ref
             if dm_raw.shape == (TILE_SIZE, TILE_SIZE):
                 donor_mask = np.clip(np.nan_to_num(dm_raw, nan=0.0), 0.0, 1.0)
-                donor_h_norm = (
+                donor_h_norm = np.where(
+                    donor_mask > 1e-4,
                     np.clip(
                         np.nan_to_num(dh_256, nan=0.0) / self.height_norm_yards,
                         -_HEIGHT_NORM_CLAMP,
                         _HEIGHT_NORM_CLAMP,
-                    )
-                    * donor_mask
-                )
+                    ),
+                    0.0,
+                ).astype(np.float32)
         elif self.is_train and float(torch.rand(1).item()) >= self.donor_drop_prob:
-            # Simulate retrieved partial or full donor mesh with realistic noise & offset
-            patch_choices = (64, 128, 256)
-            patch_sz = patch_choices[int(torch.randint(0, len(patch_choices), (1,)).item())]
-            max_off = TILE_SIZE - patch_sz
-            top = int(torch.randint(0, max_off + 1, (1,)).item()) if max_off > 0 else 0
-            left = int(torch.randint(0, max_off + 1, (1,)).item()) if max_off > 0 else 0
-            donor_mask[top : top + patch_sz, left : left + patch_sz] = 1.0
-
+            # Simulate realistic multi-scale Blizzard donor patches (2x2, 4x4, half/quadrant, whole-tile)
             h_rel_256 = resample_257_to_256_align_corners(h_rel)
-            noise_std = 0.15 + 0.65 * float(torch.rand(1).item())
-            bias_yd = (float(torch.rand(1).item()) * 2.0 - 1.0) * 2.0
-            noise = torch.randn((TILE_SIZE, TILE_SIZE), dtype=torch.float32).numpy() * noise_std
-            donor_h_norm = (
-                np.clip(
-                    (h_rel_256 + noise + bias_yd) / self.height_norm_yards,
-                    -_HEIGHT_NORM_CLAMP,
-                    _HEIGHT_NORM_CLAMP,
-                )
-                * donor_mask
-            ).astype(np.float32)
+            donor_h_norm, donor_mask = simulate_donor_patches(
+                h_rel_256, height_norm_yards=self.height_norm_yards
+            )
 
         # 7. Modality dropout during training
         if self.is_train:

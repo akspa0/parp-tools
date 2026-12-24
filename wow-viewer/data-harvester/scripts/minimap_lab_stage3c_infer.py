@@ -275,6 +275,16 @@ def assemble_halo_13ch(
     out_w = w_sz + 2 * halo
 
     center_rgb = _load_rgb_cached(str(tile.input_path))
+    has_donor_files = tile.donor_height_path is not None and tile.donor_mask_path is not None
+    if has_donor_files:
+        assert tile.donor_height_path is not None and tile.donor_mask_path is not None
+        center_dh, center_dm = _load_donor_cached(
+            str(tile.donor_height_path), str(tile.donor_mask_path)
+        )
+    else:
+        center_dh = np.zeros((h_sz, w_sz), dtype=np.float32)
+        center_dm = np.zeros((h_sz, w_sz), dtype=np.float32)
+
     has_wdl = tile.wdl_path is not None
     if has_wdl:
         assert tile.wdl_path is not None
@@ -282,7 +292,8 @@ def assemble_halo_13ch(
         z_ref = float(np.mean(center_wdl))
         center_wdl_rel = center_wdl - z_ref
     else:
-        z_ref = 0.0
+        covered_donor = center_dm > 1e-4
+        z_ref = float(np.mean(center_dh[covered_donor])) if np.any(covered_donor) else 0.0
         center_wdl_rel = np.zeros((h_sz, w_sz), dtype=np.float32)
 
     center_mprr = _load_mprr_4ch_cached(
@@ -290,12 +301,10 @@ def assemble_halo_13ch(
         str(tile.wl_height_path) if tile.wl_height_path is not None else None,
     )
 
-    if tile.donor_height_path is not None and tile.donor_mask_path is not None:
-        center_dh, center_dm = _load_donor_cached(str(tile.donor_height_path), str(tile.donor_mask_path))
-        center_dh_rel = (center_dh - z_ref) * center_dm
+    if has_donor_files:
+        center_dh_rel = np.where(center_dm > 1e-4, center_dh - z_ref, 0.0).astype(np.float32)
     else:
         center_dh_rel = np.zeros((h_sz, w_sz), dtype=np.float32)
-        center_dm = np.zeros((h_sz, w_sz), dtype=np.float32)
 
     if halo == 0:
         rgb_canvas = center_rgb.transpose(2, 0, 1)
@@ -351,8 +360,11 @@ def assemble_halo_13ch(
                     nbr_dh, nbr_dm = _load_donor_cached(
                         str(nbr.donor_height_path), str(nbr.donor_mask_path)
                     )
-                    dh_canvas[dst_r, dst_c] = (nbr_dh[src_r, src_c] - z_ref) * nbr_dm[src_r, src_c]
-                    dm_canvas[dst_r, dst_c] = nbr_dm[src_r, src_c]
+                    nbr_dm_slice = nbr_dm[src_r, src_c]
+                    dh_canvas[dst_r, dst_c] = np.where(
+                        nbr_dm_slice > 1e-4, nbr_dh[src_r, src_c] - z_ref, 0.0
+                    )
+                    dm_canvas[dst_r, dst_c] = nbr_dm_slice
 
         rgb_canvas = rgb_pad.transpose(2, 0, 1)
 
@@ -373,10 +385,11 @@ def assemble_halo_13ch(
         wdl_grad_r = np.zeros((out_h, out_w), dtype=np.float32)
         wdl_grad_c = np.zeros((out_h, out_w), dtype=np.float32)
 
-    donor_norm = (
-        np.clip(dh_canvas / float(height_norm_yards), -_HEIGHT_NORM_CLAMP, _HEIGHT_NORM_CLAMP)
-        * dm_canvas
-    )
+    donor_norm = np.where(
+        dm_canvas > 1e-4,
+        np.clip(dh_canvas / float(height_norm_yards), -_HEIGHT_NORM_CLAMP, _HEIGHT_NORM_CLAMP),
+        0.0,
+    ).astype(np.float32)
 
     tensor_13 = np.concatenate(
         [
@@ -531,7 +544,8 @@ def run_stage3c_inference(
     )
 
     heights_257_list: list[np.ndarray] = []
-    anchored_flags: list[bool] = []
+    has_wdl_flags: list[bool] = []
+    donor_coverages: list[float] = []
     albedo_images: list[Image.Image] = []
     rgb_cache_for_preview: list[np.ndarray] = []
 
@@ -541,14 +555,18 @@ def run_stage3c_inference(
             batch_inputs: list[np.ndarray] = []
             batch_zrefs: list[float] = []
             batch_has_wdl: list[bool] = []
+            batch_donor_cov: list[float] = []
 
             for tile in chunk:
                 inp_13, z_ref, has_wdl = assemble_halo_13ch(
                     tile, neighbor_lookup, halo=halo, height_norm_yards=model_cfg.height_norm_yards
                 )
+                center_dm = inp_13[12, halo : halo + TILE_SIZE, halo : halo + TILE_SIZE]
+                donor_cov = float(np.mean(center_dm > 1e-4))
                 batch_inputs.append(inp_13)
                 batch_zrefs.append(z_ref)
                 batch_has_wdl.append(has_wdl)
+                batch_donor_cov.append(donor_cov)
 
             batch_t = torch.from_numpy(np.ascontiguousarray(np.stack(batch_inputs, axis=0))).to(
                 exec_device
@@ -583,7 +601,8 @@ def run_stage3c_inference(
             for local_idx, tile in enumerate(chunk):
                 h_257 = (dense_t[local_idx, 0] + batch_zrefs[local_idx]).astype(np.float32)
                 heights_257_list.append(h_257)
-                anchored_flags.append(batch_has_wdl[local_idx])
+                has_wdl_flags.append(batch_has_wdl[local_idx])
+                donor_coverages.append(batch_donor_cov[local_idx])
 
                 center_rgb = _load_rgb_cached(str(tile.input_path))
                 rgb_cache_for_preview.append(center_rgb)
@@ -614,7 +633,11 @@ def run_stage3c_inference(
 
         for coord_to_idx in by_map.values():
             map_heights = {c: heights_257_list[i] for c, i in coord_to_idx.items()}
-            anchors = {c: 0.0 for c, i in coord_to_idx.items() if anchored_flags[i]}
+            anchors = {
+                c: 0.0
+                for c, i in coord_to_idx.items()
+                if has_wdl_flags[i] or donor_coverages[i] > 0.0
+            }
             stitched = stitch_tile_heights(map_heights, anchor_offsets=anchors or None)
             if seam_feather:
                 stitched = feather_tile_seams(stitched, blend_width=seam_blend_width)
@@ -646,7 +669,9 @@ def run_stage3c_inference(
                 "tile_y": tile.tile_y,
                 "stage": "stage3c",
                 "halo_px": halo,
-                "has_wdl": anchored_flags[idx],
+                "has_wdl": has_wdl_flags[idx],
+                "has_donor": donor_coverages[idx] > 0.0,
+                "donor_coverage": donor_coverages[idx],
                 "source_input": str(tile.input_path),
             },
             tile_out / "meta.json",
@@ -676,10 +701,15 @@ def run_stage3c_inference(
                 "tile_x": tile.tile_x,
                 "tile_y": tile.tile_y,
                 "output_dir": str(tile_out),
-                "has_wdl": anchored_flags[idx],
+                "has_wdl": has_wdl_flags[idx],
+                "has_donor": donor_coverages[idx] > 0.0,
+                "donor_coverage": donor_coverages[idx],
                 "metrics": tile_metrics,
             }
         )
+
+    donor_tile_count = sum(1 for cov in donor_coverages if cov > 0.0)
+    mean_donor_coverage = float(np.mean(donor_coverages)) if donor_coverages else 0.0
 
     agg: dict[str, float] = {}
     if gt_metrics_list:
@@ -697,13 +727,19 @@ def run_stage3c_inference(
         "stitched": bool(stitch),
         "seam_feathered": bool(stitch and seam_feather),
         "tile_count": len(selected),
+        "donor_tile_count": donor_tile_count,
+        "mean_donor_coverage": mean_donor_coverage,
         "gt_tile_count": len(gt_metrics_list),
         "aggregate_metrics": agg,
         "tiles": per_tile_records,
     }
     summary_path = dest_root / "stage3c_infer_summary.json"
     atomic_json_save(summary, summary_path)
-    print(f"[stage3c-infer] Wrote {len(selected)} tile(s) -> {summary_path}")
+    print(
+        f"[stage3c-infer] Wrote {len(selected)} tile(s) "
+        f"(donor_tiles={donor_tile_count}/{len(selected)}, "
+        f"mean_donor_coverage={mean_donor_coverage:.1%}) -> {summary_path}"
+    )
     return summary
 
 
