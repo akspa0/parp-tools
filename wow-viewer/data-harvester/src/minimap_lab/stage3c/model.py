@@ -22,12 +22,20 @@ class TerrainRefinerConfig:
     base_channels: int = 48
     levels: int = 4
     height_norm_yards: float = 100.0
-    max_inner_dev_yards: float = 6.0
+    max_inner_dev_yards: float = 12.0
+
+
+_FOUR_SUN_DIRS: tuple[tuple[float, float, float], ...] = (
+    (-0.5, -0.5, 0.70710678),  # NW
+    (-0.5, 0.5, 0.70710678),   # NE
+    (0.5, -0.5, 0.70710678),   # SW
+    (0.5, 0.5, 0.70710678),    # SE
+)
 
 
 def _make_group_norm(channels: int) -> nn.GroupNorm:
     for groups in (8, 4, 2, 1):
-        if channels % groups == 0:
+        if channels % groups == 0 and (channels // groups) >= 4:
             return nn.GroupNorm(groups, channels)
     return nn.GroupNorm(1, channels)
 
@@ -53,9 +61,13 @@ class SEResidualConvBlock(nn.Module):
 
     def __init__(self, in_channels: int, out_channels: int, se_reduction: int = 8) -> None:
         super().__init__()
-        self.conv1 = nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False)
+        self.conv1 = nn.Conv2d(
+            in_channels, out_channels, kernel_size=3, padding=1, padding_mode="replicate", bias=False
+        )
         self.norm1 = _make_group_norm(out_channels)
-        self.conv2 = nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1, bias=False)
+        self.conv2 = nn.Conv2d(
+            out_channels, out_channels, kernel_size=3, padding=1, padding_mode="replicate", bias=False
+        )
         self.norm2 = _make_group_norm(out_channels)
         self.se = SEBlock(out_channels, reduction=se_reduction)
         self.act = nn.SiLU(inplace=False)
@@ -77,7 +89,9 @@ class _SEDecoderStage(nn.Module):
 
     def __init__(self, in_channels: int, skip_channels: int, out_channels: int) -> None:
         super().__init__()
-        self.up_conv = nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False)
+        self.up_conv = nn.Conv2d(
+            in_channels, out_channels, kernel_size=3, padding=1, padding_mode="replicate", bias=False
+        )
         self.up_norm = _make_group_norm(out_channels)
         self.act = nn.SiLU(inplace=False)
         self.fuse = SEResidualConvBlock(out_channels + skip_channels, out_channels)
@@ -93,9 +107,13 @@ class _ResidualHead(nn.Module):
 
     def __init__(self, in_channels: int, out_channels: int) -> None:
         super().__init__()
-        self.conv1 = nn.Conv2d(in_channels, in_channels, kernel_size=3, padding=1, bias=False)
+        self.conv1 = nn.Conv2d(
+            in_channels, in_channels, kernel_size=3, padding=1, padding_mode="replicate", bias=False
+        )
         self.norm1 = _make_group_norm(in_channels)
-        self.conv2 = nn.Conv2d(in_channels, in_channels, kernel_size=3, padding=1, bias=False)
+        self.conv2 = nn.Conv2d(
+            in_channels, in_channels, kernel_size=3, padding=1, padding_mode="replicate", bias=False
+        )
         self.norm2 = _make_group_norm(in_channels)
         self.act = nn.SiLU(inplace=False)
         self.proj = nn.Conv2d(in_channels, out_channels, kernel_size=1)
@@ -148,14 +166,78 @@ def assemble_height_257(outer_129: torch.Tensor, inner_dev_128: torch.Tensor) ->
     return out
 
 
+def compute_adt_4facet_normals(
+    outer_129: torch.Tensor,
+    inner_dev_128: torch.Tensor,
+    ds: float = OUTER_CELL_SPACING_YARDS,
+) -> torch.Tensor:
+    """Compute exact unit surface normals `(B, 4, 3, H_c, W_c)` for the 4 ADT triangles `(N, S, W, E)`.
+
+    Normal sign convention is `(-dh/dr, -dh/dc, 1) / norm`, consistent with world-space sun
+    vectors `(sun_r, sun_c, sun_z)` where NW sunlight comes from `(-0.5, -0.5, +0.70710678)`.
+    """
+    outer = outer_129.float()
+    inner = inner_dev_128.float()
+    inv_ds = 1.0 / float(ds)
+    inv_half_ds = 2.0 * inv_ds
+
+    tl = outer[:, :, :-1, :-1]
+    tr = outer[:, :, :-1, 1:]
+    bl = outer[:, :, 1:, :-1]
+    br = outer[:, :, 1:, 1:]
+    center = 0.25 * (tl + tr + bl + br) + inner
+
+    # North triangle (TL, TR, C)
+    dh_dc_n = (tr - tl) * inv_ds
+    dh_dr_n = (center - 0.5 * (tl + tr)) * inv_half_ds
+
+    # South triangle (BL, BR, C)
+    dh_dc_s = (br - bl) * inv_ds
+    dh_dr_s = (0.5 * (bl + br) - center) * inv_half_ds
+
+    # West triangle (TL, BL, C)
+    dh_dr_w = (bl - tl) * inv_ds
+    dh_dc_w = (center - 0.5 * (tl + bl)) * inv_half_ds
+
+    # East triangle (TR, BR, C)
+    dh_dr_e = (br - tr) * inv_ds
+    dh_dc_e = (0.5 * (tr + br) - center) * inv_half_ds
+
+    dh_dr_4 = torch.cat([dh_dr_n, dh_dr_s, dh_dr_w, dh_dr_e], dim=1)
+    dh_dc_4 = torch.cat([dh_dc_n, dh_dc_s, dh_dc_w, dh_dc_e], dim=1)
+    ones_4 = torch.ones_like(dh_dr_4)
+
+    raw_normals = torch.stack([-dh_dr_4, -dh_dc_4, ones_4], dim=2)
+    return nnf.normalize(raw_normals, dim=2, eps=1e-6)
+
+
+def render_4facet_per_facet_hillshades(facet_normals: torch.Tensor) -> torch.Tensor:
+    """Render per-facet 4-direction Lambertian hillshades `(B, 4, 4, H_c, W_c)` in `[0, 1]`.
+
+    Dim 1 indexes the 4 ADT triangles `(N, S, W, E)` and dim 2 indexes the 4 45-degree sun
+    directions `(NW, NE, SW, SE)`.
+    """
+    normals = facet_normals.float()
+    sun_dirs = normals.new_tensor(_FOUR_SUN_DIRS)
+    return torch.einsum("bfchw,sc->bfshw", normals, sun_dirs).clamp(0.0, 1.0)
+
+
+def render_4facet_hillshades(facet_normals: torch.Tensor) -> torch.Tensor:
+    """Render cell-averaged 4-direction Lambertian hillshades `(B, 4, H_c, W_c)` in `[0, 1]`.
+
+    Channels are `(NW, NE, SW, SE)` averaged across the 4 triangles of each outer cell.
+    """
+    return render_4facet_per_facet_hillshades(facet_normals).mean(dim=1)
+
+
 def extract_geometry_features(
     outer_129: torch.Tensor,
     inner_dev_128: torch.Tensor,
     ds: float = OUTER_CELL_SPACING_YARDS,
 ) -> torch.Tensor:
-    """Compute 4 scale-invariant, DC-free geometry channels `(gx/ds, gy/ds, lap/ds, inner/ds)`.
+    """Compute 6 scale-invariant visual+geometric channels aligned to the `128x128` cell lattice.
 
-    Output shape is `(B, 4, H_c, W_c)` aligned to the `128x128` outer cell lattice.
+    Channels: `(gx/ds, gy/ds, lap/ds, inner/ds, hillshade_nw_centered, hillshade_ne_centered)`.
     """
     outer = outer_129.float()
     inner = inner_dev_128.float()
@@ -193,7 +275,12 @@ def extract_geometry_features(
         + lap_outer[:, :, 1:, 1:]
     )
     inner_norm = inner * inv_ds
-    return torch.cat([gx, gy, lap_cell, inner_norm], dim=1)
+
+    facet_normals = compute_adt_4facet_normals(outer, inner, ds=ds)
+    hs4 = render_4facet_hillshades(facet_normals)
+    hs_nw_centered = 2.0 * hs4[:, 0:1] - 1.0
+    hs_ne_centered = 2.0 * hs4[:, 1:2] - 1.0
+    return torch.cat([gx, gy, lap_cell, inner_norm, hs_nw_centered, hs_ne_centered], dim=1)
 
 
 class TerrainRefinerUNet(nn.Module):
@@ -219,7 +306,15 @@ class TerrainRefinerUNet(nn.Module):
         for out_ch in enc_channels:
             self.encoders.append(SEResidualConvBlock(in_ch, out_ch))
             self.downsamplers.append(
-                nn.Conv2d(out_ch, out_ch, kernel_size=3, stride=2, padding=1, bias=False)
+                nn.Conv2d(
+                    out_ch,
+                    out_ch,
+                    kernel_size=3,
+                    stride=2,
+                    padding=1,
+                    padding_mode="replicate",
+                    bias=False,
+                )
             )
             in_ch = out_ch
 
@@ -308,25 +403,55 @@ class TerrainRefinerUNet(nn.Module):
 
 
 class TerrainGeometryDiscriminator(nn.Module):
-    """Lightweight 4-layer Spectral-Norm PatchGAN judging local `(gx, gy, lap, inner_dev)`."""
+    """4-layer Spectral-Norm PatchGAN judging 6ch geometry + 3D hillshade features."""
 
-    def __init__(self, in_channels: int = 4, base_channels: int = 32) -> None:
+    def __init__(self, in_channels: int = 6, base_channels: int = 32) -> None:
         super().__init__()
         c1 = int(base_channels)
         c2 = c1 * 2
         c3 = c1 * 4
-        self.net = nn.Sequential(
-            spectral_norm(nn.Conv2d(in_channels, c1, kernel_size=4, stride=2, padding=1)),
+        self.block1 = nn.Sequential(
+            spectral_norm(
+                nn.Conv2d(
+                    in_channels, c1, kernel_size=4, stride=2, padding=1, padding_mode="replicate"
+                )
+            ),
             nn.LeakyReLU(0.2, inplace=False),
-            spectral_norm(nn.Conv2d(c1, c2, kernel_size=4, stride=2, padding=1)),
+        )
+        self.block2 = nn.Sequential(
+            spectral_norm(
+                nn.Conv2d(c1, c2, kernel_size=4, stride=2, padding=1, padding_mode="replicate")
+            ),
             nn.LeakyReLU(0.2, inplace=False),
-            spectral_norm(nn.Conv2d(c2, c3, kernel_size=4, stride=2, padding=1)),
+        )
+        self.block3 = nn.Sequential(
+            spectral_norm(
+                nn.Conv2d(c2, c3, kernel_size=4, stride=2, padding=1, padding_mode="replicate")
+            ),
             nn.LeakyReLU(0.2, inplace=False),
-            spectral_norm(nn.Conv2d(c3, c3, kernel_size=3, stride=1, padding=1)),
+        )
+        self.block4 = nn.Sequential(
+            spectral_norm(
+                nn.Conv2d(c3, c3, kernel_size=3, stride=1, padding=1, padding_mode="replicate")
+            ),
             nn.LeakyReLU(0.2, inplace=False),
-            spectral_norm(nn.Conv2d(c3, 1, kernel_size=3, stride=1, padding=1)),
+        )
+        self.out_conv = spectral_norm(
+            nn.Conv2d(c3, 1, kernel_size=3, stride=1, padding=1, padding_mode="replicate")
         )
 
-    def forward(self, geom_4ch: torch.Tensor) -> torch.Tensor:
-        with torch.amp.autocast(device_type=geom_4ch.device.type, enabled=False):
-            return self.net(geom_4ch.float())
+    def forward(
+        self,
+        geom_6ch: torch.Tensor,
+        return_features: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, list[torch.Tensor]]:
+        with torch.amp.autocast(device_type=geom_6ch.device.type, enabled=False):
+            x = geom_6ch.float()
+            f1 = self.block1(x)
+            f2 = self.block2(f1)
+            f3 = self.block3(f2)
+            f4 = self.block4(f3)
+            logits = self.out_conv(f4)
+            if return_features:
+                return logits, [f1, f2, f3, f4]
+            return logits

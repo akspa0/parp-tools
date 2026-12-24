@@ -42,13 +42,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--adv-weight",
         type=float,
-        default=0.015,
+        default=0.15,
         help="Weight of the Spectral-Norm Geometry PatchGAN adversarial loss (0 disables GAN).",
+    )
+    parser.add_argument(
+        "--fm-weight",
+        type=float,
+        default=2.0,
+        help="Weight of Pix2PixHD discriminator feature matching L1 loss (0 disables FM).",
     )
     parser.add_argument(
         "--adv-start-epoch",
         type=int,
-        default=5,
+        default=4,
         help="Epoch at which adversarial discriminator training activates.",
     )
     parser.add_argument(
@@ -84,7 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional comma-separated map allowlist (e.g. 'Azeroth,Kalimdor,development').",
     )
-    parser.add_argument("--num-workers", type=int, default=0, help="DataLoader worker processes.")
+    parser.add_argument("--num-workers", type=int, default=4, help="DataLoader worker processes.")
     parser.add_argument("--seed", type=int, default=42, help="Global RNG seed.")
     parser.add_argument("--ema-decay", type=float, default=0.995, help="EMA shadow weight decay.")
     parser.add_argument("--overfit-n", type=int, default=0, help="Overfit sanity mode on first N tiles.")
@@ -103,6 +109,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     loss_cfg = Stage3CLossConfig(
         w_adv=float(args.adv_weight),
+        w_fm=float(args.fm_weight),
         adv_start_epoch=int(args.adv_start_epoch),
     )
 

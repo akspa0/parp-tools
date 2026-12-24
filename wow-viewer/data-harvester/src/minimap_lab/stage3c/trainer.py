@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import os
 import time
+from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -33,6 +34,7 @@ from minimap_lab.checkpoint import (
 from minimap_lab.dataset import CurationFilter
 from minimap_lab.stage3c.dataset import (
     Stage3CDataset,
+    Stage3CTileRecord,
     compute_central_diff_normals_257,
     discover_stage3c_tiles,
     split_stage3c_tiles,
@@ -86,7 +88,7 @@ class Stage3CTrainConfig:
     base_channels: int = 48
     levels: int = 4
     height_norm_yards: float = 100.0
-    max_inner_dev_yards: float = 6.0
+    max_inner_dev_yards: float = 12.0
     disc_base_channels: int = 32
     num_workers: int = 0
     seed: int = 42
@@ -265,6 +267,36 @@ def save_stage3c_val_preview(
     return out_path
 
 
+def _select_stratified_gallery_ids(
+    val_tiles: Sequence[Stage3CTileRecord],
+    gallery_size: int,
+) -> list[str]:
+    """Round-robin pick up to `gallery_size` tile IDs across all maps present in `val_tiles`."""
+    limit = max(0, int(gallery_size))
+    if limit == 0 or not val_tiles:
+        return []
+    by_map: dict[str, list[Stage3CTileRecord]] = {}
+    for tile in val_tiles:
+        by_map.setdefault(tile.map_name.lower(), []).append(tile)
+
+    map_keys = sorted(by_map.keys())
+    selected: list[str] = []
+    round_idx = 0
+    while len(selected) < limit:
+        added_any = False
+        for key in map_keys:
+            group = by_map[key]
+            if round_idx < len(group):
+                selected.append(group[round_idx].tile_id)
+                added_any = True
+                if len(selected) >= limit:
+                    break
+        if not added_any:
+            break
+        round_idx += 1
+    return selected
+
+
 @torch.no_grad()
 def _run_validation(
     model: nn.Module,
@@ -272,11 +304,12 @@ def _run_validation(
     device: torch.device,
     loss_cfg: Stage3CLossConfig,
     amp_dtype: torch.dtype | None,
-    gallery_size: int,
+    gallery_tile_ids: Sequence[str],
 ) -> tuple[dict[str, float], list[dict[str, Any]]]:
     model.eval()
-    tracker = Stage3CMetricTracker()
-    gallery: list[dict[str, Any]] = []
+    tracker = Stage3CMetricTracker(inner_clamp_yards=loss_cfg.inner_clamp_yards)
+    wanted_ids = set(gallery_tile_ids)
+    gallery_by_id: dict[str, dict[str, Any]] = {}
 
     for raw_batch in val_loader:
         batch = _move_batch(raw_batch, device)
@@ -290,20 +323,19 @@ def _run_validation(
         losses = compute_stage3c_generator_losses(preds, batch, loss_cfg, use_adv=False)
         tracker.update(preds, batch, losses)
 
-        if len(gallery) < gallery_size:
+        if len(gallery_by_id) < len(wanted_ids):
             tile_ids = batch["tile_id"]
             for idx in range(int(batch["input"].shape[0])):
-                if len(gallery) >= gallery_size:
-                    break
-                gallery.append(
-                    {
-                        "tile_id": tile_ids[idx],
+                tid = tile_ids[idx]
+                if tid in wanted_ids and tid not in gallery_by_id:
+                    gallery_by_id[tid] = {
+                        "tile_id": tid,
                         "rgb": batch["input"][idx, :3].detach().cpu(),
                         "gt_height_257": batch["gt_height_257"][idx, 0].detach().float().cpu().numpy(),
                         "pred_height_257": preds["height_257"][idx, 0].detach().float().cpu().numpy(),
                     }
-                )
 
+    gallery = [gallery_by_id[tid] for tid in gallery_tile_ids if tid in gallery_by_id]
     return tracker.compute(), gallery
 
 
@@ -338,7 +370,9 @@ def train_stage3c(
         print(
             f"[stage3c] Curation: kept={curation_stats.get('kept', 0)}/{curation_stats.get('total', 0)} "
             f"(dropped={curation_stats.get('dropped', 0)}: ocean={curation_stats.get('ocean', 0)}, "
-            f"whiteplate={curation_stats.get('whiteplate', 0)}, flat={curation_stats.get('flat', 0)})"
+            f"whiteplate={curation_stats.get('whiteplate', 0)}, "
+            f"blackplate={curation_stats.get('blackplate', 0)}, "
+            f"flat={curation_stats.get('flat', 0)})"
         )
     if not all_tiles:
         raise RuntimeError(f"No valid Stage 3C tiles discovered under {config.data_roots}.")
@@ -347,6 +381,7 @@ def train_stage3c(
         all_tiles, val_fraction=config.val_fraction, overfit_n=config.overfit_n
     )
     val_tile_ids = [t.tile_id for t in val_tiles]
+    gallery_tile_ids = _select_stratified_gallery_ids(val_tiles, config.gallery_size)
 
     train_ds = Stage3CDataset(
         train_tiles,
@@ -364,12 +399,14 @@ def train_stage3c(
         d4_augment=False,
     )
     pin = device.type == "cuda"
+    persistent = config.num_workers > 0
     train_loader = DataLoader(
         train_ds,
         batch_size=config.batch_size,
         shuffle=True,
         num_workers=config.num_workers,
         pin_memory=pin,
+        persistent_workers=persistent,
     )
     val_loader = DataLoader(
         val_ds,
@@ -377,6 +414,7 @@ def train_stage3c(
         shuffle=False,
         num_workers=config.num_workers,
         pin_memory=pin,
+        persistent_workers=persistent,
     )
 
     model_cfg = TerrainRefinerConfig(
@@ -390,7 +428,7 @@ def train_stage3c(
     ema = ModelEMA(model, decay=config.ema_decay)
     ema.module.to(device)
 
-    disc = TerrainGeometryDiscriminator(in_channels=4, base_channels=config.disc_base_channels).to(
+    disc = TerrainGeometryDiscriminator(in_channels=6, base_channels=config.disc_base_channels).to(
         device
     )
 
@@ -402,13 +440,17 @@ def train_stage3c(
     )
     scheduler_g = build_scheduler(optimizer_g, config.epochs, config.warmup_epochs)
     scheduler_d = build_scheduler(optimizer_d, config.epochs, config.warmup_epochs)
-    loss_cfg = Stage3CLossConfig(**config.loss_config)
+    valid_loss_fields = set(Stage3CLossConfig.__dataclass_fields__.keys())
+    loss_cfg = Stage3CLossConfig(
+        **{k: v for k, v in config.loss_config.items() if k in valid_loss_fields}
+    )
 
     start_epoch = 1
     global_step = 0
     best_val_mae = float("inf")
     last_val_metrics: dict[str, float] = {}
     history_rows: list[dict[str, Any]] = []
+    d_loss_ema: float | None = None
 
     metrics_jsonl = out_dir / "metrics.jsonl"
     metrics_csv = out_dir / "metrics.csv"
@@ -448,6 +490,8 @@ def train_stage3c(
         global_step = int(ckpt.get("global_step", 0))
         best_val_mae = float(ckpt.get("best_val_mae", float("inf")))
         last_val_metrics = dict(ckpt.get("last_val_metrics", {}))
+        saved_d_ema = ckpt.get("d_loss_ema")
+        d_loss_ema = float(saved_d_ema) if isinstance(saved_d_ema, (int, float)) else None
         history_rows = load_existing_history(metrics_jsonl, max_epoch=ckpt_epoch)
         print(f"[stage3c] Resumed from {resume_path} at epoch {ckpt_epoch} (global_step={global_step})")
 
@@ -455,11 +499,11 @@ def train_stage3c(
     print(
         f"[stage3c] Tiles: total={len(all_tiles)} train={len(train_tiles)} val={len(val_tiles)} | "
         f"epochs={start_epoch}..{config.epochs} | amp={amp_dtype} | "
-        f"adv={loss_cfg.w_adv} (start_ep={loss_cfg.adv_start_epoch})"
+        f"adv={loss_cfg.w_adv} fm={loss_cfg.w_fm} (start_ep={loss_cfg.adv_start_epoch})"
     )
     print(
         f"{'Epoch':>7} {'LR':>10} {'TrLoss':>8} {'ValMAE':>8} {'H_r':>7} "
-        f"{'SlopeR':>7} {'InnerR':>7} {'SteepRec':>8} {'D_loss':>8} {'Sec':>6}"
+        f"{'SlopeR':>7} {'HsCorr':>7} {'InnerR':>7} {'SteepRec':>8} {'D_loss':>8} {'Sec':>6}"
     )
 
     for epoch in range(start_epoch, config.epochs + 1):
@@ -473,9 +517,11 @@ def train_stage3c(
         train_samples = 0
         skipped_nonfinite = 0
         consecutive_nonfinite = 0
-        adv_active = (loss_cfg.w_adv > 0.0) and (epoch >= loss_cfg.adv_start_epoch)
+        adv_active = (loss_cfg.w_adv > 0.0 or loss_cfg.w_fm > 0.0) and (
+            epoch >= loss_cfg.adv_start_epoch
+        )
 
-        for raw_batch in train_loader:
+        for step_idx, raw_batch in enumerate(train_loader):
             batch = _move_batch(raw_batch, device)
             bsz = int(batch["input"].shape[0])
 
@@ -488,39 +534,61 @@ def train_stage3c(
             with ctx:
                 preds = model(batch["input"])
 
-            # Step 1: Discriminator update (float32, when adversarial training is active)
+            real_geom: torch.Tensor | None = None
+            # Step 1: Discriminator update (float32, with adaptive D gating when D is too strong)
             if adv_active:
-                _set_requires_grad(disc, True)
-                optimizer_d.zero_grad(set_to_none=True)
-                real_geom = extract_geometry_features(
-                    batch["gt_outer_129"], batch["gt_inner_dev_128"]
+                gt_inner_clamped = batch["gt_inner_dev_128"].clamp(
+                    -loss_cfg.inner_clamp_yards, loss_cfg.inner_clamp_yards
                 )
-                fake_geom_det = extract_geometry_features(
-                    preds["outer_129"].detach(), preds["inner_dev_128"].detach()
+                real_geom = extract_geometry_features(batch["gt_outer_129"], gt_inner_clamped)
+                skip_d_step = (
+                    (d_loss_ema is not None) and (d_loss_ema < 0.55) and (step_idx % 2 == 1)
                 )
-                d_loss = hinge_d_loss(disc(real_geom), disc(fake_geom_det))
-                if torch.isfinite(d_loss):
-                    d_loss.backward()
-                    d_grad_norm = torch.nn.utils.clip_grad_norm_(disc.parameters(), max_norm=1.0)
-                    if torch.isfinite(d_grad_norm):
-                        optimizer_d.step()
-                        d_loss_sum += float(d_loss.detach().item())
-                        d_steps += 1
+                if not skip_d_step:
+                    _set_requires_grad(disc, True)
+                    optimizer_d.zero_grad(set_to_none=True)
+                    fake_geom_det = extract_geometry_features(
+                        preds["outer_129"].detach(), preds["inner_dev_128"].detach()
+                    )
+                    d_loss = hinge_d_loss(disc(real_geom), disc(fake_geom_det))
+                    if torch.isfinite(d_loss):
+                        d_loss.backward()
+                        d_grad_norm = torch.nn.utils.clip_grad_norm_(disc.parameters(), max_norm=1.0)
+                        if torch.isfinite(d_grad_norm):
+                            optimizer_d.step()
+                            d_val = float(d_loss.detach().item())
+                            d_loss_sum += d_val
+                            d_steps += 1
+                            d_loss_ema = (
+                                d_val if d_loss_ema is None else (0.9 * d_loss_ema + 0.1 * d_val)
+                            )
+                        else:
+                            optimizer_d.zero_grad(set_to_none=True)
                     else:
                         optimizer_d.zero_grad(set_to_none=True)
-                else:
-                    optimizer_d.zero_grad(set_to_none=True)
 
-            # Step 2: Generator update
+            # Step 2: Generator update (with hinge G loss + Pix2PixHD feature matching)
             optimizer_g.zero_grad(set_to_none=True)
             fake_logits: torch.Tensor | None = None
+            real_feats_det: list[torch.Tensor] | None = None
+            fake_feats: list[torch.Tensor] | None = None
             if adv_active:
+                assert real_geom is not None
                 _set_requires_grad(disc, False)
+                with torch.no_grad():
+                    _, real_feats_raw = disc(real_geom, return_features=True)
+                    real_feats_det = [f.detach() for f in real_feats_raw]
                 fake_geom = extract_geometry_features(preds["outer_129"], preds["inner_dev_128"])
-                fake_logits = disc(fake_geom)
+                fake_logits, fake_feats = disc(fake_geom, return_features=True)
 
             losses = compute_stage3c_generator_losses(
-                preds, batch, loss_cfg, fake_logits=fake_logits, use_adv=adv_active
+                preds,
+                batch,
+                loss_cfg,
+                fake_logits=fake_logits,
+                real_feats=real_feats_det,
+                fake_feats=fake_feats,
+                use_adv=adv_active,
             )
             loss = losses["total"]
 
@@ -603,7 +671,7 @@ def train_stage3c(
         is_best = False
         if do_val:
             val_metrics, gallery = _run_validation(
-                ema.module, val_loader, device, loss_cfg, amp_dtype, config.gallery_size
+                ema.module, val_loader, device, loss_cfg, amp_dtype, gallery_tile_ids
             )
             last_val_metrics = val_metrics
             val_mae = float(val_metrics.get("height_mae_yd", float("inf")))
@@ -616,6 +684,7 @@ def train_stage3c(
                 f"ValMAE={val_metrics.get('height_mae_yd', float('nan')):.2f} yd | "
                 f"H_r={val_metrics.get('height_corr', float('nan')):.3f} | "
                 f"SlopeR={val_metrics.get('slope_corr', float('nan')):.3f} | "
+                f"HsCorr={val_metrics.get('hillshade_corr', float('nan')):.3f} | "
                 f"InnerR={val_metrics.get('inner_dev_ratio', float('nan')):.2f} | "
                 f"SteepRec={val_metrics.get('steep_recall', float('nan')):.3f}"
             )
@@ -647,6 +716,7 @@ def train_stage3c(
             f"{last_val_metrics.get('height_mae_yd', float('nan')):8.2f} "
             f"{last_val_metrics.get('height_corr', float('nan')):7.3f} "
             f"{last_val_metrics.get('slope_corr', float('nan')):7.3f} "
+            f"{last_val_metrics.get('hillshade_corr', float('nan')):7.3f} "
             f"{last_val_metrics.get('inner_dev_ratio', float('nan')):7.3f} "
             f"{last_val_metrics.get('steep_recall', float('nan')):8.3f} "
             f"{d_disp} {elapsed:6.1f}"
@@ -659,6 +729,7 @@ def train_stage3c(
             "epoch": epoch,
             "global_step": global_step,
             "best_val_mae": best_val_mae,
+            "d_loss_ema": d_loss_ema,
             "model_state": model.state_dict(),
             "ema_state": ema.state_dict(),
             "ema_num_updates": ema.num_updates,

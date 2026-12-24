@@ -226,12 +226,13 @@ def _load_rgb_cached(path_str: str) -> np.ndarray:
 
 @functools.lru_cache(maxsize=256)
 def _load_wdl_256_cached(path_str: str) -> np.ndarray:
+    """Load exact unsmoothed WDL grid at `(256, 256)` so coastline heights are not blurred."""
     raw = np.load(path_str).astype(np.float32, copy=False)
     clean = np.nan_to_num(raw, nan=0.0, posinf=0.0, neginf=0.0)
     if clean.shape == (257, 257):
-        return resample_257_to_256_align_corners(smooth_wdl_grid(clean, passes=2))
+        return resample_257_to_256_align_corners(clean)
     if clean.shape == (TILE_SIZE, TILE_SIZE):
-        return smooth_wdl_grid(clean, passes=2)
+        return clean.copy()
     raise ValueError(f"Unsupported WDL grid shape {clean.shape} in {path_str}")
 
 
@@ -357,7 +358,10 @@ def assemble_halo_13ch(
 
     if has_wdl:
         pixel_ds = WOW_TILE_SIZE_YARDS / float(TILE_SIZE - 1)
-        wdl_grad_r, wdl_grad_c = compute_height_gradients_2d(wdl_canvas, pixel_spacing_yards=pixel_ds)
+        wdl_for_grad = smooth_wdl_grid(wdl_canvas, passes=1)
+        wdl_grad_r, wdl_grad_c = compute_height_gradients_2d(
+            wdl_for_grad, pixel_spacing_yards=pixel_ds
+        )
         wdl_grad_r = np.clip(wdl_grad_r, -_WDL_GRAD_CLAMP, _WDL_GRAD_CLAMP) * wdl_mask_canvas
         wdl_grad_c = np.clip(wdl_grad_c, -_WDL_GRAD_CLAMP, _WDL_GRAD_CLAMP) * wdl_mask_canvas
         wdl_norm = (

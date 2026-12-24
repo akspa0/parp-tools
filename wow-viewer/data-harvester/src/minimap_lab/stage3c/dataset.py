@@ -227,6 +227,50 @@ def _height_range_from_meta_or_file(meta: dict[str, Any], height_path: Path) -> 
         return None
 
 
+def _evaluate_loose_tile_curation(
+    img_path: Path,
+    height_path: Path,
+    meta: dict[str, Any],
+    curation: CurationFilter,
+) -> list[str]:
+    """Fast real-image + height curation for loose exports lacking a precomputed curation block."""
+    reasons: list[str] = []
+    hrange = _height_range_from_meta_or_file(meta, height_path)
+    if hrange is not None and hrange < curation.min_height_range:
+        reasons.append("flat")
+
+    try:
+        with Image.open(img_path) as img:
+            rgb = np.asarray(img.convert("RGB"), dtype=np.float32) / 255.0
+        white_frac = float(np.mean(rgb.min(axis=-1) > 0.94))
+        black_frac = float(np.mean(rgb.max(axis=-1) < 0.08))
+        if white_frac > 0.70:
+            reasons.append("whiteplate")
+        if black_frac > 0.70:
+            reasons.append("blackplate")
+    except OSError:
+        pass
+
+    if "flat" not in reasons:
+        try:
+            h_arr = np.load(height_path, mmap_mode="r")
+            if h_arr.ndim == 2 and h_arr.shape[0] >= 3 and h_arr.shape[1] >= 3:
+                outer = np.asarray(h_arr[::2, ::2], dtype=np.float32)
+                tl = outer[:-1, :-1]
+                tr = outer[:-1, 1:]
+                bl = outer[1:, :-1]
+                br = outer[1:, 1:]
+                cell_max = np.maximum(np.maximum(tl, tr), np.maximum(bl, br))
+                cell_min = np.minimum(np.minimum(tl, tr), np.minimum(bl, br))
+                dead_flat_frac = float(np.mean((cell_max - cell_min) < 0.01))
+                if dead_flat_frac > 0.85:
+                    reasons.append("flat")
+        except (OSError, ValueError):
+            pass
+
+    return reasons
+
+
 def discover_stage3c_tiles(
     data_roots: Sequence[str | Path],
     curation: CurationFilter | None = None,
@@ -237,7 +281,15 @@ def discover_stage3c_tiles(
     allowed_maps = {m.strip().lower() for m in map_filter if m.strip()} if map_filter else None
     records: list[Stage3CTileRecord] = []
     seen_dirs: set[Path] = set()
-    stats = {"total": 0, "kept": 0, "dropped": 0, "ocean": 0, "whiteplate": 0, "flat": 0}
+    stats = {
+        "total": 0,
+        "kept": 0,
+        "dropped": 0,
+        "ocean": 0,
+        "whiteplate": 0,
+        "blackplate": 0,
+        "flat": 0,
+    }
 
     for root_raw in data_roots:
         root = Path(root_raw)
@@ -276,12 +328,9 @@ def discover_stage3c_tiles(
                 if isinstance(meta.get("curation"), dict):
                     reasons = evaluate_meta_curation(meta, curation)
                 else:
-                    # Loose/original_development exports without a curation block: keep if relief >= min_height_range.
-                    hrange = _height_range_from_meta_or_file(meta, height_path)
-                    reasons = (
-                        ["flat"]
-                        if (hrange is not None and hrange < curation.min_height_range)
-                        else []
+                    img_for_check = real_path if real_path.is_file() else clean_path
+                    reasons = _evaluate_loose_tile_curation(
+                        img_for_check, height_path, meta, curation
                     )
                 if reasons:
                     stats["dropped"] += 1
@@ -617,14 +666,17 @@ class Stage3CDataset(Dataset[dict[str, Any]]):
             gt_wdl_outer_17 = (outer_17_i16.astype(np.float32) - z_ref).astype(np.float32)
             wdl_257_clean = expand_wdl_float(outer_17_i16, inner_16_i16)
 
-        wdl_smooth_rel = smooth_wdl_grid(wdl_257_clean - z_ref, passes=2)
-        wdl_256_rel = resample_257_to_256_align_corners(wdl_smooth_rel)
-        wdl_grad_r, wdl_grad_c = compute_height_gradients_2d(wdl_256_rel)
+        wdl_raw_rel = (wdl_257_clean - z_ref).astype(np.float32)
+        wdl_256_raw_rel = resample_257_to_256_align_corners(wdl_raw_rel)
+        wdl_norm = np.clip(
+            wdl_256_raw_rel / self.height_norm_yards, -_HEIGHT_NORM_CLAMP, _HEIGHT_NORM_CLAMP
+        )
+
+        wdl_smooth_rel = smooth_wdl_grid(wdl_raw_rel, passes=1)
+        wdl_256_smooth_rel = resample_257_to_256_align_corners(wdl_smooth_rel)
+        wdl_grad_r, wdl_grad_c = compute_height_gradients_2d(wdl_256_smooth_rel)
         wdl_grad_r = np.clip(wdl_grad_r, -_WDL_GRAD_CLAMP, _WDL_GRAD_CLAMP)
         wdl_grad_c = np.clip(wdl_grad_c, -_WDL_GRAD_CLAMP, _WDL_GRAD_CLAMP)
-        wdl_norm = np.clip(
-            wdl_256_rel / self.height_norm_yards, -_HEIGHT_NORM_CLAMP, _HEIGHT_NORM_CLAMP
-        )
         has_wdl = 1.0
 
         # 5. MPRR + liquid + object masks (4, 256, 256)

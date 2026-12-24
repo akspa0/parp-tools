@@ -11,6 +11,7 @@ import numpy as np
 import torch
 from PIL import Image
 
+from minimap_lab.dataset import CurationFilter
 from minimap_lab.height_recovery import WOW_TILE_SIZE_YARDS, extract_wdl_grids
 from minimap_lab.stage3c.dataset import (
     Stage3CDataset,
@@ -19,12 +20,15 @@ from minimap_lab.stage3c.dataset import (
     compute_height_gradients_2d,
     discover_stage3c_tiles,
     expand_wdl_float,
+    resample_257_to_256_align_corners,
+    smooth_wdl_grid,
     split_stage3c_tiles,
 )
 from minimap_lab.stage3c.losses import (
     Stage3CLossConfig,
     compute_stage3c_generator_losses,
     compute_stage3c_metrics,
+    feature_matching_loss,
     hinge_d_loss,
     hinge_g_loss,
 )
@@ -33,9 +37,16 @@ from minimap_lab.stage3c.model import (
     TerrainRefinerConfig,
     TerrainRefinerUNet,
     assemble_height_257,
+    compute_adt_4facet_normals,
     extract_geometry_features,
+    render_4facet_hillshades,
+    render_4facet_per_facet_hillshades,
 )
-from minimap_lab.stage3c.trainer import Stage3CTrainConfig, train_stage3c
+from minimap_lab.stage3c.trainer import (
+    Stage3CTrainConfig,
+    _select_stratified_gallery_ids,
+    train_stage3c,
+)
 
 _SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
 if str(_SCRIPTS_DIR) not in sys.path:
@@ -161,8 +172,71 @@ def test_terrain_refiner_unet_shapes_256_and_halo_384() -> None:
     assert torch.allclose(rebuilt_257, direct_crop_257, atol=1e-6)
 
 
+def test_replicate_padding_has_no_corner_artifact_on_flat_constant_input() -> None:
+    torch.manual_seed(7)
+    cfg = TerrainRefinerConfig(in_channels=13, base_channels=48, levels=4)
+    model = TerrainRefinerUNet(cfg)
+    model.eval()
+
+    x = torch.zeros(1, 13, 256, 256, dtype=torch.float32)
+    x[:, 0] = 0.08
+    x[:, 1] = 0.16
+    x[:, 2] = 0.34
+    x[:, 3] = -2.0  # wdl_norm = -200 yd flat ocean
+    x[:, 6] = 1.0  # wdl_mask active
+    x[:, 9] = 1.0  # liquid_mask active
+
+    with torch.no_grad():
+        out = model(x)
+
+    # Normalized outer_delta and inner_dev_128 must be spatially uniform (< 1e-4), and outer_129
+    # (scaled by 100 yd) must have zero corner spike (< 1e-3 yd vs > 100 yd with zero-padding).
+    for key, tol in (("outer_delta", 1e-4), ("inner_dev_128", 1e-4), ("outer_129", 1e-3)):
+        arr = out[key][0, 0]
+        corner = arr[:16, :16]
+        center_val = arr[arr.shape[0] // 2, arr.shape[1] // 2]
+        corner_std = float(corner.std().item())
+        max_corner_minus_center = float((corner - center_val).abs().max().item())
+        assert corner_std < tol, f"{key} corner_std={corner_std}"
+        assert max_corner_minus_center < tol, (
+            f"{key} max_corner_minus_center={max_corner_minus_center}"
+        )
+
+
+def test_4facet_normals_and_hillshades_differentiable_into_outer_and_inner() -> None:
+    torch.manual_seed(11)
+    outer = (torch.randn(2, 1, 17, 17, dtype=torch.float32) * 5.0).requires_grad_(True)
+    inner = (torch.randn(2, 1, 16, 16, dtype=torch.float32) * 0.8).requires_grad_(True)
+
+    normals = compute_adt_4facet_normals(outer, inner)
+    assert normals.shape == (2, 4, 3, 16, 16)
+    norms = torch.linalg.norm(normals, dim=2)
+    assert torch.allclose(norms, torch.ones_like(norms), atol=1e-5)
+    assert torch.all(normals[:, :, 2] > 0.0)
+
+    # DC shift invariance (float32 subtraction precision after +321.5 shift)
+    normals_shifted = compute_adt_4facet_normals(outer + 321.5, inner)
+    assert torch.allclose(normals, normals_shifted, atol=2e-4)
+
+    hs_pf = render_4facet_per_facet_hillshades(normals)
+    assert hs_pf.shape == (2, 4, 4, 16, 16)
+    assert float(hs_pf.min().item()) >= 0.0
+    assert float(hs_pf.max().item()) <= 1.0
+
+    hs4 = render_4facet_hillshades(normals)
+    assert hs4.shape == (2, 4, 16, 16)
+    assert torch.allclose(hs4, hs_pf.mean(dim=1), atol=1e-6)
+
+    loss = (hs4.pow(2).mean() + hs_pf.mean() + normals[:, :, 0].pow(2).mean())
+    loss.backward()
+    assert outer.grad is not None and torch.isfinite(outer.grad).all()
+    assert inner.grad is not None and torch.isfinite(inner.grad).all()
+    assert float(outer.grad.abs().max().item()) > 1e-4
+    assert float(inner.grad.abs().max().item()) > 1e-4
+
+
 def test_geometry_discriminator_and_hinge_losses() -> None:
-    disc = TerrainGeometryDiscriminator(in_channels=4, base_channels=16)
+    disc = TerrainGeometryDiscriminator(in_channels=6, base_channels=16)
     real_outer = torch.randn(2, 1, 129, 129) * 15.0
     real_inner = torch.randn(2, 1, 128, 128) * 0.5
     fake_outer = torch.randn(2, 1, 129, 129) * 15.0
@@ -170,19 +244,25 @@ def test_geometry_discriminator_and_hinge_losses() -> None:
 
     real_geom = extract_geometry_features(real_outer, real_inner)
     fake_geom = extract_geometry_features(fake_outer, fake_inner)
-    assert real_geom.shape == (2, 4, 128, 128)
+    assert real_geom.shape == (2, 6, 128, 128)
 
     # Geometry features must be strictly invariant to global DC elevation offset
     shifted_geom = extract_geometry_features(real_outer + 543.21, real_inner)
     assert torch.allclose(real_geom, shifted_geom, atol=1e-4)
 
-    real_logits = disc(real_geom)
-    fake_logits = disc(fake_geom)
+    disc.eval()
+    real_logits, real_feats = disc(real_geom, return_features=True)
+    fake_logits, fake_feats = disc(fake_geom, return_features=True)
     assert real_logits.shape == (2, 1, 16, 16)
+    assert len(real_feats) == 4 and len(fake_feats) == 4
+    assert torch.allclose(disc(real_geom), real_logits, atol=1e-6)
+
     d_loss = hinge_d_loss(real_logits, fake_logits)
     g_loss = hinge_g_loss(fake_logits)
+    fm_loss = feature_matching_loss(real_feats, fake_feats)
     assert torch.isfinite(d_loss)
     assert torch.isfinite(g_loss)
+    assert torch.isfinite(fm_loss) and float(fm_loss.item()) >= 0.0
 
 
 def test_stage3c_dataset_d4_consistency_and_modality_dropout(tmp_path: Path) -> None:
@@ -209,12 +289,28 @@ def test_stage3c_dataset_d4_consistency_and_modality_dropout(tmp_path: Path) -> 
     assert sample["gt_walkable_128"].shape == (1, 128, 128)
 
     # Verify exact 8-way D4 dihedral gradient & normal transform against finite differences!
+    # WDL gradients (ch 4..5) come from 1-pass smoothed WDL while ch 3 is unsmoothed WDL.
+    if tiles[0].wdl_path is not None:
+        wdl_raw_257 = np.load(tiles[0].wdl_path).astype(np.float32)
+    else:
+        h_full = np.load(tiles[0].height_path).astype(np.float32)
+        o17, i16 = extract_wdl_grids(h_full)
+        wdl_raw_257 = expand_wdl_float(o17, i16)
+    wdl_smooth_256 = torch.from_numpy(
+        resample_257_to_256_align_corners(
+            smooth_wdl_grid(wdl_raw_257 - float(sample["z_ref"].item()), passes=1)
+        )
+    )
     pixel_ds = WOW_TILE_SIZE_YARDS / 255.0
     for flip_c in (False, True):
         for rot_k in range(4):
             aug = apply_d4_to_sample(sample, flip_c=flip_c, rot_k=rot_k)
-            wdl_h = aug["input"][3].numpy() * 100.0
-            gr_expected, gc_expected = compute_height_gradients_2d(wdl_h, pixel_spacing_yards=pixel_ds)
+            wdl_rot = torch.flip(wdl_smooth_256, dims=(-1,)) if flip_c else wdl_smooth_256
+            if rot_k % 4 > 0:
+                wdl_rot = torch.rot90(wdl_rot, k=rot_k % 4, dims=(-2, -1))
+            gr_expected, gc_expected = compute_height_gradients_2d(
+                wdl_rot.numpy(), pixel_spacing_yards=pixel_ds
+            )
             gr_aug = aug["input"][4].numpy()
             gc_aug = aug["input"][5].numpy()
             # Interior pixels should match exact finite-difference gradients
@@ -268,6 +364,47 @@ def test_stage3c_dataset_d4_consistency_and_modality_dropout(tmp_path: Path) -> 
     assert saw_donor_active
 
 
+def test_loose_export_curation_filters_stubs_and_keeps_sculpted_tiles(tmp_path: Path) -> None:
+    root = tmp_path / "loose"
+    # 1. Valid sculpted tile with a single-row border weld spike (must be KEPT)
+    good_dir = _write_stage3c_synthetic_tile(
+        root, "development", 29, 41, seed=1, include_wdl_and_mprr=True, include_curation=False
+    )
+    h_good = np.load(good_dir / "h_mcvt.npy")
+    h_good[0, :] += 250.0  # border weld spike
+    np.save(good_dir / "h_mcvt.npy", h_good)
+
+    # 2. Whiteplate stub (must be DROPPED)
+    wp_dir = _write_stage3c_synthetic_tile(
+        root, "development", 17, 33, seed=2, include_wdl_and_mprr=True, include_curation=False
+    )
+    Image.fromarray(np.full((256, 256, 3), 252, dtype=np.uint8), mode="RGB").save(
+        wp_dir / "i_real.png"
+    )
+
+    # 3. Blackplate stub (must be DROPPED)
+    bp_dir = _write_stage3c_synthetic_tile(
+        root, "development", 17, 35, seed=3, include_wdl_and_mprr=True, include_curation=False
+    )
+    Image.fromarray(np.full((256, 256, 3), 5, dtype=np.uint8), mode="RGB").save(
+        bp_dir / "i_real.png"
+    )
+
+    # 4. Dead-flat void tile with huge border spike (must be DROPPED)
+    flat_dir = _write_stage3c_synthetic_tile(
+        root, "development", 17, 34, seed=4, include_wdl_and_mprr=True, include_curation=False
+    )
+    h_flat = np.full((257, 257), 100.0, dtype=np.float32)
+    h_flat[0, 0] = 600.0
+    np.save(flat_dir / "h_mcvt.npy", h_flat)
+
+    stats: dict[str, int] = {}
+    kept = discover_stage3c_tiles([root], curation=CurationFilter(enabled=True), curation_stats=stats)
+    assert [t.tile_id for t in kept] == ["development/29_41"]
+    assert stats["kept"] == 1
+    assert stats["dropped"] == 3
+
+
 def test_stage3c_losses_and_metrics_finite(tmp_path: Path) -> None:
     _write_stage3c_synthetic_tile(tmp_path / "d", "development", 29, 41, seed=5)
     tiles = discover_stage3c_tiles([tmp_path / "d"])
@@ -279,17 +416,35 @@ def test_stage3c_losses_and_metrics_finite(tmp_path: Path) -> None:
     }
 
     model = TerrainRefinerUNet(TerrainRefinerConfig(in_channels=13, base_channels=8, levels=2))
-    disc = TerrainGeometryDiscriminator(in_channels=4, base_channels=8)
+    disc = TerrainGeometryDiscriminator(in_channels=6, base_channels=8)
     preds = model(batch["input"])
-    fake_logits = disc(extract_geometry_features(preds["outer_129"], preds["inner_dev_128"]))
+    real_geom = extract_geometry_features(batch["gt_outer_129"], batch["gt_inner_dev_128"])
+    fake_geom = extract_geometry_features(preds["outer_129"], preds["inner_dev_128"])
+    _, real_feats = disc(real_geom, return_features=True)
+    fake_logits, fake_feats = disc(fake_geom, return_features=True)
     losses = compute_stage3c_generator_losses(
-        preds, batch, Stage3CLossConfig(), fake_logits=fake_logits, use_adv=True
+        preds,
+        batch,
+        Stage3CLossConfig(),
+        fake_logits=fake_logits,
+        real_feats=[f.detach() for f in real_feats],
+        fake_feats=fake_feats,
+        use_adv=True,
     )
+    for expected_key in ("total", "mesh_normal", "hillshade", "fm", "adv"):
+        assert expected_key in losses
     for name, val in losses.items():
         assert torch.isfinite(val), f"Non-finite loss {name}: {val}"
 
     metrics = compute_stage3c_metrics(preds, batch)
-    for name in ("height_mae_yd", "height_corr", "slope_corr", "inner_dev_ratio", "steep_recall"):
+    for name in (
+        "height_mae_yd",
+        "height_corr",
+        "slope_corr",
+        "inner_dev_ratio",
+        "hillshade_corr",
+        "steep_recall",
+    ):
         assert math.isfinite(metrics[name]), f"Non-finite metric {name}: {metrics[name]}"
 
 
@@ -311,6 +466,8 @@ def test_stage3c_train_checkpoint_resume_and_preview(tmp_path: Path) -> None:
     tr_tiles, va_tiles = split_stage3c_tiles(all_tiles, val_fraction=0.5)
     assert len(tr_tiles) == 2 and len(va_tiles) == 2
     assert {t.map_name for t in va_tiles} == {"development", "Azeroth"}
+    gallery_ids = _select_stratified_gallery_ids(va_tiles, gallery_size=2)
+    assert {tid.split("/")[0] for tid in gallery_ids} == {"development", "Azeroth"}
 
     run_dir = tmp_path / "run_stage3c"
     cfg = Stage3CTrainConfig(
@@ -345,7 +502,14 @@ def test_stage3c_train_checkpoint_resume_and_preview(tmp_path: Path) -> None:
     with Image.open(preview_2) as img:
         assert img.size[0] == 256 * 4
 
-    for key in ("height_mae_yd", "height_corr", "slope_corr", "inner_dev_ratio", "steep_recall"):
+    for key in (
+        "height_mae_yd",
+        "height_corr",
+        "slope_corr",
+        "inner_dev_ratio",
+        "hillshade_corr",
+        "steep_recall",
+    ):
         assert math.isfinite(res1["last_val_metrics"][key])
 
     # Resume with --resume auto to epoch 3

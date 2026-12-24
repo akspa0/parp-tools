@@ -19,6 +19,7 @@ from minimap_lab.stage3c.losses import (
     Stage3CMetricTracker,
     compute_stage3c_generator_losses,
     compute_stage3c_metrics,
+    feature_matching_loss,
     hinge_d_loss,
     hinge_g_loss,
 )
@@ -29,7 +30,10 @@ from minimap_lab.stage3c.model import (
     TerrainRefinerConfig,
     TerrainRefinerUNet,
     assemble_height_257,
+    compute_adt_4facet_normals,
     extract_geometry_features,
+    render_4facet_hillshades,
+    render_4facet_per_facet_hillshades,
 )
 from minimap_lab.stage3c.trainer import Stage3CTrainConfig, train_stage3c
 
@@ -48,14 +52,18 @@ __all__ = [
     "TerrainRefinerUNet",
     "apply_d4_to_sample",
     "assemble_height_257",
+    "compute_adt_4facet_normals",
     "compute_central_diff_normals_257",
     "compute_stage3c_generator_losses",
     "compute_stage3c_metrics",
     "discover_stage3c_tiles",
     "expand_wdl_float",
     "extract_geometry_features",
+    "feature_matching_loss",
     "hinge_d_loss",
     "hinge_g_loss",
+    "render_4facet_hillshades",
+    "render_4facet_per_facet_hillshades",
     "smooth_wdl_grid",
     "split_stage3c_tiles",
     "train_stage3c",
