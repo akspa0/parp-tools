@@ -167,6 +167,7 @@ public static class Program
         string? outDir = GetOption(args, "--out", "-o");
         string? build = GetOption(args, "--build", "-b");
         string? tilesSpec = GetOption(args, "--tiles");
+        string? excludeMapsRaw = GetOption(args, "--exclude-maps");
         string? limitText = GetOption(args, "--limit");
         bool detailTexels = HasFlag(args, "--detail-texels");
         bool requireMinimap = HasFlag(args, "--require-minimap");
@@ -219,6 +220,13 @@ public static class Program
 
         using ViewerClientSession session = new(clientRoot);
         List<DiscoveredMapInfo> targetMaps = ResolveTargetMaps(session, mapName, build);
+        if (!string.IsNullOrWhiteSpace(excludeMapsRaw))
+        {
+            HashSet<string> excluded = new(
+                excludeMapsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+                StringComparer.OrdinalIgnoreCase);
+            targetMaps = targetMaps.Where(m => !excluded.Contains(m.Directory)).ToList();
+        }
         if (targetMaps.Count == 0)
         {
             Console.Error.WriteLine($"Error: Could not find any loadable map(s) matching '{mapName}' in '{session.ClientRoot}'.");
@@ -269,61 +277,69 @@ public static class Program
                     continue;
                 }
 
-                using ExtractedTileFactors? extracted = extractor.ExtractTile(
-                    mapInfo.Directory,
-                    mapInfo.Format,
-                    x,
-                    y,
-                    build,
-                    requireMinimap);
+                try
+                {
+                    using ExtractedTileFactors? extracted = extractor.ExtractTile(
+                        mapInfo.Directory,
+                        mapInfo.Format,
+                        x,
+                        y,
+                        build,
+                        requireMinimap);
 
-                if (extracted is null)
+                    if (extracted is null)
+                    {
+                        skipped++;
+                        continue;
+                    }
+
+                    if (curate && TileCurationEvaluator.TryQuickReject(extracted.Pack, extracted.TexturesById, curationOptions, out IReadOnlyList<string> quickReasons))
+                    {
+                        rejectedTotal++;
+                        TallyRejectReasons(quickReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat);
+                        continue;
+                    }
+
+                    FactorExportOptions exportOptions = new(
+                        BuildVersion: build,
+                        DetailTexels: detailTexels,
+                        Format: extracted.Format,
+                        DecodedTextureCount: extracted.DecodedTextureCount,
+                        WdtMphdFlags: extracted.WdtMphdFlags,
+                        UseWeightedAlpha: extracted.UseWeightedAlpha,
+                        EnforceCuration: curate,
+                        Curation: curationOptions,
+                        SunAzimuthDegrees: sunAzimuth,
+                        SunElevationDegrees: sunElevation);
+
+                    FactorExportResult result = FactorExportWriter.WriteTile(
+                        extracted.Pack,
+                        extracted.TexturesById,
+                        tileDir,
+                        exportOptions,
+                        extracted.RealMinimap,
+                        extracted.RealMinimapSource);
+
+                    if (!result.Written)
+                    {
+                        rejectedTotal++;
+                        if (result.Curation is not null)
+                            TallyRejectReasons(result.Curation.RejectReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat);
+                        continue;
+                    }
+
+                    exported++;
+                    if (result.HasRealMinimap)
+                        withRealMinimap++;
+
+                    Console.WriteLine(
+                        $"  [{exported}] {mapInfo.Directory}/{x:D2}_{y:D2} real={result.HasRealMinimap} liquidPx={result.LiquidPixelCount} objPx={result.ObjectPixelCount} tex={extracted.DecodedTextureCount}/{extracted.DecodedTextureCount + extracted.MissingTextureCount}");
+                }
+                catch (Exception ex)
                 {
                     skipped++;
-                    continue;
+                    Console.Error.WriteLine($"  [WARN] skipping {mapInfo.Directory}/{x:D2}_{y:D2}: {ex.Message}");
                 }
-
-                if (curate && TileCurationEvaluator.TryQuickReject(extracted.Pack, extracted.TexturesById, curationOptions, out IReadOnlyList<string> quickReasons))
-                {
-                    rejectedTotal++;
-                    TallyRejectReasons(quickReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat);
-                    continue;
-                }
-
-                FactorExportOptions exportOptions = new(
-                    BuildVersion: build,
-                    DetailTexels: detailTexels,
-                    Format: extracted.Format,
-                    DecodedTextureCount: extracted.DecodedTextureCount,
-                    WdtMphdFlags: extracted.WdtMphdFlags,
-                    UseWeightedAlpha: extracted.UseWeightedAlpha,
-                    EnforceCuration: curate,
-                    Curation: curationOptions,
-                    SunAzimuthDegrees: sunAzimuth,
-                    SunElevationDegrees: sunElevation);
-
-                FactorExportResult result = FactorExportWriter.WriteTile(
-                    extracted.Pack,
-                    extracted.TexturesById,
-                    tileDir,
-                    exportOptions,
-                    extracted.RealMinimap,
-                    extracted.RealMinimapSource);
-
-                if (!result.Written)
-                {
-                    rejectedTotal++;
-                    if (result.Curation is not null)
-                        TallyRejectReasons(result.Curation.RejectReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat);
-                    continue;
-                }
-
-                exported++;
-                if (result.HasRealMinimap)
-                    withRealMinimap++;
-
-                Console.WriteLine(
-                    $"  [{exported}] {mapInfo.Directory}/{x:D2}_{y:D2} real={result.HasRealMinimap} liquidPx={result.LiquidPixelCount} objPx={result.ObjectPixelCount} tex={extracted.DecodedTextureCount}/{extracted.DecodedTextureCount + extracted.MissingTextureCount}");
             }
         }
 
@@ -475,6 +491,8 @@ public static class Program
         string? predDir = GetOption(args, "--pred-dir");
         string? minimapDir = GetOption(args, "--minimap-dir");
         string? donorMapsRaw = GetOption(args, "--donor-maps");
+        string? excludeMapsRaw = GetOption(args, "--exclude-maps");
+        bool allowSelfMap = HasFlag(args, "--allow-self-map");
         int topK = ParseIntOption(args, "--top-k", 3);
         float minScore = ParseFloatOption(args, "--min-score", 0.72f);
         bool allowD4 = !HasFlag(args, "--no-d4");
@@ -504,6 +522,10 @@ public static class Program
             ? null
             : donorMapsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
+        IReadOnlyList<string>? excludeMaps = string.IsNullOrWhiteSpace(excludeMapsRaw)
+            ? null
+            : excludeMapsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
         DonorMatchOptions options = new(
             MapName: mapName,
             ClientRoots: clientRoots,
@@ -519,7 +541,9 @@ public static class Program
             AllowD4Rotations: allowD4,
             SkipRealAdts: skipRealAdts,
             Granularity: granularity,
-            ChunkStride: chunkStride);
+            ChunkStride: chunkStride,
+            ExcludeMaps: excludeMaps,
+            AllowSelfMap: allowSelfMap);
 
         DonorMatcherCommand.Match(options);
         return 0;
@@ -655,7 +679,7 @@ public static class Program
         Console.WriteLine("      Inspect archives, internal listfiles, layered md5translate, WDT/ADT tiles, and maps.");
         Console.WriteLine();
         Console.WriteLine("  export-factors --client-root <dir> --map <name|list|all> --out <dir>");
-        Console.WriteLine("                 [--build <ver>] [--tiles x_y,...] [--limit N]");
+        Console.WriteLine("                 [--build <ver>] [--tiles x_y,...] [--exclude-maps <list>] [--limit N]");
         Console.WriteLine("                 [--detail-texels] [--require-minimap] [--skip-existing]");
         Console.WriteLine("                 [--real-sun] [--sun-azimuth <deg>] [--sun-elevation <deg>]");
         Console.WriteLine("                 [--curate] [--max-water 0.90] [--min-height-range 1.0]");
@@ -689,7 +713,8 @@ public static class Program
         Console.WriteLine("  match-donors --map <name> --out <manifest.json>");
         Console.WriteLine("               [--client-root <dir> ...] [--load-index <idx.json>] [--save-index <idx.json>]");
         Console.WriteLine("               [--guide-map-dir <dir>] [--pred-dir <dir>] [--minimap-dir <dir>]");
-        Console.WriteLine("               [--donor-maps <list>] [--granularity tile|chunk4|chunk2|both|multi] [--chunk-stride 2|4]");
+        Console.WriteLine("               [--donor-maps <list>] [--exclude-maps <list>] [--allow-self-map]");
+        Console.WriteLine("               [--granularity tile|chunk4|chunk2|both|multi] [--chunk-stride 2|4]");
         Console.WriteLine("               [--top-k 3] [--min-score 0.72] [--no-d4] [--include-real-adts]");
         Console.WriteLine("      Match target map tiles, 4x4-chunk, and 2x2-chunk patches against ALL maps in real WoW client MPQs (0.5.3/3.0.1/3.3.5, zero zarr store).");
     }

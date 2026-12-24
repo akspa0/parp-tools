@@ -32,7 +32,9 @@ public sealed record DonorMatchOptions(
     bool AllowD4Rotations = true,
     bool SkipRealAdts = true,
     DonorMatchGranularity Granularity = DonorMatchGranularity.Both,
-    int ChunkStride = 4);
+    int ChunkStride = 4,
+    IReadOnlyList<string>? ExcludeMaps = null,
+    bool AllowSelfMap = false);
 
 public sealed record DonorCandidateMatch(
     string ClientRoot,
@@ -197,7 +199,8 @@ public static partial class DonorMatcherCommand
         string mapName = options.MapName.Trim();
         DonorIndexFile donorIndex = ResolveDonorIndex(options, logOut, logErr);
 
-        IReadOnlyList<DonorTileDescriptor> donorPool = FilterDonorPool(donorIndex.Tiles, options.DonorMapFilter);
+        IReadOnlyList<DonorTileDescriptor> donorPool = FilterDonorPool(
+            donorIndex.Tiles, options.DonorMapFilter, options.ExcludeMaps, mapName, options.AllowSelfMap);
         logOut.WriteLine(
             $"Donor pool ready: {donorPool.Count} tile(s) (granularity={options.Granularity}, chunkStride={options.ChunkStride}, allowD4={options.AllowD4Rotations}, minScore={options.MinCombinedScore:F2}).");
 
@@ -550,22 +553,26 @@ public static partial class DonorMatcherCommand
 
     private static IReadOnlyList<DonorTileDescriptor> FilterDonorPool(
         IReadOnlyList<DonorTileDescriptor> tiles,
-        IReadOnlyList<string>? mapFilter)
+        IReadOnlyList<string>? mapFilter,
+        IReadOnlyList<string>? excludeMaps = null,
+        string? targetMapName = null,
+        bool allowSelfMap = false)
     {
-        if (mapFilter is null || mapFilter.Count == 0)
-            return tiles;
-
-        HashSet<string> allowed = new(StringComparer.OrdinalIgnoreCase);
-        foreach (string item in mapFilter)
+        HashSet<string>? allowed = null;
+        if (mapFilter is { Count: > 0 })
         {
-            if (!string.IsNullOrWhiteSpace(item))
-                allowed.Add(item.Trim());
+            HashSet<string> set = new(StringComparer.OrdinalIgnoreCase);
+            foreach (string item in mapFilter)
+                if (!string.IsNullOrWhiteSpace(item)) set.Add(item.Trim());
+            if (set.Count > 0) allowed = set;
         }
-
-        if (allowed.Count == 0)
-            return tiles;
-
-        return tiles.Where(t => allowed.Contains(t.MapName)).ToArray();
+        HashSet<string> excluded = new(StringComparer.OrdinalIgnoreCase);
+        if (excludeMaps is { Count: > 0 })
+            foreach (string item in excludeMaps)
+                if (!string.IsNullOrWhiteSpace(item)) excluded.Add(item.Trim());
+        if (!allowSelfMap && !string.IsNullOrWhiteSpace(targetMapName) && (allowed is null || !allowed.Contains(targetMapName)))
+            excluded.Add(targetMapName.Trim());
+        return tiles.Where(t => (allowed is null || allowed.Contains(t.MapName)) && !excluded.Contains(t.MapName)).ToArray();
     }
 
     private static List<TargetTileSignals> LoadTargetSignals(
