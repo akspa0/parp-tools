@@ -786,16 +786,36 @@ internal sealed class DataSourceSessionService
             searchPaths.AddRange(mpqDataSource.OverlayRoots);
             searchPaths.AddRange(mpqDataSource.LooseRoots);
 
-            if (Md5TranslateResolver.TryLoad(
+            // Include any map-specific or listfile-discovered *md5translate*.txt / *.trs paths.
+            List<string> extraCandidates = [];
+            foreach (string ext in new[] { ".txt", ".trs" })
+            {
+                foreach (string file in mpqDataSource.GetFileList(ext))
+                {
+                    if (Path.GetFileName(file).Contains("md5translate", StringComparison.OrdinalIgnoreCase))
+                        extraCandidates.Add(file);
+                }
+            }
+
+            Func<string, IEnumerable<byte[]?>> readArchiveCopies = mpqDataSource.ArchiveReader is IArchiveCatalog catalog
+                ? catalog.ReadFileCopiesLowestFirst
+                : path =>
+                {
+                    byte[]? data = mpqDataSource.ArchiveReader.ReadFile(path);
+                    return data is { Length: > 0 } ? [data] : [];
+                };
+
+            if (Md5TranslateResolver.TryLoadLayered(
                 searchPaths,
-                mpqDataSource.ArchiveReader.FileExists,
-                mpqDataSource.ArchiveReader.ReadFile,
-                out var md5Idx))
+                readArchiveCopies,
+                out var md5Idx,
+                extraCandidates,
+                out IReadOnlyList<string> loadedLayers))
             {
                 _md5Index = md5Idx;
                 ViewerLog.Important(
                     ViewerLog.Category.Dbc,
-                    $"Loaded MD5 Translate Index: {md5Idx?.HashToPlain.Count} entries");
+                    $"Loaded layered MD5 Translate Index: {md5Idx?.PlainToHash.Count} plain entries from {loadedLayers.Count} layer(s): {string.Join(", ", loadedLayers)}");
             }
             else
             {

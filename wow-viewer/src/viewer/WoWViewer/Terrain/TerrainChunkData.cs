@@ -71,6 +71,13 @@ public class TerrainChunkData
     /// <summary>Raw flags from the chunk that supplied texture-layer and alpha data.</summary>
     public int AlphaSourceFlags { get; init; }
 
+    /// <summary>
+    /// True when the owning map's WDT MPHD sets bit 0x04 (adt_has_big_alpha).
+    /// Binary-verified in 3.0.1.8303 (0x0072d81c -> terrain*w.bls, 0x0071fe38): big-alpha maps
+    /// blend layers with convex weighted sum w0 = max(0, 1 - a1 - a2 - a3) instead of sequential mix().
+    /// </summary>
+    public bool UseWeightedAlpha { get; init; }
+
     /// <summary>Cataclysm+/MoP split doodad references from the selected object companion.</summary>
     public int[] McrdReferences { get; init; } = Array.Empty<int>();
 

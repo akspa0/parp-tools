@@ -133,4 +133,88 @@ public sealed class Md5TranslateResolverTests
                 Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public void TryLoadLayered_MergesBaseExpansionPatchAndLooseAcrossTxtAndTrsWithPatchPrecedence()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"wowviewer-md5translate-layered-{Guid.NewGuid():N}");
+        try
+        {
+            // Base common.mpq (.txt) has Azeroth + Kalimdor
+            byte[] baseTxt = Encoding.UTF8.GetBytes(
+                "dir:Azeroth\n" +
+                "Azeroth\\map30_30.blp\tbase_az_30_30.blp\n" +
+                "Azeroth\\map31_31.blp\tbase_az_31_31.blp\n" +
+                "dir:Kalimdor\n" +
+                "Kalimdor\\map10_10.blp\tbase_kal_10_10.blp\n");
+
+            // lichking.mpq (.trs) adds Northrend and updates Azeroth 30_30 (does NOT repeat Kalimdor or Azeroth 31_31)
+            byte[] lichkingTrs = Encoding.UTF8.GetBytes(
+                "dir:Azeroth\n" +
+                "Azeroth\\map30_30.blp\tlk_az_30_30.blp\n" +
+                "dir:Northrend\n" +
+                "Northrend\\map20_20.blp\tlk_nr_20_20.blp\n");
+
+            // patch-2.mpq (.trs) updates Northrend 20_20
+            byte[] patchTrs = Encoding.UTF8.GetBytes(
+                "dir:Northrend\n" +
+                "Northrend\\map20_20.blp\tpatch_nr_20_20.blp\n");
+
+            // Loose override updates Azeroth 31_31
+            string minimapDir = Path.Combine(root, "textures", "Minimap");
+            Directory.CreateDirectory(minimapDir);
+            File.WriteAllText(
+                Path.Combine(minimapDir, "md5translate.trs"),
+                "dir:Azeroth\nAzeroth\\map31_31.blp\tloose_az_31_31.blp\n",
+                Encoding.UTF8);
+
+            IEnumerable<byte[]?> ReadCopies(string archivePath)
+            {
+                if (archivePath.Equals("textures\\Minimap\\md5translate.txt", StringComparison.OrdinalIgnoreCase))
+                    return [baseTxt];
+                if (archivePath.Equals("textures\\Minimap\\md5translate.trs", StringComparison.OrdinalIgnoreCase))
+                    return [lichkingTrs, patchTrs];
+                return [];
+            }
+
+            bool loaded = Md5TranslateResolver.TryLoadLayered(
+                searchPaths: [root],
+                archiveReadFileCopiesLowestFirst: ReadCopies,
+                index: out Md5TranslateIndex? index,
+                extraCandidates: null,
+                loadedLayers: out IReadOnlyList<string> layers);
+
+            Assert.True(loaded);
+            Assert.NotNull(index);
+            Assert.Equal(4, layers.Count);
+
+            // Unpatched base entry survives
+            Assert.Equal(
+                "textures/minimap/base_kal_10_10.blp",
+                index!.PlainToHash["textures/minimap/kalimdor/map10_10.blp"]);
+
+            // lichking.mpq .trs overrides base .txt, with base kept as fallback
+            IReadOnlyList<string> az30 = index.GetHashCandidates("textures/minimap/azeroth/map30_30.blp");
+            Assert.Equal("textures/minimap/lk_az_30_30.blp", az30[0]);
+            Assert.Contains("textures/minimap/base_az_30_30.blp", az30);
+            Assert.True(
+                az30.ToList().IndexOf("textures/minimap/lk_az_30_30.blp") <
+                az30.ToList().IndexOf("textures/minimap/base_az_30_30.blp"));
+
+            // patch-2.mpq .trs overrides lichking.mpq .trs
+            IReadOnlyList<string> nr20 = index.GetHashCandidates("textures/minimap/northrend/map20_20.blp");
+            Assert.Equal("textures/minimap/patch_nr_20_20.blp", nr20[0]);
+            Assert.Contains("textures/minimap/lk_nr_20_20.blp", nr20);
+
+            // loose disk .trs overrides archive base .txt
+            IReadOnlyList<string> az31 = index.GetHashCandidates("textures/minimap/azeroth/map31_31.blp");
+            Assert.Equal("textures/minimap/loose_az_31_31.blp", az31[0]);
+            Assert.Contains("textures/minimap/base_az_31_31.blp", az31);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
 }

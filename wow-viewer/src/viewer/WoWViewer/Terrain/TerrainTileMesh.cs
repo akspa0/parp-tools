@@ -31,6 +31,9 @@ public sealed class TerrainTileMesh : IDisposable
     /// <summary>Highest MCLY layer count among this tile's chunks, capped at <see cref="TerrainTileMeshBuilder.MaxLayers"/>.</summary>
     public int MaxChunkLayerCount { get; init; }
 
+    /// <summary>True when the owning map's WDT MPHD sets bit 0x04 (terrain*w weighted alpha blend).</summary>
+    public bool UseWeightedAlpha { get; init; }
+
     public uint DiffuseArrayTexture { get; set; }
 
     public int DiffuseLayerCount { get; set; }

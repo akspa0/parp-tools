@@ -1665,6 +1665,7 @@ public class StandardTerrainAdapter : ITerrainAdapter
                     AreaId = (int)mcnk.Header.AreaId,
                     McnkFlags = (int)mcnkFlagsRaw,
                     AlphaSourceFlags = (int)alphaSourceFlagsRaw,
+                    UseWeightedAlpha = (_mphdFlags & 0x4u) != 0,
                     McrdReferences = mcrdReferences,
                     McrwReferences = mcrwReferences
                 };
@@ -2007,6 +2008,11 @@ public class StandardTerrainAdapter : ITerrainAdapter
             for (int i = 1; i < mcnk.TextureLayers.Count && i < TerrainTileMeshBuilder.MaxLayers; i++)
             {
                 var layer = mcnk.TextureLayers[i];
+                // Binary-verified in 3.0.1.8303 (0x007208d3: test edx, 0x100): a layer without
+                // MclyFlags.UseAlpha has no alpha map (all zeros) and must not read offset 0.
+                if ((layer.Flags & MclyFlags.UseAlpha) == 0)
+                    continue;
+
                 byte[]? alpha = null;
                 int offset = unchecked((int)layer.AlphaMapOffset);
                 bool hasValidOffset = offset >= 0 && offset < mcalLength;

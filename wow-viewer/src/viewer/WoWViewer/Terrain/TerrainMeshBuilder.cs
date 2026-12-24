@@ -268,6 +268,7 @@ public class TerrainMeshBuilder
             BoundsMax = boundsMax,
             AreaId = chunk.AreaId,
             McnkFlags = chunk.McnkFlags,
+            UseWeightedAlpha = chunk.UseWeightedAlpha,
             Layers = chunk.Layers,
             AlphaMaps = chunk.AlphaMaps,
             ShadowMap = chunk.ShadowMap
@@ -293,6 +294,7 @@ public class TerrainChunkMesh : IDisposable
     public Vector3 BoundsMax { get; init; }
     public int AreaId { get; init; }
     public int McnkFlags { get; init; }
+    public bool UseWeightedAlpha { get; init; }
     public TerrainLayer[] Layers { get; init; } = Array.Empty<TerrainLayer>();
     public Dictionary<int, byte[]> AlphaMaps { get; init; } = new();
 

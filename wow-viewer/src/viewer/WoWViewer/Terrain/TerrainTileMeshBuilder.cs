@@ -47,8 +47,13 @@ public sealed class TerrainTileMeshBuilder
         const int sliceCount = 256;
         var alphaShadow = new byte[alphaSize * alphaSize * 4 * sliceCount];
         int maxChunkLayers = 0;
+        bool useWeightedAlpha = false;
         foreach (TerrainChunkData chunk in chunks)
+        {
             maxChunkLayers = Math.Max(maxChunkLayers, Math.Min(MaxLayers, chunk.Layers.Length));
+            if (chunk.UseWeightedAlpha)
+                useWeightedAlpha = true;
+        }
         byte[]? alphaExt = maxChunkLayers > 4 ? new byte[alphaSize * alphaSize * 4 * sliceCount] : null;
 
         for (int chunkIndex = 0; chunkIndex < chunks.Count; chunkIndex++)
@@ -159,7 +164,7 @@ public sealed class TerrainTileMeshBuilder
         if (indices.Count == 0)
             return (null, chunkInfos);
 
-        var tileMesh = Upload(tileX, tileY, vertices, chunkSlice, texIndices, indices.ToArray(), tileMin, tileMax, chunks.Count, maxChunkLayers);
+        var tileMesh = Upload(tileX, tileY, vertices, chunkSlice, texIndices, indices.ToArray(), tileMin, tileMax, chunks.Count, maxChunkLayers, useWeightedAlpha);
         tileMesh.AlphaShadowArrayTexture = UploadRgbaArray(alphaShadow);
         if (alphaExt != null)
             tileMesh.AlphaExtArrayTexture = UploadRgbaArray(alphaExt);
@@ -167,7 +172,7 @@ public sealed class TerrainTileMeshBuilder
         return (tileMesh, chunkInfos);
     }
 
-    private unsafe TerrainTileMesh Upload(int tileX, int tileY, float[] vertices, byte[] chunkSlice, ushort[] texIndices, ushort[] indices, Vector3 boundsMin, Vector3 boundsMax, int chunkCount, int maxChunkLayers)
+    private unsafe TerrainTileMesh Upload(int tileX, int tileY, float[] vertices, byte[] chunkSlice, ushort[] texIndices, ushort[] indices, Vector3 boundsMin, Vector3 boundsMax, int chunkCount, int maxChunkLayers, bool useWeightedAlpha)
     {
         uint vao = _gl.GenVertexArray();
         _gl.BindVertexArray(vao);
@@ -226,6 +231,7 @@ public sealed class TerrainTileMeshBuilder
             BoundsMax = boundsMax,
             ChunkCount = chunkCount,
             MaxChunkLayerCount = maxChunkLayers,
+            UseWeightedAlpha = useWeightedAlpha,
         };
     }
 

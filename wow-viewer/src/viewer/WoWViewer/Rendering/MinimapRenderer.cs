@@ -221,8 +221,7 @@ public class MinimapRenderer : IDisposable
 
         if (_md5Index != null)
         {
-            var normalized = _md5Index.Normalize(plainPath);
-            if (_md5Index.PlainToHash.TryGetValue(normalized, out string? hashedPath))
+            foreach (string hashedPath in _md5Index.GetHashCandidates(plainPath))
             {
                 data = ReadVirtualFile(hashedPath);
                 if (data != null && data.Length > 0)

@@ -109,7 +109,8 @@ public static class TerrainMinimapCompositor
                     options.DetailTexels,
                     detailU,
                     detailV,
-                    untextured);
+                    untextured,
+                    options.UseWeightedAlpha);
 
                 // MCCV is the client's per-vertex ambient tint. The terrain shader multiplies by
                 // clamp(vertexColor.rgb * 2, 0, 2) (neutral 127/255 -> 1.0); mirror that here so an
@@ -186,20 +187,75 @@ public static class TerrainMinimapCompositor
         bool detailTexels = false,
         float detailU = 0f,
         float detailV = 0f,
-        bool untextured = false)
+        bool untextured = false,
+        bool useWeightedAlpha = false)
     {
         // Untextured tile (no MTEX): neutral white base so the terrain shape renders via
         // lighting instead of being discarded.
         if (untextured)
             return Vector3.One;
 
+        if (useWeightedAlpha)
+        {
+            // Binary-verified 3.0.1/3.3.x terrain*w weighted blend (WDT MPHD & 0x04):
+            // w0 = max(0, 1 - sum(a_i)), color = w0*c0 + sum(a_i*c_i).
+            Vector3 baseColor = Vector3.Zero;
+            bool hasBase = false;
+            Vector3 overlayAcc = Vector3.Zero;
+            float sumOverlay = 0f;
+
+            for (int layer = 0; layer < 4; layer++)
+            {
+                if (layerMask is not null
+                    && (chunkY >= layerMask.GetLength(0)
+                        || chunkX >= layerMask.GetLength(1)
+                        || layer >= layerMask.GetLength(2)
+                        || !layerMask[chunkY, chunkX, layer]))
+                {
+                    continue;
+                }
+
+                int textureId = textureIds[chunkY, chunkX, layer];
+                bool sampled = detailTexels
+                    ? textureSampler.TrySampleTexel(textureId, detailU, detailV, out Vector3 layerColor)
+                    : textureSampler.TrySample(textureId, out layerColor);
+                if (textureId < 0 || !sampled)
+                    continue;
+
+                if (layer == 0)
+                {
+                    baseColor = layerColor;
+                    hasBase = true;
+                    continue;
+                }
+
+                if (alpha is null)
+                    continue;
+
+                float overlayAlpha = Math.Clamp(alpha[sourceY, sourceX, layer], 0f, 1f);
+                if (overlayAlpha <= 0f)
+                    continue;
+
+                overlayAcc += layerColor * overlayAlpha;
+                sumOverlay += overlayAlpha;
+            }
+
+            float w0 = hasBase ? MathF.Max(0f, 1f - sumOverlay) : 0f;
+            float totalW = w0 + sumOverlay;
+            if (totalW > 0f)
+            {
+                Vector3 acc = (hasBase && w0 > 0f) ? (baseColor * w0 + overlayAcc) : overlayAcc;
+                return totalW > 1f ? acc / totalW : acc;
+            }
+
+            return textureSampler.TrySampleFallback(out Vector3 fallback) ? fallback : Vector3.Zero;
+        }
+
         Vector3 color = Vector3.Zero;
         bool hasColor = false;
 
-        // Match the terrain fragment shader: layer zero is the opaque base and
-        // each subsequent MCAL layer is composed over the current result in file
-        // order. MCAL layers are not mutually-exclusive weights, so normalizing
-        // their sum produces visibly incorrect mixes where overlays overlap.
+        // Pre-WotLK sequential blend (WDT MPHD & 0x04 == 0): layer zero is the opaque base
+        // and each subsequent MCAL layer is composed over the current result in file order.
         for (int layer = 0; layer < 4; layer++)
         {
             if (layerMask is not null
@@ -874,7 +930,8 @@ public sealed record TerrainMinimapLighting(
 public sealed record TerrainMinimapCompositionOptions(
     int Resolution,
     TerrainMinimapLighting Lighting,
-    bool DetailTexels = false)
+    bool DetailTexels = false,
+    bool UseWeightedAlpha = false)
 {
     public static TerrainMinimapCompositionOptions Default { get; } = new(
         TerrainMinimapCompositor.DefaultResolution,

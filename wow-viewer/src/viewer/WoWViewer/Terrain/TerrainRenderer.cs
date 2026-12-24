@@ -847,6 +847,7 @@ public class TerrainRenderer : IDisposable
             BindTextureArray(2, tile.AlphaExtArrayTexture);
             _gl.Uniform1(_uTileDiffuseLayerCountLoc, tile.DiffuseLayerCount);
             _tileShader.SetInt("uHasAlphaExt", tile.AlphaExtArrayTexture != 0 ? 1 : 0);
+            _tileShader.SetInt("uUseWeightedAlpha", tile.UseWeightedAlpha ? 1 : 0);
             LastFrameUniform1Calls++;
             _tileShader.SetFloat("uOpacity", tileOpacity);
             UploadLocalLights(_tileLocalLights, sceneLights, tile.BoundsMin, tile.BoundsMax);
@@ -996,6 +997,7 @@ public class TerrainRenderer : IDisposable
         }
 
         _gl.DepthFunc(DepthFunction.Lequal);
+        _shader.SetInt("uUseWeightedAlpha", chunk.UseWeightedAlpha ? 1 : 0);
         BindChunkLayerTextures(chunk, textureNames);
 
         _gl.BindVertexArray(chunk.Vao);
@@ -1603,6 +1605,7 @@ uniform sampler2D uShadowSampler;
 
 uniform int uUseWorldUV;
 uniform int uUseMccv;
+uniform int uUseWeightedAlpha;
 uniform int uAlphaDebugChannel;
 uniform int uHasTex0;
 uniform int uHasTex1;
@@ -1718,43 +1721,76 @@ void main() {
     bool hasBase = false;
     float accumulatedAlpha = 0.0;
 
-    if (has0) {
-        vec4 c0 = SampleDiffuse(uHasTex0, uDiffuse0, diffuseUV);
-        result = c0.rgb;
-        hasBase = true;
-        accumulatedAlpha = 1.0;
-    }
-    if (has1 && a1 > 0.0) {
-        vec4 c1 = texture(uDiffuse1, diffuseUV);
-        if (hasBase) {
-            result = mix(result, c1.rgb, a1);
-            accumulatedAlpha = accumulatedAlpha + a1 * (1.0 - accumulatedAlpha);
-        } else {
-            result = c1.rgb;
-            hasBase = true;
-            accumulatedAlpha = a1;
+    if (uUseWeightedAlpha == 1) {
+        // Binary-verified 3.0.1/3.3.x terrain*w weighted blend (MPHD & 0x04):
+        // w0 = max(0, 1 - a1 - a2 - a3), color = w0*c0 + a1*c1 + a2*c2 + a3*c3.
+        float w1 = has1 ? a1 : 0.0;
+        float w2 = has2 ? a2 : 0.0;
+        float w3 = has3 ? a3 : 0.0;
+        float sumOverlay = w1 + w2 + w3;
+        float w0 = has0 ? max(0.0, 1.0 - sumOverlay) : 0.0;
+        vec3 acc = vec3(0.0);
+        float totalW = 0.0;
+        if (has0 && w0 > 0.0) {
+            acc += SampleDiffuse(uHasTex0, uDiffuse0, diffuseUV).rgb * w0;
+            totalW += w0;
         }
-    }
-    if (has2 && a2 > 0.0) {
-        vec4 c2 = texture(uDiffuse2, diffuseUV);
-        if (hasBase) {
-            result = mix(result, c2.rgb, a2);
-            accumulatedAlpha = accumulatedAlpha + a2 * (1.0 - accumulatedAlpha);
-        } else {
-            result = c2.rgb;
-            hasBase = true;
-            accumulatedAlpha = a2;
+        if (has1 && w1 > 0.0) {
+            acc += texture(uDiffuse1, diffuseUV).rgb * w1;
+            totalW += w1;
         }
-    }
-    if (has3 && a3 > 0.0) {
-        vec4 c3 = texture(uDiffuse3, diffuseUV);
-        if (hasBase) {
-            result = mix(result, c3.rgb, a3);
-            accumulatedAlpha = accumulatedAlpha + a3 * (1.0 - accumulatedAlpha);
-        } else {
-            result = c3.rgb;
+        if (has2 && w2 > 0.0) {
+            acc += texture(uDiffuse2, diffuseUV).rgb * w2;
+            totalW += w2;
+        }
+        if (has3 && w3 > 0.0) {
+            acc += texture(uDiffuse3, diffuseUV).rgb * w3;
+            totalW += w3;
+        }
+        if (totalW > 0.0) {
+            result = (totalW > 1.0) ? (acc / totalW) : acc;
             hasBase = true;
-            accumulatedAlpha = a3;
+            accumulatedAlpha = clamp(totalW, 0.0, 1.0);
+        }
+    } else {
+        if (has0) {
+            vec4 c0 = SampleDiffuse(uHasTex0, uDiffuse0, diffuseUV);
+            result = c0.rgb;
+            hasBase = true;
+            accumulatedAlpha = 1.0;
+        }
+        if (has1 && a1 > 0.0) {
+            vec4 c1 = texture(uDiffuse1, diffuseUV);
+            if (hasBase) {
+                result = mix(result, c1.rgb, a1);
+                accumulatedAlpha = accumulatedAlpha + a1 * (1.0 - accumulatedAlpha);
+            } else {
+                result = c1.rgb;
+                hasBase = true;
+                accumulatedAlpha = a1;
+            }
+        }
+        if (has2 && a2 > 0.0) {
+            vec4 c2 = texture(uDiffuse2, diffuseUV);
+            if (hasBase) {
+                result = mix(result, c2.rgb, a2);
+                accumulatedAlpha = accumulatedAlpha + a2 * (1.0 - accumulatedAlpha);
+            } else {
+                result = c2.rgb;
+                hasBase = true;
+                accumulatedAlpha = a2;
+            }
+        }
+        if (has3 && a3 > 0.0) {
+            vec4 c3 = texture(uDiffuse3, diffuseUV);
+            if (hasBase) {
+                result = mix(result, c3.rgb, a3);
+                accumulatedAlpha = accumulatedAlpha + a3 * (1.0 - accumulatedAlpha);
+            } else {
+                result = c3.rgb;
+                hasBase = true;
+                accumulatedAlpha = a3;
+            }
         }
     }
 
@@ -1942,6 +1978,7 @@ uniform int uDiffuseLayerCount;
 uniform float uOpacity;
 uniform int uUseWorldUV;
 uniform int uUseMccv;
+uniform int uUseWeightedAlpha;
 uniform int uAlphaDebugChannel;
 uniform int uShowLayerMask;
     uniform int uShowChunkGrid;
@@ -2036,24 +2073,56 @@ void main() {
     bool hasBase = false;
     float accumulatedAlpha = 0.0;
 
-    if (visible[0]) {
-        result = texture(uDiffuseArray, vec3(diffuseUV, float(texIdx[0]))).rgb * clamp(uLayerOpacity[0], 0.0, 1.0);
-        hasBase = true;
-        accumulatedAlpha = 1.0;
-    }
+    if (uUseWeightedAlpha == 1) {
+        // Binary-verified 3.0.1/3.3.x terrain*w weighted blend (MPHD & 0x04):
+        // w0 = max(0, 1 - sum(a_i)), color = w0*c0 + sum(a_i*c_i).
+        float sumOverlay = 0.0;
+        for (int i = 1; i < 8; i++) {
+            if (visible[i]) {
+                sumOverlay += alphaRaw[i] * clamp(uLayerOpacity[i], 0.0, 1.0);
+            }
+        }
+        float w0 = visible[0] ? max(0.0, 1.0 - sumOverlay) * clamp(uLayerOpacity[0], 0.0, 1.0) : 0.0;
+        vec3 acc = vec3(0.0);
+        float totalW = 0.0;
+        if (visible[0] && w0 > 0.0) {
+            acc += texture(uDiffuseArray, vec3(diffuseUV, float(texIdx[0]))).rgb * w0;
+            totalW += w0;
+        }
+        for (int i = 1; i < 8; i++) {
+            if (visible[i]) {
+                float a = alphaRaw[i] * clamp(uLayerOpacity[i], 0.0, 1.0);
+                if (a > 0.0) {
+                    acc += texture(uDiffuseArray, vec3(diffuseUV, float(texIdx[i]))).rgb * a;
+                    totalW += a;
+                }
+            }
+        }
+        if (totalW > 0.0) {
+            result = (totalW > 1.0) ? (acc / totalW) : acc;
+            hasBase = true;
+            accumulatedAlpha = clamp(totalW, 0.0, 1.0);
+        }
+    } else {
+        if (visible[0]) {
+            result = texture(uDiffuseArray, vec3(diffuseUV, float(texIdx[0]))).rgb * clamp(uLayerOpacity[0], 0.0, 1.0);
+            hasBase = true;
+            accumulatedAlpha = 1.0;
+        }
 
-    for (int i = 1; i < 8; i++) {
-        if (visible[i]) {
-            float a = alphaRaw[i] * clamp(uLayerOpacity[i], 0.0, 1.0);
-            if (a > 0.0) {
-                vec4 layerColor = texture(uDiffuseArray, vec3(diffuseUV, float(texIdx[i])));
-                if (hasBase) {
-                    result = mix(result, layerColor.rgb, a);
-                    accumulatedAlpha = accumulatedAlpha + a * (1.0 - accumulatedAlpha);
-                } else {
-                    result = layerColor.rgb;
-                    hasBase = true;
-                    accumulatedAlpha = a;
+        for (int i = 1; i < 8; i++) {
+            if (visible[i]) {
+                float a = alphaRaw[i] * clamp(uLayerOpacity[i], 0.0, 1.0);
+                if (a > 0.0) {
+                    vec4 layerColor = texture(uDiffuseArray, vec3(diffuseUV, float(texIdx[i])));
+                    if (hasBase) {
+                        result = mix(result, layerColor.rgb, a);
+                        accumulatedAlpha = accumulatedAlpha + a * (1.0 - accumulatedAlpha);
+                    } else {
+                        result = layerColor.rgb;
+                        hasBase = true;
+                        accumulatedAlpha = a;
+                    }
                 }
             }
         }
