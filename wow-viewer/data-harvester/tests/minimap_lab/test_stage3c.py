@@ -289,7 +289,7 @@ def test_stage3c_dataset_d4_consistency_and_modality_dropout(tmp_path: Path) -> 
     assert sample["gt_walkable_128"].shape == (1, 128, 128)
 
     # Verify exact 8-way D4 dihedral gradient & normal transform against finite differences!
-    # WDL gradients (ch 4..5) come from 1-pass smoothed WDL while ch 3 is unsmoothed WDL.
+    # Both ch 3 (wdl_norm) and ch 4..5 (wdl_grad) come from 2-pass smoothed WDL.
     if tiles[0].wdl_path is not None:
         wdl_raw_257 = np.load(tiles[0].wdl_path).astype(np.float32)
     else:
@@ -298,7 +298,7 @@ def test_stage3c_dataset_d4_consistency_and_modality_dropout(tmp_path: Path) -> 
         wdl_raw_257 = expand_wdl_float(o17, i16)
     wdl_smooth_256 = torch.from_numpy(
         resample_257_to_256_align_corners(
-            smooth_wdl_grid(wdl_raw_257 - float(sample["z_ref"].item()), passes=1)
+            smooth_wdl_grid(wdl_raw_257 - float(sample["z_ref"].item()), passes=2)
         )
     )
     pixel_ds = WOW_TILE_SIZE_YARDS / 255.0
@@ -398,11 +398,22 @@ def test_loose_export_curation_filters_stubs_and_keeps_sculpted_tiles(tmp_path: 
     h_flat[0, 0] = 600.0
     np.save(flat_dir / "h_mcvt.npy", h_flat)
 
+    # 5. Solid-blue ocean minimap even when meta.json says curation.accepted=true (like Northrend/15_12!)
+    ocean_dir = _write_stage3c_synthetic_tile(
+        root, "Northrend", 15, 12, seed=5, include_wdl_and_mprr=False, include_curation=True
+    )
+    ocean_rgb = np.zeros((256, 256, 3), dtype=np.uint8)
+    ocean_rgb[..., 0] = 30
+    ocean_rgb[..., 1] = 56
+    ocean_rgb[..., 2] = 94
+    Image.fromarray(ocean_rgb, mode="RGB").save(ocean_dir / "i_real.png")
+
     stats: dict[str, int] = {}
     kept = discover_stage3c_tiles([root], curation=CurationFilter(enabled=True), curation_stats=stats)
     assert [t.tile_id for t in kept] == ["development/29_41"]
     assert stats["kept"] == 1
-    assert stats["dropped"] == 3
+    assert stats["dropped"] == 4
+    assert stats["blank_minimap"] >= 3
 
 
 def test_stage3c_losses_and_metrics_finite(tmp_path: Path) -> None:

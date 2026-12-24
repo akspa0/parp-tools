@@ -227,18 +227,13 @@ def _height_range_from_meta_or_file(meta: dict[str, Any], height_path: Path) -> 
         return None
 
 
-def _evaluate_loose_tile_curation(
-    img_path: Path,
-    height_path: Path,
-    meta: dict[str, Any],
-    curation: CurationFilter,
-) -> list[str]:
-    """Fast real-image + height curation for loose exports lacking a precomputed curation block."""
-    reasons: list[str] = []
-    hrange = _height_range_from_meta_or_file(meta, height_path)
-    if hrange is not None and hrange < curation.min_height_range:
-        reasons.append("flat")
+def _evaluate_real_minimap_curation(img_path: Path) -> list[str]:
+    """Always inspect the actual minimap image (even when meta.json says curation.accepted=true).
 
+    Drops solid-blue hidden-island oceans (e.g. Northrend/15_12), solid-black Outland voids
+    (e.g. Expansion01/12_30), whiteplates, and tiles with <15% visual texture or >80% uniform color.
+    """
+    reasons: list[str] = []
     try:
         with Image.open(img_path) as img:
             rgb = np.asarray(img.convert("RGB"), dtype=np.float32) / 255.0
@@ -248,8 +243,35 @@ def _evaluate_loose_tile_curation(
             reasons.append("whiteplate")
         if black_frac > 0.70:
             reasons.append("blackplate")
+
+        spatial_std = float(np.std(rgb, axis=(0, 1)).max())
+        gx = np.abs(np.diff(rgb, axis=1)).mean(axis=-1)
+        gy = np.abs(np.diff(rgb, axis=0)).mean(axis=-1)
+        grad = 0.5 * (gx[:-1, :] + gy[:, :-1])
+        textured_frac = float(np.mean(grad > 0.004))
+
+        q = np.clip((rgb * 31.0).astype(np.int32), 0, 31)
+        codes = q[..., 0] * 1024 + q[..., 1] * 32 + q[..., 2]
+        _, counts = np.unique(codes, return_counts=True)
+        dom_frac = float(counts.max() / max(codes.size, 1))
+
+        if spatial_std < 0.015 or textured_frac < 0.15 or dom_frac > 0.80:
+            reasons.append("blank_minimap")
     except OSError:
-        pass
+        reasons.append("blank_minimap")
+    return reasons
+
+
+def _evaluate_loose_tile_curation(
+    height_path: Path,
+    meta: dict[str, Any],
+    curation: CurationFilter,
+) -> list[str]:
+    """Fast height-only curation for loose exports lacking a precomputed curation block."""
+    reasons: list[str] = []
+    hrange = _height_range_from_meta_or_file(meta, height_path)
+    if hrange is not None and hrange < curation.min_height_range:
+        reasons.append("flat")
 
     if "flat" not in reasons:
         try:
@@ -288,6 +310,7 @@ def discover_stage3c_tiles(
         "ocean": 0,
         "whiteplate": 0,
         "blackplate": 0,
+        "blank_minimap": 0,
         "flat": 0,
     }
 
@@ -326,12 +349,17 @@ def discover_stage3c_tiles(
 
             if curation is not None and curation.enabled:
                 if isinstance(meta.get("curation"), dict):
-                    reasons = evaluate_meta_curation(meta, curation)
+                    reasons = list(evaluate_meta_curation(meta, curation))
                 else:
-                    img_for_check = real_path if real_path.is_file() else clean_path
-                    reasons = _evaluate_loose_tile_curation(
-                        img_for_check, height_path, meta, curation
-                    )
+                    reasons = _evaluate_loose_tile_curation(height_path, meta, curation)
+
+                # Always inspect the actual minimap image (catches hidden solid-blue ocean islands
+                # and solid-black voids even when ADT-derived meta.curation says accepted=true).
+                img_for_check = real_path if real_path.is_file() else clean_path
+                for r in _evaluate_real_minimap_curation(img_for_check):
+                    if r not in reasons:
+                        reasons.append(r)
+
                 if reasons:
                     stats["dropped"] += 1
                     for reason in reasons:
@@ -666,15 +694,12 @@ class Stage3CDataset(Dataset[dict[str, Any]]):
             gt_wdl_outer_17 = (outer_17_i16.astype(np.float32) - z_ref).astype(np.float32)
             wdl_257_clean = expand_wdl_float(outer_17_i16, inner_16_i16)
 
-        wdl_raw_rel = (wdl_257_clean - z_ref).astype(np.float32)
-        wdl_256_raw_rel = resample_257_to_256_align_corners(wdl_raw_rel)
+        wdl_smooth_rel = smooth_wdl_grid((wdl_257_clean - z_ref).astype(np.float32), passes=2)
+        wdl_256_rel = resample_257_to_256_align_corners(wdl_smooth_rel)
         wdl_norm = np.clip(
-            wdl_256_raw_rel / self.height_norm_yards, -_HEIGHT_NORM_CLAMP, _HEIGHT_NORM_CLAMP
+            wdl_256_rel / self.height_norm_yards, -_HEIGHT_NORM_CLAMP, _HEIGHT_NORM_CLAMP
         )
-
-        wdl_smooth_rel = smooth_wdl_grid(wdl_raw_rel, passes=1)
-        wdl_256_smooth_rel = resample_257_to_256_align_corners(wdl_smooth_rel)
-        wdl_grad_r, wdl_grad_c = compute_height_gradients_2d(wdl_256_smooth_rel)
+        wdl_grad_r, wdl_grad_c = compute_height_gradients_2d(wdl_256_rel)
         wdl_grad_r = np.clip(wdl_grad_r, -_WDL_GRAD_CLAMP, _WDL_GRAD_CLAMP)
         wdl_grad_c = np.clip(wdl_grad_c, -_WDL_GRAD_CLAMP, _WDL_GRAD_CLAMP)
         has_wdl = 1.0

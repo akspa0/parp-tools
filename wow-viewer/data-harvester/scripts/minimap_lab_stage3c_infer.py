@@ -358,14 +358,14 @@ def assemble_halo_13ch(
 
     if has_wdl:
         pixel_ds = WOW_TILE_SIZE_YARDS / float(TILE_SIZE - 1)
-        wdl_for_grad = smooth_wdl_grid(wdl_canvas, passes=1)
+        wdl_smooth = smooth_wdl_grid(wdl_canvas, passes=2)
         wdl_grad_r, wdl_grad_c = compute_height_gradients_2d(
-            wdl_for_grad, pixel_spacing_yards=pixel_ds
+            wdl_smooth, pixel_spacing_yards=pixel_ds
         )
         wdl_grad_r = np.clip(wdl_grad_r, -_WDL_GRAD_CLAMP, _WDL_GRAD_CLAMP) * wdl_mask_canvas
         wdl_grad_c = np.clip(wdl_grad_c, -_WDL_GRAD_CLAMP, _WDL_GRAD_CLAMP) * wdl_mask_canvas
         wdl_norm = (
-            np.clip(wdl_canvas / float(height_norm_yards), -_HEIGHT_NORM_CLAMP, _HEIGHT_NORM_CLAMP)
+            np.clip(wdl_smooth / float(height_norm_yards), -_HEIGHT_NORM_CLAMP, _HEIGHT_NORM_CLAMP)
             * wdl_mask_canvas
         )
     else:

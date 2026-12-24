@@ -372,6 +372,7 @@ def train_stage3c(
             f"(dropped={curation_stats.get('dropped', 0)}: ocean={curation_stats.get('ocean', 0)}, "
             f"whiteplate={curation_stats.get('whiteplate', 0)}, "
             f"blackplate={curation_stats.get('blackplate', 0)}, "
+            f"blank_minimap={curation_stats.get('blank_minimap', 0)}, "
             f"flat={curation_stats.get('flat', 0)})"
         )
     if not all_tiles:
