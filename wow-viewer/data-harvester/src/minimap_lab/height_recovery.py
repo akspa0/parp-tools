@@ -314,6 +314,186 @@ def stitch_tile_heights(
     }
 
 
+def _cosine_ramp(width: int) -> np.ndarray:
+    """Return a smooth C^1 cosine ramp from 1.0 at distance 0 to 0.0 at distance `width`."""
+    if width <= 0:
+        return np.array([1.0], dtype=np.float64)
+    d = np.arange(width + 1, dtype=np.float64)
+    ramp = 0.5 * (1.0 + np.cos(math.pi * d / float(width)))
+    ramp[0] = 1.0
+    ramp[-1] = 0.0
+    return ramp
+
+
+def feather_tile_seams(
+    heights_by_coord: dict[tuple[int, int], np.ndarray],
+    blend_width: int = 8,
+) -> dict[tuple[int, int], np.ndarray]:
+    """Smoothly feather adjacent tile borders and shared corners so stitched meshes are crack-free.
+
+    1. Averages every global grid corner shared by 2, 3, or 4 adjacent tiles first, applying a
+       smooth 2D cosine ramp over `blend_width` pixels inside each touching tile.
+    2. Computes exact averaged shared border profiles across every horizontal neighbor pair
+       `(x, y)[:, -1]` vs `(x + 1, y)[:, 0]` and every vertical neighbor pair
+       `(x, y)[-1, :]` vs `(x, y + 1)[0, :]`, feathering the correction smoothly from `1.0` at
+       the border to `0.0` at `blend_width` pixels inside each tile.
+    3. Pins shared edge columns/rows and corners in float32 so adjacent borders match bitwise
+       (`max abs diff == 0.0`).
+    """
+    if blend_width < 0:
+        raise ValueError(f"blend_width must be >= 0, got {blend_width}")
+    if not heights_by_coord:
+        return {}
+
+    coords = sorted(heights_by_coord.keys())
+    work: dict[tuple[int, int], np.ndarray] = {}
+    for coord in coords:
+        arr = np.asarray(heights_by_coord[coord], dtype=np.float64)
+        if arr.ndim != 2 or arr.shape[0] < 1 or arr.shape[1] < 1:
+            raise ValueError(f"Tile {coord} heightmap must be non-empty 2D, got shape {arr.shape}")
+        work[coord] = arr.copy()
+
+    # Validate adjacent edge dimension compatibility before modifying arrays.
+    for x, y in coords:
+        h_dim, w_dim = work[(x, y)].shape
+        if (x + 1, y) in work and work[(x + 1, y)].shape[0] != h_dim:
+            raise ValueError(
+                f"Horizontal neighbor height mismatch between {(x, y)} {work[(x, y)].shape} "
+                f"and {(x + 1, y)} {work[(x + 1, y)].shape}"
+            )
+        if (x, y + 1) in work and work[(x, y + 1)].shape[1] != w_dim:
+            raise ValueError(
+                f"Vertical neighbor width mismatch between {(x, y)} {work[(x, y)].shape} "
+                f"and {(x, y + 1)} {work[(x, y + 1)].shape}"
+            )
+
+    # Step 1: Collect and average all global grid corners touched by 2, 3, or 4 tiles.
+    # Tile (x, y) touches global grid corners:
+    #   TL=(x, y) at (0, 0), TR=(x+1, y) at (0, -1),
+    #   BL=(x, y+1) at (-1, 0), BR=(x+1, y+1) at (-1, -1).
+    corner_touchers: dict[tuple[int, int], list[tuple[tuple[int, int], int, int]]] = {}
+    for x, y in coords:
+        corner_touchers.setdefault((x, y), []).append(((x, y), 0, 0))
+        corner_touchers.setdefault((x + 1, y), []).append(((x, y), 0, -1))
+        corner_touchers.setdefault((x, y + 1), []).append(((x, y), -1, 0))
+        corner_touchers.setdefault((x + 1, y + 1), []).append(((x, y), -1, -1))
+
+    shared_corner_avgs: dict[tuple[int, int], float] = {}
+    for gcorner, entries in corner_touchers.items():
+        if len(entries) >= 2:
+            shared_corner_avgs[gcorner] = float(
+                np.mean([work[coord][r_idx, c_idx] for coord, r_idx, c_idx in entries])
+            )
+
+    # Apply smooth 2D corner corrections to each tile before edge averaging.
+    for x, y in coords:
+        arr = work[(x, y)]
+        h_dim, w_dim = arr.shape
+        bw_r = min(blend_width, h_dim - 1)
+        bw_c = min(blend_width, w_dim - 1)
+        ramp_r = _cosine_ramp(bw_r)
+        ramp_c = _cosine_ramp(bw_c)
+
+        tile_corners = (
+            ((x, y), 0, 0),
+            ((x + 1, y), 0, -1),
+            ((x, y + 1), -1, 0),
+            ((x + 1, y + 1), -1, -1),
+        )
+        corner_corr = np.zeros_like(arr)
+        has_corner_corr = False
+        for gcorner, r_idx, c_idx in tile_corners:
+            if gcorner not in shared_corner_avgs:
+                continue
+            delta = shared_corner_avgs[gcorner] - arr[r_idx, c_idx]
+            if delta == 0.0:
+                continue
+            has_corner_corr = True
+            if bw_r == 0 and bw_c == 0:
+                corner_corr[r_idx, c_idx] += delta
+                continue
+
+            r_slice = slice(0, bw_r + 1) if r_idx == 0 else slice(h_dim - bw_r - 1, h_dim)
+            c_slice = slice(0, bw_c + 1) if c_idx == 0 else slice(w_dim - bw_c - 1, w_dim)
+            wr = ramp_r if r_idx == 0 else ramp_r[::-1]
+            wc = ramp_c if c_idx == 0 else ramp_c[::-1]
+            corner_corr[r_slice, c_slice] += delta * (wr[:, None] * wc[None, :])
+
+        if has_corner_corr:
+            arr += corner_corr
+        # Pin shared corners exactly in float64 so Step 2 sees zero endpoint delta.
+        for gcorner, r_idx, c_idx in tile_corners:
+            if gcorner in shared_corner_avgs:
+                arr[r_idx, c_idx] = shared_corner_avgs[gcorner]
+
+    # Step 2: Compute exact averaged shared edge profiles from corner-consistent tiles.
+    horiz_targets: dict[tuple[int, int], np.ndarray] = {}
+    vert_targets: dict[tuple[int, int], np.ndarray] = {}
+    for x, y in coords:
+        if (x + 1, y) in work:
+            horiz_targets[(x, y)] = 0.5 * (work[(x, y)][:, -1] + work[(x + 1, y)][:, 0])
+        if (x, y + 1) in work:
+            vert_targets[(x, y)] = 0.5 * (work[(x, y)][-1, :] + work[(x, y + 1)][0, :])
+
+    # Accumulate smooth 1D edge corrections per tile (endpoints are 0.0 at shared corners,
+    # so orthogonal shared edges never disturb each other).
+    for x, y in coords:
+        arr = work[(x, y)]
+        h_dim, w_dim = arr.shape
+        bw_r = min(blend_width, h_dim - 1)
+        bw_c = min(blend_width, w_dim - 1)
+        ramp_r = _cosine_ramp(bw_r)
+        ramp_c = _cosine_ramp(bw_c)
+
+        edge_corr = np.zeros_like(arr)
+        has_edge_corr = False
+
+        if (x - 1, y) in horiz_targets:
+            delta_left = horiz_targets[(x - 1, y)] - arr[:, 0]
+            has_edge_corr = True
+            edge_corr[:, : bw_c + 1] += delta_left[:, None] * ramp_c[None, :]
+
+        if (x, y) in horiz_targets:
+            delta_right = horiz_targets[(x, y)] - arr[:, -1]
+            has_edge_corr = True
+            edge_corr[:, w_dim - bw_c - 1 :] += delta_right[:, None] * ramp_c[::-1][None, :]
+
+        if (x, y - 1) in vert_targets:
+            delta_top = vert_targets[(x, y - 1)] - arr[0, :]
+            has_edge_corr = True
+            edge_corr[: bw_r + 1, :] += ramp_r[:, None] * delta_top[None, :]
+
+        if (x, y) in vert_targets:
+            delta_bottom = vert_targets[(x, y)] - arr[-1, :]
+            has_edge_corr = True
+            edge_corr[h_dim - bw_r - 1 :, :] += ramp_r[::-1][:, None] * delta_bottom[None, :]
+
+        if has_edge_corr:
+            arr += edge_corr
+
+    # Step 3: Cast to float32 and pin every shared edge and corner bitwise identically.
+    out: dict[tuple[int, int], np.ndarray] = {
+        coord: work[coord].astype(np.float32) for coord in coords
+    }
+
+    for (x, y), target_col in horiz_targets.items():
+        col_f32 = target_col.astype(np.float32)
+        out[(x, y)][:, -1] = col_f32
+        out[(x + 1, y)][:, 0] = col_f32
+
+    for (x, y), target_row in vert_targets.items():
+        row_f32 = target_row.astype(np.float32)
+        out[(x, y)][-1, :] = row_f32
+        out[(x, y + 1)][0, :] = row_f32
+
+    for gcorner, avg_val in shared_corner_avgs.items():
+        val_f32 = np.float32(avg_val)
+        for coord, r_idx, c_idx in corner_touchers[gcorner]:
+            out[coord][r_idx, c_idx] = val_f32
+
+    return out
+
+
 def evaluate_height_recovery(pred_257: np.ndarray, gt_257: np.ndarray) -> dict[str, float]:
     """Compute zero-mean height recovery accuracy metrics in WoW yards."""
     pred = np.asarray(pred_257, dtype=np.float64)

@@ -1,0 +1,738 @@
+"""Stage 3C multi-signal dataset (13 channels), WDL diamond expansion, and D4 augmentation."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+import torch.nn.functional as nnf
+from PIL import Image
+from torch.utils.data import Dataset
+
+from minimap_lab.dataset import TILE_SIZE, CurationFilter, evaluate_meta_curation
+from minimap_lab.height_recovery import WOW_TILE_SIZE_YARDS, extract_wdl_grids
+
+IN_CHANNELS: int = 13
+CHANNEL_NAMES: tuple[str, ...] = (
+    "rgb_r",
+    "rgb_g",
+    "rgb_b",
+    "wdl_height_norm",
+    "wdl_grad_row",
+    "wdl_grad_col",
+    "wdl_mask",
+    "mprr_steep",
+    "mprr_walkable",
+    "liquid_mask",
+    "object_mask",
+    "donor_height_norm",
+    "donor_mask",
+)
+
+_STEEP_NZ_THRESHOLD = 0.6018
+_COORD_RE = re.compile(r"(\d+)_(\d+)$")
+_WDL_GRAD_CLAMP = 4.0
+_HEIGHT_NORM_CLAMP = 10.0
+
+
+def _build_wdl_expand_tables() -> tuple[
+    np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray
+]:
+    """Precompute exact 4-triangle barycentric WDL expansion index/weight tables for 257x257."""
+    ys = np.arange(257, dtype=np.int32)[:, None]
+    xs = np.arange(257, dtype=np.int32)[None, :]
+
+    cy = np.minimum(ys // 16, 15)
+    cx = np.minimum(xs // 16, 15)
+    dy = ys - (cy * 16) - 8
+    dx = xs - (cx * 16) - 8
+    abs_dy = np.abs(dy)
+    abs_dx = np.abs(dx)
+
+    horiz = abs_dy >= abs_dx
+    ex = cx + ((~horiz) & (dx > 0)).astype(np.int32)
+    ey = cy + (horiz & (dy > 0)).astype(np.int32)
+    bx = ex + horiz.astype(np.int32)
+    by = ey + (~horiz).astype(np.int32)
+
+    distance = np.where(horiz, abs_dy, abs_dx)
+    along = np.where(horiz, dx, dy)
+    wa = ((distance - along) / 16.0).astype(np.float32)
+    wb = ((distance + along) / 16.0).astype(np.float32)
+    wc = ((16 - 2 * distance) / 16.0).astype(np.float32)
+
+    cy_b, cx_b = np.broadcast_arrays(cy, cx)
+    return ey, ex, by, bx, cy_b, cx_b, wa, wb, wc
+
+
+_WDL_TABLES = _build_wdl_expand_tables()
+
+
+def expand_wdl_float(outer_17: np.ndarray, inner_16: np.ndarray) -> np.ndarray:
+    """Exact 4-triangle diamond barycentric WDL expansion matching C# OriginalWdlTerrain.Expand."""
+    o17 = np.asarray(outer_17, dtype=np.float32)
+    i16 = np.asarray(inner_16, dtype=np.float32)
+    if o17.shape != (17, 17):
+        raise ValueError(f"outer_17 must have shape (17, 17), got {o17.shape}")
+    if i16.shape != (16, 16):
+        raise ValueError(f"inner_16 must have shape (16, 16), got {i16.shape}")
+
+    ey, ex, by, bx, cy, cx, wa, wb, wc = _WDL_TABLES
+    a = o17[ey, ex]
+    b = o17[by, bx]
+    c = i16[cy, cx]
+    return (wa * a + wb * b + wc * c).astype(np.float32)
+
+
+def smooth_wdl_grid(grid_2d: np.ndarray, passes: int = 2) -> np.ndarray:
+    """Apply light separable 5-tap binomial smoothing (`[1, 4, 6, 4, 1]/16`) to remove diamond creases."""
+    arr = np.asarray(grid_2d, dtype=np.float32)
+    for _ in range(max(int(passes), 0)):
+        # Horizontal pass
+        p = np.pad(arr, ((0, 0), (2, 2)), mode="edge")
+        arr = (
+            p[:, :-4] + 4.0 * p[:, 1:-3] + 6.0 * p[:, 2:-2] + 4.0 * p[:, 3:-1] + p[:, 4:]
+        ) * (1.0 / 16.0)
+        # Vertical pass
+        p = np.pad(arr, ((2, 2), (0, 0)), mode="edge")
+        arr = (
+            p[:-4, :] + 4.0 * p[1:-3, :] + 6.0 * p[2:-2, :] + 4.0 * p[3:-1, :] + p[4:, :]
+        ) * (1.0 / 16.0)
+    return arr.astype(np.float32, copy=False)
+
+
+def resample_257_to_256_align_corners(grid_257: np.ndarray) -> np.ndarray:
+    """Resample `(257, 257)` height grid to `(256, 256)` with `align_corners=True`."""
+    t = torch.from_numpy(np.ascontiguousarray(grid_257, dtype=np.float32))[None, None, :, :]
+    out = nnf.interpolate(t, size=(TILE_SIZE, TILE_SIZE), mode="bilinear", align_corners=True)
+    return out[0, 0].numpy()
+
+
+def compute_height_gradients_2d(
+    height_2d: np.ndarray,
+    pixel_spacing_yards: float = WOW_TILE_SIZE_YARDS / float(TILE_SIZE - 1),
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute dimensionless `(dh/drow, dh/dcol)` slope arrays via central differences."""
+    arr = np.asarray(height_2d, dtype=np.float32)
+    h, w = arr.shape
+    inv_ds = 1.0 / float(pixel_spacing_yards)
+
+    grad_r = np.empty((h, w), dtype=np.float32)
+    grad_r[1:-1, :] = (arr[2:, :] - arr[:-2, :]) * (0.5 * inv_ds)
+    grad_r[0, :] = (arr[1, :] - arr[0, :]) * inv_ds
+    grad_r[-1, :] = (arr[-1, :] - arr[-2, :]) * inv_ds
+
+    grad_c = np.empty((h, w), dtype=np.float32)
+    grad_c[:, 1:-1] = (arr[:, 2:] - arr[:, :-2]) * (0.5 * inv_ds)
+    grad_c[:, 0] = (arr[:, 1] - arr[:, 0]) * inv_ds
+    grad_c[:, -1] = (arr[:, -1] - arr[:, -2]) * inv_ds
+    return grad_r, grad_c
+
+
+def compute_central_diff_normals_257(
+    height_257: np.ndarray,
+    tile_size_yards: float = WOW_TILE_SIZE_YARDS,
+) -> np.ndarray:
+    """Compute unit ADT MCNR normals `(nx, ny, nz)` of shape `(257, 257, 3)` from `(257, 257)` height."""
+    arr = np.nan_to_num(np.asarray(height_257, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    ds = float(tile_size_yards) / 256.0
+    dh_dr, dh_dc = compute_height_gradients_2d(arr, pixel_spacing_yards=ds)
+    nz = np.ones_like(dh_dr, dtype=np.float32)
+    stacked = np.stack([dh_dr, dh_dc, nz], axis=-1)
+    norms = np.linalg.norm(stacked, axis=-1, keepdims=True)
+    return (stacked / np.maximum(norms, 1e-6)).astype(np.float32)
+
+
+@dataclass(frozen=True)
+class Stage3CTileRecord:
+    """Metadata and optional multi-signal file paths for one Stage 3C tile."""
+
+    tile_id: str
+    map_name: str
+    tile_x: int
+    tile_y: int
+    tile_dir: Path
+    height_path: Path
+    real_input_path: Path | None
+    clean_input_path: Path | None
+    normal_path: Path | None
+    wdl_path: Path | None
+    mprr_masks_path: Path | None
+    wl_height_path: Path | None
+    water_mask_path: Path | None
+    obj_mask_path: Path | None
+    donor_height_path: Path | None
+    donor_mask_path: Path | None
+    meta_path: Path
+
+
+def _parse_map_and_coords(meta: dict[str, Any], tile_dir: Path, root: Path) -> tuple[str, int, int]:
+    map_name = meta.get("map")
+    tile_x = meta.get("tile_x")
+    tile_y = meta.get("tile_y")
+    if (
+        isinstance(map_name, str)
+        and map_name.strip()
+        and isinstance(tile_x, int)
+        and isinstance(tile_y, int)
+    ):
+        return map_name.strip(), int(tile_x), int(tile_y)
+
+    match = _COORD_RE.search(tile_dir.name)
+    if match:
+        parsed_x = int(match.group(1))
+        parsed_y = int(match.group(2))
+        fallback_map = (
+            map_name.strip()
+            if isinstance(map_name, str) and map_name.strip()
+            else tile_dir.parent.name
+        )
+        return fallback_map or "unknown", parsed_x, parsed_y
+
+    try:
+        rel = tile_dir.resolve().relative_to(root.resolve()).parts
+        fallback_map = rel[0] if len(rel) >= 2 else tile_dir.parent.name
+    except ValueError:
+        fallback_map = tile_dir.parent.name
+    return fallback_map or "unknown", 0, 0
+
+
+def _height_range_from_meta_or_file(meta: dict[str, Any], height_path: Path) -> float | None:
+    hs = meta.get("height_stats")
+    if isinstance(hs, dict):
+        hmin = hs.get("min")
+        hmax = hs.get("max")
+        if (
+            isinstance(hmin, (int, float))
+            and isinstance(hmax, (int, float))
+            and math.isfinite(float(hmin))
+            and math.isfinite(float(hmax))
+        ):
+            return float(hmax) - float(hmin)
+    try:
+        arr = np.load(height_path, mmap_mode="r")
+        finite = arr[np.isfinite(arr)]
+        if finite.size == 0:
+            return 0.0
+        return float(np.max(finite) - np.min(finite))
+    except (OSError, ValueError):
+        return None
+
+
+def discover_stage3c_tiles(
+    data_roots: Sequence[str | Path],
+    curation: CurationFilter | None = None,
+    curation_stats: dict[str, int] | None = None,
+    map_filter: Sequence[str] | None = None,
+) -> list[Stage3CTileRecord]:
+    """Discover all valid Stage 3C tiles across one or more roots (`curated-301`, `dev-real-factors`, etc.)."""
+    allowed_maps = {m.strip().lower() for m in map_filter if m.strip()} if map_filter else None
+    records: list[Stage3CTileRecord] = []
+    seen_dirs: set[Path] = set()
+    stats = {"total": 0, "kept": 0, "dropped": 0, "ocean": 0, "whiteplate": 0, "flat": 0}
+
+    for root_raw in data_roots:
+        root = Path(root_raw)
+        if not root.exists():
+            raise FileNotFoundError(f"Data root does not exist: {root}")
+
+        for meta_path in sorted(root.rglob("meta.json")):
+            tile_dir = meta_path.parent
+            resolved = tile_dir.resolve()
+            if resolved in seen_dirs:
+                continue
+
+            height_path = tile_dir / "h_mcvt.npy"
+            real_path = tile_dir / "i_real.png"
+            clean_path = tile_dir / "i_clean.png"
+            if not height_path.is_file():
+                continue
+            if not (real_path.is_file() or clean_path.is_file()):
+                continue
+
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(meta, dict):
+                continue
+
+            map_name, tile_x, tile_y = _parse_map_and_coords(meta, tile_dir, root)
+            if allowed_maps is not None and map_name.lower() not in allowed_maps:
+                continue
+
+            seen_dirs.add(resolved)
+            stats["total"] += 1
+
+            if curation is not None and curation.enabled:
+                if isinstance(meta.get("curation"), dict):
+                    reasons = evaluate_meta_curation(meta, curation)
+                else:
+                    # Loose/original_development exports without a curation block: keep if relief >= min_height_range.
+                    hrange = _height_range_from_meta_or_file(meta, height_path)
+                    reasons = (
+                        ["flat"]
+                        if (hrange is not None and hrange < curation.min_height_range)
+                        else []
+                    )
+                if reasons:
+                    stats["dropped"] += 1
+                    for reason in reasons:
+                        if reason in stats:
+                            stats[reason] += 1
+                    continue
+
+            stats["kept"] += 1
+            tile_id = f"{map_name}/{tile_x}_{tile_y}"
+
+            def _opt(name: str, td: Path = tile_dir) -> Path | None:
+                p = td / name
+                return p if p.is_file() else None
+
+            records.append(
+                Stage3CTileRecord(
+                    tile_id=tile_id,
+                    map_name=map_name,
+                    tile_x=tile_x,
+                    tile_y=tile_y,
+                    tile_dir=tile_dir,
+                    height_path=height_path,
+                    real_input_path=real_path if real_path.is_file() else None,
+                    clean_input_path=clean_path if clean_path.is_file() else None,
+                    normal_path=_opt("n_mcnr.npy"),
+                    wdl_path=_opt("h_wdl_257.npy"),
+                    mprr_masks_path=_opt("mprr_masks_256.npy"),
+                    wl_height_path=_opt("wl_height_256.npy"),
+                    water_mask_path=_opt("m_water.png"),
+                    obj_mask_path=_opt("m_obj.png"),
+                    donor_height_path=_opt("donor_height_257.npy"),
+                    donor_mask_path=_opt("donor_mask_256.npy"),
+                    meta_path=meta_path,
+                )
+            )
+
+    if curation_stats is not None:
+        curation_stats.clear()
+        curation_stats.update(stats)
+
+    records.sort(key=lambda r: (r.tile_id, r.tile_dir.as_posix()))
+    return records
+
+
+def _hash_unit_interval(key: str) -> float:
+    digest = hashlib.sha256(key.encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big") / float(1 << 64)
+
+
+def split_stage3c_tiles(
+    tiles: Sequence[Stage3CTileRecord],
+    val_fraction: float = 0.1,
+    overfit_n: int = 0,
+) -> tuple[list[Stage3CTileRecord], list[Stage3CTileRecord]]:
+    """Deterministic map-stratified SHA-256 split so every map has held-out val tiles."""
+    ordered = sorted(tiles, key=lambda r: (r.tile_id, r.tile_dir.as_posix()))
+    if not ordered:
+        return [], []
+    if overfit_n > 0:
+        subset = ordered[:overfit_n]
+        return list(subset), list(subset)
+    if len(ordered) == 1:
+        return list(ordered), list(ordered)
+
+    val_fraction = float(np.clip(val_fraction, 0.0, 1.0))
+    by_map: dict[str, list[Stage3CTileRecord]] = {}
+    for tile in ordered:
+        by_map.setdefault(tile.map_name.lower(), []).append(tile)
+
+    train_tiles: list[Stage3CTileRecord] = []
+    val_tiles: list[Stage3CTileRecord] = []
+
+    for map_key in sorted(by_map.keys()):
+        group = by_map[map_key]
+        if len(group) == 1:
+            train_tiles.append(group[0])
+            continue
+
+        scored = [(_hash_unit_interval(t.tile_id), idx, t) for idx, t in enumerate(group)]
+        g_train: list[tuple[float, int, Stage3CTileRecord]] = []
+        g_val: list[tuple[float, int, Stage3CTileRecord]] = []
+        for item in scored:
+            if item[0] < val_fraction:
+                g_val.append(item)
+            else:
+                g_train.append(item)
+
+        if not g_val and val_fraction > 0.0:
+            pick = min(g_train, key=lambda x: (x[0], x[1]))
+            g_train.remove(pick)
+            g_val.append(pick)
+        elif not g_train:
+            pick = max(g_val, key=lambda x: (x[0], x[1]))
+            g_val.remove(pick)
+            g_train.append(pick)
+
+        train_tiles.extend(item[2] for item in sorted(g_train, key=lambda x: x[1]))
+        val_tiles.extend(item[2] for item in sorted(g_val, key=lambda x: x[1]))
+
+    if not val_tiles and val_fraction > 0.0:
+        val_tiles.append(train_tiles[-1])
+    if not train_tiles:
+        train_tiles.append(val_tiles[0])
+
+    train_tiles.sort(key=lambda r: (r.tile_id, r.tile_dir.as_posix()))
+    val_tiles.sort(key=lambda r: (r.tile_id, r.tile_dir.as_posix()))
+    return train_tiles, val_tiles
+
+
+def _load_rgb_hw3(path: Path) -> np.ndarray:
+    with Image.open(path) as img:
+        rgb = img.convert("RGB")
+        if rgb.size != (TILE_SIZE, TILE_SIZE):
+            rgb = rgb.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.BILINEAR)
+        return np.asarray(rgb, dtype=np.float32) / 255.0
+
+
+def _load_mask_hw(path: Path | None) -> np.ndarray:
+    if path is None:
+        return np.zeros((TILE_SIZE, TILE_SIZE), dtype=np.float32)
+    with Image.open(path) as img:
+        rgb = img.convert("RGB")
+        if rgb.size != (TILE_SIZE, TILE_SIZE):
+            rgb = rgb.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.BILINEAR)
+        return np.asarray(rgb, dtype=np.float32)[..., 0] / 255.0
+
+
+def _load_normal_256_chw(path: Path | None, height_257: np.ndarray) -> np.ndarray:
+    if path is not None:
+        arr = np.load(path).astype(np.float32, copy=False)
+        if arr.ndim == 3 and arr.shape[-1] == 3:
+            arr = np.where(np.isfinite(arr), arr, 0.0)
+        else:
+            arr = compute_central_diff_normals_257(height_257)
+    else:
+        arr = compute_central_diff_normals_257(height_257)
+
+    if arr.shape[:2] == (TILE_SIZE + 1, TILE_SIZE + 1):
+        arr = 0.25 * (arr[:-1, :-1] + arr[:-1, 1:] + arr[1:, :-1] + arr[1:, 1:])
+    elif arr.shape[:2] != (TILE_SIZE, TILE_SIZE):
+        t = torch.from_numpy(np.ascontiguousarray(arr.transpose(2, 0, 1))).unsqueeze(0)
+        t = nnf.interpolate(t, size=(TILE_SIZE, TILE_SIZE), mode="bilinear", align_corners=False)
+        arr = t.squeeze(0).permute(1, 2, 0).numpy()
+
+    norms = np.linalg.norm(arr, axis=-1, keepdims=True)
+    valid = norms > 1e-6
+    safe_norms = np.where(valid, norms, 1.0)
+    unit = arr / safe_norms
+    fallback = np.zeros_like(unit)
+    fallback[..., 2] = 1.0
+    unit = np.where(valid, unit, fallback).astype(np.float32, copy=False)
+    return np.ascontiguousarray(unit.transpose(2, 0, 1))
+
+
+def _load_mprr_4ch(
+    mprr_path: Path | None,
+    normal_256_chw: np.ndarray,
+    water_mask_path: Path | None,
+    obj_mask_path: Path | None,
+    wl_height_path: Path | None,
+) -> np.ndarray:
+    """Load or synthesize 4-channel `(4, 256, 256)` masks: `(steep, walkable, liquid, object)`."""
+    if mprr_path is not None and mprr_path.is_file():
+        raw = np.load(mprr_path).astype(np.float32, copy=False)
+        raw = np.nan_to_num(raw, nan=0.0, posinf=1.0, neginf=0.0)
+        if raw.ndim == 3 and raw.shape == (TILE_SIZE, TILE_SIZE, 4):
+            masks = np.ascontiguousarray(raw.transpose(2, 0, 1))
+        elif raw.ndim == 3 and raw.shape == (4, TILE_SIZE, TILE_SIZE):
+            masks = np.ascontiguousarray(raw)
+        elif raw.ndim == 3 and raw.shape[-1] == 4:
+            t = torch.from_numpy(np.ascontiguousarray(raw.transpose(2, 0, 1))).unsqueeze(0)
+            t = nnf.interpolate(t, size=(TILE_SIZE, TILE_SIZE), mode="bilinear", align_corners=False)
+            masks = t.squeeze(0).numpy()
+        else:
+            masks = np.zeros((4, TILE_SIZE, TILE_SIZE), dtype=np.float32)
+        masks = np.clip(masks, 0.0, 1.0)
+    else:
+        nz = normal_256_chw[2]
+        steep = (nz < _STEEP_NZ_THRESHOLD).astype(np.float32)
+        walkable = (nz >= _STEEP_NZ_THRESHOLD).astype(np.float32)
+        liquid = _load_mask_hw(water_mask_path)
+        obj = _load_mask_hw(obj_mask_path)
+        masks = np.stack([steep, walkable, liquid, obj], axis=0)
+
+    if wl_height_path is not None and wl_height_path.is_file():
+        wl = np.load(wl_height_path).astype(np.float32, copy=False)
+        if wl.shape == (TILE_SIZE, TILE_SIZE):
+            wl_valid = np.isfinite(wl) & (np.abs(wl) > 1e-4)
+            masks[2] = np.maximum(masks[2], wl_valid.astype(np.float32))
+
+    return masks.astype(np.float32, copy=False)
+
+
+def _transform_2d_vector_d4(
+    v_row: torch.Tensor,
+    v_col: torch.Tensor,
+    flip_c: bool,
+    rot_k: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Transform `(dH/drow, dH/dcol)` vector components under horizontal flip then `rot_k` CCW 90°."""
+    vr = v_row.clone()
+    vc = -v_col if flip_c else v_col.clone()
+    k = rot_k % 4
+    if k == 1:
+        vr, vc = -vc, vr
+    elif k == 2:
+        vr, vc = -vr, -vc
+    elif k == 3:
+        vr, vc = vc, -vr
+    return vr, vc
+
+
+def _spatial_d4(tensor: torch.Tensor, flip_c: bool, rot_k: int) -> torch.Tensor:
+    out = torch.flip(tensor, dims=(-1,)) if flip_c else tensor
+    k = rot_k % 4
+    if k > 0:
+        out = torch.rot90(out, k=k, dims=(-2, -1))
+    return out.contiguous()
+
+
+def apply_d4_to_sample(
+    sample: dict[str, Any],
+    flip_c: bool,
+    rot_k: int,
+) -> dict[str, Any]:
+    """Apply exact 8-way D4 dihedral symmetry to all spatial tensors, WDL gradients, and ADT normals."""
+    out = dict(sample)
+    spatial_keys = (
+        "input",
+        "gt_outer_129",
+        "gt_inner_dev_128",
+        "gt_height_257",
+        "gt_normal_256",
+        "gt_wdl_outer_17",
+        "gt_steep_128",
+        "gt_walkable_128",
+    )
+    for key in spatial_keys:
+        if key in out and isinstance(out[key], torch.Tensor):
+            out[key] = _spatial_d4(out[key], flip_c=flip_c, rot_k=rot_k)
+
+    if "input" in out and isinstance(out["input"], torch.Tensor):
+        inp = out["input"].clone()
+        gr, gc = _transform_2d_vector_d4(inp[4], inp[5], flip_c=flip_c, rot_k=rot_k)
+        inp[4] = gr
+        inp[5] = gc
+        out["input"] = inp
+
+    if "gt_normal_256" in out and isinstance(out["gt_normal_256"], torch.Tensor):
+        norm = out["gt_normal_256"].clone()
+        nx, ny = _transform_2d_vector_d4(norm[0], norm[1], flip_c=flip_c, rot_k=rot_k)
+        norm[0] = nx
+        norm[1] = ny
+        out["gt_normal_256"] = norm
+
+    return out
+
+
+class Stage3CDataset(Dataset[dict[str, Any]]):
+    """Multi-signal 13-channel dataset with modality dropout, donor simulation, and D4 augmentation."""
+
+    def __init__(
+        self,
+        tiles: Sequence[Stage3CTileRecord],
+        is_train: bool = False,
+        height_norm_yards: float = 100.0,
+        wdl_drop_prob: float = 0.35,
+        mprr_drop_prob: float = 0.40,
+        donor_drop_prob: float = 0.65,
+        d4_augment: bool = True,
+        real_minimap_prob: float = 0.80,
+    ) -> None:
+        self.tiles = list(tiles)
+        self.is_train = bool(is_train)
+        self.height_norm_yards = float(height_norm_yards)
+        self.wdl_drop_prob = float(wdl_drop_prob)
+        self.mprr_drop_prob = float(mprr_drop_prob)
+        self.donor_drop_prob = float(donor_drop_prob)
+        self.d4_augment = bool(d4_augment)
+        self.real_minimap_prob = float(real_minimap_prob)
+
+    def __len__(self) -> int:
+        return len(self.tiles)
+
+    def _select_minimap_rgb(self, tile: Stage3CTileRecord) -> np.ndarray:
+        if self.is_train and tile.real_input_path is not None and tile.clean_input_path is not None:
+            use_real = float(torch.rand(1).item()) < self.real_minimap_prob
+            path = tile.real_input_path if use_real else tile.clean_input_path
+        else:
+            path = tile.real_input_path if tile.real_input_path is not None else tile.clean_input_path
+        assert path is not None
+        return _load_rgb_hw3(path)
+
+    def __getitem__(self, index: int) -> dict[str, Any]:
+        tile = self.tiles[index]
+
+        # 1. Ground truth 257x257 heightfield & outer/inner decomposition
+        h_raw = np.load(tile.height_path).astype(np.float32, copy=False)
+        if h_raw.shape != (257, 257):
+            raise ValueError(f"Expected (257, 257) height in {tile.height_path}, got {h_raw.shape}")
+        h_clean = np.nan_to_num(h_raw, nan=0.0, posinf=0.0, neginf=0.0)
+        z_ref = float(np.mean(h_clean))
+        h_rel = (h_clean - z_ref).astype(np.float32)
+
+        gt_outer_129 = h_rel[::2, ::2].copy()
+        gt_inner_abs = h_rel[1::2, 1::2]
+        avg4 = 0.25 * (
+            gt_outer_129[:-1, :-1]
+            + gt_outer_129[:-1, 1:]
+            + gt_outer_129[1:, :-1]
+            + gt_outer_129[1:, 1:]
+        )
+        gt_inner_dev_128 = (gt_inner_abs - avg4).astype(np.float32)
+
+        # 2. Minimap RGB (3, 256, 256)
+        rgb_hw3 = self._select_minimap_rgb(tile)
+        rgb_chw = np.ascontiguousarray(rgb_hw3.transpose(2, 0, 1))
+
+        # 3. Ground truth normals (3, 256, 256)
+        gt_normal_256 = _load_normal_256_chw(tile.normal_path, h_clean)
+
+        # 4. WDL macro prior (4 channels: height_norm, grad_row, grad_col, mask)
+        if tile.wdl_path is not None and tile.wdl_path.is_file():
+            wdl_257_raw = np.load(tile.wdl_path).astype(np.float32, copy=False)
+            if wdl_257_raw.shape != (257, 257):
+                outer_17_i16, inner_16_i16 = extract_wdl_grids(h_clean)
+                wdl_257_raw = expand_wdl_float(outer_17_i16, inner_16_i16)
+            wdl_257_clean = np.nan_to_num(wdl_257_raw, nan=z_ref, posinf=z_ref, neginf=z_ref)
+            gt_wdl_outer_17 = (wdl_257_clean[::16, ::16] - z_ref).astype(np.float32)
+        else:
+            outer_17_i16, inner_16_i16 = extract_wdl_grids(h_clean)
+            gt_wdl_outer_17 = (outer_17_i16.astype(np.float32) - z_ref).astype(np.float32)
+            wdl_257_clean = expand_wdl_float(outer_17_i16, inner_16_i16)
+
+        wdl_smooth_rel = smooth_wdl_grid(wdl_257_clean - z_ref, passes=2)
+        wdl_256_rel = resample_257_to_256_align_corners(wdl_smooth_rel)
+        wdl_grad_r, wdl_grad_c = compute_height_gradients_2d(wdl_256_rel)
+        wdl_grad_r = np.clip(wdl_grad_r, -_WDL_GRAD_CLAMP, _WDL_GRAD_CLAMP)
+        wdl_grad_c = np.clip(wdl_grad_c, -_WDL_GRAD_CLAMP, _WDL_GRAD_CLAMP)
+        wdl_norm = np.clip(
+            wdl_256_rel / self.height_norm_yards, -_HEIGHT_NORM_CLAMP, _HEIGHT_NORM_CLAMP
+        )
+        has_wdl = 1.0
+
+        # 5. MPRR + liquid + object masks (4, 256, 256)
+        mprr_4ch = _load_mprr_4ch(
+            tile.mprr_masks_path,
+            gt_normal_256,
+            tile.water_mask_path,
+            tile.obj_mask_path,
+            tile.wl_height_path,
+        )
+        # Cell-level steep / walkable GT masks (128, 128) for physical steepness hinge loss
+        steep_128 = (mprr_4ch[0].reshape(128, 2, 128, 2).mean(axis=(1, 3)) >= 0.5).astype(np.float32)
+        walk_128 = (
+            (mprr_4ch[1].reshape(128, 2, 128, 2).mean(axis=(1, 3)) >= 0.5) & (steep_128 < 0.5)
+        ).astype(np.float32)
+
+        # 6. Donor height + confidence mask (2, 256, 256)
+        donor_h_norm = np.zeros((TILE_SIZE, TILE_SIZE), dtype=np.float32)
+        donor_mask = np.zeros((TILE_SIZE, TILE_SIZE), dtype=np.float32)
+
+        if (
+            tile.donor_height_path is not None
+            and tile.donor_mask_path is not None
+            and tile.donor_height_path.is_file()
+            and tile.donor_mask_path.is_file()
+        ):
+            dh_raw = np.load(tile.donor_height_path).astype(np.float32, copy=False)
+            dm_raw = np.load(tile.donor_mask_path).astype(np.float32, copy=False)
+            if dh_raw.shape == (257, 257):
+                dh_256 = resample_257_to_256_align_corners(dh_raw - z_ref)
+            else:
+                dh_256 = dh_raw[:TILE_SIZE, :TILE_SIZE] - z_ref
+            if dm_raw.shape == (TILE_SIZE, TILE_SIZE):
+                donor_mask = np.clip(np.nan_to_num(dm_raw, nan=0.0), 0.0, 1.0)
+                donor_h_norm = (
+                    np.clip(
+                        np.nan_to_num(dh_256, nan=0.0) / self.height_norm_yards,
+                        -_HEIGHT_NORM_CLAMP,
+                        _HEIGHT_NORM_CLAMP,
+                    )
+                    * donor_mask
+                )
+        elif self.is_train and float(torch.rand(1).item()) >= self.donor_drop_prob:
+            # Simulate retrieved partial or full donor mesh with realistic noise & offset
+            patch_choices = (64, 128, 256)
+            patch_sz = patch_choices[int(torch.randint(0, len(patch_choices), (1,)).item())]
+            max_off = TILE_SIZE - patch_sz
+            top = int(torch.randint(0, max_off + 1, (1,)).item()) if max_off > 0 else 0
+            left = int(torch.randint(0, max_off + 1, (1,)).item()) if max_off > 0 else 0
+            donor_mask[top : top + patch_sz, left : left + patch_sz] = 1.0
+
+            h_rel_256 = resample_257_to_256_align_corners(h_rel)
+            noise_std = 0.15 + 0.65 * float(torch.rand(1).item())
+            bias_yd = (float(torch.rand(1).item()) * 2.0 - 1.0) * 2.0
+            noise = torch.randn((TILE_SIZE, TILE_SIZE), dtype=torch.float32).numpy() * noise_std
+            donor_h_norm = (
+                np.clip(
+                    (h_rel_256 + noise + bias_yd) / self.height_norm_yards,
+                    -_HEIGHT_NORM_CLAMP,
+                    _HEIGHT_NORM_CLAMP,
+                )
+                * donor_mask
+            ).astype(np.float32)
+
+        # 7. Modality dropout during training
+        if self.is_train:
+            if float(torch.rand(1).item()) < self.wdl_drop_prob:
+                wdl_norm.fill(0.0)
+                wdl_grad_r.fill(0.0)
+                wdl_grad_c.fill(0.0)
+                has_wdl = 0.0
+            if float(torch.rand(1).item()) < self.mprr_drop_prob:
+                mprr_4ch = np.zeros_like(mprr_4ch)
+
+        wdl_mask = np.full((TILE_SIZE, TILE_SIZE), has_wdl, dtype=np.float32)
+        input_13 = np.concatenate(
+            [
+                rgb_chw,
+                wdl_norm[None, :, :],
+                wdl_grad_r[None, :, :],
+                wdl_grad_c[None, :, :],
+                wdl_mask[None, :, :],
+                mprr_4ch,
+                donor_h_norm[None, :, :],
+                donor_mask[None, :, :],
+            ],
+            axis=0,
+        ).astype(np.float32, copy=False)
+
+        sample: dict[str, Any] = {
+            "input": torch.from_numpy(np.ascontiguousarray(input_13)),
+            "gt_outer_129": torch.from_numpy(np.ascontiguousarray(gt_outer_129[None, :, :])),
+            "gt_inner_dev_128": torch.from_numpy(
+                np.ascontiguousarray(gt_inner_dev_128[None, :, :])
+            ),
+            "gt_height_257": torch.from_numpy(np.ascontiguousarray(h_rel[None, :, :])),
+            "gt_normal_256": torch.from_numpy(np.ascontiguousarray(gt_normal_256)),
+            "gt_wdl_outer_17": torch.from_numpy(np.ascontiguousarray(gt_wdl_outer_17[None, :, :])),
+            "gt_steep_128": torch.from_numpy(np.ascontiguousarray(steep_128[None, :, :])),
+            "gt_walkable_128": torch.from_numpy(np.ascontiguousarray(walk_128[None, :, :])),
+            "has_wdl": torch.tensor([has_wdl], dtype=torch.float32),
+            "z_ref": torch.tensor([z_ref], dtype=torch.float32),
+            "tile_id": tile.tile_id,
+        }
+
+        if self.is_train and self.d4_augment:
+            flip_c = bool(int(torch.randint(0, 2, (1,)).item()))
+            rot_k = int(torch.randint(0, 4, (1,)).item())
+            sample = apply_d4_to_sample(sample, flip_c=flip_c, rot_k=rot_k)
+
+        return sample

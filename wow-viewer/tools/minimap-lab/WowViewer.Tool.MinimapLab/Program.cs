@@ -33,7 +33,10 @@ public static class Program
             {
                 "probe" => RunProbe(subArgs),
                 "export-factors" => RunExportFactors(subArgs),
+                "export-loose-factors" => RunExportLooseFactors(subArgs),
                 "build-wdl" => RunBuildWdl(subArgs),
+                "build-map" => RunBuildMap(subArgs),
+                "match-donors" => RunMatchDonors(subArgs),
                 _ => UnknownCommand(command),
             };
         }
@@ -330,6 +333,43 @@ public static class Program
         return (exported > 0 || skippedExisting > 0) ? 0 : 1;
     }
 
+    private static int RunExportLooseFactors(string[] args)
+    {
+        string? mapDir = GetOption(args, "--map-dir");
+        string? minimapDir = GetOption(args, "--minimap-dir") ?? string.Empty;
+        string? mapName = GetOption(args, "--map", "-m");
+        string? outDir = GetOption(args, "--out", "-o");
+        bool includeNonAdt = HasFlag(args, "--include-non-adt") || HasFlag(args, "--guide-packs");
+        bool requireMinimap = !HasFlag(args, "--no-require-minimap");
+        bool skipWhiteplates = !HasFlag(args, "--keep-whiteplates");
+        bool skipFlat = !HasFlag(args, "--keep-flat");
+        float minHeightRange = ParseFloatOption(args, "--min-height-range", 1.0f);
+        bool skipExisting = HasFlag(args, "--skip-existing");
+
+        if (string.IsNullOrWhiteSpace(mapDir) ||
+            string.IsNullOrWhiteSpace(mapName) ||
+            string.IsNullOrWhiteSpace(outDir))
+        {
+            Console.Error.WriteLine("Error: 'export-loose-factors' requires --map-dir <dir>, --map <name>, and --out <dir>.");
+            return 2;
+        }
+
+        LooseFactorExportOptions options = new(
+            MapDir: mapDir,
+            MinimapDir: minimapDir,
+            MapName: mapName,
+            OutputDir: outDir,
+            RequireRealAdt: !includeNonAdt,
+            RequireMinimap: requireMinimap,
+            SkipWhiteplates: skipWhiteplates,
+            SkipFlatAdts: skipFlat,
+            MinHeightRangeYd: minHeightRange,
+            SkipExisting: skipExisting);
+
+        LooseFactorExportResult result = LooseFactorExportCommand.Export(options);
+        return (result.ExportedTiles > 0 || result.SkippedExisting > 0) ? 0 : 1;
+    }
+
     private static int RunBuildWdl(string[] args)
     {
         string? heightsDir = GetOption(args, "--heights-dir");
@@ -353,6 +393,145 @@ public static class Program
 
         WdlBuilderCommand.Build(options);
         return 0;
+    }
+
+    private static int RunBuildMap(string[] args)
+    {
+        string? predDir = GetOption(args, "--pred-dir");
+        string? mapName = GetOption(args, "--map", "-m");
+        string? outDir = GetOption(args, "--out", "-o");
+        string? baseTexture = GetOption(args, "--base-texture");
+        string? mccvSourceRaw = GetOption(args, "--mccv-source");
+        float mccvGain = ParseFloatOption(args, "--mccv-gain", 1.0f);
+        float mccvSharpen = ParseFloatOption(args, "--mccv-sharpen", 0.35f);
+        float? explicitHeightScale = ParseNullableFloatOption(args, "--height-scale");
+        float heightScale = explicitHeightScale ?? 1.0f;
+        bool noWdl = HasFlag(args, "--no-wdl");
+        string? heightFile = GetOption(args, "--height-file");
+        string? guideMapDir = GetOption(args, "--guide-map-dir");
+        bool preserveRealAdts = !HasFlag(args, "--no-preserve-real-adts");
+        bool includeGuideOnlyTiles = !HasFlag(args, "--pred-tiles-only");
+        float detailWeight = ParseFloatOption(args, "--detail-weight", 1.0f);
+        float steepBoost = ParseFloatOption(args, "--steep-boost", 0.35f);
+        string? guideReportPath = GetOption(args, "--guide-report");
+        string? donorManifestPath = GetOption(args, "--donor-manifest");
+        float donorMinScore = ParseFloatOption(args, "--donor-min-score", 0.82f);
+        float donorDetailMinScore = ParseFloatOption(args, "--donor-detail-min-score", 0.68f);
+        float donorDetailStrength = ParseFloatOption(args, "--donor-detail-strength", 0.75f);
+        bool copyGuideOverlays = !HasFlag(args, "--no-copy-guide-overlays");
+
+        if (string.IsNullOrWhiteSpace(predDir) ||
+            string.IsNullOrWhiteSpace(mapName) ||
+            string.IsNullOrWhiteSpace(outDir))
+        {
+            Console.Error.WriteLine("Error: 'build-map' requires --pred-dir <dir>, --map <name>, and --out <dir>.");
+            return 2;
+        }
+
+        MccvSourceMode mccvSource = ParseMccvSourceMode(mccvSourceRaw);
+
+        MapBuilderOptions options = new(
+            PredDir: predDir,
+            MapName: mapName,
+            OutputDir: outDir,
+            BaseTexture: baseTexture,
+            MccvSource: mccvSource,
+            MccvGain: mccvGain,
+            MccvSharpen: mccvSharpen,
+            HeightScale: heightScale,
+            BuildWdl: !noWdl,
+            HeightFileName: heightFile,
+            GuideMapDir: guideMapDir,
+            PreserveRealAdts: preserveRealAdts,
+            IncludeGuideOnlyTiles: includeGuideOnlyTiles,
+            DetailWeight: detailWeight,
+            SteepBoost: steepBoost,
+            ExplicitHeightScale: explicitHeightScale,
+            GuideReportPath: guideReportPath,
+            DonorManifestPath: donorManifestPath,
+            DonorMinScore: donorMinScore,
+            CopyGuideOverlays: copyGuideOverlays,
+            DonorDetailMinScore: donorDetailMinScore,
+            DonorDetailStrength: donorDetailStrength);
+
+        MapBuilderCommand.Build(options);
+        return 0;
+    }
+
+    private static int RunMatchDonors(string[] args)
+    {
+        string? mapName = GetOption(args, "--map", "-m");
+        string? outManifest = GetOption(args, "--out", "-o");
+        IReadOnlyList<string> clientRoots = GetOptions(args, "--client-root", "-c");
+        string? loadIndexPath = GetOption(args, "--load-index");
+        string? saveIndexPath = GetOption(args, "--save-index");
+        string? guideMapDir = GetOption(args, "--guide-map-dir");
+        string? predDir = GetOption(args, "--pred-dir");
+        string? minimapDir = GetOption(args, "--minimap-dir");
+        string? donorMapsRaw = GetOption(args, "--donor-maps");
+        int topK = ParseIntOption(args, "--top-k", 3);
+        float minScore = ParseFloatOption(args, "--min-score", 0.72f);
+        bool allowD4 = !HasFlag(args, "--no-d4");
+        bool skipRealAdts = !HasFlag(args, "--include-real-adts");
+        DonorMatchGranularity granularity = DonorMatcherCommand.ParseGranularity(GetOption(args, "--granularity"));
+        int chunkStride = ParseIntOption(args, "--chunk-stride", 4);
+
+        if (string.IsNullOrWhiteSpace(mapName) || string.IsNullOrWhiteSpace(outManifest))
+        {
+            Console.Error.WriteLine("Error: 'match-donors' requires --map <name> and --out <manifest.json>.");
+            return 2;
+        }
+
+        if (clientRoots.Count == 0 && string.IsNullOrWhiteSpace(loadIndexPath))
+        {
+            Console.Error.WriteLine("Error: 'match-donors' requires at least one --client-root <dir> or --load-index <index.json>.");
+            return 2;
+        }
+
+        if (string.IsNullOrWhiteSpace(guideMapDir) && string.IsNullOrWhiteSpace(predDir) && string.IsNullOrWhiteSpace(minimapDir))
+        {
+            Console.Error.WriteLine("Error: 'match-donors' requires at least one target source (--guide-map-dir, --pred-dir, or --minimap-dir).");
+            return 2;
+        }
+
+        IReadOnlyList<string>? donorMapFilter = string.IsNullOrWhiteSpace(donorMapsRaw)
+            ? null
+            : donorMapsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        DonorMatchOptions options = new(
+            MapName: mapName,
+            ClientRoots: clientRoots,
+            IndexPath: loadIndexPath,
+            SaveIndexPath: saveIndexPath,
+            GuideMapDir: guideMapDir,
+            PredDir: predDir,
+            MinimapDir: minimapDir,
+            OutputManifestPath: outManifest,
+            DonorMapFilter: donorMapFilter,
+            TopK: topK,
+            MinCombinedScore: minScore,
+            AllowD4Rotations: allowD4,
+            SkipRealAdts: skipRealAdts,
+            Granularity: granularity,
+            ChunkStride: chunkStride);
+
+        DonorMatcherCommand.Match(options);
+        return 0;
+    }
+
+    private static MccvSourceMode ParseMccvSourceMode(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return MccvSourceMode.Albedo;
+
+        return raw.Trim().ToLowerInvariant() switch
+        {
+            "albedo" => MccvSourceMode.Albedo,
+            "minimap" => MccvSourceMode.Minimap,
+            "none" => MccvSourceMode.None,
+            _ => throw new ArgumentException(
+                $"Invalid --mccv-source '{raw}'. Expected 'albedo', 'minimap', or 'none'."),
+        };
     }
 
     private static List<DiscoveredMapInfo> ResolveTargetMaps(ViewerClientSession session, string mapSpec, string? build)
@@ -424,6 +603,30 @@ public static class Program
     private static bool HasFlag(string[] args, string flag) =>
         args.Any(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
 
+    private static int ParseIntOption(string[] args, string name, int defaultValue)
+    {
+        string? raw = GetOption(args, name);
+        if (string.IsNullOrWhiteSpace(raw))
+            return defaultValue;
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed <= 0)
+            throw new ArgumentException($"Option '{name}' requires a positive integer, got '{raw}'.");
+        return parsed;
+    }
+
+    private static IReadOnlyList<string> GetOptions(string[] args, string longName, string? shortName = null)
+    {
+        List<string> values = [];
+        for (int i = 0; i < args.Length; i++)
+        {
+            bool match = string.Equals(args[i], longName, StringComparison.OrdinalIgnoreCase) ||
+                         (shortName is not null && string.Equals(args[i], shortName, StringComparison.OrdinalIgnoreCase));
+            if (match && i + 1 < args.Length)
+                values.Add(args[++i]);
+        }
+
+        return values;
+    }
+
     private static string? GetOption(string[] args, string longName, string? shortName = null)
     {
         for (int i = 0; i < args.Length; i++)
@@ -453,8 +656,33 @@ public static class Program
         Console.WriteLine("                 [--min-shade-std 0.008] [--max-untextured-chunks 0.25] [--max-flat-chunks 0.90]");
         Console.WriteLine("      Export per-tile PNG + NumPy v1.0 (.npy) factor packs and preview strips.");
         Console.WriteLine();
+        Console.WriteLine("  export-loose-factors --map-dir <dir> --map <name> --out <dir>");
+        Console.WriteLine("                       [--minimap-dir <dir>] [--include-non-adt | --guide-packs]");
+        Console.WriteLine("                       [--no-require-minimap] [--keep-whiteplates] [--keep-flat]");
+        Console.WriteLine("                       [--min-height-range 1.0] [--skip-existing]");
+        Console.WriteLine("      Export loose WoW map directories (root ADTs, WDL, PM4 MPRR masks, WL* liquid, minimap PNGs)");
+        Console.WriteLine("      into Stage 3C training packs (default) or full-map inference guide packs (--guide-packs).");
+        Console.WriteLine();
         Console.WriteLine("  build-wdl --heights-dir <dir> --out <file.wdl> [--map <name>]");
         Console.WriteLine("            [--file <name> | --pattern <glob>] [--prefer-gt]");
         Console.WriteLine("      Assemble an authentic binary WoW .wdl file from 257x257 float32 .npy heightmaps.");
+        Console.WriteLine();
+        Console.WriteLine("  build-map --pred-dir <dir> --map <name> --out <dir>");
+        Console.WriteLine("            [--base-texture <blp>] [--mccv-source albedo|minimap|none]");
+        Console.WriteLine("            [--mccv-gain 1.0] [--mccv-sharpen 0.35] [--height-scale <f>]");
+        Console.WriteLine("            [--no-wdl] [--height-file <name>]");
+        Console.WriteLine("            [--guide-map-dir <dir>] [--no-preserve-real-adts] [--pred-tiles-only]");
+        Console.WriteLine("            [--detail-weight 1.0] [--steep-boost 0.35] [--guide-report <path>]");
+        Console.WriteLine("            [--donor-manifest <manifest.json>] [--donor-min-score 0.82]");
+        Console.WriteLine("            [--donor-detail-min-score 0.68] [--donor-detail-strength 0.75] [--no-copy-guide-overlays]");
+        Console.WriteLine("      Build an LK v18 loose WoW map folder (<map>.wdt, <map>.wdl, <map>_<x>_<y>.adt) with seamless cross-tile MCCV.");
+        Console.WriteLine("      When --guide-map-dir is set, runs unified continent-wide multigrid Screened Poisson fusion with Real ADT/WDL/WL*/PM4/Donor guides.");
+        Console.WriteLine();
+        Console.WriteLine("  match-donors --map <name> --out <manifest.json>");
+        Console.WriteLine("               [--client-root <dir> ...] [--load-index <idx.json>] [--save-index <idx.json>]");
+        Console.WriteLine("               [--guide-map-dir <dir>] [--pred-dir <dir>] [--minimap-dir <dir>]");
+        Console.WriteLine("               [--donor-maps <list>] [--granularity tile|chunk4|chunk2|both|multi] [--chunk-stride 2|4]");
+        Console.WriteLine("               [--top-k 3] [--min-score 0.72] [--no-d4] [--include-real-adts]");
+        Console.WriteLine("      Match target map tiles, 4x4-chunk, and 2x2-chunk patches against ALL maps in real WoW client MPQs (0.5.3/3.0.1/3.3.5, zero zarr store).");
     }
 }

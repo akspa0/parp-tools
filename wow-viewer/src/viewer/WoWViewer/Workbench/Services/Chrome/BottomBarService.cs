@@ -28,6 +28,7 @@ internal sealed class BottomBarService
     internal bool BottomToggleDoodads { get; set; } = true;
     internal bool BottomToggleWmos { get; set; } = true;
     internal bool BottomToggleTerrain { get; set; } = true;
+    internal bool BottomToggleMccv { get; set; } = true;
     internal bool BottomTogglePm4 { get; set; }
     internal bool BottomToggleTileGrid { get; set; }
     internal bool BottomToggleChunkGrid { get; set; }
@@ -56,12 +57,15 @@ internal sealed class BottomBarService
         {
             terrainManager.TerrainVisible = BottomToggleTerrain;
             ApplyGridToggles(terrainManager.Renderer);
+            ApplyMccvToggle(terrainManager.Renderer);
         }
 
         if (vlmTerrain is not null)
         {
             vlmTerrain.TerrainVisible = BottomToggleTerrain;
             ApplyGridToggles(vlmTerrain.Renderer);
+            if (vlmTerrain.Renderer != terrainManager?.Renderer)
+                ApplyMccvToggle(vlmTerrain.Renderer);
         }
 
         ApplyLiquidState(scene, terrainManager?.LiquidRenderer, vlmTerrain?.LiquidRenderer);
@@ -106,6 +110,7 @@ internal sealed class BottomBarService
         TerrainRenderer? renderer = terrainManager?.Renderer ?? vlmTerrain?.Renderer;
         if (renderer is not null)
         {
+            BottomToggleMccv = renderer.UseMccv;
             BottomToggleAlphaMask = renderer.ShowAlphaMask;
             BottomAlphaMaskChannel = Math.Clamp(renderer.AlphaMaskChannel, 1, TerrainTileMeshBuilder.MaxLayers - 1);
         }
@@ -140,11 +145,11 @@ internal sealed class BottomBarService
             _lastAppliedLayerCount = layerCount;
         }
 
-        string[] toggleLabels = ["Water", "Ocean", "Magma", "Slime", "Doodads", "WMOs", "Terrain", "PM4", "Tile", "Chunk", "Cell", "Mute"];
+        string[] toggleLabels = ["Water", "Ocean", "Magma", "Slime", "Doodads", "WMOs", "Terrain", "MCCV", "PM4", "Tile", "Chunk", "Cell", "Mute"];
         string[] toggleIds =
         [
             "toggle-liquid-water", "toggle-liquid-ocean", "toggle-liquid-magma", "toggle-liquid-slime",
-            "toggle-doodads", "toggle-wmos", "toggle-terrain", "toggle-pm4",
+            "toggle-doodads", "toggle-wmos", "toggle-terrain", "toggle-mccv", "toggle-pm4",
             "toggle-tile-grid", "toggle-chunk-grid", "toggle-cell-grid", "toggle-audio-mute",
         ];
         var items = new List<FooterItemMeasure>(toggleIds.Length + 3);
@@ -179,6 +184,7 @@ internal sealed class BottomBarService
                 "toggle-doodads" => ImGui.Checkbox("Doodads##toggle-doodads", ref val),
                 "toggle-wmos" => ImGui.Checkbox("WMOs##toggle-wmos", ref val),
                 "toggle-terrain" => ImGui.Checkbox("Terrain##toggle-terrain", ref val),
+                "toggle-mccv" => ImGui.Checkbox("MCCV##toggle-mccv", ref val),
                 "toggle-pm4" => ImGui.Checkbox("PM4##toggle-pm4", ref val),
                 "toggle-tile-grid" => ImGui.Checkbox("Tile##toggle-tile-grid", ref val),
                 "toggle-chunk-grid" => ImGui.Checkbox("Chunk##toggle-chunk-grid", ref val),
@@ -237,6 +243,14 @@ internal sealed class BottomBarService
             if (vlmTerrain is not null) vlmTerrain.TerrainVisible = v;
             if (scene is not null) scene.ShowWdlTerrain = v;
         }, "Toggle terrain tiles and WDL far terrain.");
+
+        DrawToggle("toggle-mccv", terrainRenderer?.UseMccv ?? BottomToggleMccv, v =>
+        {
+            BottomToggleMccv = v;
+            ApplyMccvToggle(terrainManager?.Renderer);
+            if (vlmTerrain?.Renderer != terrainManager?.Renderer)
+                ApplyMccvToggle(vlmTerrain?.Renderer);
+        }, "Toggle MCCV terrain vertex colors (artist guide / tint overlay).");
 
         DrawToggle("toggle-pm4", scene?.Pm4Overlay.ShowPm4Overlay ?? BottomTogglePm4, v =>
         {
@@ -347,6 +361,12 @@ internal sealed class BottomBarService
         BottomToggleLiquidOcean &= renderer.ShowOceanLiquid;
         BottomToggleLiquidMagma &= renderer.ShowMagmaLiquid;
         BottomToggleLiquidSlime &= renderer.ShowSlimeLiquid;
+    }
+
+    private void ApplyMccvToggle(TerrainRenderer? renderer)
+    {
+        if (renderer is null) return;
+        renderer.UseMccv = BottomToggleMccv;
     }
 
     private void ApplyGridToggles(TerrainRenderer? renderer)

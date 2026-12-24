@@ -163,6 +163,7 @@ internal sealed class ViewerSettingsService
             bottomBar.BottomToggleDoodads = settings.BottomToggleDoodads;
             bottomBar.BottomToggleWmos = settings.BottomToggleWmos;
             bottomBar.BottomToggleTerrain = settings.BottomToggleTerrain;
+            bottomBar.BottomToggleMccv = settings.BottomToggleMccv;
             bottomBar.BottomTogglePm4 = settings.BottomTogglePm4;
             // Legacy single Grid toggle: a saved value applied to all three overlays.
             bottomBar.BottomToggleTileGrid = settings.BottomToggleTileGrid && settings.BottomToggleGrid;
@@ -428,6 +429,7 @@ internal sealed class ViewerSettingsService
                 BottomToggleDoodads = _host.UiManager.BottomBar.BottomToggleDoodads,
                 BottomToggleWmos = _host.UiManager.BottomBar.BottomToggleWmos,
                 BottomToggleTerrain = _host.UiManager.BottomBar.BottomToggleTerrain,
+                BottomToggleMccv = _host.UiManager.BottomBar.BottomToggleMccv,
                 BottomTogglePm4 = _host.UiManager.BottomBar.BottomTogglePm4,
                 BottomToggleGrid = _host.UiManager.BottomBar.BottomToggleTileGrid
                     || _host.UiManager.BottomBar.BottomToggleChunkGrid
@@ -612,6 +614,7 @@ internal sealed class ViewerSettingsService
         public bool BottomToggleDoodads { get; set; } = true;
         public bool BottomToggleWmos { get; set; } = true;
         public bool BottomToggleTerrain { get; set; } = true;
+        public bool BottomToggleMccv { get; set; } = true;
         public bool BottomTogglePm4 { get; set; }
         public bool BottomToggleGrid { get; set; }
         public bool BottomToggleTileGrid { get; set; }

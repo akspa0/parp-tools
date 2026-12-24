@@ -1,0 +1,808 @@
+"""Seamless 8-neighbor halo inference CLI for Stage 3C TerrainRefinerUNet (drop-in for C# build-map)."""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import json
+import os
+import re
+import sys
+from collections.abc import Sequence
+from contextlib import nullcontext
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+from PIL import Image
+
+_SRC_DIR = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
+
+from minimap_lab.checkpoint import atomic_json_save, resolve_amp, resolve_device  # noqa: E402
+from minimap_lab.dataset import TILE_SIZE  # noqa: E402
+from minimap_lab.height_recovery import (  # noqa: E402
+    WOW_TILE_SIZE_YARDS,
+    evaluate_height_recovery,
+    extract_wdl_grids,
+    feather_tile_seams,
+    save_height_preview,
+    stitch_tile_heights,
+)
+from minimap_lab.model import IntrinsicDecompConfig, IntrinsicDecompUNet  # noqa: E402
+from minimap_lab.stage3c.dataset import (  # noqa: E402
+    compute_central_diff_normals_257,
+    compute_height_gradients_2d,
+    resample_257_to_256_align_corners,
+    smooth_wdl_grid,
+)
+from minimap_lab.stage3c.model import (  # noqa: E402
+    TerrainRefinerConfig,
+    TerrainRefinerUNet,
+    assemble_height_257,
+)
+
+_COORD_RE = re.compile(r"(\d+)_(\d+)$")
+_MINIMAP_NAMED_RE = re.compile(r"^(?P<map>.+)_(?P<x>\d{1,2})_(?P<y>\d{1,2})\.png$", re.IGNORECASE)
+_MINIMAP_BARE_RE = re.compile(r"^(?P<x>\d{1,2})_(?P<y>\d{1,2})\.png$", re.IGNORECASE)
+_WDL_GRAD_CLAMP = 4.0
+_HEIGHT_NORM_CLAMP = 10.0
+
+
+@dataclass(frozen=True)
+class GuidePackTile:
+    """Single tile discovered from a C# export-loose-factors guide pack or minimap directory."""
+
+    tile_id: str
+    map_name: str
+    tile_x: int
+    tile_y: int
+    tile_dir: Path
+    input_path: Path
+    wdl_path: Path | None = None
+    mprr_masks_path: Path | None = None
+    wl_height_path: Path | None = None
+    donor_height_path: Path | None = None
+    donor_mask_path: Path | None = None
+    gt_height_path: Path | None = None
+    albedo_path: Path | None = None
+
+
+def _parse_map_and_coords(meta: dict[str, Any], tile_dir: Path) -> tuple[str, int, int]:
+    map_name = meta.get("map")
+    tile_x = meta.get("tile_x")
+    tile_y = meta.get("tile_y")
+    if (
+        isinstance(map_name, str)
+        and map_name.strip()
+        and isinstance(tile_x, int)
+        and isinstance(tile_y, int)
+    ):
+        return map_name.strip(), int(tile_x), int(tile_y)
+
+    match = _COORD_RE.search(tile_dir.name)
+    if match:
+        fallback_map = (
+            map_name.strip()
+            if isinstance(map_name, str) and map_name.strip()
+            else tile_dir.parent.name
+        )
+        return fallback_map or "unknown", int(match.group(1)), int(match.group(2))
+    return tile_dir.parent.name or "unknown", 0, 0
+
+
+def discover_guide_pack_tiles(
+    guide_pack_dir: str | Path,
+    map_name_override: str | None = None,
+) -> list[GuidePackTile]:
+    """Discover tiles under a C# `export-loose-factors` or factor-pack directory."""
+    root = Path(guide_pack_dir)
+    if not root.exists():
+        raise FileNotFoundError(f"Guide pack directory does not exist: {root}")
+
+    filter_map = map_name_override.strip().lower() if map_name_override and map_name_override.strip() else None
+    tiles: list[GuidePackTile] = []
+    seen_dirs: set[Path] = set()
+
+    for meta_path in sorted(root.rglob("meta.json")):
+        tile_dir = meta_path.parent
+        resolved = tile_dir.resolve()
+        if resolved in seen_dirs:
+            continue
+
+        real_path = tile_dir / "i_real.png"
+        clean_path = tile_dir / "i_clean.png"
+        input_path = real_path if real_path.is_file() else (clean_path if clean_path.is_file() else None)
+        if input_path is None:
+            continue
+
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(meta, dict):
+            continue
+
+        parsed_map, tx, ty = _parse_map_and_coords(meta, tile_dir)
+        if filter_map is not None and parsed_map.lower() != filter_map:
+            continue
+
+        seen_dirs.add(resolved)
+
+        def _opt(name: str, td: Path = tile_dir) -> Path | None:
+            p = td / name
+            return p if p.is_file() else None
+
+        tiles.append(
+            GuidePackTile(
+                tile_id=f"{parsed_map}/{tx}_{ty}",
+                map_name=parsed_map,
+                tile_x=tx,
+                tile_y=ty,
+                tile_dir=tile_dir,
+                input_path=input_path,
+                wdl_path=_opt("h_wdl_257.npy"),
+                mprr_masks_path=_opt("mprr_masks_256.npy"),
+                wl_height_path=_opt("wl_height_256.npy"),
+                donor_height_path=_opt("donor_height_257.npy"),
+                donor_mask_path=_opt("donor_mask_256.npy"),
+                gt_height_path=_opt("h_mcvt.npy"),
+                albedo_path=_opt("a_albedo.png"),
+            )
+        )
+
+    tiles.sort(key=lambda t: (t.map_name, t.tile_x, t.tile_y, t.tile_dir.as_posix()))
+    return tiles
+
+
+def discover_loose_minimap_tiles(
+    minimap_dir: str | Path,
+    map_name: str | None = None,
+) -> list[GuidePackTile]:
+    """Discover loose minimap PNGs (`<map>_<x>_<y>.png` or `<x>_<y>.png`)."""
+    root = Path(minimap_dir)
+    if not root.is_dir():
+        raise FileNotFoundError(f"Minimap directory does not exist: {root}")
+
+    filter_map = map_name.strip() if isinstance(map_name, str) and map_name.strip() else None
+    filter_lower = filter_map.lower() if filter_map is not None else None
+    tiles: list[GuidePackTile] = []
+    seen_keys: set[tuple[str, int, int]] = set()
+
+    for path in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+        if not path.is_file():
+            continue
+        bare = _MINIMAP_BARE_RE.match(path.name)
+        named = None if bare is not None else _MINIMAP_NAMED_RE.match(path.name)
+        if bare is not None:
+            parsed_map = filter_map if filter_map is not None else (root.name or "unknown")
+            tx, ty = int(bare.group("x")), int(bare.group("y"))
+        elif named is not None:
+            parsed_map = named.group("map").strip()
+            if not parsed_map:
+                continue
+            if filter_lower is not None:
+                if parsed_map.lower() != filter_lower:
+                    continue
+                assert filter_map is not None
+                parsed_map = filter_map
+            tx, ty = int(named.group("x")), int(named.group("y"))
+        else:
+            continue
+
+        if not (0 <= tx <= 63 and 0 <= ty <= 63):
+            continue
+        key = (parsed_map.lower(), tx, ty)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+
+        tiles.append(
+            GuidePackTile(
+                tile_id=f"{parsed_map}/{tx}_{ty}",
+                map_name=parsed_map,
+                tile_x=tx,
+                tile_y=ty,
+                tile_dir=root,
+                input_path=path,
+            )
+        )
+
+    tiles.sort(key=lambda t: (t.map_name, t.tile_x, t.tile_y))
+    return tiles
+
+
+@functools.lru_cache(maxsize=256)
+def _load_rgb_cached(path_str: str) -> np.ndarray:
+    with Image.open(path_str) as img:
+        rgb = img.convert("RGB")
+        if rgb.size != (TILE_SIZE, TILE_SIZE):
+            rgb = rgb.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.BILINEAR)
+        return np.asarray(rgb, dtype=np.float32) / 255.0
+
+
+@functools.lru_cache(maxsize=256)
+def _load_wdl_256_cached(path_str: str) -> np.ndarray:
+    raw = np.load(path_str).astype(np.float32, copy=False)
+    clean = np.nan_to_num(raw, nan=0.0, posinf=0.0, neginf=0.0)
+    if clean.shape == (257, 257):
+        return resample_257_to_256_align_corners(smooth_wdl_grid(clean, passes=2))
+    if clean.shape == (TILE_SIZE, TILE_SIZE):
+        return smooth_wdl_grid(clean, passes=2)
+    raise ValueError(f"Unsupported WDL grid shape {clean.shape} in {path_str}")
+
+
+@functools.lru_cache(maxsize=256)
+def _load_mprr_4ch_cached(mprr_str: str | None, wl_str: str | None) -> np.ndarray:
+    masks = np.zeros((4, TILE_SIZE, TILE_SIZE), dtype=np.float32)
+    if mprr_str is not None:
+        raw = np.nan_to_num(np.load(mprr_str).astype(np.float32, copy=False), nan=0.0, posinf=1.0, neginf=0.0)
+        if raw.ndim == 3 and raw.shape == (TILE_SIZE, TILE_SIZE, 4):
+            masks = np.ascontiguousarray(raw.transpose(2, 0, 1))
+        elif raw.ndim == 3 and raw.shape == (4, TILE_SIZE, TILE_SIZE):
+            masks = np.ascontiguousarray(raw)
+        masks = np.clip(masks, 0.0, 1.0)
+    if wl_str is not None:
+        wl = np.load(wl_str).astype(np.float32, copy=False)
+        if wl.shape == (TILE_SIZE, TILE_SIZE):
+            wl_valid = np.isfinite(wl) & (np.abs(wl) > 1e-4)
+            masks[2] = np.maximum(masks[2], wl_valid.astype(np.float32))
+    return masks
+
+
+@functools.lru_cache(maxsize=128)
+def _load_donor_cached(dh_str: str, dm_str: str) -> tuple[np.ndarray, np.ndarray]:
+    dh = np.nan_to_num(np.load(dh_str).astype(np.float32, copy=False), nan=0.0)
+    dm = np.clip(np.nan_to_num(np.load(dm_str).astype(np.float32, copy=False), nan=0.0), 0.0, 1.0)
+    dh_256 = resample_257_to_256_align_corners(dh) if dh.shape == (257, 257) else dh[:TILE_SIZE, :TILE_SIZE]
+    return dh_256, dm[:TILE_SIZE, :TILE_SIZE]
+
+
+def assemble_halo_13ch(
+    tile: GuidePackTile,
+    neighbor_lookup: dict[tuple[str, int, int], GuidePackTile],
+    halo: int,
+    height_norm_yards: float,
+) -> tuple[np.ndarray, float, bool]:
+    """Assemble seamless `(13, 256 + 2*halo, 256 + 2*halo)` multi-signal tensor with real 8-neighbor context."""
+    h_sz = TILE_SIZE
+    w_sz = TILE_SIZE
+    out_h = h_sz + 2 * halo
+    out_w = w_sz + 2 * halo
+
+    center_rgb = _load_rgb_cached(str(tile.input_path))
+    has_wdl = tile.wdl_path is not None
+    if has_wdl:
+        assert tile.wdl_path is not None
+        center_wdl = _load_wdl_256_cached(str(tile.wdl_path))
+        z_ref = float(np.mean(center_wdl))
+        center_wdl_rel = center_wdl - z_ref
+    else:
+        z_ref = 0.0
+        center_wdl_rel = np.zeros((h_sz, w_sz), dtype=np.float32)
+
+    center_mprr = _load_mprr_4ch_cached(
+        str(tile.mprr_masks_path) if tile.mprr_masks_path is not None else None,
+        str(tile.wl_height_path) if tile.wl_height_path is not None else None,
+    )
+
+    if tile.donor_height_path is not None and tile.donor_mask_path is not None:
+        center_dh, center_dm = _load_donor_cached(str(tile.donor_height_path), str(tile.donor_mask_path))
+        center_dh_rel = (center_dh - z_ref) * center_dm
+    else:
+        center_dh_rel = np.zeros((h_sz, w_sz), dtype=np.float32)
+        center_dm = np.zeros((h_sz, w_sz), dtype=np.float32)
+
+    if halo == 0:
+        rgb_canvas = center_rgb.transpose(2, 0, 1)
+        wdl_canvas = center_wdl_rel
+        wdl_mask_canvas = np.full((h_sz, w_sz), 1.0 if has_wdl else 0.0, dtype=np.float32)
+        mprr_canvas = center_mprr
+        dh_canvas = center_dh_rel
+        dm_canvas = center_dm
+    else:
+        rgb_pad = np.pad(center_rgb, ((halo, halo), (halo, halo), (0, 0)), mode="reflect")
+        wdl_canvas = np.pad(center_wdl_rel, ((halo, halo), (halo, halo)), mode="edge")
+        wdl_mask_canvas = np.full((out_h, out_w), 1.0 if has_wdl else 0.0, dtype=np.float32)
+        mprr_canvas = np.pad(center_mprr, ((0, 0), (halo, halo), (halo, halo)), mode="reflect")
+        dh_canvas = np.pad(center_dh_rel, ((halo, halo), (halo, halo)), mode="constant", constant_values=0.0)
+        dm_canvas = np.pad(center_dm, ((halo, halo), (halo, halo)), mode="constant", constant_values=0.0)
+
+        row_slices = {
+            -1: (slice(h_sz - halo, h_sz), slice(0, halo)),
+            0: (slice(0, h_sz), slice(halo, halo + h_sz)),
+            1: (slice(0, halo), slice(halo + h_sz, out_h)),
+        }
+        col_slices = {
+            -1: (slice(w_sz - halo, w_sz), slice(0, halo)),
+            0: (slice(0, w_sz), slice(halo, halo + w_sz)),
+            1: (slice(0, halo), slice(halo + w_sz, out_w)),
+        }
+        map_key = tile.map_name.lower()
+
+        for dy in (-1, 0, 1):
+            src_r, dst_r = row_slices[dy]
+            for dx in (-1, 0, 1):
+                if dx == 0 and dy == 0:
+                    continue
+                nbr = neighbor_lookup.get((map_key, tile.tile_x + dx, tile.tile_y + dy))
+                if nbr is None:
+                    continue
+                src_c, dst_c = col_slices[dx]
+                nbr_rgb = _load_rgb_cached(str(nbr.input_path))
+                rgb_pad[dst_r, dst_c, :] = nbr_rgb[src_r, src_c, :]
+
+                if has_wdl and nbr.wdl_path is not None:
+                    nbr_wdl = _load_wdl_256_cached(str(nbr.wdl_path)) - z_ref
+                    wdl_canvas[dst_r, dst_c] = nbr_wdl[src_r, src_c]
+                    wdl_mask_canvas[dst_r, dst_c] = 1.0
+
+                nbr_mprr = _load_mprr_4ch_cached(
+                    str(nbr.mprr_masks_path) if nbr.mprr_masks_path is not None else None,
+                    str(nbr.wl_height_path) if nbr.wl_height_path is not None else None,
+                )
+                mprr_canvas[:, dst_r, dst_c] = nbr_mprr[:, src_r, src_c]
+
+                if nbr.donor_height_path is not None and nbr.donor_mask_path is not None:
+                    nbr_dh, nbr_dm = _load_donor_cached(
+                        str(nbr.donor_height_path), str(nbr.donor_mask_path)
+                    )
+                    dh_canvas[dst_r, dst_c] = (nbr_dh[src_r, src_c] - z_ref) * nbr_dm[src_r, src_c]
+                    dm_canvas[dst_r, dst_c] = nbr_dm[src_r, src_c]
+
+        rgb_canvas = rgb_pad.transpose(2, 0, 1)
+
+    if has_wdl:
+        pixel_ds = WOW_TILE_SIZE_YARDS / float(TILE_SIZE - 1)
+        wdl_grad_r, wdl_grad_c = compute_height_gradients_2d(wdl_canvas, pixel_spacing_yards=pixel_ds)
+        wdl_grad_r = np.clip(wdl_grad_r, -_WDL_GRAD_CLAMP, _WDL_GRAD_CLAMP) * wdl_mask_canvas
+        wdl_grad_c = np.clip(wdl_grad_c, -_WDL_GRAD_CLAMP, _WDL_GRAD_CLAMP) * wdl_mask_canvas
+        wdl_norm = (
+            np.clip(wdl_canvas / float(height_norm_yards), -_HEIGHT_NORM_CLAMP, _HEIGHT_NORM_CLAMP)
+            * wdl_mask_canvas
+        )
+    else:
+        wdl_norm = np.zeros((out_h, out_w), dtype=np.float32)
+        wdl_grad_r = np.zeros((out_h, out_w), dtype=np.float32)
+        wdl_grad_c = np.zeros((out_h, out_w), dtype=np.float32)
+
+    donor_norm = (
+        np.clip(dh_canvas / float(height_norm_yards), -_HEIGHT_NORM_CLAMP, _HEIGHT_NORM_CLAMP)
+        * dm_canvas
+    )
+
+    tensor_13 = np.concatenate(
+        [
+            rgb_canvas,
+            wdl_norm[None, :, :],
+            wdl_grad_r[None, :, :],
+            wdl_grad_c[None, :, :],
+            wdl_mask_canvas[None, :, :],
+            mprr_canvas,
+            donor_norm[None, :, :],
+            dm_canvas[None, :, :],
+        ],
+        axis=0,
+    ).astype(np.float32, copy=False)
+    return tensor_13, z_ref, has_wdl
+
+
+def _atomic_npy_save(arr: np.ndarray, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp.npy")
+    np.save(tmp, arr)
+    os.replace(tmp, path)
+
+
+def _atomic_png_save(img: Image.Image, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    img.save(tmp, format="PNG")
+    os.replace(tmp, path)
+
+
+def _rgb_float_to_pil(rgb_hw3: np.ndarray) -> Image.Image:
+    clean = np.nan_to_num(rgb_hw3.astype(np.float32, copy=False), nan=0.0, posinf=1.0, neginf=0.0)
+    u8 = np.clip(clean * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
+    img = Image.fromarray(u8, mode="RGB")
+    if img.size != (TILE_SIZE, TILE_SIZE):
+        img = img.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.BILINEAR)
+    return img
+
+
+def _load_stage3c_model(
+    ckpt_path: Path,
+    device: torch.device,
+) -> tuple[TerrainRefinerUNet, TerrainRefinerConfig, dict[str, Any]]:
+    if not ckpt_path.is_file():
+        raise FileNotFoundError(f"Stage 3C checkpoint not found: {ckpt_path}")
+    ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+    cfg_dict = ckpt.get("config") or {}
+    model_cfg = TerrainRefinerConfig(
+        in_channels=int(cfg_dict.get("in_channels", 13)),
+        base_channels=int(cfg_dict.get("base_channels", 48)),
+        levels=int(cfg_dict.get("levels", 4)),
+        height_norm_yards=float(cfg_dict.get("height_norm_yards", 100.0)),
+        max_inner_dev_yards=float(cfg_dict.get("max_inner_dev_yards", 6.0)),
+    )
+    model = TerrainRefinerUNet(model_cfg).to(device)
+    state = ckpt.get("ema_state") or ckpt["model_state"]
+    model.load_state_dict(state)
+    model.eval()
+    return model, model_cfg, ckpt
+
+
+def _load_optional_stage2(
+    stage2_ckpt: str | Path | None,
+    device: torch.device,
+) -> IntrinsicDecompUNet | None:
+    if stage2_ckpt is None:
+        return None
+    path = Path(stage2_ckpt)
+    if not path.is_file():
+        raise FileNotFoundError(f"Stage 2 checkpoint not found: {path}")
+    ckpt = torch.load(path, map_location=device, weights_only=False)
+    cfg_dict = ckpt.get("config") or {}
+    s2_cfg = IntrinsicDecompConfig(
+        in_channels=int(cfg_dict.get("in_channels", 3)),
+        base_channels=int(cfg_dict.get("base_channels", 48)),
+        levels=int(cfg_dict.get("levels", 4)),
+    )
+    model = IntrinsicDecompUNet(s2_cfg).to(device)
+    state = ckpt.get("ema_state") or ckpt["model_state"]
+    model.load_state_dict(state)
+    model.eval()
+    return model
+
+
+def _find_reusable_albedo(albedo_dir: Path | None, tile: GuidePackTile) -> Path | None:
+    if albedo_dir is None:
+        return None
+    candidates = (
+        albedo_dir / tile.map_name / f"{tile.tile_x:02d}_{tile.tile_y:02d}" / "a_albedo_pred.png",
+        albedo_dir / tile.map_name / f"{tile.tile_x}_{tile.tile_y}" / "a_albedo_pred.png",
+        albedo_dir / f"{tile.tile_x:02d}_{tile.tile_y:02d}" / "a_albedo_pred.png",
+    )
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def run_stage3c_inference(
+    ckpt_path: str | Path,
+    out_dir: str | Path,
+    guide_pack_dir: str | Path | None = None,
+    minimap_dir: str | Path | None = None,
+    map_name: str | None = None,
+    halo: int = 64,
+    batch_size: int = 4,
+    device: str = "auto",
+    amp_mode: str = "auto",
+    no_amp: bool = False,
+    stage2_ckpt: str | Path | None = None,
+    albedo_dir: str | Path | None = None,
+    stitch: bool = False,
+    seam_feather: bool = True,
+    seam_blend_width: int = 8,
+    limit: int | None = None,
+    preview_limit: int = 0,
+) -> dict[str, Any]:
+    """Run Stage 3C seamless halo inference and write drop-in prediction packs for C# build-map."""
+    if (guide_pack_dir is None) == (minimap_dir is None):
+        raise ValueError("Specify exactly one of --guide-pack-dir or --minimap-dir.")
+    if halo < 0 or halo > 128 or (halo % 16) != 0:
+        raise ValueError(f"halo must be a multiple of 16 in [0, 128], got {halo}.")
+    if batch_size < 1:
+        raise ValueError(f"batch_size must be >= 1, got {batch_size}.")
+
+    exec_device = resolve_device(device)
+    amp_dtype, _ = resolve_amp(exec_device, no_amp=no_amp, amp_mode=amp_mode)
+    model, model_cfg, _ = _load_stage3c_model(Path(ckpt_path), exec_device)
+    stage2_model = _load_optional_stage2(stage2_ckpt, exec_device)
+    albedo_root = Path(albedo_dir) if albedo_dir is not None else None
+
+    if guide_pack_dir is not None:
+        all_tiles = discover_guide_pack_tiles(guide_pack_dir, map_name_override=map_name)
+    else:
+        assert minimap_dir is not None
+        all_tiles = discover_loose_minimap_tiles(minimap_dir, map_name=map_name)
+
+    if not all_tiles:
+        raise RuntimeError("No input tiles discovered for Stage 3C inference.")
+
+    selected = all_tiles[:limit] if (limit is not None and limit > 0) else list(all_tiles)
+    neighbor_lookup: dict[tuple[str, int, int], GuidePackTile] = {
+        (t.map_name.lower(), t.tile_x, t.tile_y): t for t in all_tiles
+    }
+
+    dest_root = Path(out_dir)
+    dest_root.mkdir(parents=True, exist_ok=True)
+    print(
+        f"[stage3c-infer] Tiles={len(selected)} | halo={halo}px | stitch={stitch} | "
+        f"device={exec_device} | amp={amp_dtype}"
+    )
+
+    heights_257_list: list[np.ndarray] = []
+    anchored_flags: list[bool] = []
+    albedo_images: list[Image.Image] = []
+    rgb_cache_for_preview: list[np.ndarray] = []
+
+    with torch.no_grad():
+        for start in range(0, len(selected), batch_size):
+            chunk = selected[start : start + batch_size]
+            batch_inputs: list[np.ndarray] = []
+            batch_zrefs: list[float] = []
+            batch_has_wdl: list[bool] = []
+
+            for tile in chunk:
+                inp_13, z_ref, has_wdl = assemble_halo_13ch(
+                    tile, neighbor_lookup, halo=halo, height_norm_yards=model_cfg.height_norm_yards
+                )
+                batch_inputs.append(inp_13)
+                batch_zrefs.append(z_ref)
+                batch_has_wdl.append(has_wdl)
+
+            batch_t = torch.from_numpy(np.ascontiguousarray(np.stack(batch_inputs, axis=0))).to(
+                exec_device
+            )
+            ctx = (
+                torch.amp.autocast(device_type=exec_device.type, dtype=amp_dtype)
+                if amp_dtype is not None
+                else nullcontext()
+            )
+            with ctx:
+                preds = model(batch_t)
+
+            outer_t = preds["outer_129"].float()
+            inner_t = preds["inner_dev_128"].float()
+            if halo > 0:
+                o0 = halo // 2
+                outer_t = outer_t[:, :, o0 : o0 + 129, o0 : o0 + 129]
+                inner_t = inner_t[:, :, o0 : o0 + 128, o0 : o0 + 128]
+
+            dense_t = assemble_height_257(outer_t, inner_t).cpu().numpy()
+
+            stage2_albedos: np.ndarray | None = None
+            if stage2_model is not None:
+                rgb_t = batch_t[:, :3, :, :]
+                with ctx:
+                    s2_out = stage2_model(rgb_t)
+                alb_t = s2_out["albedo"].float()
+                if halo > 0:
+                    alb_t = alb_t[:, :, halo : halo + TILE_SIZE, halo : halo + TILE_SIZE]
+                stage2_albedos = alb_t.cpu().numpy()
+
+            for local_idx, tile in enumerate(chunk):
+                h_257 = (dense_t[local_idx, 0] + batch_zrefs[local_idx]).astype(np.float32)
+                heights_257_list.append(h_257)
+                anchored_flags.append(batch_has_wdl[local_idx])
+
+                center_rgb = _load_rgb_cached(str(tile.input_path))
+                rgb_cache_for_preview.append(center_rgb)
+
+                reuse_path = _find_reusable_albedo(albedo_root, tile)
+                if reuse_path is not None:
+                    with Image.open(reuse_path) as img:
+                        alb_img = img.convert("RGB")
+                        if alb_img.size != (TILE_SIZE, TILE_SIZE):
+                            alb_img = alb_img.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.BILINEAR)
+                        albedo_images.append(alb_img)
+                elif stage2_albedos is not None:
+                    albedo_images.append(_rgb_float_to_pil(stage2_albedos[local_idx].transpose(1, 2, 0)))
+                elif tile.albedo_path is not None:
+                    with Image.open(tile.albedo_path) as img:
+                        alb_img = img.convert("RGB")
+                        if alb_img.size != (TILE_SIZE, TILE_SIZE):
+                            alb_img = alb_img.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.BILINEAR)
+                        albedo_images.append(alb_img)
+                else:
+                    albedo_images.append(_rgb_float_to_pil(center_rgb))
+
+    # Optional multi-tile stitching + seam feathering per map
+    if stitch:
+        by_map: dict[str, dict[tuple[int, int], int]] = {}
+        for idx, tile in enumerate(selected):
+            by_map.setdefault(tile.map_name, {})[(tile.tile_x, tile.tile_y)] = idx
+
+        for coord_to_idx in by_map.values():
+            map_heights = {c: heights_257_list[i] for c, i in coord_to_idx.items()}
+            anchors = {c: 0.0 for c, i in coord_to_idx.items() if anchored_flags[i]}
+            stitched = stitch_tile_heights(map_heights, anchor_offsets=anchors or None)
+            if seam_feather:
+                stitched = feather_tile_seams(stitched, blend_width=seam_blend_width)
+            for coord, i in coord_to_idx.items():
+                heights_257_list[i] = stitched[coord]
+
+    per_tile_records: list[dict[str, Any]] = []
+    gt_metrics_list: list[dict[str, float]] = []
+
+    for idx, tile in enumerate(selected):
+        tile_out = dest_root / tile.map_name / f"{tile.tile_x:02d}_{tile.tile_y:02d}"
+        tile_out.mkdir(parents=True, exist_ok=True)
+
+        h_257 = heights_257_list[idx]
+        n_257 = compute_central_diff_normals_257(h_257)
+        outer_17, inner_16 = extract_wdl_grids(h_257)
+
+        _atomic_npy_save(h_257.astype("<f4", copy=False), tile_out / "h_mcvt_pred.npy")
+        _atomic_npy_save(n_257.astype("<f4", copy=False), tile_out / "n_mcnr_pred.npy")
+        _atomic_npy_save(outer_17.astype("<i2", copy=False), tile_out / "wdl_outer_17.npy")
+        _atomic_npy_save(inner_16.astype("<i2", copy=False), tile_out / "wdl_inner_16.npy")
+        _atomic_png_save(albedo_images[idx], tile_out / "a_albedo_pred.png")
+        _atomic_png_save(_rgb_float_to_pil(rgb_cache_for_preview[idx]), tile_out / "i_input.png")
+
+        atomic_json_save(
+            {
+                "map": tile.map_name,
+                "tile_x": tile.tile_x,
+                "tile_y": tile.tile_y,
+                "stage": "stage3c",
+                "halo_px": halo,
+                "has_wdl": anchored_flags[idx],
+                "source_input": str(tile.input_path),
+            },
+            tile_out / "meta.json",
+        )
+
+        tile_metrics: dict[str, float] | None = None
+        gt_height: np.ndarray | None = None
+        if tile.gt_height_path is not None and tile.gt_height_path.is_file():
+            loaded_gt = np.load(tile.gt_height_path).astype(np.float32, copy=False)
+            if loaded_gt.shape == (257, 257):
+                gt_height = loaded_gt
+                tile_metrics = evaluate_height_recovery(h_257, gt_height)
+                gt_metrics_list.append(tile_metrics)
+
+        if preview_limit > 0 and idx < preview_limit:
+            save_height_preview(
+                input_rgb_hw3=rgb_cache_for_preview[idx],
+                gt_height_257=gt_height,
+                pred_height_257=h_257,
+                out_path=tile_out / "height_preview.png",
+            )
+
+        per_tile_records.append(
+            {
+                "tile_id": tile.tile_id,
+                "map": tile.map_name,
+                "tile_x": tile.tile_x,
+                "tile_y": tile.tile_y,
+                "output_dir": str(tile_out),
+                "has_wdl": anchored_flags[idx],
+                "metrics": tile_metrics,
+            }
+        )
+
+    agg: dict[str, float] = {}
+    if gt_metrics_list:
+        for key in ("height_corr", "height_mae_yd", "height_rmse_yd", "scale_ratio"):
+            vals = [float(m[key]) for m in gt_metrics_list if key in m and np.isfinite(m[key])]
+            if vals:
+                agg[f"mean_{key}"] = float(np.mean(vals))
+                agg[f"median_{key}"] = float(np.median(vals))
+
+    summary: dict[str, Any] = {
+        "ckpt": str(ckpt_path),
+        "guide_pack_dir": str(guide_pack_dir) if guide_pack_dir is not None else None,
+        "minimap_dir": str(minimap_dir) if minimap_dir is not None else None,
+        "halo_px": halo,
+        "stitched": bool(stitch),
+        "seam_feathered": bool(stitch and seam_feather),
+        "tile_count": len(selected),
+        "gt_tile_count": len(gt_metrics_list),
+        "aggregate_metrics": agg,
+        "tiles": per_tile_records,
+    }
+    summary_path = dest_root / "stage3c_infer_summary.json"
+    atomic_json_save(summary, summary_path)
+    print(f"[stage3c-infer] Wrote {len(selected)} tile(s) -> {summary_path}")
+    return summary
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="minimap_lab_stage3c_infer",
+        description=(
+            "Run seamless halo inference with a trained Stage 3C TerrainRefinerUNet checkpoint "
+            "over a C# export-loose-factors guide pack or minimap directory."
+        ),
+    )
+    parser.add_argument("--ckpt", type=str, required=True, help="Path to Stage 3C checkpoint (.pt).")
+    parser.add_argument("--out", type=str, required=True, help="Output prediction directory.")
+    parser.add_argument(
+        "--guide-pack-dir",
+        type=str,
+        default=None,
+        help="Directory containing guide-pack tile folders (i_real.png, h_wdl_257.npy, mprr_masks_256.npy, meta.json).",
+    )
+    parser.add_argument(
+        "--minimap-dir",
+        type=str,
+        default=None,
+        help="Flat directory of loose minimap PNG tiles (<map>_<x>_<y>.png or <x>_<y>.png).",
+    )
+    parser.add_argument("--map-name", type=str, default=None, help="Optional map name filter/override.")
+    parser.add_argument(
+        "--halo",
+        type=int,
+        default=64,
+        help="8-neighbor overlap halo in pixels (multiple of 16 in [0, 128], default: 64).",
+    )
+    parser.add_argument("--batch-size", type=int, default=4, help="Inference batch size (default: 4).")
+    parser.add_argument(
+        "--device",
+        choices=("auto", "cuda", "cpu"),
+        default="auto",
+        help="Execution device.",
+    )
+    parser.add_argument(
+        "--amp",
+        choices=("auto", "fp16", "bf16", "none"),
+        default="auto",
+        help="Mixed precision mode on CUDA.",
+    )
+    parser.add_argument("--no-amp", action="store_true", help="Disable AMP on CUDA.")
+    parser.add_argument(
+        "--stage2-ckpt",
+        type=str,
+        default=None,
+        help="Optional Stage 2 IntrinsicDecompUNet checkpoint to emit crisp a_albedo_pred.png.",
+    )
+    parser.add_argument(
+        "--albedo-dir",
+        type=str,
+        default=None,
+        help="Optional directory of existing Stage 2 predictions (e.g. dev-pred-v1) to reuse a_albedo_pred.png.",
+    )
+    parser.add_argument(
+        "--stitch",
+        action="store_true",
+        help="Apply multi-tile height stitching and smooth seam feathering across adjacent tiles.",
+    )
+    parser.add_argument(
+        "--no-seam-feather",
+        action="store_true",
+        help="Disable smooth cosine seam feathering when --stitch is enabled.",
+    )
+    parser.add_argument(
+        "--seam-blend-width",
+        type=int,
+        default=8,
+        help="Seam feather blend width in vertices when --stitch is active (default: 8).",
+    )
+    parser.add_argument("--limit", type=int, default=None, help="Optional max tile count.")
+    parser.add_argument("--preview-limit", type=int, default=0, help="Write height_preview.png for first N tiles.")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    run_stage3c_inference(
+        ckpt_path=args.ckpt,
+        out_dir=args.out,
+        guide_pack_dir=args.guide_pack_dir,
+        minimap_dir=args.minimap_dir,
+        map_name=args.map_name,
+        halo=args.halo,
+        batch_size=args.batch_size,
+        device=args.device,
+        amp_mode=args.amp,
+        no_amp=args.no_amp,
+        stage2_ckpt=args.stage2_ckpt,
+        albedo_dir=args.albedo_dir,
+        stitch=args.stitch,
+        seam_feather=not args.no_seam_feather,
+        seam_blend_width=args.seam_blend_width,
+        limit=args.limit,
+        preview_limit=args.preview_limit,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
