@@ -824,20 +824,27 @@ public static class Pm4ModelMatcherCommand
         // 3. Final +-1.5 deg micro refinement at 0.75 deg step.
         RefineYawWindow(pPts, qPts, pointCount, bestYawDeg, 1.5f, 0.75f, ref bestYawDeg, ref bestChamfer);
 
-        bestYawDeg = NormalizeAngle360(bestYawDeg);
-        float bestYawRad = bestYawDeg * (MathF.PI / 180f);
+        // bestWorldYawDeg is the total XY rotation in ADT placement space:
+        //   v_world.XY = RotateZ(v_local, bestWorldYawRad).XY + Position.XY
+        // Per WorldPlacementTransform.Build (CreateRotationZ(PI) * CreateRotationZ(modfYaw))
+        // and Titi's bit-exact PM4.md placement law (msvt = RotateZ(v_local, modfYaw) + rawPos,
+        // world = MapOrigin - msvt = Position - RotateZ(v_local, modfYaw) = Position + RotateZ(v_local, modfYaw + PI)),
+        // the MODF Euler yaw (Rotation.Z / MODF+0x18) is shifted by exactly 180 deg from world yaw.
+        float bestWorldYawDeg = NormalizeAngle360(bestYawDeg);
+        float bestWorldYawRad = bestWorldYawDeg * (MathF.PI / 180f);
+        float solvedModfYawDeg = NormalizeAngle360(bestWorldYawDeg + 180f);
 
         float chamferScore = MathF.Exp(-3.5f * bestChamfer / hullDiag);
         float combinedScore = (0.65f * chamferScore) + (0.20f * normalHistSim) + (0.15f * zSliceSim);
 
         // Recover exact world origin of the WMO local coordinate frame:
-        //   v_world.XY = RotateZ(v_local, yaw).XY + Position.XY
+        //   v_world.XY = RotateZ(v_local, bestWorldYawRad).XY + Position.XY
         //   When HasExactModfZ is true, Position.Z is bit-exact MODF.PositionZ from MSUR+0x1C;
         //   otherwise fall back to minZ-anchored Position.Z.
         Vector3 solvedPosition;
         if (useOriginZ)
         {
-            Vector3 rotatedWmoCentroid = RotateZ(asset.ReferenceCentroidOriginZ, bestYawRad);
+            Vector3 rotatedWmoCentroid = RotateZ(asset.ReferenceCentroidOriginZ, bestWorldYawRad);
             solvedPosition = new Vector3(
                 hull.ReferenceCentroidOriginZ.X - rotatedWmoCentroid.X,
                 hull.ReferenceCentroidOriginZ.Y - rotatedWmoCentroid.Y,
@@ -845,13 +852,13 @@ public static class Pm4ModelMatcherCommand
         }
         else
         {
-            Vector3 rotatedWmoCentroid = RotateZ(asset.ReferenceCentroidMinZ, bestYawRad);
+            Vector3 rotatedWmoCentroid = RotateZ(asset.ReferenceCentroidMinZ, bestWorldYawRad);
             solvedPosition = hull.ReferenceCentroidMinZ - rotatedWmoCentroid;
         }
 
         (Vector3 worldMin, Vector3 worldMax) = ComputeRotatedWorldBounds(
             asset.Signature,
-            bestYawRad,
+            bestWorldYawRad,
             solvedPosition);
 
         return new Pm4ModelMatchCandidate(
@@ -861,7 +868,7 @@ public static class Pm4ModelMatcherCommand
             ChamferDistanceYd: bestChamfer,
             NormalHistSim: normalHistSim,
             ZSliceSim: zSliceSim,
-            SolvedYawDegrees: bestYawDeg,
+            SolvedYawDegrees: solvedModfYawDeg,
             SolvedPosition: solvedPosition,
             SolvedBoundsMin: worldMin,
             SolvedBoundsMax: worldMax);

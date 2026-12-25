@@ -545,18 +545,20 @@ public sealed class Pm4ModelMatcherTests
 
     private static List<Vector3> TransformWithNoise(
         IReadOnlyList<Vector3> localVerts,
-        float yawDeg,
+        float modfYawDeg,
         Vector3 translation,
         float noiseAmpYd,
         int seed)
     {
-        float yawRad = yawDeg * (MathF.PI / 180f);
+        // Match WoW MODF / WorldPlacementTransform.Build / Titi PM4.md exact contract:
+        // world.XY = RotateZ(local, modfYaw + 180 deg).XY + position.XY
+        float worldYawRad = (modfYawDeg + 180f) * (MathF.PI / 180f);
         Random rng = new(seed);
         List<Vector3> result = new(localVerts.Count);
 
         for (int i = 0; i < localVerts.Count; i++)
         {
-            Vector3 rotated = Pm4ModelMatcherCommand.RotateZ(localVerts[i], yawRad) + translation;
+            Vector3 rotated = Pm4ModelMatcherCommand.RotateZ(localVerts[i], worldYawRad) + translation;
             float nx = (float)((rng.NextDouble() * 2.0) - 1.0) * noiseAmpYd;
             float ny = (float)((rng.NextDouble() * 2.0) - 1.0) * noiseAmpYd;
             float nz = (float)((rng.NextDouble() * 2.0) - 1.0) * noiseAmpYd;
@@ -564,6 +566,88 @@ public sealed class Pm4ModelMatcherTests
         }
 
         return result;
+    }
+
+    [Theory]
+    [InlineData(37f)]
+    [InlineData(142f)]
+    [InlineData(295f)]
+    public void ExtractPm4Hulls_AndMatch_TitiBitExactModfPlacementLaw_RecoversExactModfYaw(float expectedModfYawDeg)
+    {
+        (List<Vector3> fortVerts, List<(int A, int B, int C)> fortTris) = BuildLShapedFortress();
+        WmoGeometrySignature fortSig = Pm4ModelLibraryIndex.ExtractWmoGeometrySignatureFromTriangles(
+            "synthetic", "test", @"World\wmo\azeroth\buildings\fortress\rampart_l.wmo", fortVerts, fortTris)!;
+
+        // Raw binary MODF position fields (pos[0] = rawX, pos[1] = rawZ, pos[2] = rawY):
+        float rawX = 1234.5f;
+        float rawZ = 91.25f;
+        float rawY = 2345.75f;
+        Vector3 expectedAdtPos = new(
+            Pm4CoordinateService.MapOrigin - rawY,
+            Pm4CoordinateService.MapOrigin - rawX,
+            rawZ);
+
+        // Apply Titi's verified bit-for-bit PM4.md line 70 placement formula directly into MSVT:
+        //   msvt.x = (c*x - s*y) + pos[2], msvt.y = (s*x + c*y) + pos[0], msvt.z = z + pos[1]
+        float yawRad = expectedModfYawDeg * (MathF.PI / 180f);
+        float cos = MathF.Cos(yawRad);
+        float sin = MathF.Sin(yawRad);
+
+        List<Vector3> msvt = new(fortVerts.Count);
+        for (int i = 0; i < fortVerts.Count; i++)
+        {
+            Vector3 v = fortVerts[i];
+            msvt.Add(new Vector3(
+                ((cos * v.X) - (sin * v.Y)) + rawY,
+                ((sin * v.X) + (cos * v.Y)) + rawX,
+                v.Z + rawZ));
+        }
+
+        List<(int A, int B, int C)> walkable = FilterWalkableUpwardTriangles(fortVerts, fortTris);
+        List<uint> msvi = [];
+        List<Pm4MsurEntry> msur = [];
+        uint modfZBits = BitConverter.SingleToUInt32Bits(rawZ);
+
+        for (int i = 0; i < walkable.Count; i++)
+        {
+            (int a, int b, int c) = walkable[i];
+            uint firstIdx = (uint)msvi.Count;
+            msvi.Add((uint)a);
+            msvi.Add((uint)b);
+            msvi.Add((uint)c);
+            msur.Add(new Pm4MsurEntry(
+                GroupKey: 0x12,
+                IndexCount: 3,
+                AttributeMask: 0,
+                Padding: 0,
+                Normal: Vector3.UnitZ,
+                Height: 0f,
+                MsviFirstIndex: firstIdx,
+                _0x18: 0u,
+                PackedParams: modfZBits));
+        }
+
+        Pm4ResearchDocument doc = new(
+            SourcePath: "synthetic_titi_yaw.pm4",
+            Version: 12304,
+            Chunks: [],
+            KnownChunks: new Pm4KnownChunkSet(
+                Mshd: null, Mslk: [], Mspv: [], Mspi: [],
+                Msvt: msvt, Msvi: msvi, Msur: msur, Mscn: [],
+                Mprl: [], Mprr: [], Mdbh: null, Mdbi: [], Mdbf: [], Mdos: [], Mdsf: []),
+            Diagnostics: []);
+
+        IReadOnlyList<Pm4HullCandidate> hulls = Pm4ModelMatcherCommand.ExtractPm4Hulls(doc, tileX: 2, tileY: 4);
+        Assert.Single(hulls);
+
+        IReadOnlyList<Pm4HullMatchResult> matches = Pm4ModelMatcherCommand.MatchInMemory(hulls, [fortSig], minScore: 0.70f);
+        Assert.NotNull(matches[0].Best);
+
+        float yawErr = Pm4ModelMatcherCommand.AngularDifferenceDegrees(matches[0].Best!.SolvedYawDegrees, expectedModfYawDeg);
+        Assert.True(yawErr < 2.0f, $"Expected MODF yaw within 2 deg of {expectedModfYawDeg}, got {matches[0].Best!.SolvedYawDegrees:F2} (err={yawErr:F2})");
+
+        float posErr = Vector3.Distance(matches[0].Best!.SolvedPosition, expectedAdtPos);
+        Assert.True(posErr < 0.5f, $"Expected MODF position within 0.5 yd of {expectedAdtPos}, got {matches[0].Best!.SolvedPosition} (err={posErr:F3} yd)");
     }
 
     /// <summary>
