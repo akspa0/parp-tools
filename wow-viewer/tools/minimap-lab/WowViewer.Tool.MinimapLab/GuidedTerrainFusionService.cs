@@ -12,14 +12,6 @@ namespace WowViewer.Tool.MinimapLab;
 
 public enum GuidedTileTier { RealAdt, DonorAdt, WdlPlusMinimap, GuideOnly, Pm4PlusMinimap, MinimapOnly }
 
-public sealed record GuidedDonorTile(
-    float[,] Height257,
-    bool HasTargetWdlAnchor,
-    bool[,]? Mask257 = null,
-    bool[,]? AnchoredMask257 = null,
-    float[,]? DetailOnlyHeight257 = null,
-    float[,]? DetailWeight257 = null);
-
 public sealed record GuidedFusionOptions(
     string GuideMapDir,
     string MapName,
@@ -476,14 +468,14 @@ public static class GuidedTerrainFusionService
             bool hasMinimap = predH is not null || predN is not null;
             float[,]? adtHeight = options.PreserveRealAdts && guides.RealAdts.TryGetValue(coord, out float[,]? adt) ? adt : null;
             GuidedDonorTile? donorTile = donorTiles is not null && donorTiles.TryGetValue(coord, out GuidedDonorTile? dt)
-                && IsValidDonorTile(dt) ? dt : null;
+                && GuidedDonorGeometryBuilder.IsValidDonorTile(dt) ? dt : null;
             bool hasVerbatimDonor = false;
             bool hasDetailDonor = false;
             bool donorIsPartial = false;
             bool donorHasAnyAnchored = false;
             if (donorTile is not null)
             {
-                InspectDonorCoverage(donorTile, out bool anyCovered, out bool allCovered, out donorHasAnyAnchored, out hasDetailDonor);
+                GuidedDonorGeometryBuilder.InspectDonorCoverage(donorTile, out bool anyCovered, out bool allCovered, out donorHasAnyAnchored, out hasDetailDonor);
                 hasVerbatimDonor = anyCovered;
                 if (!hasVerbatimDonor && !hasDetailDonor)
                 {
@@ -568,9 +560,17 @@ public static class GuidedTerrainFusionService
         }
         if (tile.Tier == GuidedTileTier.DonorAdt && tile.HasVerbatimDonor && tile.DonorTile is not null && !tile.DonorIsPartial)
         {
-            float[,] donor = tile.DonorTile.Height257;
-            for (int r = 0; r < OuterGridSize; r++) for (int c = 0; c < OuterCells; c++) gxEdge[(r * OuterCells) + c] = donor[r * 2, (c + 1) * 2] - donor[r * 2, c * 2];
-            for (int r = 0; r < OuterCells; r++) for (int c = 0; c < OuterGridSize; c++) gyEdge[(r * OuterGridSize) + c] = donor[(r + 1) * 2, c * 2] - donor[r * 2, c * 2];
+            if (tile.DonorTile.VerbatimGxEdge is not null && tile.DonorTile.VerbatimGyEdge is not null)
+            {
+                Array.Copy(tile.DonorTile.VerbatimGxEdge, gxEdge, gxEdge.Length);
+                Array.Copy(tile.DonorTile.VerbatimGyEdge, gyEdge, gyEdge.Length);
+            }
+            else if (tile.DonorTile.Height257 is not null)
+            {
+                float[,] donor = tile.DonorTile.Height257;
+                for (int r = 0; r < OuterGridSize; r++) for (int c = 0; c < OuterCells; c++) gxEdge[(r * OuterCells) + c] = donor[r * 2, (c + 1) * 2] - donor[r * 2, c * 2];
+                for (int r = 0; r < OuterCells; r++) for (int c = 0; c < OuterGridSize; c++) gyEdge[(r * OuterGridSize) + c] = donor[(r + 1) * 2, c * 2] - donor[r * 2, c * 2];
+            }
             return;
         }
         if ((tile.Tier == GuidedTileTier.GuideOnly && !tile.HasDetailDonor) ||
@@ -624,49 +624,64 @@ public static class GuidedTerrainFusionService
         // onto non-verbatim edges (damped completely on flat ocean tiles).
         if (tile.HasDetailDonor && !tile.IsFlatOcean && tile.DonorTile is { DetailOnlyHeight257: { } detailH, DetailWeight257: { } detailW })
         {
-            bool[,]? vMask = tile.HasVerbatimDonor ? tile.DonorTile.Mask257 : null;
+            bool[]? vGxMask = tile.HasVerbatimDonor ? tile.DonorTile.VerbatimGxMask : null;
+            bool[]? vGyMask = tile.HasVerbatimDonor ? tile.DonorTile.VerbatimGyMask : null;
+            bool[,]? vMask = (tile.HasVerbatimDonor && vGxMask is null) ? tile.DonorTile.Mask257 : null;
             for (int r = 0; r < OuterGridSize; r++)
                 for (int c = 0; c < OuterCells; c++)
                 {
+                    int edgeIdx = (r * OuterCells) + c;
                     int y = r * 2, x0 = c * 2, x1 = (c + 1) * 2;
-                    if (vMask is not null && vMask[y, x0] && vMask[y, x1]) continue;
+                    if (vGxMask is not null ? vGxMask[edgeIdx] : (vMask is not null && vMask[y, x0] && vMask[y, x1])) continue;
                     float w = Math.Clamp(0.5f * (detailW[y, x0] + detailW[y, x1]), 0f, 1f);
                     if (w > 0f && float.IsFinite(detailH[y, x0]) && float.IsFinite(detailH[y, x1]))
-                        gxEdge[(r * OuterCells) + c] += (detailH[y, x1] - detailH[y, x0]) * w;
+                        gxEdge[edgeIdx] += (detailH[y, x1] - detailH[y, x0]) * w;
                 }
             for (int r = 0; r < OuterCells; r++)
                 for (int c = 0; c < OuterGridSize; c++)
                 {
+                    int edgeIdx = (r * OuterGridSize) + c;
                     int y0 = r * 2, y1 = (r + 1) * 2, x = c * 2;
-                    if (vMask is not null && vMask[y0, x] && vMask[y1, x]) continue;
+                    if (vGyMask is not null ? vGyMask[edgeIdx] : (vMask is not null && vMask[y0, x] && vMask[y1, x])) continue;
                     float w = Math.Clamp(0.5f * (detailW[y0, x] + detailW[y1, x]), 0f, 1f);
                     if (w > 0f && float.IsFinite(detailH[y0, x]) && float.IsFinite(detailH[y1, x]))
-                        gyEdge[(r * OuterGridSize) + c] += (detailH[y1, x] - detailH[y0, x]) * w;
+                        gyEdge[edgeIdx] += (detailH[y1, x] - detailH[y0, x]) * w;
                 }
         }
 
         if (tile.Tier == GuidedTileTier.DonorAdt && tile.HasVerbatimDonor && tile.DonorTile is not null && tile.DonorIsPartial)
         {
-            float[,] donor = tile.DonorTile.Height257;
-            bool[,] mask = tile.DonorTile.Mask257!;
-            for (int r = 0; r < OuterGridSize; r++)
+            if (tile.DonorTile.VerbatimGxEdge is not null && tile.DonorTile.VerbatimGyEdge is not null &&
+                tile.DonorTile.VerbatimGxMask is not null && tile.DonorTile.VerbatimGyMask is not null)
             {
-                int y = r * 2;
-                for (int c = 0; c < OuterCells; c++)
-                {
-                    int x0 = c * 2, x1 = (c + 1) * 2;
-                    if (mask[y, x0] && mask[y, x1])
-                        gxEdge[(r * OuterCells) + c] = donor[y, x1] - donor[y, x0];
-                }
+                float[] vGx = tile.DonorTile.VerbatimGxEdge, vGy = tile.DonorTile.VerbatimGyEdge;
+                bool[] vGxM = tile.DonorTile.VerbatimGxMask, vGyM = tile.DonorTile.VerbatimGyMask;
+                for (int i = 0; i < gxEdge.Length; i++) if (vGxM[i]) gxEdge[i] = vGx[i];
+                for (int i = 0; i < gyEdge.Length; i++) if (vGyM[i]) gyEdge[i] = vGy[i];
             }
-            for (int r = 0; r < OuterCells; r++)
+            else if (tile.DonorTile.Height257 is not null && tile.DonorTile.Mask257 is not null)
             {
-                int y0 = r * 2, y1 = (r + 1) * 2;
-                for (int c = 0; c < OuterGridSize; c++)
+                float[,] donor = tile.DonorTile.Height257;
+                bool[,] mask = tile.DonorTile.Mask257;
+                for (int r = 0; r < OuterGridSize; r++)
                 {
-                    int x = c * 2;
-                    if (mask[y0, x] && mask[y1, x])
-                        gyEdge[(r * OuterGridSize) + c] = donor[y1, x] - donor[y0, x];
+                    int y = r * 2;
+                    for (int c = 0; c < OuterCells; c++)
+                    {
+                        int x0 = c * 2, x1 = (c + 1) * 2;
+                        if (mask[y, x0] && mask[y, x1])
+                            gxEdge[(r * OuterCells) + c] = donor[y, x1] - donor[y, x0];
+                    }
+                }
+                for (int r = 0; r < OuterCells; r++)
+                {
+                    int y0 = r * 2, y1 = (r + 1) * 2;
+                    for (int c = 0; c < OuterGridSize; c++)
+                    {
+                        int x = c * 2;
+                        if (mask[y0, x] && mask[y1, x])
+                            gyEdge[(r * OuterGridSize) + c] = donor[y1, x] - donor[y0, x];
+                    }
                 }
             }
         }
@@ -956,7 +971,7 @@ public static class GuidedTerrainFusionService
                 TileSolverData t = tiles[idx];
                 if (t.RealAdtHeight is not null) { sum += t.RealAdtHeight[128, 128]; cnt++; }
                 else if (t.WdlTile is not null) { sum += t.WdlMean; cnt++; }
-                else if (t.DonorTile is not null && t.DonorHasAnyAnchored) { sum += ComputeAnchoredDonorMeanZ(t.DonorTile); cnt++; }
+                else if (t.DonorTile is not null && t.DonorHasAnyAnchored) { sum += GuidedDonorGeometryBuilder.ComputeAnchoredDonorMeanZ(t.DonorTile); cnt++; }
                 else if (t.ClampedContacts.Count > 0) { sum += ComputeWeightedMeanAnchorZ(t.ClampedContacts); cnt++; }
                 else if (t.Wl is { CoveredCount: > 0 }) { sum += t.Wl.MeanSurfaceZ - WlBedDepthYards; cnt++; }
                 else if (t.Pm4?.Grid is { LiquidCellCount: > 0 } g && TryComputeMedianLiquidBedZ(g) is float bz) { sum += bz; cnt++; }
@@ -985,12 +1000,12 @@ public static class GuidedTerrainFusionService
                 Array.Fill(grid, seed);
             }
 
-            if (t.Tier == GuidedTileTier.DonorAdt && t.DonorTile is not null && t.DonorHasAnyAnchored)
+            if (t.Tier == GuidedTileTier.DonorAdt && t.DonorTile is not null && t.DonorHasAnyAnchored && t.DonorTile.Height257 is not null)
             {
                 float[,] dh = t.DonorTile.Height257;
                 for (int r = 0; r <= n0; r++)
                     for (int c = 0; c <= n0; c++)
-                        if (IsDonorAnchored(t.DonorTile, r * 32, c * 32))
+                        if (GuidedDonorGeometryBuilder.IsDonorAnchored(t.DonorTile, r * 32, c * 32))
                             grid[(r * stride) + c] = dh[r * 32, c * 32];
             }
             h0[i] = grid;
@@ -1166,46 +1181,10 @@ public static class GuidedTerrainFusionService
         w = new float[verts]; wz = new float[verts]; fixedMask = new bool[verts];
         if (tile.Tier == GuidedTileTier.RealAdt) { Array.Fill(fixedMask, true); return; }
 
-        bool isDonor = tile.Tier == GuidedTileTier.DonorAdt && tile.DonorTile is not null;
-        bool isWholeDonor = isDonor && !tile.DonorIsPartial;
+        GuidedDonorTile? anchoredDonor = (tile.Tier == GuidedTileTier.DonorAdt && tile.DonorHasAnyAnchored && tile.DonorTile is { Height257: not null })
+            ? tile.DonorTile
+            : null;
         int denseStep = 256 / n;
-
-        if (isWholeDonor)
-        {
-            GuidedDonorTile donor = tile.DonorTile!;
-            float donorW = LevelDonorWeight[lvl];
-            float[,] dh = donor.Height257;
-            bool anyDonorAnchoredAtLevel = false;
-            for (int r = 0; r <= n; r++)
-            {
-                int dy = r * denseStep;
-                for (int c = 0; c <= n; c++)
-                {
-                    int dx = c * denseStep;
-                    if (!IsDonorAnchored(donor, dy, dx)) continue;
-                    int idx = (r * stride) + c;
-                    w[idx] = donorW;
-                    wz[idx] = donorW * dh[dy, dx];
-                    anyDonorAnchoredAtLevel = true;
-                }
-            }
-
-            if (!anyDonorAnchoredAtLevel)
-            {
-                if (tile.WdlTile is not null && wdlPrior.Length == verts)
-                {
-                    float denseW = LevelWdlWeight[lvl];
-                    for (int i = 0; i < verts; i++) { w[i] = denseW; wz[i] = denseW * wdlPrior[i]; }
-                }
-                else if (tile.WdlTile is null && tile.Wl is { CoveredCount: > 0 } wlWhole)
-                {
-                    ApplyWlAnchorsAtLevel(wlWhole, lvl, n, stride, w, wz, skipMask257: null, denseStep);
-                }
-            }
-            return;
-        }
-
-        bool[,]? donorMask = isDonor ? tile.DonorTile!.Mask257 : null;
 
         if (tile.WdlTile is not null)
         {
@@ -1215,11 +1194,11 @@ public static class GuidedTerrainFusionService
                 for (int r = 0; r <= n; r++)
                     for (int c = 0; c <= n; c++)
                     {
-                        if (donorMask is not null && donorMask[r * denseStep, c * denseStep]) continue;
+                        if (anchoredDonor is not null && GuidedDonorGeometryBuilder.IsDonorAnchored(anchoredDonor, r * denseStep, c * denseStep)) continue;
                         int idx = (r * stride) + c;
                         w[idx] = oceanW; wz[idx] = oceanW * tile.WdlMean;
                     }
-                if (donorMask is null) return;
+                if (anchoredDonor is null) return;
             }
             else if (wdlPrior.Length == verts)
             {
@@ -1229,7 +1208,7 @@ public static class GuidedTerrainFusionService
                 for (int r = 0; r <= n; r++)
                     for (int c = 0; c <= n; c++)
                     {
-                        if (donorMask is not null && donorMask[r * denseStep, c * denseStep]) continue;
+                        if (anchoredDonor is not null && GuidedDonorGeometryBuilder.IsDonorAnchored(anchoredDonor, r * denseStep, c * denseStep)) continue;
                         int idx = (r * stride) + c;
                         w[idx] = denseW;
                         wz[idx] = denseW * wdlPrior[idx];
@@ -1253,7 +1232,7 @@ public static class GuidedTerrainFusionService
                 for (int gy = y0; gy <= y1; gy++)
                     for (int gx = x0; gx <= x1; gx++)
                     {
-                        if (donorMask is not null && donorMask[gy * denseStep, gx * denseStep]) continue;
+                        if (anchoredDonor is not null && GuidedDonorGeometryBuilder.IsDonorAnchored(anchoredDonor, gy * denseStep, gx * denseStep)) continue;
                         float d = MathF.Sqrt(((gx - cx) * (gx - cx)) + ((gy - cy) * (gy - cy)));
                         if (d < radiusCells) kSum += 0.5f * (1f + MathF.Cos(MathF.PI * (d / radiusCells)));
                     }
@@ -1262,7 +1241,7 @@ public static class GuidedTerrainFusionService
                 for (int gy = y0; gy <= y1; gy++)
                     for (int gx = x0; gx <= x1; gx++)
                     {
-                        if (donorMask is not null && donorMask[gy * denseStep, gx * denseStep]) continue;
+                        if (anchoredDonor is not null && GuidedDonorGeometryBuilder.IsDonorAnchored(anchoredDonor, gy * denseStep, gx * denseStep)) continue;
                         float d = MathF.Sqrt(((gx - cx) * (gx - cx)) + ((gy - cy) * (gy - cy)));
                         if (d >= radiusCells) continue;
                         float kw = normScale * 0.5f * (1f + MathF.Cos(MathF.PI * (d / radiusCells)));
@@ -1273,7 +1252,7 @@ public static class GuidedTerrainFusionService
 
         if (tile.WdlTile is null && tile.Wl is { CoveredCount: > 0 } wl)
         {
-            ApplyWlAnchorsAtLevel(wl, lvl, n, stride, w, wz, skipMask257: donorMask, denseStep);
+            ApplyWlAnchorsAtLevel(wl, lvl, n, stride, w, wz, anchoredDonor, denseStep);
         }
 
         if (tile.WdlTile is null && tile.ClampedContacts.Count == 0 && tile.Pm4?.Grid is { LiquidCellCount: > 0 } grid)
@@ -1282,49 +1261,33 @@ public static class GuidedTerrainFusionService
             for (int r = 0; r <= n; r++)
                 for (int c = 0; c <= n; c++)
                 {
-                    if (donorMask is not null && donorMask[r * denseStep, c * denseStep]) continue;
+                    if (anchoredDonor is not null && GuidedDonorGeometryBuilder.IsDonorAnchored(anchoredDonor, r * denseStep, c * denseStep)) continue;
                     if (grid[Math.Min(511, (c * 512) / n), Math.Min(511, (r * 512) / n)] is { HasLiquid: true } cell)
                         AddAnchor(w, wz, (r * stride) + c, liqW, cell.LiquidHeightYards - 3.0f);
                 }
         }
 
-        if (isDonor && donorMask is not null)
+        if (anchoredDonor is not null)
         {
-            GuidedDonorTile donor = tile.DonorTile!;
             float donorW = LevelDonorWeight[lvl];
-            float[,] dh = donor.Height257;
+            float[,] dh = anchoredDonor.Height257!;
             for (int r = 0; r <= n; r++)
             {
                 int dy = r * denseStep;
                 for (int c = 0; c <= n; c++)
                 {
                     int dx = c * denseStep;
-                    if (!donorMask[dy, dx]) continue;
+                    if (!GuidedDonorGeometryBuilder.IsDonorAnchored(anchoredDonor, dy, dx)) continue;
                     int idx = (r * stride) + c;
-                    if (IsDonorAnchored(donor, dy, dx))
-                    {
-                        w[idx] = donorW;
-                        wz[idx] = donorW * dh[dy, dx];
-                    }
-                    else if (tile.WdlTile is not null && wdlPrior.Length == verts)
-                    {
-                        float denseW = LevelWdlWeight[lvl];
-                        w[idx] = denseW;
-                        wz[idx] = denseW * wdlPrior[idx];
-                    }
-                    else if (tile.WdlTile is null && tile.Wl is { CoveredCount: > 0 } wlIn)
-                    {
-                        int wlStep = OuterCells / n;
-                        if (wlIn.Covered129[r * wlStep, c * wlStep])
-                            AddAnchor(w, wz, idx, LevelWlWeight[lvl], wlIn.SurfaceZ129[r * wlStep, c * wlStep] - WlBedDepthYards);
-                    }
+                    w[idx] = donorW;
+                    wz[idx] = donorW * dh[dy, dx];
                 }
             }
         }
     }
 
     private static void ApplyWlAnchorsAtLevel(
-        WlGuideData wl, int lvl, int n, int stride, float[] w, float[] wz, bool[,]? skipMask257, int denseStep)
+        WlGuideData wl, int lvl, int n, int stride, float[] w, float[] wz, GuidedDonorTile? anchoredDonor, int denseStep)
     {
         float wlW = LevelWlWeight[lvl];
         int wlStep = OuterCells / n;
@@ -1334,7 +1297,7 @@ public static class GuidedTerrainFusionService
             int wr = r * wlStep;
             for (int c = 0; c <= n; c++)
             {
-                if (skipMask257 is not null && skipMask257[r * denseStep, c * denseStep]) continue;
+                if (anchoredDonor is not null && GuidedDonorGeometryBuilder.IsDonorAnchored(anchoredDonor, r * denseStep, c * denseStep)) continue;
                 int wc = c * wlStep;
                 if (!wl.Covered129[wr, wc]) continue;
                 AddAnchor(w, wz, (r * stride) + c, wlW, wl.SurfaceZ129[wr, wc] - WlBedDepthYards);
@@ -1346,7 +1309,7 @@ public static class GuidedTerrainFusionService
         {
             int cr = Math.Clamp((int)MathF.Round(wl.CentroidY129 / wlStep), 0, n);
             int cc = Math.Clamp((int)MathF.Round(wl.CentroidX129 / wlStep), 0, n);
-            if (skipMask257 is null || !skipMask257[cr * denseStep, cc * denseStep])
+            if (anchoredDonor is null || !GuidedDonorGeometryBuilder.IsDonorAnchored(anchoredDonor, cr * denseStep, cc * denseStep))
                 AddAnchor(w, wz, (cr * stride) + cc, wlW, wl.MeanSurfaceZ - WlBedDepthYards);
         }
     }
@@ -1644,6 +1607,7 @@ public static class GuidedTerrainFusionService
             for (int r = 0; r < OuterGridSize; r++) for (int c = 0; c < OuterGridSize; c++) dense[r * 2, c * 2] = outer[(r * OuterGridSize) + c];
 
             bool hasDonor = t.Tier == GuidedTileTier.DonorAdt && t.HasVerbatimDonor && t.DonorTile is not null;
+            bool hasVerbatimInner = hasDonor && t.DonorTile!.VerbatimInnerDev128 is not null && t.DonorTile.VerbatimInnerMask128 is not null;
             bool[,]? donorMask = hasDonor ? t.DonorTile!.Mask257 : null;
             bool hasDetailDonor = t.HasDetailDonor && !t.IsFlatOcean && t.DonorTile is
                 { DetailOnlyHeight257: not null, DetailWeight257: not null };
@@ -1664,12 +1628,21 @@ public static class GuidedTerrainFusionService
                     float hTL = outer[r0 + c], hTR = outer[r0 + c + 1], hBL = outer[r1 + c], hBR = outer[r1 + c + 1];
                     float avg4 = 0.25f * (hTL + hTR + hBL + hBR), innerZ = avg4;
 
-                    bool cellUseDonor = hasDonor && (donorMask is null || donorMask[dy, dx]);
+                    bool cellUseDonor = hasVerbatimInner
+                        ? t.DonorTile!.VerbatimInnerMask128![r, c]
+                        : (hasDonor && t.DonorTile!.Height257 is not null && (donorMask is null || donorMask[dy, dx]));
                     if (cellUseDonor)
                     {
-                        float[,] dh = t.DonorTile!.Height257;
-                        float dAvg4 = 0.25f * (dh[r * 2, c * 2] + dh[r * 2, (c + 1) * 2] + dh[(r + 1) * 2, c * 2] + dh[(r + 1) * 2, (c + 1) * 2]);
-                        innerZ = avg4 + (dh[dy, dx] - dAvg4);
+                        if (hasVerbatimInner)
+                        {
+                            innerZ = avg4 + t.DonorTile!.VerbatimInnerDev128![r, c];
+                        }
+                        else
+                        {
+                            float[,] dh = t.DonorTile!.Height257!;
+                            float dAvg4 = 0.25f * (dh[r * 2, c * 2] + dh[r * 2, (c + 1) * 2] + dh[(r + 1) * 2, c * 2] + dh[(r + 1) * 2, (c + 1) * 2]);
+                            innerZ = avg4 + (dh[dy, dx] - dAvg4);
+                        }
                     }
                     else
                     {
@@ -1732,7 +1705,7 @@ public static class GuidedTerrainFusionService
                     for (int x = 0; x < DenseGridSize; x++)
                     {
                         if (((y + x) & 1) != 0) continue;
-                        if (hasDonor && (donorMask is null || donorMask[y, x])) continue;
+                        if (hasDonor && GuidedDonorGeometryBuilder.IsDenseVertexInVerbatimDonor(t.DonorTile!, y, x)) continue;
                         if (TrySampleWlSurfaceZ(wl, y, x, out float surfZ) && dense[y, x] > surfZ - 0.5f)
                             dense[y, x] += 0.5f * ((surfZ - WlBedDepthYards) - dense[y, x]);
                     }
@@ -1903,45 +1876,6 @@ public static class GuidedTerrainFusionService
         if (r + 1 < OuterGridSize && c + 1 < OuterGridSize && wl.Covered129[r + 1, c + 1]) { sum += wl.SurfaceZ129[r + 1, c + 1]; cnt++; }
         if (cnt >= 3) { surfaceZ = sum / cnt; return true; }
         surfaceZ = 0f; return false;
-    }
-
-    private static bool IsValidDonorTile(GuidedDonorTile donor) =>
-        (donor.Height257 is null
-            ? (donor.DetailOnlyHeight257 is not null && donor.DetailWeight257 is not null)
-            : (donor.Height257.GetLength(0) == DenseGridSize && donor.Height257.GetLength(1) == DenseGridSize)) &&
-        (donor.Mask257 is null || (donor.Mask257.GetLength(0) == DenseGridSize && donor.Mask257.GetLength(1) == DenseGridSize)) &&
-        (donor.AnchoredMask257 is null || (donor.AnchoredMask257.GetLength(0) == DenseGridSize && donor.AnchoredMask257.GetLength(1) == DenseGridSize)) &&
-        (donor.DetailOnlyHeight257 is null || (donor.DetailOnlyHeight257.GetLength(0) == DenseGridSize && donor.DetailOnlyHeight257.GetLength(1) == DenseGridSize)) &&
-        (donor.DetailWeight257 is null || (donor.DetailWeight257.GetLength(0) == DenseGridSize && donor.DetailWeight257.GetLength(1) == DenseGridSize));
-
-    private static bool IsDonorAnchored(GuidedDonorTile donor, int denseY, int denseX) =>
-        (donor.Mask257 is null || donor.Mask257[denseY, denseX]) &&
-        (donor.AnchoredMask257 is not null ? donor.AnchoredMask257[denseY, denseX] : donor.HasTargetWdlAnchor);
-
-    private static void InspectDonorCoverage(GuidedDonorTile donor, out bool anyCovered, out bool allCovered, out bool anyAnchored, out bool hasDetail)
-    {
-        hasDetail = false;
-        if (donor.DetailOnlyHeight257 is not null && donor.DetailWeight257 is not null)
-            for (int y = 0; y < DenseGridSize && !hasDetail; y++)
-                for (int x = 0; x < DenseGridSize; x++)
-                    if (donor.DetailWeight257[y, x] > 0f && float.IsFinite(donor.DetailWeight257[y, x])) { hasDetail = true; break; }
-        if (donor.Height257 is null) { anyCovered = allCovered = anyAnchored = false; return; }
-        bool[,]? mask = donor.Mask257, anchoredMask = donor.AnchoredMask257;
-        if (mask is null && anchoredMask is null) { anyCovered = allCovered = true; anyAnchored = donor.HasTargetWdlAnchor; return; }
-        anyCovered = anyAnchored = false; allCovered = true;
-        for (int y = 0; y < DenseGridSize; y++)
-            for (int x = 0; x < DenseGridSize; x++)
-                if (mask is null || mask[y, x]) { anyCovered = true; if (anchoredMask is not null ? anchoredMask[y, x] : donor.HasTargetWdlAnchor) anyAnchored = true; }
-                else allCovered = false;
-    }
-
-    private static float ComputeAnchoredDonorMeanZ(GuidedDonorTile donor)
-    {
-        double sum = 0.0; int cnt = 0; float[,] h = donor.Height257;
-        for (int y = 0; y < DenseGridSize; y += 8)
-            for (int x = 0; x < DenseGridSize; x += 8)
-                if (IsDonorAnchored(donor, y, x) && float.IsFinite(h[y, x])) { sum += h[y, x]; cnt++; }
-        return cnt > 0 ? (float)(sum / cnt) : 0f;
     }
 
     private static bool TryParseTilePair(string rawX, string rawY, out int tileX, out int tileY)

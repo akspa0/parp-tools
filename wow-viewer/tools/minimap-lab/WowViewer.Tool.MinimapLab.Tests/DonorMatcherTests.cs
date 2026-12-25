@@ -1083,10 +1083,10 @@ public sealed class DonorMatcherTests
 
             // Extract high-frequency micro-relief and stamp onto tile (20, 20) with 4-vertex border feathering
             // (and also onto disjoint flat ocean tile (25, 20) to verify ocean damping).
-            float[,] detail257 = MapBuilderCommand.ExtractMicroReliefDetail(donorRaw257, zScale: 1.0f);
+            float[,] detail257 = GuidedDonorGeometryBuilder.ExtractMicroReliefDetail(donorRaw257, zScale: 1.0f);
             Dictionary<(int TileX, int TileY), (float[,] DetailWeightedSum, float[,] BlendWeightSum, float[,] MaxWeight)> detailAccum = new();
-            MapBuilderCommand.StampDonorDetailPatch(detailAccum, (20, 20), detail257, dstX0: 0, dstY0: 0, confidenceWeight: 0.75f);
-            MapBuilderCommand.StampDonorDetailPatch(detailAccum, (25, 20), detail257, dstX0: 0, dstY0: 0, confidenceWeight: 0.75f);
+            GuidedDonorGeometryBuilder.StampDonorDetailPatch(detailAccum, (20, 20), detail257, dstX0: 0, dstY0: 0, confidenceWeight: 0.75f);
+            GuidedDonorGeometryBuilder.StampDonorDetailPatch(detailAccum, (25, 20), detail257, dstX0: 0, dstY0: 0, confidenceWeight: 0.75f);
 
             static GuidedDonorTile BuildDetailOnlyDonorTile(
                 (float[,] DetailWeightedSum, float[,] BlendWeightSum, float[,] MaxWeight) acc)
@@ -1190,6 +1190,133 @@ public sealed class DonorMatcherTests
             Assert.True(
                 oceanMeanInnerDev < 1e-3f,
                 $"Expected flat ocean tile to damp micro-relief completely, got inner_dev={oceanMeanInnerDev:F5} yd.");
+        }
+        finally
+        {
+            TryDeleteDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public void GuidedDonorTile_PerPatchGradientFusion_AdjacentPatchesAtWildlyDifferentRawZ_FloatSeamlesslyWithZeroBlockWall()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            const float plateauZ = 25.0f;
+            string guideDir = Path.Combine(tempDir, "guide");
+            Directory.CreateDirectory(guideDir);
+
+            // Smooth WDL plateau at Z = 25 yd across tile (20, 20) and neighbor (21, 20).
+            short[] plateauOuter = new short[DonorClientIndex.OuterHeightCount];
+            short[] plateauInner = new short[16 * 16];
+            Array.Fill(plateauOuter, (short)plateauZ);
+            Array.Fill(plateauInner, (short)plateauZ);
+
+            WdlWriter.Write(
+                Path.Combine(guideDir, "development.wdl"),
+                [
+                    new WdlHeightTile(20, 20, plateauOuter, plateauInner),
+                    new WdlHeightTile(21, 20, plateauOuter, plateauInner),
+                ]);
+
+            // Patch A (4x4 chunks at chunk (0, 0)): hilly donor at raw Z ≈ +25 yd with 3-yd hills + 1.5-yd inner chisel.
+            float[,] hillyPatch65 = new float[65, 65];
+            for (int sy = 0; sy < 65; sy++)
+            {
+                float ny = sy / 64f;
+                for (int sx = 0; sx < 65; sx++)
+                {
+                    float nx = sx / 64f;
+                    float hill = 3.0f * MathF.Sin(nx * MathF.PI) * MathF.Sin(ny * MathF.PI);
+                    float chisel = ((sy & 1) == 1 && (sx & 1) == 1) ? 1.5f : 0f;
+                    hillyPatch65[sy, sx] = plateauZ + hill + chisel;
+                }
+            }
+
+            // Patch B (4x4 chunks at chunk (4, 0)): flat donor (like Ulduar70) at raw Z = +450 yd (+425 yd offset!).
+            float[,] highFlatPatch65 = new float[65, 65];
+            for (int sy = 0; sy < 65; sy++)
+                for (int sx = 0; sx < 65; sx++)
+                    highFlatPatch65[sy, sx] = 450.0f;
+
+            GuidedDonorTileAccumulator acc = new();
+            acc.AddVerbatimPatch(hillyPatch65, dstChunkX: 0, dstChunkY: 0, sizeChunks: 4, zScale: 1.0f, weight: 0.90f);
+            acc.AddVerbatimPatch(highFlatPatch65, dstChunkX: 4, dstChunkY: 0, sizeChunks: 4, zScale: 1.0f, weight: 0.85f);
+            GuidedDonorTile donorTile = acc.Build();
+
+            Assert.False(donorTile.HasTargetWdlAnchor);
+            Assert.Null(donorTile.AnchoredMask257);
+            Assert.NotNull(donorTile.VerbatimGxEdge);
+            Assert.NotNull(donorTile.VerbatimGyEdge);
+            Assert.NotNull(donorTile.VerbatimInnerDev128);
+
+            GuidedFusionResult fusion = GuidedTerrainFusionService.Fuse(
+                predictedHeights: new Dictionary<(int, int), float[,]>(),
+                options: new GuidedFusionOptions(
+                    GuideMapDir: guideDir,
+                    MapName: "development",
+                    PreserveRealAdts: true,
+                    IncludeGuideOnlyTiles: true),
+                donorTiles: new Dictionary<(int TileX, int TileY), GuidedDonorTile>
+                {
+                    [(20, 20)] = donorTile,
+                });
+
+            Assert.Equal(1, fusion.DonorAdtCount);
+            Assert.Equal(GuidedTileTier.DonorAdt, fusion.Tiles[(20, 20)].Tier);
+
+            float[,] h = fusion.Tiles[(20, 20)].Height257;
+
+            // 1. Max height across the entire tile stays near Z = 25 yd (NOT +450 yd!).
+            float maxAbsDiffFromPlateau = 0f;
+            for (int y = 0; y < DonorClientIndex.DenseGridSize; y++)
+                for (int x = 0; x < DonorClientIndex.DenseGridSize; x++)
+                    maxAbsDiffFromPlateau = MathF.Max(maxAbsDiffFromPlateau, MathF.Abs(h[y, x] - plateauZ));
+
+            Assert.True(
+                maxAbsDiffFromPlateau < 8.0f,
+                $"Expected entire tile to float near Z={plateauZ} yd (max |h - 25| < 8 yd), got {maxAbsDiffFromPlateau:F3} yd.");
+
+            // 2. Max outer-edge step across the chunk (0, 0) <-> chunk (4, 0) border (x = 62..66) is < 2.0 yd (ZERO 425-yd wall!).
+            float maxBorderStep = 0f;
+            for (int y = 0; y <= 64; y += 2)
+            {
+                maxBorderStep = MathF.Max(maxBorderStep, MathF.Abs(h[y, 64] - h[y, 62]));
+                maxBorderStep = MathF.Max(maxBorderStep, MathF.Abs(h[y, 66] - h[y, 64]));
+            }
+            Assert.True(
+                maxBorderStep < 2.0f,
+                $"Expected seamless transition across chunk (0,0)<->(4,0) border (step < 2.0 yd), got {maxBorderStep:F3} yd.");
+
+            // 3. Hilly chunk (0, 0) preserves its exact inner-diamond chisel relief (~1.5 yd) and hill relief.
+            double innerDevSum = 0.0;
+            int innerCount = 0;
+            float hillMin = float.PositiveInfinity, hillMax = float.NegativeInfinity;
+            for (int r = 0; r < 32; r++)
+            {
+                int dy = (r * 2) + 1;
+                for (int c = 0; c < 32; c++)
+                {
+                    int dx = (c * 2) + 1;
+                    float hTL = h[r * 2, c * 2], hTR = h[r * 2, (c + 1) * 2], hBL = h[(r + 1) * 2, c * 2], hBR = h[(r + 1) * 2, (c + 1) * 2];
+                    float avg4 = 0.25f * (hTL + hTR + hBL + hBR);
+                    innerDevSum += h[dy, dx] - avg4;
+                    innerCount++;
+                    hillMin = MathF.Min(hillMin, hTL);
+                    hillMax = MathF.Max(hillMax, hTL);
+                }
+            }
+            float meanInnerDev = (float)(innerDevSum / innerCount);
+            Assert.InRange(meanInnerDev, 1.4f, 1.6f);
+            Assert.True(
+                (hillMax - hillMin) > 1.5f,
+                $"Expected hilly chunk (0, 0) to preserve hill relief (> 1.5 yd), got range {hillMax - hillMin:F3} yd.");
+
+            // 4. Tile seam error (20, 20) <-> (21, 20) is < 1e-4 yd.
+            Assert.True(
+                fusion.MaxPostStitchSeamError < 1e-4f,
+                $"Expected MaxPostStitchSeamError < 1e-4 yd, got {fusion.MaxPostStitchSeamError}");
         }
         finally
         {

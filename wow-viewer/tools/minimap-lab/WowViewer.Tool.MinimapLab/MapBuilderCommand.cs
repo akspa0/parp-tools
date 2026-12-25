@@ -776,9 +776,6 @@ public static class MapBuilderCommand
         logOut.WriteLine($"Copied guide overlays: pm4={copiedPm4}, wl={copiedWl}{unchangedSuffix}");
     }
 
-    private const int DonorDetailFeatherVertices = 4;
-    private const int DonorDetailSmoothPasses = 4;
-
     private static Dictionary<(int TileX, int TileY), GuidedDonorTile> LoadDonorTilesFromManifest(
         string manifestPath,
         float minScore,
@@ -859,8 +856,19 @@ public static class MapBuilderCommand
         foreach (TargetDonorMatchRow r in wholeDetailAccepted) clientRoots.Add(r.Best!.ClientRoot);
         foreach ((_, TargetChunkPatchMatchRow p) in patchDetailAccepted) clientRoots.Add(p.Best!.ClientRoot);
 
-        Dictionary<(int TileX, int TileY), (float[,] HeightSum, int[,] Count, bool[,] Mask, bool[,] AnchoredMask)> patchAccum = new();
-        Dictionary<(int TileX, int TileY), (float[,] DetailWeightedSum, float[,] BlendWeightSum, float[,] MaxWeight)> detailAccum = new();
+        Dictionary<(int TileX, int TileY), GuidedDonorTileAccumulator> accumulators = new();
+        HashSet<(int TileX, int TileY)> partialTileKeys = [];
+        HashSet<(int TileX, int TileY)> detailTileKeys = [];
+        GuidedDonorTileAccumulator GetOrCreateAccumulator((int TileX, int TileY) key)
+        {
+            if (!accumulators.TryGetValue(key, out GuidedDonorTileAccumulator? acc))
+            {
+                acc = new GuidedDonorTileAccumulator();
+                accumulators[key] = acc;
+            }
+            return acc;
+        }
+
         int wholeLoaded = 0, patchLoaded = 0, wholeDetailLoaded = 0, patchDetailLoaded = 0, failed = 0;
         int totalDonorItems = wholeAccepted.Count + patchAccepted.Count + wholeDetailAccepted.Count + patchDetailAccepted.Count;
         int processedDonorItems = 0;
@@ -907,16 +915,10 @@ public static class MapBuilderCommand
                     continue;
                 }
 
-                if (row.HasTargetWdl)
-                {
-                    float zScale = float.IsFinite(best.ZScale) && best.ZScale is >= 0.5f and <= 2.0f ? best.ZScale : 1.0f;
-                    float zOffset = float.IsFinite(best.ZOffset) ? best.ZOffset : 0f;
-                    for (int y = 0; y < ExpectedHeightGridSize; y++)
-                        for (int x = 0; x < ExpectedHeightGridSize; x++)
-                            h257[y, x] = (h257[y, x] * zScale) + zOffset;
-                }
-
-                result[(row.TileX, row.TileY)] = new GuidedDonorTile(h257, row.HasTargetWdl);
+                float zScale = row.HasTargetWdl && float.IsFinite(best.ZScale) && best.ZScale is >= 0.5f and <= 2.0f ? best.ZScale : 1.0f;
+                float patchWeight = float.IsFinite(best.CombinedScore) && best.CombinedScore > 0f ? best.CombinedScore : 1.0f;
+                GetOrCreateAccumulator((row.TileX, row.TileY)).AddVerbatimPatch(
+                    h257, dstChunkX: 0, dstChunkY: 0, sizeChunks: ChunksPerAxis, zScale: zScale, weight: patchWeight);
                 wholeLoaded++;
                 if (++processedDonorItems % 500 == 0)
                     logOut.WriteLine($"    donor load {processedDonorItems}/{totalDonorItems} ({donorWatch.Elapsed.TotalSeconds:F1}s)...");
@@ -955,37 +957,11 @@ public static class MapBuilderCommand
                 }
 
                 float zScale = patch.HasTargetWdl && float.IsFinite(best.ZScale) && best.ZScale is >= 0.5f and <= 2.0f ? best.ZScale : 1.0f;
-                float zOffset = patch.HasTargetWdl && float.IsFinite(best.ZOffset) ? best.ZOffset : 0f;
-
+                float patchWeight = float.IsFinite(best.CombinedScore) && best.CombinedScore > 0f ? best.CombinedScore : 1.0f;
                 (int TileX, int TileY) key = (row.TileX, row.TileY);
-                if (!patchAccum.TryGetValue(key, out var acc))
-                {
-                    acc = (
-                        new float[ExpectedHeightGridSize, ExpectedHeightGridSize],
-                        new int[ExpectedHeightGridSize, ExpectedHeightGridSize],
-                        new bool[ExpectedHeightGridSize, ExpectedHeightGridSize],
-                        new bool[ExpectedHeightGridSize, ExpectedHeightGridSize]);
-                    patchAccum[key] = acc;
-                }
-
-                int dstY0 = patch.TargetChunkY * 16;
-                int dstX0 = patch.TargetChunkX * 16;
-                for (int sy = 0; sy < subDim; sy++)
-                {
-                    int dy = dstY0 + sy;
-                    if ((uint)dy >= ExpectedHeightGridSize) continue;
-                    for (int sx = 0; sx < subDim; sx++)
-                    {
-                        int dx = dstX0 + sx;
-                        if ((uint)dx >= ExpectedHeightGridSize) continue;
-                        float z = (sub[sy, sx] * zScale) + zOffset;
-                        acc.HeightSum[dy, dx] += z;
-                        acc.Count[dy, dx]++;
-                        acc.Mask[dy, dx] = true;
-                        if (patch.HasTargetWdl)
-                            acc.AnchoredMask[dy, dx] = true;
-                    }
-                }
+                GetOrCreateAccumulator(key).AddVerbatimPatch(
+                    sub, patch.TargetChunkX, patch.TargetChunkY, patch.SizeChunks, zScale: zScale, weight: patchWeight);
+                partialTileKeys.Add(key);
 
                 patchLoaded++;
                 if (++processedDonorItems % 500 == 0)
@@ -1015,9 +991,11 @@ public static class MapBuilderCommand
                 }
 
                 float zScale = row.HasTargetWdl && float.IsFinite(best.ZScale) && best.ZScale is >= 0.5f and <= 2.0f ? best.ZScale : 1.0f;
-                float[,] detail257 = ExtractMicroReliefDetail(h257, zScale);
-                float confidenceWeight = ComputeDonorDetailConfidenceWeight(best.CombinedScore, detailMinScore, detailBandSpan, detailStrength);
-                StampDonorDetailPatch(detailAccum, (row.TileX, row.TileY), detail257, dstX0: 0, dstY0: 0, confidenceWeight);
+                float confidenceWeight = GuidedDonorGeometryBuilder.ComputeDonorDetailConfidenceWeight(
+                    best.CombinedScore, detailMinScore, detailBandSpan, detailStrength);
+                (int TileX, int TileY) key = (row.TileX, row.TileY);
+                GetOrCreateAccumulator(key).AddDetailPatch(h257, dstX0: 0, dstY0: 0, zScale: zScale, confidenceWeight: confidenceWeight);
+                detailTileKeys.Add(key);
                 wholeDetailLoaded++;
                 if (++processedDonorItems % 500 == 0)
                     logOut.WriteLine($"    donor load {processedDonorItems}/{totalDonorItems} ({donorWatch.Elapsed.TotalSeconds:F1}s)...");
@@ -1056,211 +1034,30 @@ public static class MapBuilderCommand
                 }
 
                 float zScale = patch.HasTargetWdl && float.IsFinite(best.ZScale) && best.ZScale is >= 0.5f and <= 2.0f ? best.ZScale : 1.0f;
-                float[,] detailSub = ExtractMicroReliefDetail(sub, zScale);
-                float confidenceWeight = ComputeDonorDetailConfidenceWeight(best.CombinedScore, detailMinScore, detailBandSpan, detailStrength);
-                StampDonorDetailPatch(detailAccum, (row.TileX, row.TileY), detailSub, patch.TargetChunkX * 16, patch.TargetChunkY * 16, confidenceWeight);
+                float confidenceWeight = GuidedDonorGeometryBuilder.ComputeDonorDetailConfidenceWeight(
+                    best.CombinedScore, detailMinScore, detailBandSpan, detailStrength);
+                (int TileX, int TileY) key = (row.TileX, row.TileY);
+                GetOrCreateAccumulator(key).AddDetailPatch(
+                    sub, patch.TargetChunkX * 16, patch.TargetChunkY * 16, zScale: zScale, confidenceWeight: confidenceWeight);
+                detailTileKeys.Add(key);
                 patchDetailLoaded++;
                 if (++processedDonorItems % 500 == 0)
                     logOut.WriteLine($"    donor load {processedDonorItems}/{totalDonorItems} ({donorWatch.Elapsed.TotalSeconds:F1}s)...");
             }
         }
 
-        HashSet<(int TileX, int TileY)> partialOrDetailKeys = [.. patchAccum.Keys];
-        foreach ((int TileX, int TileY) key in detailAccum.Keys)
+        // All manifest-loaded donor tiles are Z-floating (HasTargetWdlAnchor = false, AnchoredMask257 = null)
+        // so target-map Real ADTs, WDL, WL*, MPRL, and continent-wide neighbor seams govern absolute elevation.
+        foreach (((int TileX, int TileY) key, GuidedDonorTileAccumulator acc) in accumulators)
         {
-            if (!result.ContainsKey(key))
-                partialOrDetailKeys.Add(key);
-        }
-
-        foreach ((int TileX, int TileY) key in partialOrDetailKeys)
-        {
-            float[,] merged = new float[ExpectedHeightGridSize, ExpectedHeightGridSize];
-            bool[,] mask = new bool[ExpectedHeightGridSize, ExpectedHeightGridSize];
-            bool[,] anchoredMask = new bool[ExpectedHeightGridSize, ExpectedHeightGridSize];
-            bool anyAnchored = false;
-
-            if (patchAccum.TryGetValue(key, out var acc))
-            {
-                mask = acc.Mask;
-                anchoredMask = acc.AnchoredMask;
-                for (int y = 0; y < ExpectedHeightGridSize; y++)
-                    for (int x = 0; x < ExpectedHeightGridSize; x++)
-                    {
-                        if (acc.Count[y, x] > 0)
-                        {
-                            merged[y, x] = acc.HeightSum[y, x] / acc.Count[y, x];
-                            if (acc.AnchoredMask[y, x]) anyAnchored = true;
-                        }
-                    }
-            }
-
-            float[,]? detailOnly = null;
-            float[,]? detailWeight = null;
-            if (detailAccum.TryGetValue(key, out var dAcc))
-            {
-                detailOnly = new float[ExpectedHeightGridSize, ExpectedHeightGridSize];
-                detailWeight = new float[ExpectedHeightGridSize, ExpectedHeightGridSize];
-                for (int y = 0; y < ExpectedHeightGridSize; y++)
-                    for (int x = 0; x < ExpectedHeightGridSize; x++)
-                    {
-                        float bw = dAcc.BlendWeightSum[y, x];
-                        if (bw > 0f)
-                            detailOnly[y, x] = dAcc.DetailWeightedSum[y, x] / bw;
-                        detailWeight[y, x] = Math.Clamp(dAcc.MaxWeight[y, x], 0f, 1f);
-                    }
-            }
-
-            result[key] = new GuidedDonorTile(merged, anyAnchored, mask, anchoredMask, detailOnly, detailWeight);
+            if (acc.HasAnyData)
+                result[key] = acc.Build();
         }
 
         detailPatchesLoaded = wholeDetailLoaded + patchDetailLoaded;
         logOut.WriteLine(
-            $"Donor manifest '{fullPath}': verbatim={wholeLoaded}/{wholeAccepted.Count} whole + {patchLoaded}/{patchAccepted.Count} chunk patch(es) ({patchAccum.Count} partial tile(s), >= {minScore:F2}) | micro-relief={wholeDetailLoaded}/{wholeDetailAccepted.Count} whole + {patchDetailLoaded}/{patchDetailAccepted.Count} chunk patch(es) ({detailAccum.Count} tile(s), [{detailMinScore:F2}, {minScore:F2}), strength={detailStrength:F2}) | failed={failed}.");
+            $"Donor manifest '{fullPath}': verbatim={wholeLoaded}/{wholeAccepted.Count} whole + {patchLoaded}/{patchAccepted.Count} chunk patch(es) ({partialTileKeys.Count} partial tile(s), >= {minScore:F2}) | micro-relief={wholeDetailLoaded}/{wholeDetailAccepted.Count} whole + {patchDetailLoaded}/{patchDetailAccepted.Count} chunk patch(es) ({detailTileKeys.Count} tile(s), [{detailMinScore:F2}, {minScore:F2}), strength={detailStrength:F2}) | failed={failed}.");
         return result;
-    }
-
-    internal static float[,] ExtractMicroReliefDetail(float[,] sub, float zScale = 1.0f)
-    {
-        ArgumentNullException.ThrowIfNull(sub);
-        int dim = sub.GetLength(0);
-        if (dim < 3 || (dim & 1) == 0 || sub.GetLength(1) != dim)
-            throw new ArgumentException($"Expected an odd square grid of size >= 3 (e.g., 33, 65, 257), got {sub.GetLength(0)}x{sub.GetLength(1)}.", nameof(sub));
-
-        int outerDim = (dim + 1) / 2;
-        float[,] smoothOuter = new float[outerDim, outerDim];
-        float[,] scratch = new float[outerDim, outerDim];
-
-        for (int r = 0; r < outerDim; r++)
-            for (int c = 0; c < outerDim; c++)
-            {
-                float v = sub[r * 2, c * 2];
-                smoothOuter[r, c] = float.IsFinite(v) ? v * zScale : 0f;
-            }
-
-        for (int pass = 0; pass < DonorDetailSmoothPasses; pass++)
-        {
-            for (int r = 0; r < outerDim; r++)
-                for (int c = 0; c < outerDim; c++)
-                {
-                    float left = smoothOuter[r, c > 0 ? c - 1 : 0];
-                    float center = smoothOuter[r, c];
-                    float right = smoothOuter[r, c + 1 < outerDim ? c + 1 : outerDim - 1];
-                    scratch[r, c] = (0.25f * left) + (0.50f * center) + (0.25f * right);
-                }
-
-            for (int r = 0; r < outerDim; r++)
-                for (int c = 0; c < outerDim; c++)
-                {
-                    float up = scratch[r > 0 ? r - 1 : 0, c];
-                    float center = scratch[r, c];
-                    float down = scratch[r + 1 < outerDim ? r + 1 : outerDim - 1, c];
-                    smoothOuter[r, c] = (0.25f * up) + (0.50f * center) + (0.25f * down);
-                }
-        }
-
-        float[,] detail = new float[dim, dim];
-
-        // Outer vertices: high-frequency ridge/valley relief = sub - smoothOuter.
-        for (int r = 0; r < outerDim; r++)
-            for (int c = 0; c < outerDim; c++)
-            {
-                float v = sub[r * 2, c * 2];
-                float scaled = float.IsFinite(v) ? v * zScale : 0f;
-                detail[r * 2, c * 2] = scaled - smoothOuter[r, c];
-            }
-
-        // Inner diamond vertices: subtract bilinear average of smoothOuter so
-        // (detail[dy, dx] - avg4(detailOuter)) equals exact Blizzard inner chisel (sub[dy, dx] - avg4(subOuter)).
-        for (int r = 0; r < outerDim - 1; r++)
-        {
-            int dy = (r * 2) + 1;
-            for (int c = 0; c < outerDim - 1; c++)
-            {
-                int dx = (c * 2) + 1;
-                float v = sub[dy, dx];
-                float scaled = float.IsFinite(v) ? v * zScale : 0f;
-                float smoothInner = 0.25f * (smoothOuter[r, c] + smoothOuter[r, c + 1] + smoothOuter[r + 1, c] + smoothOuter[r + 1, c + 1]);
-                detail[dy, dx] = scaled - smoothInner;
-            }
-        }
-
-        // Mixed-parity checkerboard entries: exact linear midpoint along outer edges.
-        for (int y = 0; y < dim; y++)
-        {
-            if ((y & 1) == 0)
-            {
-                for (int x = 1; x < dim; x += 2)
-                    detail[y, x] = 0.5f * (detail[y, x - 1] + detail[y, x + 1]);
-            }
-            else
-            {
-                for (int x = 0; x < dim; x += 2)
-                    detail[y, x] = 0.5f * (detail[y - 1, x] + detail[y + 1, x]);
-            }
-        }
-
-        return detail;
-    }
-
-    private static float ComputeDonorDetailConfidenceWeight(
-        float score,
-        float detailMinScore,
-        float detailBandSpan,
-        float detailStrength)
-    {
-        float ramp = Math.Clamp((score - detailMinScore) / detailBandSpan, 0.25f, 1.0f);
-        return Math.Clamp(detailStrength * ramp, 0f, 1f);
-    }
-
-    internal static void StampDonorDetailPatch(
-        Dictionary<(int TileX, int TileY), (float[,] DetailWeightedSum, float[,] BlendWeightSum, float[,] MaxWeight)> detailAccum,
-        (int TileX, int TileY) key,
-        float[,] detailSub,
-        int dstX0,
-        int dstY0,
-        float confidenceWeight)
-    {
-        if (confidenceWeight <= 0f)
-            return;
-
-        int subDim = detailSub.GetLength(0);
-        if (!detailAccum.TryGetValue(key, out var dAcc))
-        {
-            dAcc = (
-                new float[ExpectedHeightGridSize, ExpectedHeightGridSize],
-                new float[ExpectedHeightGridSize, ExpectedHeightGridSize],
-                new float[ExpectedHeightGridSize, ExpectedHeightGridSize]);
-            detailAccum[key] = dAcc;
-        }
-
-        for (int sy = 0; sy < subDim; sy++)
-        {
-            int dy = dstY0 + sy;
-            if ((uint)dy >= ExpectedHeightGridSize) continue;
-            float fy = ComputeBorderFeather(sy, subDim, DonorDetailFeatherVertices);
-            for (int sx = 0; sx < subDim; sx++)
-            {
-                int dx = dstX0 + sx;
-                if ((uint)dx >= ExpectedHeightGridSize) continue;
-                float fx = ComputeBorderFeather(sx, subDim, DonorDetailFeatherVertices);
-                float w = confidenceWeight * fx * fy;
-                // Keep a tiny floor on detail averaging weight so border outer corners (w == 0)
-                // still carry true local detail values for neighboring inner-diamond residuals.
-                float blendW = MathF.Max(w, 1e-4f);
-                dAcc.DetailWeightedSum[dy, dx] += detailSub[sy, sx] * blendW;
-                dAcc.BlendWeightSum[dy, dx] += blendW;
-                if (w > dAcc.MaxWeight[dy, dx])
-                    dAcc.MaxWeight[dy, dx] = w;
-            }
-        }
-    }
-
-    private static float ComputeBorderFeather(int coord, int dim, int featherWidth)
-    {
-        int dist = Math.Min(coord, (dim - 1) - coord);
-        if (dist <= 0) return 0f;
-        if (dist >= featherWidth) return 1f;
-        return 0.5f * (1f - MathF.Cos(MathF.PI * dist / featherWidth));
     }
 
     internal static float[,,] ComputeCentralDifferenceNormals(
