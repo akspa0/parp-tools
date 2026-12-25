@@ -47,14 +47,18 @@ public sealed class GuidedDonorTileAccumulator
     /// Stamps a single verbatim donor patch (<c>257x257</c> whole tile, <c>65x65</c> 4x4 chunk patch,
     /// or <c>33x33</c> 2x2 chunk patch) by accumulating its internal outer-edge gradients and inner-diamond
     /// deviations. Donor absolute world Z cancels identically within every patch.
+    /// Returns <see langword="false"/> if the patch is rejected as a void-drop shark-fin spike against
+    /// a flat/gentle <paramref name="targetWdl257"/> footprint.
     /// </summary>
-    public void AddVerbatimPatch(
+    public bool AddVerbatimPatch(
         float[,] sub,
         int dstChunkX,
         int dstChunkY,
         int sizeChunks,
         float zScale = 1.0f,
-        float weight = 1.0f)
+        float weight = 1.0f,
+        float[,]? targetWdl257 = null,
+        float maxAllowedCellStep = GuidedDonorGeometryBuilder.DefaultMaxAllowedCellStep)
     {
         ArgumentNullException.ThrowIfNull(sub);
         if (sizeChunks <= 0 || sizeChunks > ChunksPerAxis)
@@ -69,13 +73,32 @@ public sealed class GuidedDonorTileAccumulator
         int expectedDim = (sizeChunks * 16) + 1;
         if (sub.GetLength(0) != expectedDim || sub.GetLength(1) != expectedDim)
             throw new ArgumentException($"Expected {expectedDim}x{expectedDim} patch for sizeChunks={sizeChunks}, got {sub.GetLength(0)}x{sub.GetLength(1)}.", nameof(sub));
+        if (targetWdl257 is not null &&
+            (targetWdl257.GetLength(0) != DenseGridSize || targetWdl257.GetLength(1) != DenseGridSize))
+            throw new ArgumentException($"Expected {DenseGridSize}x{DenseGridSize} targetWdl257 grid, got {targetWdl257.GetLength(0)}x{targetWdl257.GetLength(1)}.", nameof(targetWdl257));
 
         float scale = float.IsFinite(zScale) ? zScale : 1.0f;
-        EnsureVerbatimBuffers();
+        float baseMaxStep = float.IsFinite(maxAllowedCellStep) && maxAllowedCellStep > 0f
+            ? maxAllowedCellStep
+            : GuidedDonorGeometryBuilder.DefaultMaxAllowedCellStep;
 
         int cellSpan = sizeChunks * OuterCellsPerChunk;
         int r0 = dstChunkY * OuterCellsPerChunk;
         int c0 = dstChunkX * OuterCellsPerChunk;
+
+        // Void-spike patch rejection: reject Outland/dungeon void-drop cliff patches stamped onto flat/gentle WDL footprints.
+        if (targetWdl257 is not null)
+        {
+            float donorMaxStep = GuidedDonorGeometryBuilder.ComputeMaxAbsOuterStep(sub, scale);
+            float wdlMaxStep = GuidedDonorGeometryBuilder.ComputeTargetWdlMaxOuterStep(targetWdl257, r0, c0, cellSpan);
+            if (wdlMaxStep < GuidedDonorGeometryBuilder.VoidSpikeFlatWdlMaxStep &&
+                donorMaxStep > GuidedDonorGeometryBuilder.VoidSpikeDonorMaxStep)
+            {
+                return false;
+            }
+        }
+
+        EnsureVerbatimBuffers();
 
         float[] gxSum = _gxWeightedSum!;
         float[] gxW = _gxWeightSum!;
@@ -88,14 +111,25 @@ public sealed class GuidedDonorTileAccumulator
         for (int r = 0; r <= cellSpan; r++)
         {
             int sy = r * 2;
+            int wdlY = (r0 + r) * 2;
             int dstRow = (r0 + r) * OuterCells;
             for (int c = 0; c < cellSpan; c++)
             {
                 float a = sub[sy, c * 2];
                 float b = sub[sy, (c + 1) * 2];
                 if (!float.IsFinite(a) || !float.IsFinite(b)) continue;
+                float rawGx = (b - a) * scale;
+                float edgeCap = baseMaxStep;
+                if (targetWdl257 is not null)
+                {
+                    float wa = targetWdl257[wdlY, (c0 + c) * 2];
+                    float wb = targetWdl257[wdlY, (c0 + c + 1) * 2];
+                    if (float.IsFinite(wa) && float.IsFinite(wb))
+                        edgeCap = MathF.Max(baseMaxStep, GuidedDonorGeometryBuilder.WdlStepClampMultiplier * MathF.Abs(wb - wa));
+                }
+                float clampedGx = Math.Clamp(rawGx, -edgeCap, edgeCap);
                 int idx = dstRow + c0 + c;
-                gxSum[idx] += (b - a) * scale * weight;
+                gxSum[idx] += clampedGx * weight;
                 gxW[idx] += weight;
             }
         }
@@ -105,6 +139,8 @@ public sealed class GuidedDonorTileAccumulator
         {
             int sy0 = r * 2;
             int sy1 = (r + 1) * 2;
+            int wdlY0 = (r0 + r) * 2;
+            int wdlY1 = (r0 + r + 1) * 2;
             int dstRow = (r0 + r) * OuterGridSize;
             for (int c = 0; c <= cellSpan; c++)
             {
@@ -112,8 +148,19 @@ public sealed class GuidedDonorTileAccumulator
                 float a = sub[sy0, sx];
                 float b = sub[sy1, sx];
                 if (!float.IsFinite(a) || !float.IsFinite(b)) continue;
+                float rawGy = (b - a) * scale;
+                float edgeCap = baseMaxStep;
+                if (targetWdl257 is not null)
+                {
+                    int wdlX = (c0 + c) * 2;
+                    float wa = targetWdl257[wdlY0, wdlX];
+                    float wb = targetWdl257[wdlY1, wdlX];
+                    if (float.IsFinite(wa) && float.IsFinite(wb))
+                        edgeCap = MathF.Max(baseMaxStep, GuidedDonorGeometryBuilder.WdlStepClampMultiplier * MathF.Abs(wb - wa));
+                }
+                float clampedGy = Math.Clamp(rawGy, -edgeCap, edgeCap);
                 int idx = dstRow + c0 + c;
-                gySum[idx] += (b - a) * scale * weight;
+                gySum[idx] += clampedGy * weight;
                 gyW[idx] += weight;
             }
         }
@@ -136,7 +183,7 @@ public sealed class GuidedDonorTileAccumulator
                 float vMid = sub[syMid, sx0 + 1];
                 if (!float.IsFinite(vMid) || !float.IsFinite(vTL) || !float.IsFinite(vTR) || !float.IsFinite(vBL) || !float.IsFinite(vBR))
                     continue;
-                float dev = (vMid - (0.25f * (vTL + vTR + vBL + vBR))) * scale;
+                float dev = Math.Clamp((vMid - (0.25f * (vTL + vTR + vBL + vBR))) * scale, -baseMaxStep, baseMaxStep);
                 int dstC = c0 + c;
                 devSum[dstR, dstC] += dev * weight;
                 devW[dstR, dstC] += weight;
@@ -144,22 +191,50 @@ public sealed class GuidedDonorTileAccumulator
         }
 
         HasVerbatim = true;
+        return true;
     }
 
     /// <summary>
     /// Extracts high-frequency micro-relief from <paramref name="rawSub"/> and stamps it with border
     /// feathering at dense vertex origin (<paramref name="dstX0"/>, <paramref name="dstY0"/>).
+    /// Returns <see langword="false"/> if the patch is rejected as a void-drop shark-fin spike against
+    /// a flat/gentle <paramref name="targetWdl257"/> footprint.
     /// </summary>
-    public void AddDetailPatch(
+    public bool AddDetailPatch(
         float[,] rawSub,
         int dstX0,
         int dstY0,
         float zScale = 1.0f,
-        float confidenceWeight = 1.0f)
+        float confidenceWeight = 1.0f,
+        float[,]? targetWdl257 = null,
+        float maxAllowedCellStep = GuidedDonorGeometryBuilder.DefaultMaxAllowedCellStep)
     {
-        if (confidenceWeight <= 0f) return;
-        float[,] detailSub = GuidedDonorGeometryBuilder.ExtractMicroReliefDetail(rawSub, zScale);
+        ArgumentNullException.ThrowIfNull(rawSub);
+        if (confidenceWeight <= 0f) return false;
+
+        int dim = rawSub.GetLength(0);
+        if (targetWdl257 is not null &&
+            targetWdl257.GetLength(0) == DenseGridSize &&
+            targetWdl257.GetLength(1) == DenseGridSize &&
+            dim >= 3 && (dim & 1) == 1 && rawSub.GetLength(1) == dim &&
+            (dstX0 & 1) == 0 && (dstY0 & 1) == 0 &&
+            dstX0 >= 0 && dstY0 >= 0 &&
+            dstX0 + dim <= DenseGridSize && dstY0 + dim <= DenseGridSize)
+        {
+            float scale = float.IsFinite(zScale) ? zScale : 1.0f;
+            int cellSpan = (dim - 1) / 2;
+            float donorMaxStep = GuidedDonorGeometryBuilder.ComputeMaxAbsOuterStep(rawSub, scale);
+            float wdlMaxStep = GuidedDonorGeometryBuilder.ComputeTargetWdlMaxOuterStep(targetWdl257, dstY0 / 2, dstX0 / 2, cellSpan);
+            if (wdlMaxStep < GuidedDonorGeometryBuilder.VoidSpikeFlatWdlMaxStep &&
+                donorMaxStep > GuidedDonorGeometryBuilder.VoidSpikeDonorMaxStep)
+            {
+                return false;
+            }
+        }
+
+        float[,] detailSub = GuidedDonorGeometryBuilder.ExtractMicroReliefDetail(rawSub, zScale, maxAllowedCellStep);
         AddExtractedDetailPatch(detailSub, dstX0, dstY0, confidenceWeight);
+        return true;
     }
 
     /// <summary>
@@ -313,15 +388,113 @@ public static class GuidedDonorGeometryBuilder
     public const int DenseGridSize = 257;
     public const int OuterCells = 128;
     public const int OuterGridSize = 129;
+    public const float DefaultMaxAllowedCellStep = 24.0f;
+    public const float VoidSpikeFlatWdlMaxStep = 8.0f;
+    public const float VoidSpikeDonorMaxStep = 35.0f;
+    public const float WdlStepClampMultiplier = 2.5f;
     private const int DonorDetailFeatherVertices = 4;
     private const int DonorDetailSmoothPasses = 4;
 
-    public static float[,] ExtractMicroReliefDetail(float[,] sub, float zScale = 1.0f)
+    /// <summary>
+    /// Computes the maximum absolute single-cell outer height step across all internal horizontal and
+    /// vertical outer edges of a dense donor patch (<c>sub</c>).
+    /// </summary>
+    public static float ComputeMaxAbsOuterStep(float[,] sub, float zScale = 1.0f)
+    {
+        ArgumentNullException.ThrowIfNull(sub);
+        int dim = sub.GetLength(0);
+        if (dim < 3 || (dim & 1) == 0 || sub.GetLength(1) != dim)
+            throw new ArgumentException($"Expected an odd square grid of size >= 3, got {sub.GetLength(0)}x{sub.GetLength(1)}.", nameof(sub));
+
+        float absScale = float.IsFinite(zScale) ? MathF.Abs(zScale) : 1.0f;
+        int cellSpan = (dim - 1) / 2;
+        float maxStep = 0f;
+
+        for (int r = 0; r <= cellSpan; r++)
+        {
+            int sy = r * 2;
+            for (int c = 0; c < cellSpan; c++)
+            {
+                float a = sub[sy, c * 2];
+                float b = sub[sy, (c + 1) * 2];
+                if (!float.IsFinite(a) || !float.IsFinite(b)) continue;
+                float step = MathF.Abs(b - a) * absScale;
+                if (step > maxStep) maxStep = step;
+            }
+        }
+
+        for (int r = 0; r < cellSpan; r++)
+        {
+            int sy0 = r * 2;
+            int sy1 = (r + 1) * 2;
+            for (int c = 0; c <= cellSpan; c++)
+            {
+                int sx = c * 2;
+                float a = sub[sy0, sx];
+                float b = sub[sy1, sx];
+                if (!float.IsFinite(a) || !float.IsFinite(b)) continue;
+                float step = MathF.Abs(b - a) * absScale;
+                if (step > maxStep) maxStep = step;
+            }
+        }
+
+        return maxStep;
+    }
+
+    /// <summary>
+    /// Computes the maximum absolute single-cell outer height step of <paramref name="targetWdl257"/>
+    /// over the outer-cell footprint starting at (<paramref name="r0"/>, <paramref name="c0"/>) with span <paramref name="cellSpan"/>.
+    /// </summary>
+    public static float ComputeTargetWdlMaxOuterStep(float[,] targetWdl257, int r0, int c0, int cellSpan)
+    {
+        ArgumentNullException.ThrowIfNull(targetWdl257);
+        float maxStep = 0f;
+
+        for (int r = 0; r <= cellSpan; r++)
+        {
+            int wy = (r0 + r) * 2;
+            for (int c = 0; c < cellSpan; c++)
+            {
+                float a = targetWdl257[wy, (c0 + c) * 2];
+                float b = targetWdl257[wy, (c0 + c + 1) * 2];
+                if (!float.IsFinite(a) || !float.IsFinite(b)) continue;
+                float step = MathF.Abs(b - a);
+                if (step > maxStep) maxStep = step;
+            }
+        }
+
+        for (int r = 0; r < cellSpan; r++)
+        {
+            int wy0 = (r0 + r) * 2;
+            int wy1 = (r0 + r + 1) * 2;
+            for (int c = 0; c <= cellSpan; c++)
+            {
+                int wx = (c0 + c) * 2;
+                float a = targetWdl257[wy0, wx];
+                float b = targetWdl257[wy1, wx];
+                if (!float.IsFinite(a) || !float.IsFinite(b)) continue;
+                float step = MathF.Abs(b - a);
+                if (step > maxStep) maxStep = step;
+            }
+        }
+
+        return maxStep;
+    }
+
+    public static float[,] ExtractMicroReliefDetail(
+        float[,] sub,
+        float zScale = 1.0f,
+        float maxAllowedCellStep = DefaultMaxAllowedCellStep)
     {
         ArgumentNullException.ThrowIfNull(sub);
         int dim = sub.GetLength(0);
         if (dim < 3 || (dim & 1) == 0 || sub.GetLength(1) != dim)
             throw new ArgumentException($"Expected an odd square grid of size >= 3 (e.g., 33, 65, 257), got {sub.GetLength(0)}x{sub.GetLength(1)}.", nameof(sub));
+
+        float maxStep = float.IsFinite(maxAllowedCellStep) && maxAllowedCellStep > 0f
+            ? maxAllowedCellStep
+            : DefaultMaxAllowedCellStep;
+        float maxDetailAmp = 0.5f * maxStep;
 
         int outerDim = (dim + 1) / 2;
         float[,] smoothOuter = new float[outerDim, outerDim];
@@ -357,13 +530,13 @@ public static class GuidedDonorGeometryBuilder
 
         float[,] detail = new float[dim, dim];
 
-        // Outer vertices: high-frequency ridge/valley relief = sub - smoothOuter.
+        // Outer vertices: high-frequency ridge/valley relief = sub - smoothOuter, clamped against void spikes.
         for (int r = 0; r < outerDim; r++)
             for (int c = 0; c < outerDim; c++)
             {
                 float v = sub[r * 2, c * 2];
                 float scaled = float.IsFinite(v) ? v * zScale : 0f;
-                detail[r * 2, c * 2] = scaled - smoothOuter[r, c];
+                detail[r * 2, c * 2] = Math.Clamp(scaled - smoothOuter[r, c], -maxDetailAmp, maxDetailAmp);
             }
 
         // Inner diamond vertices: subtract bilinear average of smoothOuter so
@@ -377,7 +550,7 @@ public static class GuidedDonorGeometryBuilder
                 float v = sub[dy, dx];
                 float scaled = float.IsFinite(v) ? v * zScale : 0f;
                 float smoothInner = 0.25f * (smoothOuter[r, c] + smoothOuter[r, c + 1] + smoothOuter[r + 1, c] + smoothOuter[r + 1, c + 1]);
-                detail[dy, dx] = scaled - smoothInner;
+                detail[dy, dx] = Math.Clamp(scaled - smoothInner, -maxDetailAmp, maxDetailAmp);
             }
         }
 

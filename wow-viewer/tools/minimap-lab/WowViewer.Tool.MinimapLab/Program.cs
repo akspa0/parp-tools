@@ -38,6 +38,7 @@ public static class Program
                 "build-wdl" => RunBuildWdl(subArgs),
                 "build-map" => RunBuildMap(subArgs),
                 "match-donors" => RunMatchDonors(subArgs),
+                "match-pm4-objects" => RunMatchPm4Objects(subArgs),
                 _ => UnknownCommand(command),
             };
         }
@@ -471,6 +472,9 @@ public static class Program
         float donorDetailMinScore = ParseFloatOption(args, "--donor-detail-min-score", 0.68f);
         float donorDetailStrength = ParseFloatOption(args, "--donor-detail-strength", 0.75f);
         bool copyGuideOverlays = !HasFlag(args, "--no-copy-guide-overlays");
+        bool transferObjects = !HasFlag(args, "--no-transfer-objects");
+        float donorObjectMinScore = ParseFloatOption(args, "--donor-object-min-score", 0.85f);
+        string? pm4PlacementsPath = GetOption(args, "--pm4-placements");
 
         if (string.IsNullOrWhiteSpace(predDir) ||
             string.IsNullOrWhiteSpace(mapName) ||
@@ -504,9 +508,55 @@ public static class Program
             DonorMinScore: donorMinScore,
             CopyGuideOverlays: copyGuideOverlays,
             DonorDetailMinScore: donorDetailMinScore,
-            DonorDetailStrength: donorDetailStrength);
+            DonorDetailStrength: donorDetailStrength,
+            TransferObjects: transferObjects,
+            DonorObjectMinScore: donorObjectMinScore,
+            Pm4PlacementsPath: pm4PlacementsPath);
 
         MapBuilderCommand.Build(options);
+        return 0;
+    }
+
+    private static int RunMatchPm4Objects(string[] args)
+    {
+        string? mapName = GetOption(args, "--map", "-m");
+        string? guideMapDir = GetOption(args, "--guide-map-dir");
+        string? outManifest = GetOption(args, "--out", "-o");
+        IReadOnlyList<string> clientRoots = GetOptions(args, "--client-root", "-c");
+        string? loadWmoIndex = GetOption(args, "--load-wmo-index");
+        string? saveWmoIndex = GetOption(args, "--save-wmo-index");
+        float minScore = ParseFloatOption(args, "--min-score", 0.58f);
+        int topK = ParseIntOption(args, "--top-k", 5);
+        bool includeAuthored = HasFlag(args, "--include-authored");
+        bool verifyAgainstObj0 = HasFlag(args, "--verify-against-obj0");
+
+        if (string.IsNullOrWhiteSpace(mapName) ||
+            string.IsNullOrWhiteSpace(guideMapDir) ||
+            string.IsNullOrWhiteSpace(outManifest))
+        {
+            Console.Error.WriteLine("Error: 'match-pm4-objects' requires --map <name>, --guide-map-dir <dir>, and --out <manifest.json>.");
+            return 2;
+        }
+
+        if (clientRoots.Count == 0 && string.IsNullOrWhiteSpace(loadWmoIndex))
+        {
+            Console.Error.WriteLine("Error: 'match-pm4-objects' requires at least one --client-root <dir> or --load-wmo-index <index.json>.");
+            return 2;
+        }
+
+        Pm4ModelMatchOptions options = new(
+            MapName: mapName,
+            GuideMapDir: guideMapDir,
+            ClientRoots: clientRoots,
+            OutputManifestPath: outManifest,
+            LoadWmoIndexPath: loadWmoIndex,
+            SaveWmoIndexPath: saveWmoIndex,
+            MinScore: minScore,
+            TopK: topK,
+            IncludeAuthoredTiles: includeAuthored,
+            VerifyAgainstObj0: verifyAgainstObj0);
+
+        Pm4ModelMatcherCommand.Run(options);
         return 0;
     }
 
@@ -737,8 +787,10 @@ public static class Program
         Console.WriteLine("            [--detail-weight 1.0] [--steep-boost 0.35] [--guide-report <path>]");
         Console.WriteLine("            [--donor-manifest <manifest.json>] [--donor-min-score 0.82]");
         Console.WriteLine("            [--donor-detail-min-score 0.68] [--donor-detail-strength 0.75] [--no-copy-guide-overlays]");
+        Console.WriteLine("            [--no-transfer-objects] [--donor-object-min-score 0.85] [--pm4-placements <manifest.json>]");
         Console.WriteLine("      Build an LK v18 loose WoW map folder (<map>.wdt, <map>.wdl, <map>_<x>_<y>.adt) with seamless cross-tile MCCV.");
-        Console.WriteLine("      When --guide-map-dir is set, runs unified continent-wide multigrid Screened Poisson fusion with Real ADT/WDL/WL*/PM4/Donor guides.");
+        Console.WriteLine("      When --guide-map-dir is set, runs unified continent-wide multigrid Screened Poisson fusion with Real ADT/WDL/WL*/PM4/Donor guides");
+        Console.WriteLine("      and transfers authentic _obj0.adt, matched donor MDDF/MODF, and optional PM4-matched placements with per-chunk MCRF refs.");
         Console.WriteLine();
         Console.WriteLine("  match-donors --map <name> --out <manifest.json>");
         Console.WriteLine("               [--client-root <dir> ...] [--load-index <idx.json>] [--save-index <idx.json>]");
@@ -747,5 +799,10 @@ public static class Program
         Console.WriteLine("               [--granularity tile|chunk4|chunk2|both|multi] [--chunk-stride 2|4]");
         Console.WriteLine("               [--top-k 3] [--min-score 0.72] [--no-d4] [--include-real-adts]");
         Console.WriteLine("      Match target map tiles, 4x4-chunk, and 2x2-chunk patches against ALL maps in real WoW client MPQs (0.5.3/3.0.1/3.3.5, zero zarr store).");
+        Console.WriteLine();
+        Console.WriteLine("  match-pm4-objects --map <name> --guide-map-dir <dir> --out <manifest.json>");
+        Console.WriteLine("                    [--client-root <dir> ...] [--load-wmo-index <idx.json>] [--save-wmo-index <idx.json>]");
+        Console.WriteLine("                    [--min-score 0.58] [--top-k 5] [--include-authored] [--verify-against-obj0]");
+        Console.WriteLine("      Index real 3D WMO collision geometry from client MPQs and match PM4 MSUR/MSVT hulls via 3D Chamfer distance + yaw solver.");
     }
 }
