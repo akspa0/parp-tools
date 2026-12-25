@@ -539,3 +539,84 @@ def test_stage1_infer_halo32_parallel_end_to_end(tmp_path: Path) -> None:
         assert 0.0 <= float(meta["obj_fraction"]) <= 1.0
         assert 0.0 <= float(meta["water_fraction"]) <= 1.0
         assert Path(meta["source_input"]).is_file()
+
+
+def test_stage1_train_with_coreset_manifest_end_to_end(tmp_path: Path) -> None:
+    data_root = tmp_path / "packs"
+    t0 = _write_stage1_synthetic_tile(data_root, "Azeroth", 12, 20, seed=401)
+    t1 = _write_stage1_synthetic_tile(data_root, "Azeroth", 20, 28, seed=402)
+    t2 = _write_stage1_synthetic_tile(data_root, "Kalimdor", 16, 24, seed=403)
+    t3 = _write_stage1_synthetic_tile(data_root, "Kalimdor", 32, 40, seed=404)
+
+    manifest_path = tmp_path / "coreset-manifest.json"
+    manifest_payload = {
+        "version": 1,
+        "stats": {"selected": 4, "brush_clusters": 2},
+        "train": [
+            {"tile_dir": str(t0.resolve()), "map": "Azeroth", "tile_x": 12, "tile_y": 20},
+            {"tile_dir": t1.relative_to(tmp_path).as_posix(), "map": "Azeroth", "tile_x": 20, "tile_y": 28},
+            {"tile_dir": t2.relative_to(tmp_path).as_posix(), "map": "Kalimdor", "tile_x": 16, "tile_y": 24},
+        ],
+        "val": [
+            {"tile_dir": t3.relative_to(tmp_path).as_posix(), "map": "Kalimdor", "tile_x": 32, "tile_y": 40},
+        ],
+    }
+    manifest_path.write_text(json.dumps(manifest_payload, indent=2), encoding="utf-8")
+
+    run_dir = tmp_path / "stage1_manifest_run"
+    rc = stage1_cli_main(
+        [
+            "--manifest",
+            str(manifest_path),
+            "--out",
+            str(run_dir),
+            "--epochs",
+            "1",
+            "--batch-size",
+            "2",
+            "--base-channels",
+            "8",
+            "--levels",
+            "2",
+            "--crop-size",
+            "64",
+            "--device",
+            "cpu",
+            "--no-amp",
+            "--num-workers",
+            "0",
+        ]
+    )
+    assert rc == 0
+    assert (run_dir / "last.pt").is_file()
+    assert (run_dir / "best.pt").is_file()
+    assert (run_dir / "config.json").is_file()
+
+    saved_cfg = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+    assert saved_cfg["manifest"] == str(manifest_path)
+
+    ckpt = torch.load(run_dir / "best.pt", map_location="cpu", weights_only=False)
+    assert ckpt["config"]["manifest"] == str(manifest_path)
+    assert ckpt["val_tile_ids"] == ["Kalimdor/32_40"]
+    # 3 training tiles with batch_size=2 -> 2 optimizer steps in 1 epoch
+    assert ckpt["global_step"] == 2
+
+    # Standalone --eval-only without --data-root uses manifest from checkpoint cleanly
+    eval_out = tmp_path / "stage1_manifest_eval"
+    rc_eval = stage1_cli_main(
+        [
+            "--eval-only",
+            str(run_dir / "best.pt"),
+            "--out",
+            str(eval_out),
+            "--device",
+            "cpu",
+            "--no-amp",
+            "--num-workers",
+            "0",
+        ]
+    )
+    assert rc_eval == 0
+    eval_payload = json.loads((eval_out / "eval_metrics.json").read_text(encoding="utf-8"))
+    assert eval_payload["tile_count"] == 1
+    assert math.isfinite(eval_payload["metrics"]["loss_total"])

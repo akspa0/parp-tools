@@ -13,7 +13,11 @@ if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
 from minimap_lab.stage3c.losses import Stage3CLossConfig  # noqa: E402
-from minimap_lab.stage3c.trainer import Stage3CTrainConfig, train_stage3c  # noqa: E402
+from minimap_lab.stage3c.trainer import (  # noqa: E402
+    Stage3CTrainConfig,
+    evaluate_stage3c_checkpoint,
+    train_stage3c,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,10 +31,22 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--data-root",
         action="append",
-        required=True,
+        default=None,
         help="Root directory containing tile folders (meta.json + h_mcvt.npy + i_real/i_clean; repeatable).",
     )
-    parser.add_argument("--out", type=str, required=True, help="Output run directory.")
+    parser.add_argument(
+        "--manifest",
+        type=str,
+        default=None,
+        help="Path to a C# curate-coreset JSON manifest (skips --data-root discovery and splitting).",
+    )
+    parser.add_argument("--out", type=str, default=None, help="Output run directory.")
+    parser.add_argument(
+        "--eval-only",
+        type=str,
+        default=None,
+        help="Evaluate an existing checkpoint and write eval_metrics.json + eval_preview.png.",
+    )
     parser.add_argument("--epochs", type=int, default=80, help="Total training epochs.")
     parser.add_argument("--batch-size", type=int, default=8, help="Batch size (default: 8).")
     parser.add_argument("--lr", type=float, default=3e-4, help="Generator peak learning rate.")
@@ -102,6 +118,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.eval_only:
+        evaluate_stage3c_checkpoint(
+            ckpt_path=args.eval_only,
+            data_roots=args.data_root,
+            out_dir=args.out,
+            device=args.device,
+            batch_size=args.batch_size,
+            num_workers=args.num_workers,
+            gallery_size=args.gallery_size,
+            val_fraction=args.val_fraction,
+            overfit_n=args.overfit_n if args.overfit_n > 0 else None,
+            no_amp=args.no_amp,
+            amp_mode=args.amp,
+            manifest=args.manifest,
+        )
+        return 0
+
+    if not args.manifest and not args.data_root:
+        parser.error("Either --manifest or --data-root is required unless --eval-only is set.")
+    if not args.out:
+        parser.error("--out is required for training.")
+
     map_filter = (
         [m.strip() for m in args.map_filter.split(",") if m.strip()]
         if args.map_filter
@@ -114,8 +152,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     config = Stage3CTrainConfig(
-        data_roots=list(args.data_root),
+        data_roots=list(args.data_root) if args.data_root else [],
         out_dir=args.out,
+        manifest=args.manifest,
         map_filter=map_filter,
         epochs=args.epochs,
         batch_size=args.batch_size,

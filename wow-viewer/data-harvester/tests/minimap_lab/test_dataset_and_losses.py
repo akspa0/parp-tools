@@ -16,6 +16,7 @@ from minimap_lab.dataset import (
     FactorTileDataset,
     discover_tiles,
     fit_real_sun_direction,
+    load_coreset_manifest,
     split_tiles,
 )
 from minimap_lab.losses import (
@@ -333,3 +334,119 @@ def test_real_matched_sun_direction_and_mix_mode(tmp_path: Path) -> None:
         map_name="Azeroth",
     )
     assert math.isclose(math.sqrt(sum(v * v for v in fitted)), 1.0, abs_tol=1e-4)
+
+
+def test_split_tiles_spatial_block_prevents_adjacent_and_cross_root_leakage(tmp_path: Path) -> None:
+    root_a = tmp_path / "root_301"
+    root_b = tmp_path / "root_335"
+
+    # Overlapping identical (Azeroth, 10, 10) in BOTH roots + adjacent neighbors inside block (2, 2)
+    write_synthetic_tile(root_a, map_name="Azeroth", tile_x=10, tile_y=10, seed=1)
+    write_synthetic_tile(root_b, map_name="Azeroth", tile_x=10, tile_y=10, seed=2)
+    write_synthetic_tile(root_a, map_name="Azeroth", tile_x=11, tile_y=10, seed=3)
+    write_synthetic_tile(root_a, map_name="Azeroth", tile_x=10, tile_y=11, seed=4)
+
+    # Additional distinct 4x4 spatial blocks on Azeroth and Kalimdor
+    other_coords = [
+        ("Azeroth", 16, 16, 5),
+        ("Azeroth", 17, 16, 6),
+        ("Azeroth", 24, 24, 7),
+        ("Azeroth", 25, 25, 8),
+        ("Azeroth", 32, 32, 9),
+        ("Azeroth", 40, 40, 10),
+        ("Kalimdor", 10, 10, 11),
+        ("Kalimdor", 11, 10, 12),
+    ]
+    for map_name, tx, ty, seed in other_coords:
+        write_synthetic_tile(root_a, map_name=map_name, tile_x=tx, tile_y=ty, seed=seed)
+
+    tiles = discover_tiles([root_a, root_b], input_mode="clean")
+    assert len(tiles) == 12
+    dup_copies = [t for t in tiles if t.map_name == "Azeroth" and t.tile_x == 10 and t.tile_y == 10]
+    assert len(dup_copies) == 2
+
+    for seed in (7, 42, 99, 2026):
+        train_tiles, val_tiles = split_tiles(tiles, val_fraction=0.25, seed=seed, block_size=4)
+        assert len(train_tiles) >= 1 and len(val_tiles) >= 1
+        assert len(train_tiles) + len(val_tiles) == len(tiles)
+
+        train_blocks = {(t.map_name.lower(), t.tile_x // 4, t.tile_y // 4) for t in train_tiles}
+        val_blocks = {(t.map_name.lower(), t.tile_x // 4, t.tile_y // 4) for t in val_tiles}
+        assert train_blocks.isdisjoint(val_blocks)
+
+        # Identical (Azeroth, 10, 10) from root_a and root_b must ALWAYS land on the same side
+        in_train = [t for t in train_tiles if t.tile_id == "Azeroth/10_10"]
+        in_val = [t for t in val_tiles if t.tile_id == "Azeroth/10_10"]
+        assert (len(in_train) == 2 and len(in_val) == 0) or (len(in_train) == 0 and len(in_val) == 2)
+
+    # Order independence check
+    tr1, va1 = split_tiles(tiles, val_fraction=0.25, seed=42, block_size=4)
+    tr2, va2 = split_tiles(list(reversed(tiles)), val_fraction=0.25, seed=42, block_size=4)
+    assert [t.tile_dir for t in tr1] == [t.tile_dir for t in tr2]
+    assert [t.tile_dir for t in va1] == [t.tile_dir for t in va2]
+
+    # Single-block fallback: 4 tiles inside one 4x4 block still yield non-empty train and val
+    tiny_root = tmp_path / "single_block"
+    for dx in range(4):
+        write_synthetic_tile(tiny_root, map_name="Azeroth", tile_x=dx, tile_y=0, seed=50 + dx)
+    tiny_tiles = discover_tiles([tiny_root], input_mode="clean")
+    tiny_tr, tiny_va = split_tiles(tiny_tiles, val_fraction=0.25, seed=42, block_size=4)
+    assert len(tiny_tr) >= 1 and len(tiny_va) >= 1
+    assert {t.tile_id for t in tiny_tr}.isdisjoint(t.tile_id for t in tiny_va)
+
+
+def test_load_coreset_manifest_resolves_paths_and_fails_on_missing(tmp_path: Path) -> None:
+    root = tmp_path / "packs"
+    t0 = write_synthetic_tile(root, map_name="Azeroth", tile_x=12, tile_y=20, seed=1)
+    t1 = write_synthetic_tile(root, map_name="Azeroth", tile_x=20, tile_y=28, seed=2)
+    t2 = write_synthetic_tile(root, map_name="Kalimdor", tile_x=30, tile_y=36, seed=3)
+
+    manifest_dir = tmp_path / "manifests"
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = manifest_dir / "coreset-manifest.json"
+    rel_t1 = Path("..") / "packs" / "Azeroth" / "Azeroth_20_28"
+    rel_t2 = Path("..") / "packs" / "Kalimdor" / "Kalimdor_30_36"
+
+    payload = {
+        "version": 1,
+        "stats": {"selected": 3, "brush_clusters": 2, "explained_variance_r2": 0.87},
+        "train": [
+            {"tile_dir": str(t0.resolve()), "map": "Azeroth", "tile_x": 12, "tile_y": 20},
+            {"tile_dir": rel_t1.as_posix(), "map": "Azeroth", "tile_x": 20, "tile_y": 28},
+        ],
+        "val": [
+            {"tile_dir": rel_t2.as_posix(), "map": "Kalimdor", "tile_x": 30, "tile_y": 36},
+        ],
+    }
+    manifest_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    train_dirs, val_dirs, meta = load_coreset_manifest(manifest_path)
+    assert [p.resolve() for p in train_dirs] == [t0.resolve(), t1.resolve()]
+    assert [p.resolve() for p in val_dirs] == [t2.resolve()]
+    assert meta["version"] == 1
+    assert meta["train_count"] == 2
+    assert meta["val_count"] == 1
+    assert meta["stats"]["selected"] == 3
+
+    # Missing tile_dir must fail loudly with FileNotFoundError naming the exact missing path
+    missing_dir = tmp_path / "packs" / "Azeroth" / "Azeroth_99_99"
+    bad_manifest = manifest_dir / "missing.json"
+    bad_manifest.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "train": [{"tile_dir": str(t0.resolve())}],
+                "val": [{"tile_dir": str(missing_dir)}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(FileNotFoundError) as exc_info:
+        load_coreset_manifest(bad_manifest)
+    assert "Azeroth_99_99" in str(exc_info.value)
+
+    # Unsupported version fails with ValueError
+    bad_ver = manifest_dir / "bad_version.json"
+    bad_ver.write_text(json.dumps({"version": 2, "train": [], "val": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="version"):
+        load_coreset_manifest(bad_ver)

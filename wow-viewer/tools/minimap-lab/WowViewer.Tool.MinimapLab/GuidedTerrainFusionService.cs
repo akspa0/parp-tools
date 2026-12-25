@@ -72,7 +72,7 @@ public static class GuidedTerrainFusionService
     private const float MprrWalkableMaxSlope = 1.50f;
     private const float MprlMinResidual = -1.6f;
     private const float MprlMaxResidual = 1.5f;
-    private const float WlBedDepthYards = 2.7f;
+    private const float WlBedDepthYards = GuidedWaterwayPriorService.CanonicalWaterHalfBandYards;
 
     private static readonly int[] LevelCells = [8, 16, 32, 64, 128];
     private static readonly float[] LevelOmega = [1.85f, 1.75f, 1.65f, 1.55f, 1.45f];
@@ -293,7 +293,15 @@ public static class GuidedTerrainFusionService
                         sumZ += heights[y, x]; sumX += x; sumY += y; count++;
                     }
             if (count > 0)
-                rasterized[i] = new WlGuideData(surfaceZ129, covered129, (float)(sumZ / count), count, (float)(sumX / count), (float)(sumY / count));
+            {
+                float meanSurfaceZ = (float)(sumZ / count);
+                GuidedWaterwayPriorService.ComputeSignedShoreDistanceAndNearestSurface129(
+                    covered129, surfaceZ129, meanSurfaceZ, out float[,] signedDist129, out float[,] nearestSurfaceZ129);
+                float coveredFraction = count / (float)(OuterGridSize * OuterGridSize);
+                rasterized[i] = new WlGuideData(
+                    surfaceZ129, covered129, signedDist129, nearestSurfaceZ129,
+                    meanSurfaceZ, count, coveredFraction, (float)(sumX / count), (float)(sumY / count));
+            }
         });
 
         for (int i = 0; i < entries.Length; i++)
@@ -1152,7 +1160,7 @@ public static class GuidedTerrainFusionService
 
         if (tile.WdlTile is null && tile.Wl is { CoveredCount: > 0 } wl)
         {
-            ApplyWlAnchorsAtLevel(wl, lvl, n, stride, w, wz, anchoredDonor, denseStep);
+            GuidedWaterwayPriorService.ApplyWlAnchorsAtLevel(wl, LevelWlWeight[lvl], n, stride, w, wz, anchoredDonor, denseStep);
         }
 
         if (tile.WdlTile is null && tile.ClampedContacts.Count == 0 && tile.Pm4?.Grid is { LiquidCellCount: > 0 } grid)
@@ -1186,35 +1194,7 @@ public static class GuidedTerrainFusionService
         }
     }
 
-    private static void ApplyWlAnchorsAtLevel(
-        WlGuideData wl, int lvl, int n, int stride, float[] w, float[] wz, GuidedDonorTile? anchoredDonor, int denseStep)
-    {
-        float wlW = LevelWlWeight[lvl];
-        int wlStep = OuterCells / n;
-        int hits = 0;
-        for (int r = 0; r <= n; r++)
-        {
-            int wr = r * wlStep;
-            for (int c = 0; c <= n; c++)
-            {
-                if (anchoredDonor is not null && GuidedDonorGeometryBuilder.IsDonorAnchored(anchoredDonor, r * denseStep, c * denseStep)) continue;
-                int wc = c * wlStep;
-                if (!wl.Covered129[wr, wc]) continue;
-                AddAnchor(w, wz, (r * stride) + c, wlW, wl.SurfaceZ129[wr, wc] - WlBedDepthYards);
-                hits++;
-            }
-        }
-
-        if (hits == 0)
-        {
-            int cr = Math.Clamp((int)MathF.Round(wl.CentroidY129 / wlStep), 0, n);
-            int cc = Math.Clamp((int)MathF.Round(wl.CentroidX129 / wlStep), 0, n);
-            if (anchoredDonor is null || !GuidedDonorGeometryBuilder.IsDonorAnchored(anchoredDonor, cr * denseStep, cc * denseStep))
-                AddAnchor(w, wz, (cr * stride) + cc, wlW, wl.MeanSurfaceZ - WlBedDepthYards);
-        }
-    }
-
-    private static void AddAnchor(float[] w, float[] wz, int idx, float addW, float targetZ)
+    internal static void AddAnchor(float[] w, float[] wz, int idx, float addW, float targetZ)
     {
         if (w[idx] <= 0f) { w[idx] = addW; wz[idx] = addW * targetZ; return; }
         float combinedW = MathF.Min(MathF.Max(6.0f, w[idx]), w[idx] + addW);
@@ -1603,19 +1583,8 @@ public static class GuidedTerrainFusionService
                         if (((y + x) & 1) == 0 && mprr[Math.Min(511, x * 2), Math.Min(511, y * 2)] is { HasLiquid: true } cell && dense[y, x] > cell.LiquidHeightYards - 1.0f)
                             dense[y, x] += 0.5f * ((cell.LiquidHeightYards - WlBedDepthYards) - dense[y, x]);
 
-            if (t.WdlTile is null && t.Wl is { CoveredCount: > 0 } wl)
-            {
-                for (int y = 0; y < DenseGridSize; y++)
-                {
-                    for (int x = 0; x < DenseGridSize; x++)
-                    {
-                        if (((y + x) & 1) != 0) continue;
-                        if (hasDonor && GuidedDonorGeometryBuilder.IsDenseVertexInVerbatimDonor(t.DonorTile!, y, x)) continue;
-                        if (TrySampleWlSurfaceZ(wl, y, x, out float surfZ) && dense[y, x] > surfZ - 0.5f)
-                            dense[y, x] += 0.5f * ((surfZ - WlBedDepthYards) - dense[y, x]);
-                    }
-                }
-            }
+            if (t.Wl is { CoveredCount: > 0 } wl)
+                GuidedWaterwayPriorService.ApplyPostSolveWaterwayCarving(dense, wl, t.WdlTile is not null, hasDonor, t.DonorTile);
 
             denseByTile[i] = dense;
         });
@@ -1768,24 +1737,6 @@ public static class GuidedTerrainFusionService
         return beds.Count > 0 ? ComputeMedian(beds) : null;
     }
 
-    private static bool TrySampleWlSurfaceZ(WlGuideData wl, int denseY, int denseX, out float surfaceZ)
-    {
-        if ((denseY & 1) == 0 && (denseX & 1) == 0)
-        {
-            int wy = denseY >> 1, wx = denseX >> 1;
-            if (wl.Covered129[wy, wx]) { surfaceZ = wl.SurfaceZ129[wy, wx]; return true; }
-            surfaceZ = 0f; return false;
-        }
-        int r = denseY >> 1, c = denseX >> 1, cnt = 0;
-        float sum = 0f;
-        if (wl.Covered129[r, c]) { sum += wl.SurfaceZ129[r, c]; cnt++; }
-        if (c + 1 < OuterGridSize && wl.Covered129[r, c + 1]) { sum += wl.SurfaceZ129[r, c + 1]; cnt++; }
-        if (r + 1 < OuterGridSize && wl.Covered129[r + 1, c]) { sum += wl.SurfaceZ129[r + 1, c]; cnt++; }
-        if (r + 1 < OuterGridSize && c + 1 < OuterGridSize && wl.Covered129[r + 1, c + 1]) { sum += wl.SurfaceZ129[r + 1, c + 1]; cnt++; }
-        if (cnt >= 3) { surfaceZ = sum / cnt; return true; }
-        surfaceZ = 0f; return false;
-    }
-
     private static bool TryParseTilePair(string rawX, string rawY, out int tileX, out int tileY)
     {
         if (int.TryParse(rawX, NumberStyles.Integer, CultureInfo.InvariantCulture, out tileX) &&
@@ -1797,7 +1748,16 @@ public static class GuidedTerrainFusionService
     internal sealed record MprlContact(float DenseX, float DenseY, float WorldZ, bool IsInterior);
     internal sealed record PreparedAnchorContact(float DenseX, float DenseY, float TargetZ, float Weight);
     internal sealed record Pm4GuideData(MprrTerrainGrid? Grid, IReadOnlyList<MprlContact> Contacts);
-    internal sealed record WlGuideData(float[,] SurfaceZ129, bool[,] Covered129, float MeanSurfaceZ, int CoveredCount, float CentroidX129, float CentroidY129);
+    internal sealed record WlGuideData(
+        float[,] SurfaceZ129,
+        bool[,] Covered129,
+        float[,] SignedShoreDist129,
+        float[,] NearestSurfaceZ129,
+        float MeanSurfaceZ,
+        int CoveredCount,
+        float CoveredFraction,
+        float CentroidX129,
+        float CentroidY129);
     private sealed record ReferenceGuides(
         WdlSummary? Wdl,
         Dictionary<(int TileX, int TileY), float[,]> RealAdts,

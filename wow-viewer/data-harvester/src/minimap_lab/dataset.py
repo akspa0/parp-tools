@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 import torch
@@ -131,6 +132,28 @@ class TileRecord:
     map_name: str = ""
     real_input_path: Path | None = None
     clean_input_path: Path | None = None
+    tile_x: int | None = None
+    tile_y: int | None = None
+
+
+_TILE_COORD_RE = re.compile(r"(?:^|[/_])(\d+)_(\d+)$")
+_T_Tile = TypeVar("_T_Tile")
+
+
+def _extract_meta_coords(meta: dict[str, Any], tile_dir: Path) -> tuple[int | None, int | None]:
+    raw_x = meta.get("tile_x")
+    raw_y = meta.get("tile_y")
+    if (
+        isinstance(raw_x, int)
+        and not isinstance(raw_x, bool)
+        and isinstance(raw_y, int)
+        and not isinstance(raw_y, bool)
+    ):
+        return raw_x, raw_y
+    match = _TILE_COORD_RE.search(tile_dir.name)
+    if match:
+        return int(match.group(1)), int(match.group(2))
+    return None, None
 
 
 def _parse_light_dir(meta: dict[str, Any]) -> tuple[float, float, float]:
@@ -328,6 +351,7 @@ def discover_tiles(
             obj_candidate = tile_dir / "m_obj.png"
             real_candidate = tile_dir / "i_real.png"
             clean_candidate = tile_dir / "i_clean.png"
+            tile_x, tile_y = _extract_meta_coords(meta, tile_dir)
             stats["kept"] += 1
             records.append(
                 TileRecord(
@@ -345,6 +369,8 @@ def discover_tiles(
                     map_name=map_name,
                     real_input_path=real_candidate if real_candidate.is_file() else None,
                     clean_input_path=clean_candidate if clean_candidate.is_file() else None,
+                    tile_x=tile_x,
+                    tile_y=tile_y,
                 )
             )
 
@@ -356,18 +382,163 @@ def discover_tiles(
     return records
 
 
+def load_coreset_manifest(
+    manifest_path: str | Path,
+) -> tuple[list[Path], list[Path], dict[str, Any]]:
+    """Load a C# `curate-coreset` JSON manifest and validate every referenced tile directory."""
+    manifest_file = Path(manifest_path)
+    if not manifest_file.is_file():
+        raise FileNotFoundError(f"Coreset manifest not found: {manifest_file}")
+
+    raw_data = json.loads(manifest_file.read_text(encoding="utf-8"))
+    if not isinstance(raw_data, dict):
+        raise ValueError(f"Coreset manifest must be a JSON object: {manifest_file}")
+
+    version = raw_data.get("version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != 1:
+        raise ValueError(
+            f"Unsupported coreset manifest version {version!r} in {manifest_file}; expected integer 1."
+        )
+
+    base_dir = manifest_file.parent
+
+    def _parse_split(split_name: str) -> list[Path]:
+        entries = raw_data.get(split_name)
+        if not isinstance(entries, list):
+            raise ValueError(
+                f"Coreset manifest {manifest_file} is missing a list for {split_name!r}."
+            )
+        resolved_dirs: list[Path] = []
+        for idx, entry in enumerate(entries):
+            if not isinstance(entry, dict) or not isinstance(entry.get("tile_dir"), str):
+                raise ValueError(
+                    f"Coreset manifest {manifest_file} entry {split_name}[{idx}] must be a dict with string 'tile_dir'."
+                )
+            raw_dir = entry["tile_dir"].strip()
+            if not raw_dir:
+                raise ValueError(
+                    f"Coreset manifest {manifest_file} entry {split_name}[{idx}] has empty 'tile_dir'."
+                )
+            candidate = Path(raw_dir)
+            resolved = candidate if candidate.is_absolute() else (base_dir / candidate).resolve()
+            if not resolved.is_dir():
+                raise FileNotFoundError(
+                    f"Coreset manifest {manifest_file} references missing {split_name} tile_dir: {resolved}"
+                )
+            resolved_dirs.append(resolved)
+        return resolved_dirs
+
+    train_dirs = _parse_split("train")
+    val_dirs = _parse_split("val")
+
+    manifest_meta: dict[str, Any] = {
+        k: v for k, v in raw_data.items() if k not in ("train", "val")
+    }
+    manifest_meta.setdefault("stats", {})
+    manifest_meta["manifest_path"] = str(manifest_file)
+    manifest_meta["train_count"] = len(train_dirs)
+    manifest_meta["val_count"] = len(val_dirs)
+    return train_dirs, val_dirs, manifest_meta
+
+
 def _hash_unit_interval(key: str) -> float:
     digest = hashlib.sha256(key.encode("utf-8")).digest()
     return int.from_bytes(digest[:8], "big") / float(1 << 64)
 
 
+def _extract_tile_spatial_coords(tile: Any) -> tuple[str, int | None, int | None]:
+    """Extract `(map_name_lower, tile_x, tile_y)` from any tile record or fallback `tile_id`."""
+    raw_map = str(getattr(tile, "map_name", "") or "").strip()
+    tile_id = str(getattr(tile, "tile_id", "") or "").strip()
+    raw_x = getattr(tile, "tile_x", None)
+    raw_y = getattr(tile, "tile_y", None)
+
+    tx = raw_x if isinstance(raw_x, int) and not isinstance(raw_x, bool) else None
+    ty = raw_y if isinstance(raw_y, int) and not isinstance(raw_y, bool) else None
+
+    if not raw_map and "/" in tile_id:
+        raw_map = tile_id.split("/", 1)[0].strip()
+
+    if tx is None or ty is None:
+        match = _TILE_COORD_RE.search(tile_id)
+        if match:
+            tx = int(match.group(1))
+            ty = int(match.group(2))
+            if not raw_map:
+                prefix = tile_id[: match.start()].strip("/_")
+                if prefix:
+                    raw_map = prefix
+        else:
+            tile_dir = getattr(tile, "tile_dir", None)
+            if isinstance(tile_dir, Path):
+                dir_match = _TILE_COORD_RE.search(tile_dir.name)
+                if dir_match:
+                    tx = int(dir_match.group(1))
+                    ty = int(dir_match.group(2))
+                    if not raw_map and tile_dir.parent.name:
+                        raw_map = tile_dir.parent.name
+
+    return raw_map.lower() or "unknown", tx, ty
+
+
+def _tile_sort_key(tile: Any) -> tuple[str, str]:
+    tile_dir = getattr(tile, "tile_dir", None)
+    dir_key = tile_dir.as_posix() if isinstance(tile_dir, Path) else str(tile_dir or "")
+    return (str(getattr(tile, "tile_id", "")), dir_key)
+
+
+def _assign_groups_to_splits(
+    groups: dict[str, list[_T_Tile]],
+    total_count: int,
+    val_fraction: float,
+    seed: int,
+) -> tuple[list[_T_Tile], list[_T_Tile]]:
+    target_val = max(1, min(total_count - 1, int(round(total_count * val_fraction))))
+    ranked_keys = sorted(
+        groups.keys(),
+        key=lambda gk: (_hash_unit_interval(f"{seed}:{gk}"), gk),
+    )
+
+    val_tiles: list[_T_Tile] = []
+    train_tiles: list[_T_Tile] = []
+    val_keys: set[str] = set()
+
+    for gk in ranked_keys:
+        grp = groups[gk]
+        if len(val_tiles) < target_val and (len(val_tiles) + len(grp) < total_count):
+            val_tiles.extend(grp)
+            val_keys.add(gk)
+        else:
+            train_tiles.extend(grp)
+
+    if not val_tiles and ranked_keys:
+        # Pick the smallest group that still leaves at least 1 tile in train.
+        pick_key = min(ranked_keys, key=lambda gk: (len(groups[gk]), _hash_unit_interval(f"{seed}:{gk}"), gk))
+        if len(groups[pick_key]) < total_count:
+            val_keys.add(pick_key)
+            val_tiles = list(groups[pick_key])
+            train_tiles = [t for gk in ranked_keys if gk != pick_key for t in groups[gk]]
+
+    train_tiles.sort(key=_tile_sort_key)
+    val_tiles.sort(key=_tile_sort_key)
+    return train_tiles, val_tiles
+
+
 def split_tiles(
-    tiles: Sequence[TileRecord],
+    tiles: Sequence[_T_Tile],
     val_fraction: float = 0.1,
+    seed: int = 42,
+    block_size: int = 4,
     overfit_n: int = 0,
-) -> tuple[list[TileRecord], list[TileRecord]]:
-    """Deterministically split tiles by SHA-256 of tile_id so splits never drift."""
-    ordered = sorted(tiles, key=lambda r: (r.tile_id, r.tile_dir.as_posix()))
+) -> tuple[list[_T_Tile], list[_T_Tile]]:
+    """Deterministically split tiles by leak-free `block_size x block_size` spatial blocks per map.
+
+    Tiles sharing a `(map_name.lower(), tile_x // block_size, tile_y // block_size)` spatial block —
+    including identical `(map, x, y)` tiles from multiple roots — always stay on the same side of the split.
+    Only when all tiles fall into a single spatial block (`len(blocks) < 2`, e.g., tiny synthetic tests)
+    does this fall back to deterministic per-coordinate splitting (still never splitting duplicate coords).
+    """
+    ordered = sorted(tiles, key=_tile_sort_key)
     if not ordered:
         return [], []
 
@@ -379,28 +550,33 @@ def split_tiles(
         return list(ordered), list(ordered)
 
     val_fraction = float(np.clip(val_fraction, 0.0, 1.0))
-    scored = [(_hash_unit_interval(tile.tile_id), idx, tile) for idx, tile in enumerate(ordered)]
-    train_items: list[tuple[float, int, TileRecord]] = []
-    val_items: list[tuple[float, int, TileRecord]] = []
+    if val_fraction <= 0.0:
+        return list(ordered), []
 
-    for item in scored:
-        if item[0] < val_fraction:
-            val_items.append(item)
+    eff_block = max(1, int(block_size))
+    blocks: dict[str, list[_T_Tile]] = {}
+    coord_groups: dict[str, list[_T_Tile]] = {}
+
+    for tile in ordered:
+        map_key, tx, ty = _extract_tile_spatial_coords(tile)
+        if tx is not None and ty is not None:
+            bkey = f"{map_key}:{tx // eff_block}:{ty // eff_block}"
+            ckey = f"{map_key}:{tx}:{ty}"
         else:
-            train_items.append(item)
+            fallback_id = str(getattr(tile, "tile_id", "")).strip().lower()
+            bkey = f"{map_key}|id:{fallback_id}"
+            ckey = bkey
+        blocks.setdefault(bkey, []).append(tile)
+        coord_groups.setdefault(ckey, []).append(tile)
 
-    if not val_items and val_fraction > 0.0:
-        min_item = min(train_items, key=lambda x: (x[0], x[1]))
-        train_items.remove(min_item)
-        val_items.append(min_item)
-    elif not train_items:
-        max_item = max(val_items, key=lambda x: (x[0], x[1]))
-        val_items.remove(max_item)
-        train_items.append(max_item)
+    if len(blocks) >= 2:
+        return _assign_groups_to_splits(blocks, len(ordered), val_fraction, seed)
 
-    train_tiles = [item[2] for item in sorted(train_items, key=lambda x: x[1])]
-    val_tiles = [item[2] for item in sorted(val_items, key=lambda x: x[1])]
-    return train_tiles, val_tiles
+    if len(coord_groups) >= 2:
+        return _assign_groups_to_splits(coord_groups, len(ordered), val_fraction, seed)
+
+    # All input tiles share the exact same `(map, x, y)` coordinate; never split duplicates across train/val.
+    return list(ordered), []
 
 
 def _load_rgb_tensor(path: Path) -> torch.Tensor:

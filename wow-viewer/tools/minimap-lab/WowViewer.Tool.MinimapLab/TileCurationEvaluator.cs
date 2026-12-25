@@ -11,7 +11,11 @@ public sealed record TileCurationOptions(
     float MaxUntexturedChunkFraction = 0.25f,
     float MaxFlatChunkFraction = 0.90f,
     float MaxWhiteAlbedoFraction = 0.92f,
-    float MinAlbedoStdForWhiteplate = 0.025f)
+    float MinAlbedoStdForWhiteplate = 0.025f,
+    int MinDistinctHeightLevels = 64,
+    float CompressedRichMinRange = 0.35f,
+    int CompressedRichMinLevels = 128,
+    float CompressedRichMinNormGradStd = 0.015f)
 {
     public static TileCurationOptions Default { get; } = new();
 }
@@ -31,14 +35,18 @@ public sealed record TileCurationMetrics(
     bool IsOcean,
     bool IsWhiteplate,
     bool IsFlat,
-    IReadOnlyList<string> RejectReasons)
+    IReadOnlyList<string> RejectReasons,
+    int DistinctHeightLevels = 0,
+    bool IsStepCliff = false,
+    bool IsCompressedRich = false)
 {
     public bool Accepted => RejectReasons.Count == 0;
 }
 
 /// <summary>
 /// Deterministic tile curation evaluator that flags ocean tiles, untextured/blank whiteplates,
-/// and zero-relief flat plates using ADT geometry, MCLY coverage, albedo, and hillshade signals.
+/// step-cliff poison tiles, and zero-relief flat plates while rescuing compressed-rich sculpted
+/// terrain using ADT geometry, MCLY coverage, albedo, and hillshade signals.
 /// </summary>
 public static class TileCurationEvaluator
 {
@@ -47,7 +55,7 @@ public static class TileCurationEvaluator
 
     /// <summary>
     /// Fast geometry/MCLY/liquid pre-check that runs before minimap composition so obvious
-    /// ocean, untextured whiteplate, and flat seabed tiles can be skipped with zero render/disk cost.
+    /// ocean, untextured whiteplate, step-cliff, and flat seabed tiles can be skipped with zero render/disk cost.
     /// </summary>
     public static bool TryQuickReject(
         TerrainTileTensorPack pack,
@@ -61,7 +69,17 @@ public static class TileCurationEvaluator
 
         List<string> reject = [];
 
-        (float heightRange, _, float flatChunkFraction) = AnalyzeHeights(pack.Height257);
+        AnalyzeHeightLevelsInternal(
+            pack.Height257,
+            options,
+            out float heightRange,
+            out _,
+            out float flatChunkFraction,
+            out int distinctLevels,
+            out float normGradStd,
+            out bool isStepCliff,
+            out bool isCompressedRich);
+
         int texturedChunks = CountTexturedChunks(pack, texturesById);
         float untexturedChunkFraction = (TileChunkCount - texturedChunks) / (float)TileChunkCount;
         float quickWaterFraction = EstimateWaterFraction(pack);
@@ -76,7 +94,14 @@ public static class TileCurationEvaluator
             reject.Add("whiteplate");
         }
 
-        if (heightRange < options.MinHeightRange || flatChunkFraction >= options.MaxFlatChunkFraction)
+        if (isStepCliff)
+            reject.Add("step_cliff");
+
+        bool isFlat = isCompressedRich
+            ? flatChunkFraction >= options.MaxFlatChunkFraction
+            : (heightRange < options.MinHeightRange || flatChunkFraction >= options.MaxFlatChunkFraction);
+
+        if (isFlat)
             reject.Add("flat");
 
         reasons = reject;
@@ -99,7 +124,17 @@ public static class TileCurationEvaluator
 
         options ??= TileCurationOptions.Default;
 
-        (float heightRange, float heightStd, float flatChunkFraction) = AnalyzeHeights(pack.Height257);
+        AnalyzeHeightLevelsInternal(
+            pack.Height257,
+            options,
+            out float heightRange,
+            out float heightStd,
+            out float flatChunkFraction,
+            out int distinctLevels,
+            out _,
+            out bool isStepCliff,
+            out bool isCompressedRich);
+
         int texturedChunks = CountTexturedChunks(pack, texturesById);
         float untexturedChunkFraction = (TileChunkCount - texturedChunks) / (float)TileChunkCount;
         float waterFraction = Math.Clamp(waterMaskPixels / (float)TilePixels, 0f, 1f);
@@ -114,14 +149,16 @@ public static class TileCurationEvaluator
             texturesById.Count == 0 ||
             untexturedChunkFraction > options.MaxUntexturedChunkFraction ||
             (whiteFraction >= options.MaxWhiteAlbedoFraction && albedoStd < options.MinAlbedoStdForWhiteplate);
-        bool isFlat =
-            heightRange < options.MinHeightRange ||
-            flatChunkFraction >= options.MaxFlatChunkFraction ||
-            shadeStd < options.MinShadeStd;
+        bool isFlat = isCompressedRich
+            ? flatChunkFraction >= options.MaxFlatChunkFraction
+            : (heightRange < options.MinHeightRange ||
+               flatChunkFraction >= options.MaxFlatChunkFraction ||
+               shadeStd < options.MinShadeStd);
 
         List<string> reasons = [];
         if (isOcean) reasons.Add("ocean");
         if (isWhiteplate) reasons.Add("whiteplate");
+        if (isStepCliff) reasons.Add("step_cliff");
         if (isFlat) reasons.Add("flat");
 
         return new TileCurationMetrics(
@@ -139,20 +176,64 @@ public static class TileCurationEvaluator
             IsOcean: isOcean,
             IsWhiteplate: isWhiteplate,
             IsFlat: isFlat,
-            RejectReasons: reasons);
+            RejectReasons: reasons,
+            DistinctHeightLevels: distinctLevels,
+            IsStepCliff: isStepCliff,
+            IsCompressedRich: isCompressedRich);
     }
 
-    private static (float Range, float Std, float FlatChunkFraction) AnalyzeHeights(float[,]? heights)
+    /// <summary>
+    /// Shared height-level &amp; slope richness analyzer used by both <see cref="TileCurationEvaluator"/>
+    /// and <see cref="CoreSetCuratorService"/> to classify step-cliff poison tiles and compressed-rich terrain.
+    /// </summary>
+    public static void AnalyzeHeightLevels(
+        float[,]? heights,
+        out float range,
+        out float std,
+        out float flatChunkFraction,
+        out int distinctLevels,
+        out float normGradStd)
+    {
+        AnalyzeHeightLevelsInternal(
+            heights,
+            TileCurationOptions.Default,
+            out range,
+            out std,
+            out flatChunkFraction,
+            out distinctLevels,
+            out normGradStd,
+            out _,
+            out _);
+    }
+
+    internal static void AnalyzeHeightLevelsInternal(
+        float[,]? heights,
+        TileCurationOptions options,
+        out float range,
+        out float std,
+        out float flatChunkFraction,
+        out int distinctLevels,
+        out float normGradStd,
+        out bool isStepCliff,
+        out bool isCompressedRich)
     {
         if (heights is null || heights.Length == 0)
-            return (0f, 0f, 1f);
+        {
+            range = 0f;
+            std = 0f;
+            flatChunkFraction = 1f;
+            distinctLevels = 0;
+            normGradStd = 0f;
+            isStepCliff = false;
+            isCompressedRich = false;
+            return;
+        }
 
         int h = heights.GetLength(0);
         int w = heights.GetLength(1);
         float min = float.PositiveInfinity;
         float max = float.NegativeInfinity;
         double sum = 0;
-        double sumSq = 0;
         long count = 0;
 
         for (int y = 0; y < h; y++)
@@ -165,18 +246,78 @@ public static class TileCurationEvaluator
                 if (v < min) min = v;
                 if (v > max) max = v;
                 sum += v;
-                sumSq += (double)v * v;
                 count++;
             }
         }
 
         if (count == 0)
-            return (0f, 0f, 1f);
+        {
+            range = 0f;
+            std = 0f;
+            flatChunkFraction = 1f;
+            distinctLevels = 0;
+            normGradStd = 0f;
+            isStepCliff = false;
+            isCompressedRich = false;
+            return;
+        }
 
         double mean = sum / count;
-        double variance = Math.Max(0.0, (sumSq / count) - (mean * mean));
-        float range = max - min;
-        float std = (float)Math.Sqrt(variance);
+        range = max - min;
+
+        // Quantization step scales smoothly across normal and compressed-rich tiles:
+        // for range <= 2.048 yd, step = 0.002 yd; for larger ranges, step = range / 1024.
+        // Bin indices therefore always sit in [0, 1025], allowing a zero-allocation stack bitmap.
+        float quantStep = MathF.Max(0.002f, range / 1024f);
+        Span<byte> seenBins = stackalloc byte[1028];
+        seenBins.Clear();
+
+        double sumSqDiff = 0;
+        int levelCount = 0;
+        if (range <= 1e-6f)
+        {
+            levelCount = 1;
+        }
+        else
+        {
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    float v = heights[y, x];
+                    if (!float.IsFinite(v))
+                        continue;
+
+                    double diff = v - mean;
+                    sumSqDiff += diff * diff;
+
+                    int bin = Math.Clamp((int)MathF.Round((v - min) / quantStep), 0, seenBins.Length - 1);
+                    if (seenBins[bin] == 0)
+                    {
+                        seenBins[bin] = 1;
+                        levelCount++;
+                    }
+                }
+            }
+        }
+
+        std = (float)Math.Sqrt(Math.Max(0.0, sumSqDiff / count));
+        distinctLevels = levelCount;
+
+        // Normalized central finite-difference outer gradients (D4-invariant pooled std of gx, gy).
+        normGradStd = ComputeNormalizedOuterGradientStd(heights, range);
+
+        isStepCliff = range >= options.MinHeightRange && distinctLevels < options.MinDistinctHeightLevels;
+        isCompressedRich =
+            !isStepCliff &&
+            range >= options.CompressedRichMinRange &&
+            range < options.MinHeightRange &&
+            distinctLevels >= options.CompressedRichMinLevels &&
+            normGradStd >= options.CompressedRichMinNormGradStd;
+
+        float flatChunkThreshold = isCompressedRich
+            ? MathF.Min(0.05f, range * 0.05f)
+            : 0.05f;
 
         int flatChunks = 0;
         if (h >= 257 && w >= 257)
@@ -200,13 +341,60 @@ public static class TileCurationEvaluator
                         }
                     }
 
-                    if (!float.IsFinite(cMin) || (cMax - cMin) < 0.05f)
+                    if (!float.IsFinite(cMin) || (cMax - cMin) < flatChunkThreshold)
                         flatChunks++;
                 }
             }
         }
 
-        return (range, std, flatChunks / (float)TileChunkCount);
+        flatChunkFraction = flatChunks / (float)TileChunkCount;
+    }
+
+    private static float ComputeNormalizedOuterGradientStd(float[,] heights, float range)
+    {
+        if (range <= 1e-4f)
+            return 0f;
+
+        int h = heights.GetLength(0);
+        int w = heights.GetLength(1);
+        int step = (h >= 257 && w >= 257) ? 2 : 1;
+        if (h <= 2 * step || w <= 2 * step)
+            return 0f;
+
+        double invRange = 1.0 / range;
+        double sumGx = 0, sumSqGx = 0;
+        double sumGy = 0, sumSqGy = 0;
+        long samples = 0;
+
+        for (int y = step; y < h - step; y += step)
+        {
+            for (int x = step; x < w - step; x += step)
+            {
+                float hl = heights[y, x - step];
+                float hr = heights[y, x + step];
+                float hu = heights[y - step, x];
+                float hd = heights[y + step, x];
+                if (!float.IsFinite(hl) || !float.IsFinite(hr) || !float.IsFinite(hu) || !float.IsFinite(hd))
+                    continue;
+
+                double gx = (hr - hl) * invRange;
+                double gy = (hd - hu) * invRange;
+                sumGx += gx;
+                sumSqGx += gx * gx;
+                sumGy += gy;
+                sumSqGy += gy * gy;
+                samples++;
+            }
+        }
+
+        if (samples < 2)
+            return 0f;
+
+        double meanGx = sumGx / samples;
+        double meanGy = sumGy / samples;
+        double varGx = Math.Max(0.0, (sumSqGx / samples) - (meanGx * meanGx));
+        double varGy = Math.Max(0.0, (sumSqGy / samples) - (meanGy * meanGy));
+        return (float)Math.Sqrt(0.5 * (varGx + varGy));
     }
 
     private static int CountTexturedChunks(TerrainTileTensorPack pack, IReadOnlyDictionary<int, byte[,,]> texturesById)

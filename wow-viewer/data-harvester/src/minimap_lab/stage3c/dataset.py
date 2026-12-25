@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
@@ -17,7 +16,13 @@ import torch.nn.functional as nnf
 from PIL import Image
 from torch.utils.data import Dataset
 
-from minimap_lab.dataset import TILE_SIZE, CurationFilter, evaluate_meta_curation
+from minimap_lab.dataset import (
+    TILE_SIZE,
+    CurationFilter,
+    evaluate_meta_curation,
+    load_coreset_manifest,
+    split_tiles,
+)
 from minimap_lab.height_recovery import WOW_TILE_SIZE_YARDS, extract_wdl_grids
 
 IN_CHANNELS: int = 13
@@ -404,17 +409,74 @@ def discover_stage3c_tiles(
     return records
 
 
-def _hash_unit_interval(key: str) -> float:
-    digest = hashlib.sha256(key.encode("utf-8")).digest()
-    return int.from_bytes(digest[:8], "big") / float(1 << 64)
+def _build_stage3c_record_from_dir(tile_dir: Path) -> Stage3CTileRecord:
+    """Build a Stage3CTileRecord directly from one manifest tile directory."""
+    if not tile_dir.is_dir():
+        raise FileNotFoundError(f"Stage 3C manifest tile directory does not exist: {tile_dir}")
+
+    height_path = tile_dir / "h_mcvt.npy"
+    real_path = tile_dir / "i_real.png"
+    clean_path = tile_dir / "i_clean.png"
+    if not height_path.is_file():
+        raise FileNotFoundError(f"Stage 3C manifest tile missing required h_mcvt.npy: {height_path}")
+    if not (real_path.is_file() or clean_path.is_file()):
+        raise FileNotFoundError(
+            f"Stage 3C manifest tile missing required i_real.png or i_clean.png in: {tile_dir}"
+        )
+
+    meta_path = tile_dir / "meta.json"
+    meta: dict[str, Any] = {}
+    if meta_path.is_file():
+        parsed = json.loads(meta_path.read_text(encoding="utf-8"))
+        if isinstance(parsed, dict):
+            meta = parsed
+
+    map_name, tile_x, tile_y = _parse_map_and_coords(meta, tile_dir, tile_dir.parent)
+    tile_id = f"{map_name}/{tile_x}_{tile_y}"
+
+    def _opt(name: str) -> Path | None:
+        p = tile_dir / name
+        return p if p.is_file() else None
+
+    return Stage3CTileRecord(
+        tile_id=tile_id,
+        map_name=map_name,
+        tile_x=tile_x,
+        tile_y=tile_y,
+        tile_dir=tile_dir,
+        height_path=height_path,
+        real_input_path=real_path if real_path.is_file() else None,
+        clean_input_path=clean_path if clean_path.is_file() else None,
+        normal_path=_opt("n_mcnr.npy"),
+        wdl_path=_opt("h_wdl_257.npy"),
+        mprr_masks_path=_opt("mprr_masks_256.npy"),
+        wl_height_path=_opt("wl_height_256.npy"),
+        water_mask_path=_opt("m_water.png"),
+        obj_mask_path=_opt("m_obj.png"),
+        donor_height_path=_opt("donor_height_257.npy"),
+        donor_mask_path=_opt("donor_mask_256.npy"),
+        meta_path=meta_path,
+    )
+
+
+def load_stage3c_manifest_splits(
+    manifest_path: str | Path,
+) -> tuple[list[Stage3CTileRecord], list[Stage3CTileRecord], dict[str, Any]]:
+    """Load exact Stage 3C `(train, val, manifest_meta)` splits from a C# `coreset-manifest.json`."""
+    train_dirs, val_dirs, manifest_meta = load_coreset_manifest(manifest_path)
+    train_records = [_build_stage3c_record_from_dir(td) for td in train_dirs]
+    val_records = [_build_stage3c_record_from_dir(td) for td in val_dirs]
+    return train_records, val_records, manifest_meta
 
 
 def split_stage3c_tiles(
     tiles: Sequence[Stage3CTileRecord],
     val_fraction: float = 0.1,
+    seed: int = 42,
+    block_size: int = 4,
     overfit_n: int = 0,
 ) -> tuple[list[Stage3CTileRecord], list[Stage3CTileRecord]]:
-    """Deterministic map-stratified SHA-256 split so every map has held-out val tiles."""
+    """Deterministic map-stratified leak-free spatial-block split (`block_size x block_size` per map)."""
     ordered = sorted(tiles, key=lambda r: (r.tile_id, r.tile_dir.as_posix()))
     if not ordered:
         return [], []
@@ -425,6 +487,9 @@ def split_stage3c_tiles(
         return list(ordered), list(ordered)
 
     val_fraction = float(np.clip(val_fraction, 0.0, 1.0))
+    if val_fraction <= 0.0:
+        return list(ordered), []
+
     by_map: dict[str, list[Stage3CTileRecord]] = {}
     for tile in ordered:
         by_map.setdefault(tile.map_name.lower(), []).append(tile)
@@ -437,32 +502,19 @@ def split_stage3c_tiles(
         if len(group) == 1:
             train_tiles.append(group[0])
             continue
-
-        scored = [(_hash_unit_interval(t.tile_id), idx, t) for idx, t in enumerate(group)]
-        g_train: list[tuple[float, int, Stage3CTileRecord]] = []
-        g_val: list[tuple[float, int, Stage3CTileRecord]] = []
-        for item in scored:
-            if item[0] < val_fraction:
-                g_val.append(item)
-            else:
-                g_train.append(item)
-
-        if not g_val and val_fraction > 0.0:
-            pick = min(g_train, key=lambda x: (x[0], x[1]))
-            g_train.remove(pick)
-            g_val.append(pick)
-        elif not g_train:
-            pick = max(g_val, key=lambda x: (x[0], x[1]))
-            g_val.remove(pick)
-            g_train.append(pick)
-
-        train_tiles.extend(item[2] for item in sorted(g_train, key=lambda x: x[1]))
-        val_tiles.extend(item[2] for item in sorted(g_val, key=lambda x: x[1]))
+        g_train, g_val = split_tiles(
+            group,
+            val_fraction=val_fraction,
+            seed=seed,
+            block_size=block_size,
+        )
+        train_tiles.extend(g_train)
+        val_tiles.extend(g_val)
 
     if not val_tiles and val_fraction > 0.0:
-        val_tiles.append(train_tiles[-1])
+        return split_tiles(ordered, val_fraction=val_fraction, seed=seed, block_size=block_size)
     if not train_tiles:
-        train_tiles.append(val_tiles[0])
+        return split_tiles(ordered, val_fraction=val_fraction, seed=seed, block_size=block_size)
 
     train_tiles.sort(key=lambda r: (r.tile_id, r.tile_dir.as_posix()))
     val_tiles.sort(key=lambda r: (r.tile_id, r.tile_dir.as_posix()))

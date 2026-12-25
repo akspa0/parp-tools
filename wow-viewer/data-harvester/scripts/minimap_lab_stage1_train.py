@@ -29,6 +29,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Root directory containing C# FactorExportWriter tile folders with i_real.png (repeatable).",
     )
+    parser.add_argument(
+        "--manifest",
+        type=str,
+        default=None,
+        help="Path to a C# curate-coreset JSON manifest (skips --data-root discovery and splitting).",
+    )
     parser.add_argument("--out", type=str, default=None, help="Output run directory.")
     parser.add_argument("--epochs", type=int, default=50, help="Total training epochs.")
     parser.add_argument("--batch-size", type=int, default=None, help="Batch size (default: 8).")
@@ -144,17 +150,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             overfit_n=args.overfit_n if args.overfit_n > 0 else None,
             no_amp=args.no_amp,
             amp_mode=args.amp,
+            manifest=args.manifest,
         )
         return 0
 
-    if not args.data_root:
-        parser.error("--data-root is required unless --eval-only is set.")
+    if not args.manifest and not args.data_root:
+        parser.error("Either --manifest or --data-root is required unless --eval-only is set.")
     if not args.out:
         parser.error("--out is required for training.")
 
     config = Stage1TrainConfig(
-        data_roots=list(args.data_root),
+        data_roots=list(args.data_root) if args.data_root else [],
         out_dir=args.out,
+        manifest=args.manifest,
         epochs=args.epochs,
         batch_size=args.batch_size if args.batch_size is not None else 8,
         lr=args.lr,

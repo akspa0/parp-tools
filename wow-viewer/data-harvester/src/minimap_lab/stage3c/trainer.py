@@ -37,6 +37,7 @@ from minimap_lab.stage3c.dataset import (
     Stage3CTileRecord,
     compute_central_diff_normals_257,
     discover_stage3c_tiles,
+    load_stage3c_manifest_splits,
     split_stage3c_tiles,
 )
 from minimap_lab.stage3c.losses import (
@@ -52,7 +53,13 @@ from minimap_lab.stage3c.model import (
     extract_geometry_features,
 )
 
-__all__ = ["Stage3CTrainConfig", "resolve_stage3c_resume_path", "save_stage3c_val_preview", "train_stage3c"]
+__all__ = [
+    "Stage3CTrainConfig",
+    "evaluate_stage3c_checkpoint",
+    "resolve_stage3c_resume_path",
+    "save_stage3c_val_preview",
+    "train_stage3c",
+]
 
 _PREVIEW_PANEL_SIZE = 256
 _PREVIEW_HEADER_HEIGHT = 28
@@ -76,8 +83,9 @@ _DIVERGING_STOPS = np.array(
 class Stage3CTrainConfig:
     """Serializable configuration for a Stage 3C terrain refiner training run."""
 
-    data_roots: list[str]
-    out_dir: str
+    data_roots: list[str] = field(default_factory=list)
+    out_dir: str = ""
+    manifest: str | None = None
     map_filter: list[str] = field(default_factory=list)
     epochs: int = 80
     batch_size: int = 8
@@ -353,34 +361,59 @@ def train_stage3c(
     amp_dtype, scaler = resolve_amp(device, config.no_amp, config.amp_mode)
     seed_everything(config.seed)
 
-    curation_filter = CurationFilter(
-        enabled=config.curate,
-        max_water_fraction=config.max_water_fraction,
-        min_height_range=config.min_height_range,
-        min_shade_std=config.min_shade_std,
-    )
-    curation_stats: dict[str, int] = {}
-    all_tiles = discover_stage3c_tiles(
-        config.data_roots,
-        curation=curation_filter,
-        curation_stats=curation_stats,
-        map_filter=config.map_filter or None,
-    )
-    if config.curate:
+    if config.manifest:
+        train_tiles, val_tiles, manifest_meta = load_stage3c_manifest_splits(config.manifest)
+        if config.overfit_n > 0:
+            subset = train_tiles[: config.overfit_n]
+            train_tiles, val_tiles = list(subset), list(subset)
+        if not train_tiles:
+            raise RuntimeError(
+                f"Coreset manifest {config.manifest} contains no Stage 3C training tiles."
+            )
+        if not val_tiles:
+            raise RuntimeError(
+                f"Coreset manifest {config.manifest} contains no Stage 3C validation tiles."
+            )
+        total_tile_count = len(train_tiles) + len(val_tiles)
+        stats = manifest_meta.get("stats") if isinstance(manifest_meta.get("stats"), dict) else {}
+        stats_suffix = f", stats={stats}" if stats else ""
         print(
-            f"[stage3c] Curation: kept={curation_stats.get('kept', 0)}/{curation_stats.get('total', 0)} "
-            f"(dropped={curation_stats.get('dropped', 0)}: ocean={curation_stats.get('ocean', 0)}, "
-            f"whiteplate={curation_stats.get('whiteplate', 0)}, "
-            f"blackplate={curation_stats.get('blackplate', 0)}, "
-            f"blank_minimap={curation_stats.get('blank_minimap', 0)}, "
-            f"flat={curation_stats.get('flat', 0)})"
+            f"[stage3c] Loaded coreset manifest {config.manifest}: "
+            f"train={len(train_tiles)}, val={len(val_tiles)}{stats_suffix}"
         )
-    if not all_tiles:
-        raise RuntimeError(f"No valid Stage 3C tiles discovered under {config.data_roots}.")
+    else:
+        curation_filter = CurationFilter(
+            enabled=config.curate,
+            max_water_fraction=config.max_water_fraction,
+            min_height_range=config.min_height_range,
+            min_shade_std=config.min_shade_std,
+        )
+        curation_stats: dict[str, int] = {}
+        all_tiles = discover_stage3c_tiles(
+            config.data_roots,
+            curation=curation_filter,
+            curation_stats=curation_stats,
+            map_filter=config.map_filter or None,
+        )
+        if config.curate:
+            print(
+                f"[stage3c] Curation: kept={curation_stats.get('kept', 0)}/{curation_stats.get('total', 0)} "
+                f"(dropped={curation_stats.get('dropped', 0)}: ocean={curation_stats.get('ocean', 0)}, "
+                f"whiteplate={curation_stats.get('whiteplate', 0)}, "
+                f"blackplate={curation_stats.get('blackplate', 0)}, "
+                f"blank_minimap={curation_stats.get('blank_minimap', 0)}, "
+                f"flat={curation_stats.get('flat', 0)})"
+            )
+        if not all_tiles:
+            raise RuntimeError(f"No valid Stage 3C tiles discovered under {config.data_roots}.")
 
-    train_tiles, val_tiles = split_stage3c_tiles(
-        all_tiles, val_fraction=config.val_fraction, overfit_n=config.overfit_n
-    )
+        train_tiles, val_tiles = split_stage3c_tiles(
+            all_tiles,
+            val_fraction=config.val_fraction,
+            seed=config.seed,
+            overfit_n=config.overfit_n,
+        )
+        total_tile_count = len(all_tiles)
     val_tile_ids = [t.tile_id for t in val_tiles]
     gallery_tile_ids = _select_stratified_gallery_ids(val_tiles, config.gallery_size)
 
@@ -498,7 +531,7 @@ def train_stage3c(
 
     atomic_json_save(config.to_dict(), out_dir / "config.json")
     print(
-        f"[stage3c] Tiles: total={len(all_tiles)} train={len(train_tiles)} val={len(val_tiles)} | "
+        f"[stage3c] Tiles: total={total_tile_count} train={len(train_tiles)} val={len(val_tiles)} | "
         f"epochs={start_epoch}..{config.epochs} | amp={amp_dtype} | "
         f"adv={loss_cfg.w_adv} fm={loss_cfg.w_fm} (start_ep={loss_cfg.adv_start_epoch})"
     )
@@ -757,3 +790,123 @@ def train_stage3c(
         "best_val_mae": best_val_mae,
         "last_val_metrics": last_val_metrics,
     }
+
+
+def evaluate_stage3c_checkpoint(
+    ckpt_path: str | Path,
+    data_roots: Sequence[str | Path] | None = None,
+    out_dir: str | Path | None = None,
+    device: str = "auto",
+    batch_size: int | None = None,
+    num_workers: int = 0,
+    gallery_size: int = 6,
+    val_fraction: float | None = None,
+    overfit_n: int | None = None,
+    no_amp: bool = False,
+    amp_mode: str = "auto",
+    manifest: str | Path | None = None,
+) -> dict[str, float]:
+    """Standalone Stage 3C checkpoint evaluation writing eval_metrics.json and eval_preview.png."""
+    ckpt_file = Path(ckpt_path)
+    if not ckpt_file.is_file():
+        raise FileNotFoundError(f"Checkpoint not found: {ckpt_file}")
+
+    exec_device = resolve_device(device)
+    amp_dtype, _ = resolve_amp(exec_device, no_amp, amp_mode)
+    ckpt = torch.load(ckpt_file, map_location=exec_device, weights_only=False)
+    ckpt_cfg = Stage3CTrainConfig.from_dict(ckpt["config"])
+
+    eff_batch = batch_size or ckpt_cfg.batch_size
+    eff_val_frac = ckpt_cfg.val_fraction if val_fraction is None else val_fraction
+    eff_overfit = ckpt_cfg.overfit_n if overfit_n is None else overfit_n
+    eff_manifest: str | Path | None = (
+        manifest if manifest is not None else (None if data_roots else ckpt_cfg.manifest)
+    )
+
+    if eff_manifest:
+        train_tiles, val_tiles, _ = load_stage3c_manifest_splits(eff_manifest)
+        if eff_overfit > 0:
+            val_tiles = list(train_tiles[:eff_overfit])
+        if not val_tiles:
+            raise RuntimeError(
+                f"Coreset manifest {eff_manifest} contains no Stage 3C validation tiles."
+            )
+    else:
+        roots = [str(r) for r in data_roots] if data_roots else ckpt_cfg.data_roots
+        eval_curation = CurationFilter(
+            enabled=ckpt_cfg.curate,
+            max_water_fraction=ckpt_cfg.max_water_fraction,
+            min_height_range=ckpt_cfg.min_height_range,
+            min_shade_std=ckpt_cfg.min_shade_std,
+        )
+        all_tiles = discover_stage3c_tiles(
+            roots,
+            curation=eval_curation,
+            map_filter=ckpt_cfg.map_filter or None,
+        )
+        if not all_tiles:
+            raise RuntimeError(f"No valid Stage 3C tiles discovered under {roots}.")
+
+        ckpt_val_ids = set(ckpt.get("val_tile_ids") or [])
+        matched: list[Stage3CTileRecord] = [t for t in all_tiles if t.tile_id in ckpt_val_ids]
+        if matched and not data_roots:
+            val_tiles = matched
+        else:
+            _, val_tiles = split_stage3c_tiles(
+                all_tiles,
+                val_fraction=eff_val_frac,
+                seed=ckpt_cfg.seed,
+                overfit_n=eff_overfit,
+            )
+
+    gallery_tile_ids = _select_stratified_gallery_ids(val_tiles, gallery_size)
+    val_ds = Stage3CDataset(
+        val_tiles,
+        is_train=False,
+        height_norm_yards=ckpt_cfg.height_norm_yards,
+        d4_augment=False,
+    )
+    val_loader = DataLoader(
+        val_ds,
+        batch_size=eff_batch,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=(exec_device.type == "cuda"),
+    )
+
+    model_cfg = TerrainRefinerConfig(
+        in_channels=13,
+        base_channels=ckpt_cfg.base_channels,
+        levels=ckpt_cfg.levels,
+        height_norm_yards=ckpt_cfg.height_norm_yards,
+        max_inner_dev_yards=ckpt_cfg.max_inner_dev_yards,
+    )
+    model = TerrainRefinerUNet(model_cfg).to(exec_device)
+    state = ckpt.get("ema_state") or ckpt["model_state"]
+    model.load_state_dict(state)
+
+    valid_loss_fields = set(Stage3CLossConfig.__dataclass_fields__.keys())
+    loss_cfg = Stage3CLossConfig(
+        **{k: v for k, v in ckpt_cfg.loss_config.items() if k in valid_loss_fields}
+    )
+    metrics, gallery = _run_validation(
+        model, val_loader, exec_device, loss_cfg, amp_dtype, gallery_tile_ids
+    )
+
+    dest_dir = Path(out_dir) if out_dir is not None else ckpt_file.parent
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    payload: dict[str, Any] = {
+        "checkpoint": str(ckpt_file),
+        "stage": "stage3c",
+        "epoch": int(ckpt.get("epoch", 0)),
+        "tile_count": len(val_tiles),
+        "metrics": metrics,
+    }
+    atomic_json_save(payload, dest_dir / "eval_metrics.json")
+    save_stage3c_val_preview(
+        gallery,
+        dest_dir / "eval_preview.png",
+        max_tiles=gallery_size,
+    )
+    print(f"[stage3c] Eval complete ({len(val_tiles)} tiles) -> {dest_dir / 'eval_metrics.json'}")
+    return metrics

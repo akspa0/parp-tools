@@ -39,6 +39,7 @@ public static class Program
                 "build-map" => RunBuildMap(subArgs),
                 "match-donors" => RunMatchDonors(subArgs),
                 "match-pm4-objects" => RunMatchPm4Objects(subArgs),
+                "curate-coreset" => RunCurateCoreSet(subArgs),
                 _ => UnknownCommand(command),
             };
         }
@@ -249,6 +250,7 @@ public static class Program
         int rejectedOcean = 0;
         int rejectedWhiteplate = 0;
         int rejectedFlat = 0;
+        int rejectedStepCliff = 0;
         int withRealMinimap = 0;
 
         string fullOutRoot = Path.GetFullPath(outDir);
@@ -284,7 +286,7 @@ public static class Program
                 if (curate && TileCurationEvaluator.TryQuickReject(extracted.Pack, extracted.TexturesById, curationOptions, out IReadOnlyList<string> quickReasons))
                 {
                     Interlocked.Increment(ref rejectedTotal);
-                    TallyRejectReasonsConcurrent(quickReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat);
+                    TallyRejectReasonsConcurrent(quickReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat, ref rejectedStepCliff);
                     return;
                 }
 
@@ -312,7 +314,7 @@ public static class Program
                 {
                     Interlocked.Increment(ref rejectedTotal);
                     if (result.Curation is not null)
-                        TallyRejectReasonsConcurrent(result.Curation.RejectReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat);
+                        TallyRejectReasonsConcurrent(result.Curation.RejectReasons, ref rejectedOcean, ref rejectedWhiteplate, ref rejectedFlat, ref rejectedStepCliff);
                     return;
                 }
 
@@ -375,7 +377,7 @@ public static class Program
 
         double totalElapsed = Math.Max(1e-3, totalSw.Elapsed.TotalSeconds);
         Console.WriteLine(
-            $"Done: exported {exported} tile(s) ({withRealMinimap} with i_real) in {totalElapsed:F1}s ({exported / totalElapsed:F1} tiles/s), existing_skipped={skippedExisting}, unreadable_skipped={skipped}, curated_out={rejectedTotal} (ocean={rejectedOcean}, whiteplate={rejectedWhiteplate}, flat={rejectedFlat}), cached ground BLPs={extractor.CachedUniqueTextureCount}.");
+            $"Done: exported {exported} tile(s) ({withRealMinimap} with i_real) in {totalElapsed:F1}s ({exported / totalElapsed:F1} tiles/s), existing_skipped={skippedExisting}, unreadable_skipped={skipped}, curated_out={rejectedTotal} (ocean={rejectedOcean}, whiteplate={rejectedWhiteplate}, flat={rejectedFlat}, step_cliff={rejectedStepCliff}), cached ground BLPs={extractor.CachedUniqueTextureCount}.");
 
         return (exported > 0 || skippedExisting > 0) ? 0 : 1;
     }
@@ -633,6 +635,56 @@ public static class Program
         return 0;
     }
 
+    private static int RunCurateCoreSet(string[] args)
+    {
+        IReadOnlyList<string> roots = GetOptions(args, "--root", "-r");
+        string? outManifest = GetOption(args, "--out", "-o");
+        int brushClusters = ParseNonNegativeIntOption(args, "--brush-clusters", 144);
+        int objectQuota = ParseNonNegativeIntOption(args, "--object-quota", 144);
+        int biomeQuota = ParseNonNegativeIntOption(args, "--biome-quota", 144);
+        float valFraction = ParseFloatOption(args, "--val-fraction", 0.12f);
+        int blockSize = ParseIntOption(args, "--block-size", 4);
+        int seed = ParseAnyIntOption(args, "--seed", 42);
+
+        if (roots.Count == 0 || string.IsNullOrWhiteSpace(outManifest))
+        {
+            Console.Error.WriteLine("Error: 'curate-coreset' requires at least one --root <dir> and --out <manifest.json>.");
+            return 2;
+        }
+
+        if (valFraction < 0f || valFraction > 0.5f)
+        {
+            Console.Error.WriteLine($"Error: --val-fraction must be in [0.0, 0.5], got '{valFraction}'.");
+            return 2;
+        }
+
+        Stopwatch sw = Stopwatch.StartNew();
+        CoreSetCurationOptions options = new(
+            Roots: roots,
+            OutputManifestPath: outManifest,
+            BrushClusters: brushClusters,
+            ObjectQuota: objectQuota,
+            BiomeQuota: biomeQuota,
+            ValFraction: valFraction,
+            BlockSize: blockSize,
+            Seed: seed);
+
+        CoreSetManifest manifest = CoreSetCuratorService.Curate(options);
+        CoreSetManifestStats s = manifest.Stats;
+
+        Console.WriteLine($"Core-set curation completed in {sw.Elapsed.TotalSeconds:F2}s:");
+        Console.WriteLine($"  Scanned:          {s.ScannedTiles} tile(s) across {manifest.Roots.Count} root(s)");
+        Console.WriteLine($"  Rejected:         step_cliff={s.RejectedStepCliff}, visual_or_flat={s.RejectedVisualOrFlat}");
+        Console.WriteLine($"  Rescued:          compressed_rich={s.RescuedCompressedRich}");
+        Console.WriteLine($"  Deduped:          cross_build={s.DeduplicatedCrossBuild} -> eligible={s.EligibleTiles}");
+        Console.WriteLine($"  Selected:         total={s.SelectedTotal} (terrain_medoid={s.SelectedTerrainMedoids}, object_rich={s.SelectedObjectRich}, biome_edge={s.SelectedBiomeEdge})");
+        Console.WriteLine($"  Brush clusters:   K={s.BrushClusterCount}, R^2={s.BrushExplainedVarianceR2:F4}, tight_paste={s.TightPasteClusterCount}");
+        Console.WriteLine($"  Leak-free split:  train={s.TrainCount}, val={s.ValCount} (block_size={manifest.BlockSize}, val_fraction={manifest.ValFraction:F2}, seed={manifest.Seed})");
+        Console.WriteLine($"  Wrote manifest:   {Path.GetFullPath(outManifest)}");
+
+        return s.SelectedTotal > 0 ? 0 : 1;
+    }
+
     private static MccvSourceMode ParseMccvSourceMode(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -671,7 +723,7 @@ public static class Program
         return maps;
     }
 
-    private static void TallyRejectReasonsConcurrent(IReadOnlyList<string> reasons, ref int ocean, ref int whiteplate, ref int flat)
+    private static void TallyRejectReasonsConcurrent(IReadOnlyList<string> reasons, ref int ocean, ref int whiteplate, ref int flat, ref int stepCliff)
     {
         foreach (string reason in reasons)
         {
@@ -681,6 +733,8 @@ public static class Program
                 Interlocked.Increment(ref whiteplate);
             else if (string.Equals(reason, "flat", StringComparison.OrdinalIgnoreCase))
                 Interlocked.Increment(ref flat);
+            else if (string.Equals(reason, "step_cliff", StringComparison.OrdinalIgnoreCase))
+                Interlocked.Increment(ref stepCliff);
         }
     }
 
@@ -724,6 +778,26 @@ public static class Program
             return defaultValue;
         if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed <= 0)
             throw new ArgumentException($"Option '{name}' requires a positive integer, got '{raw}'.");
+        return parsed;
+    }
+
+    private static int ParseNonNegativeIntOption(string[] args, string name, int defaultValue)
+    {
+        string? raw = GetOption(args, name);
+        if (string.IsNullOrWhiteSpace(raw))
+            return defaultValue;
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed < 0)
+            throw new ArgumentException($"Option '{name}' requires a non-negative integer, got '{raw}'.");
+        return parsed;
+    }
+
+    private static int ParseAnyIntOption(string[] args, string name, int defaultValue)
+    {
+        string? raw = GetOption(args, name);
+        if (string.IsNullOrWhiteSpace(raw))
+            return defaultValue;
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+            throw new ArgumentException($"Option '{name}' requires an integer, got '{raw}'.");
         return parsed;
     }
 
@@ -808,5 +882,11 @@ public static class Program
         Console.WriteLine("                    [--client-root <dir> ...] [--load-wmo-index <idx.json>] [--save-wmo-index <idx.json>]");
         Console.WriteLine("                    [--min-score 0.58] [--top-k 5] [--include-authored] [--verify-against-obj0]");
         Console.WriteLine("      Index real 3D WMO collision geometry from client MPQs and match PM4 MSUR/MSVT hulls via 3D Chamfer distance + yaw solver.");
+        Console.WriteLine();
+        Console.WriteLine("  curate-coreset --root <dir> [--root <dir> ...] --out <manifest.json>");
+        Console.WriteLine("                 [--brush-clusters 144] [--object-quota 144] [--biome-quota 144]");
+        Console.WriteLine("                 [--val-fraction 0.12] [--block-size 4] [--seed 42]");
+        Console.WriteLine("      Deduplicate multi-era factor packs, reject step-cliffs, rescue compressed-rich terrain, cluster D4-invariant");
+        Console.WriteLine("      terrain brush medoids + object-rich + biome-edge prototypes, and emit a leak-free coreset-manifest.json.");
     }
 }

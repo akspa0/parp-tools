@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -10,14 +11,95 @@ import torch
 from torch.utils.data import Dataset
 
 from minimap_lab.dataset import (
+    DEFAULT_AMBIENT,
+    DEFAULT_LIGHT_DIR,
     TILE_SIZE,
     CurationFilter,
     TileRecord,
+    _extract_meta_coords,
     _load_rgb_tensor,
     _load_single_channel_mask,
+    _parse_ambient,
+    _parse_light_dir,
+    _resolve_tile_id,
     discover_tiles,
+    load_coreset_manifest,
+    split_tiles,
 )
 from minimap_lab.stage3c.dataset import _evaluate_real_minimap_curation
+
+Stage1TileRecord = TileRecord
+
+
+def _build_stage1_record_from_dir(tile_dir: Path) -> Stage1TileRecord:
+    """Build a Stage1TileRecord (`TileRecord`) directly from one manifest tile directory."""
+    if not tile_dir.is_dir():
+        raise FileNotFoundError(f"Stage 1 manifest tile directory does not exist: {tile_dir}")
+
+    i_real_path = tile_dir / "i_real.png"
+    i_clean_path = tile_dir / "i_clean.png"
+    if not i_real_path.is_file():
+        raise FileNotFoundError(f"Stage 1 manifest tile missing required i_real.png: {i_real_path}")
+    if not i_clean_path.is_file():
+        raise FileNotFoundError(f"Stage 1 manifest tile missing required i_clean.png: {i_clean_path}")
+
+    meta_path = tile_dir / "meta.json"
+    meta: dict[str, Any] = {}
+    if meta_path.is_file():
+        parsed = json.loads(meta_path.read_text(encoding="utf-8"))
+        if isinstance(parsed, dict):
+            meta = parsed
+
+    map_name = str(meta.get("map") or "").strip() or tile_dir.parent.name
+    tile_x, tile_y = _extract_meta_coords(meta, tile_dir)
+    tile_id = _resolve_tile_id(meta, tile_dir, tile_dir.parent)
+    water_candidate = tile_dir / "m_water.png"
+    obj_candidate = tile_dir / "m_obj.png"
+    return TileRecord(
+        tile_id=tile_id,
+        tile_dir=tile_dir,
+        input_path=i_real_path,
+        albedo_path=tile_dir / "a_albedo.png",
+        shade_path=tile_dir / "s_shade.npy",
+        normal_path=tile_dir / "n_mcnr.npy",
+        water_mask_path=water_candidate if water_candidate.is_file() else None,
+        obj_mask_path=obj_candidate if obj_candidate.is_file() else None,
+        meta_path=meta_path,
+        light_dir=_parse_light_dir(meta) if meta else DEFAULT_LIGHT_DIR,
+        ambient=_parse_ambient(meta) if meta else DEFAULT_AMBIENT,
+        map_name=map_name,
+        real_input_path=i_real_path,
+        clean_input_path=i_clean_path,
+        tile_x=tile_x,
+        tile_y=tile_y,
+    )
+
+
+def load_stage1_manifest_splits(
+    manifest_path: str | Path,
+) -> tuple[list[Stage1TileRecord], list[Stage1TileRecord], dict[str, Any]]:
+    """Load exact Stage 1 `(train, val, manifest_meta)` splits from a C# `coreset-manifest.json`."""
+    train_dirs, val_dirs, manifest_meta = load_coreset_manifest(manifest_path)
+    train_records = [_build_stage1_record_from_dir(td) for td in train_dirs]
+    val_records = [_build_stage1_record_from_dir(td) for td in val_dirs]
+    return train_records, val_records, manifest_meta
+
+
+def split_stage1_tiles(
+    tiles: Sequence[Stage1TileRecord],
+    val_fraction: float = 0.1,
+    seed: int = 42,
+    block_size: int = 4,
+    overfit_n: int = 0,
+) -> tuple[list[Stage1TileRecord], list[Stage1TileRecord]]:
+    """Split Stage 1 tiles via leak-free spatial-block grouping (`block_size x block_size` per map)."""
+    return split_tiles(
+        tiles,
+        val_fraction=val_fraction,
+        seed=seed,
+        block_size=block_size,
+        overfit_n=overfit_n,
+    )
 
 
 def discover_stage1_tiles(

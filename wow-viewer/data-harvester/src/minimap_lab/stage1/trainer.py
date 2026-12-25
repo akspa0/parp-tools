@@ -30,7 +30,11 @@ from minimap_lab.checkpoint import (
     write_history,
 )
 from minimap_lab.dataset import CurationFilter, TileRecord, split_tiles
-from minimap_lab.stage1.dataset import Stage1TileDataset, discover_stage1_tiles
+from minimap_lab.stage1.dataset import (
+    Stage1TileDataset,
+    discover_stage1_tiles,
+    load_stage1_manifest_splits,
+)
 from minimap_lab.stage1.losses import Stage1LossWeights, compute_stage1_losses
 from minimap_lab.stage1.model import CanonicalizerConfig, CanonicalizerUNet
 from minimap_lab.stage1.visuals import save_stage1_contact_sheet
@@ -48,8 +52,9 @@ __all__ = [
 class Stage1TrainConfig:
     """Serializable configuration for a Stage 1 Canonicalizer training run."""
 
-    data_roots: list[str]
-    out_dir: str
+    data_roots: list[str] = field(default_factory=list)
+    out_dir: str = ""
+    manifest: str | None = None
     epochs: int = 50
     batch_size: int = 8
     lr: float = 3e-4
@@ -278,37 +283,56 @@ def train_stage1(config: Stage1TrainConfig, resume: str | None = None) -> dict[s
     amp_dtype, scaler = resolve_amp(device, config.no_amp, config.amp_mode)
     seed_everything(config.seed)
 
-    curation_filter = CurationFilter(
-        enabled=config.curate,
-        max_water_fraction=config.max_water_fraction,
-        min_height_range=config.min_height_range,
-        min_shade_std=config.min_shade_std,
-    )
-    curation_stats: dict[str, int] = {}
-    all_tiles = discover_stage1_tiles(
-        config.data_roots,
-        curation=curation_filter,
-        curation_stats=curation_stats,
-    )
-    if config.curate:
+    if config.manifest:
+        train_tiles, val_tiles, manifest_meta = load_stage1_manifest_splits(config.manifest)
+        if config.overfit_n > 0:
+            subset = train_tiles[: config.overfit_n]
+            train_tiles, val_tiles = list(subset), list(subset)
+        if not train_tiles:
+            raise RuntimeError(f"Coreset manifest {config.manifest} contains no Stage 1 training tiles.")
+        if not val_tiles:
+            raise RuntimeError(f"Coreset manifest {config.manifest} contains no Stage 1 validation tiles.")
+        total_tile_count = len(train_tiles) + len(val_tiles)
+        stats = manifest_meta.get("stats") if isinstance(manifest_meta.get("stats"), dict) else {}
+        stats_suffix = f", stats={stats}" if stats else ""
         print(
-            f"[minimap_lab.stage1] Curation: kept={curation_stats.get('kept', 0)}/{curation_stats.get('total', 0)} "
-            f"(dropped={curation_stats.get('dropped', 0)}: ocean={curation_stats.get('ocean', 0)}, "
-            f"whiteplate={curation_stats.get('whiteplate', 0)}, "
-            f"blackplate={curation_stats.get('blackplate', 0)}, "
-            f"blank_minimap={curation_stats.get('blank_minimap', 0)}, "
-            f"flat={curation_stats.get('flat', 0)})"
+            f"[stage1] Loaded coreset manifest {config.manifest}: "
+            f"train={len(train_tiles)}, val={len(val_tiles)}{stats_suffix}"
         )
-    if not all_tiles:
-        raise RuntimeError(
-            f"No valid Stage 1 tiles (with i_real.png and i_clean.png) discovered under {config.data_roots}."
+    else:
+        curation_filter = CurationFilter(
+            enabled=config.curate,
+            max_water_fraction=config.max_water_fraction,
+            min_height_range=config.min_height_range,
+            min_shade_std=config.min_shade_std,
         )
+        curation_stats: dict[str, int] = {}
+        all_tiles = discover_stage1_tiles(
+            config.data_roots,
+            curation=curation_filter,
+            curation_stats=curation_stats,
+        )
+        if config.curate:
+            print(
+                f"[minimap_lab.stage1] Curation: kept={curation_stats.get('kept', 0)}/{curation_stats.get('total', 0)} "
+                f"(dropped={curation_stats.get('dropped', 0)}: ocean={curation_stats.get('ocean', 0)}, "
+                f"whiteplate={curation_stats.get('whiteplate', 0)}, "
+                f"blackplate={curation_stats.get('blackplate', 0)}, "
+                f"blank_minimap={curation_stats.get('blank_minimap', 0)}, "
+                f"flat={curation_stats.get('flat', 0)})"
+            )
+        if not all_tiles:
+            raise RuntimeError(
+                f"No valid Stage 1 tiles (with i_real.png and i_clean.png) discovered under {config.data_roots}."
+            )
 
-    train_tiles, val_tiles = split_tiles(
-        all_tiles,
-        val_fraction=config.val_fraction,
-        overfit_n=config.overfit_n,
-    )
+        train_tiles, val_tiles = split_tiles(
+            all_tiles,
+            val_fraction=config.val_fraction,
+            seed=config.seed,
+            overfit_n=config.overfit_n,
+        )
+        total_tile_count = len(all_tiles)
     val_tile_ids = [t.tile_id for t in val_tiles]
 
     train_ds = Stage1TileDataset(
@@ -403,7 +427,7 @@ def train_stage1(config: Stage1TrainConfig, resume: str | None = None) -> dict[s
 
     atomic_json_save(config.to_dict(), out_dir / "config.json")
     print(
-        f"[minimap_lab.stage1] Tiles: total={len(all_tiles)} train={len(train_tiles)} val={len(val_tiles)} | "
+        f"[minimap_lab.stage1] Tiles: total={total_tile_count} train={len(train_tiles)} val={len(val_tiles)} | "
         f"epochs={start_epoch}..{config.epochs} | amp={amp_dtype}"
     )
     print(
@@ -598,6 +622,7 @@ def evaluate_stage1_checkpoint(
     overfit_n: int | None = None,
     no_amp: bool = False,
     amp_mode: str = "auto",
+    manifest: str | Path | None = None,
 ) -> dict[str, float]:
     """Standalone Stage 1 checkpoint evaluation writing eval_metrics.json and eval_contact_sheet.png."""
     ckpt_file = Path(ckpt_path)
@@ -609,27 +634,42 @@ def evaluate_stage1_checkpoint(
     ckpt = torch.load(ckpt_file, map_location=exec_device, weights_only=False)
     ckpt_cfg = Stage1TrainConfig.from_dict(ckpt["config"])
 
-    roots = [str(r) for r in data_roots] if data_roots else ckpt_cfg.data_roots
     eff_batch = batch_size or ckpt_cfg.batch_size
     eff_val_frac = ckpt_cfg.val_fraction if val_fraction is None else val_fraction
     eff_overfit = ckpt_cfg.overfit_n if overfit_n is None else overfit_n
-
-    eval_curation = CurationFilter(
-        enabled=ckpt_cfg.curate,
-        max_water_fraction=ckpt_cfg.max_water_fraction,
-        min_height_range=ckpt_cfg.min_height_range,
-        min_shade_std=ckpt_cfg.min_shade_std,
+    eff_manifest: str | Path | None = (
+        manifest if manifest is not None else (None if data_roots else ckpt_cfg.manifest)
     )
-    all_tiles = discover_stage1_tiles(roots, curation=eval_curation)
-    if not all_tiles:
-        raise RuntimeError(f"No valid Stage 1 tiles discovered under {roots}.")
 
-    ckpt_val_ids = set(ckpt.get("val_tile_ids") or [])
-    matched: list[TileRecord] = [t for t in all_tiles if t.tile_id in ckpt_val_ids]
-    if matched and not data_roots:
-        val_tiles = matched
+    if eff_manifest:
+        train_tiles, val_tiles, _ = load_stage1_manifest_splits(eff_manifest)
+        if eff_overfit > 0:
+            val_tiles = list(train_tiles[:eff_overfit])
+        if not val_tiles:
+            raise RuntimeError(f"Coreset manifest {eff_manifest} contains no Stage 1 validation tiles.")
     else:
-        _, val_tiles = split_tiles(all_tiles, val_fraction=eff_val_frac, overfit_n=eff_overfit)
+        roots = [str(r) for r in data_roots] if data_roots else ckpt_cfg.data_roots
+        eval_curation = CurationFilter(
+            enabled=ckpt_cfg.curate,
+            max_water_fraction=ckpt_cfg.max_water_fraction,
+            min_height_range=ckpt_cfg.min_height_range,
+            min_shade_std=ckpt_cfg.min_shade_std,
+        )
+        all_tiles = discover_stage1_tiles(roots, curation=eval_curation)
+        if not all_tiles:
+            raise RuntimeError(f"No valid Stage 1 tiles discovered under {roots}.")
+
+        ckpt_val_ids = set(ckpt.get("val_tile_ids") or [])
+        matched: list[TileRecord] = [t for t in all_tiles if t.tile_id in ckpt_val_ids]
+        if matched and not data_roots:
+            val_tiles = matched
+        else:
+            _, val_tiles = split_tiles(
+                all_tiles,
+                val_fraction=eff_val_frac,
+                seed=ckpt_cfg.seed,
+                overfit_n=eff_overfit,
+            )
 
     val_ds = Stage1TileDataset(
         val_tiles,

@@ -1625,21 +1625,217 @@ public sealed class GuidedTerrainFusionTests(ITestOutputHelper output)
         }
     }
 
-    private static void WriteSyntheticWlwFile(string path, int tileX, int tileY, float surfaceZ)
+    [Fact]
+    public void WlWaterway_CarvesSmoothCanonicalChannelOnWdlBackedRiver_WithoutDisturbingDryWdlBanks()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideDir = Path.Combine(tempDir, "wl_wdl_river");
+            Directory.CreateDirectory(guideDir);
+
+            // WDL-backed tile (25, 25) flat at Z = +80 yd, crossed N-S by a narrow WLW river at surfaceZ = 79.0 yd over x in [40%..60%]
+            WdlWriter.Write(Path.Combine(guideDir, "rivermap.wdl"), [CreateConstantWdlTile(25, 25, 80)]);
+            WriteSyntheticWlwRectFile(
+                Path.Combine(guideDir, "river_25_25.wlw"),
+                minTileX: 25.40f, maxTileX: 25.60f,
+                minTileY: 25.02f, maxTileY: 25.98f,
+                surfaceZ: 79.0f);
+
+            GuidedFusionResult result = GuidedTerrainFusionService.Fuse(
+                new Dictionary<(int, int), float[,]> { [(25, 25)] = CreateConstantGrid(80f) },
+                new GuidedFusionOptions(guideDir, "rivermap", ExplicitHeightScale: 1.0f));
+
+            Assert.Equal(1, result.WlFileCount);
+            Assert.Equal(1, result.WlTileCount);
+            Assert.Equal(1, result.WdlPlusMinimapCount);
+            Assert.True(result.WdlMeanAbsErrorYards < 1.0f, $"Expected overall WDL MAE < 1.0 yd, got {result.WdlMeanAbsErrorYards:F3}");
+
+            float[,] h = result.Tiles[(25, 25)].Height257;
+
+            // (a) River center (x = 128) is carved smoothly below surfaceZ (79.0) into [75.0, 77.5]
+            for (int y = 48; y <= 208; y += 16)
+            {
+                float centerZ = h[y, 128];
+                Assert.True(centerZ < 79.0f, $"Expected river center (128,{y}) below 79.0 yd, got {centerZ:F3}");
+                Assert.InRange(centerZ, 75.0f, 77.5f);
+            }
+
+            // (b) Smooth bank-to-center profile: channel center strictly deeper than near-shore river edge (no flat step)
+            float dryBankZ = h[128, 100];      // outer col 50 (dry)
+            float nearShoreZ = h[128, 102];    // outer col 51 (dist = 1 cell)
+            float midSlopeZ = h[128, 104];     // outer col 52 (dist = 2 cells)
+            float centerChannelZ = h[128, 128];// outer col 64 (channel center)
+            Assert.InRange(dryBankZ, 79.75f, 80.25f);
+            Assert.True(nearShoreZ < 79.0f, $"Expected near-shore edge submerged below 79.0, got {nearShoreZ:F3}");
+            Assert.True(
+                centerChannelZ < midSlopeZ && midSlopeZ < nearShoreZ && nearShoreZ < dryBankZ,
+                $"Expected monotonic smooth shore-to-center channel profile: dry={dryBankZ:F2}, edge={nearShoreZ:F2}, mid={midSlopeZ:F2}, center={centerChannelZ:F2}");
+            Assert.True(
+                (nearShoreZ - centerChannelZ) > 1.2f,
+                $"Expected channel center strictly deeper than near-shore edge (> 1.2 yd), got diff={nearShoreZ - centerChannelZ:F3}");
+
+            // (c) Dry WDL vertices outside the river (x < 30% and x > 70%) remain strictly at 80.0 ± 0.25 yd
+            for (int y = 0; y <= 256; y += 8)
+            {
+                for (int x = 0; x <= 76; x += 8)
+                    Assert.InRange(h[y, x], 79.75f, 80.25f);
+                for (int x = 180; x <= 256; x += 8)
+                    Assert.InRange(h[y, x], 79.75f, 80.25f);
+            }
+
+            output.WriteLine($"WlWaterway_WdlRiver: dry={dryBankZ:F2}, edge={nearShoreZ:F2}, mid={midSlopeZ:F2}, center={centerChannelZ:F2}, wdlMae={result.WdlMeanAbsErrorYards:F3}");
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public void WlWaterway_CrossTileRiver_PreservesWatertightSeamAndBankContinuity()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideDir = Path.Combine(tempDir, "wl_cross_tile_river");
+            Directory.CreateDirectory(guideDir);
+
+            // Two adjacent WDL-backed tiles (25, 25) and (26, 25) at Z = +80, crossed E-W by a WLW river at surfaceZ = 79.0 straddling x = 256 / x = 0
+            WdlWriter.Write(
+                Path.Combine(guideDir, "crossriver.wdl"),
+                [
+                    CreateConstantWdlTile(25, 25, 80),
+                    CreateConstantWdlTile(26, 25, 80),
+                ]);
+            WriteSyntheticWlwRectFile(
+                Path.Combine(guideDir, "river_cross.wlw"),
+                minTileX: 25.25f, maxTileX: 26.75f,
+                minTileY: 25.40f, maxTileY: 25.60f,
+                surfaceZ: 79.0f);
+
+            GuidedFusionResult result = GuidedTerrainFusionService.Fuse(
+                new Dictionary<(int, int), float[,]>
+                {
+                    [(25, 25)] = CreateConstantGrid(80f),
+                    [(26, 25)] = CreateConstantGrid(80f),
+                },
+                new GuidedFusionOptions(guideDir, "crossriver", ExplicitHeightScale: 1.0f));
+
+            Assert.Equal(1, result.WlFileCount);
+            Assert.Equal(2, result.WlTileCount);
+            Assert.Equal(2, result.WdlPlusMinimapCount);
+            Assert.InRange(result.MaxPostStitchSeamError, 0f, 1e-4f);
+
+            float[,] hLeft = result.Tiles[(25, 25)].Height257;
+            float[,] hRight = result.Tiles[(26, 25)].Height257;
+
+            // Shared seam is watertight at every vertex and smoothly carved below 79.0 inside the river
+            for (int y = 0; y < 257; y++)
+                Assert.InRange(MathF.Abs(hLeft[y, 256] - hRight[y, 0]), 0f, 1e-4f);
+
+            Assert.InRange(hLeft[128, 192], 75.0f, 77.5f);
+            Assert.InRange(hLeft[128, 256], 75.0f, 77.5f);
+            Assert.InRange(hRight[128, 0], 75.0f, 77.5f);
+            Assert.InRange(hRight[128, 64], 75.0f, 77.5f);
+
+            // Smooth cross-bank continuity right along the shared seam (center deeper than near-shore edge; dry banks intact at 80.0 ± 0.25)
+            Assert.True(hLeft[128, 256] < hLeft[102, 256] - 1.2f, $"Expected deeper center at seam: center={hLeft[128, 256]:F2}, edge={hLeft[102, 256]:F2}");
+            Assert.InRange(hLeft[48, 256], 79.75f, 80.25f);
+            Assert.InRange(hRight[208, 0], 79.75f, 80.25f);
+            output.WriteLine($"WlWaterway_CrossTile: seamErr={result.MaxPostStitchSeamError:F6}, seamCenter={hLeft[128, 256]:F2}, seamEdge={hLeft[102, 256]:F2}, seamDry={hLeft[48, 256]:F2}");
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public void WlWaterway_BuriedPlaneUnderWdlHill_LeavesDryMountainUntouched()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideWithWl = Path.Combine(tempDir, "buried_wl");
+            string guideNoWl = Path.Combine(tempDir, "no_wl");
+            Directory.CreateDirectory(guideWithWl);
+            Directory.CreateDirectory(guideNoWl);
+
+            // Reproduce development 00_01 / 17_51: WDL basin at Z=14 on the left (col <= 4) rising smoothly to Z=+80 mountain on the right
+            short[] outer = new short[17 * 17];
+            short[] inner = new short[16 * 16];
+            static float EvalHill(float col) => col <= 4f ? 14f : 14f + (66f * ((col - 4f) / 12f));
+            for (int r = 0; r < 17; r++)
+                for (int c = 0; c < 17; c++)
+                    outer[(r * 17) + c] = (short)MathF.Round(EvalHill(c));
+            for (int r = 0; r < 16; r++)
+                for (int c = 0; c < 16; c++)
+                    inner[(r * 16) + c] = (short)MathF.Round(EvalHill(c + 0.5f));
+
+            WdlHeightTile wdlTile = new(25, 25, outer, inner);
+            WdlWriter.Write(Path.Combine(guideWithWl, "hillwl.wdl"), [wdlTile]);
+            WdlWriter.Write(Path.Combine(guideNoWl, "hillwl.wdl"), [wdlTile]);
+            WriteSyntheticWlwFile(Path.Combine(guideWithWl, "buried_25_25.wlw"), tileX: 25, tileY: 25, surfaceZ: 14.0f);
+
+            WdlSummary wdlSummary = WdlSummaryReader.Read(Path.Combine(guideWithWl, "hillwl.wdl"));
+            Assert.True(wdlSummary.TryGetTile(25, 25, out WdlTileSummary? tileWdl));
+            float[,] pureWdl = GuidedTerrainFusionService.ExpandWdlSummary(tileWdl!);
+            Dictionary<(int, int), float[,]> preds = new() { [(25, 25)] = pureWdl };
+
+            GuidedFusionResult withWl = GuidedTerrainFusionService.Fuse(preds, new GuidedFusionOptions(guideWithWl, "hillwl", ExplicitHeightScale: 1.0f));
+            GuidedFusionResult noWl = GuidedTerrainFusionService.Fuse(preds, new GuidedFusionOptions(guideNoWl, "hillwl", ExplicitHeightScale: 1.0f));
+
+            float[,] hWl = withWl.Tiles[(25, 25)].Height257;
+            float[,] hNoWl = noWl.Tiles[(25, 25)].Height257;
+
+            // Left waterline basin (WDL == 14.0 inside WLW) carves cleanly below surfaceZ = 14.0
+            for (int y = 48; y <= 208; y += 16)
+            {
+                float z = hWl[y, 32];
+                Assert.True(z < 13.0f, $"Expected left basin (32,{y}) carved below 13.0 yd, got {z:F3}");
+                Assert.InRange(z, 10.0f, 13.0f);
+            }
+
+            // Dry hillside (WDL >= 20 yd, >= +6 yd above WLW surfaceZ = 14.0) stays 100% untouched (zero crater!)
+            float maxHillDiffFromWdl = 0f, maxHillDiffFromControl = 0f;
+            int checkedDry = 0;
+            for (int y = 0; y <= 256; y += 4)
+            {
+                for (int x = 0; x <= 256; x += 4)
+                {
+                    if (pureWdl[y, x] < 20.0f) continue;
+                    maxHillDiffFromWdl = MathF.Max(maxHillDiffFromWdl, MathF.Abs(hWl[y, x] - pureWdl[y, x]));
+                    maxHillDiffFromControl = MathF.Max(maxHillDiffFromControl, MathF.Abs(hWl[y, x] - hNoWl[y, x]));
+                    checkedDry++;
+                }
+            }
+
+            Assert.True(checkedDry > 1000, $"Expected > 1000 dry hillside samples, got {checkedDry}");
+            Assert.True(maxHillDiffFromWdl < 0.25f, $"Expected dry hillside |h - wdl| < 0.25 yd, got {maxHillDiffFromWdl:F4}");
+            Assert.InRange(maxHillDiffFromControl, 0f, 1e-4f);
+            output.WriteLine($"WlWaterway_BuriedPlane: basinZ={hWl[128, 32]:F2}, maxHillDiffWdl={maxHillDiffFromWdl:F4}, maxHillDiffCtrl={maxHillDiffFromControl:F6}");
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
+    private static void WriteSyntheticWlwFile(string path, int tileX, int tileY, float surfaceZ) =>
+        WriteSyntheticWlwRectFile(path, tileX + 0.05f, tileX + 0.95f, tileY + 0.05f, tileY + 0.95f, surfaceZ);
+
+    private static void WriteSyntheticWlwRectFile(string path, float minTileX, float maxTileX, float minTileY, float maxTileY, float surfaceZ)
     {
         WlBlockRecord block = new();
-        // Inset slightly from exact tile edges so the liquid body strictly covers (tileX, tileY)
-        // without straddling neighboring tile borders.
-        const float minFrac = 0.05f;
-        const float spanFrac = 0.90f;
         for (int row = 0; row < 4; row++)
         {
-            float localY = (minFrac + ((row / 3f) * spanFrac)) * WlLiquidRasterizer.TileWorldSize;
-            float worldX = WlLiquidRasterizer.MapOrigin - ((tileY * WlLiquidRasterizer.TileWorldSize) + localY);
+            float tileSpaceY = (minTileY + ((row / 3f) * (maxTileY - minTileY))) * WlLiquidRasterizer.TileWorldSize;
+            float worldX = WlLiquidRasterizer.MapOrigin - tileSpaceY;
             for (int col = 0; col < 4; col++)
             {
-                float localX = (minFrac + ((col / 3f) * spanFrac)) * WlLiquidRasterizer.TileWorldSize;
-                float worldY = WlLiquidRasterizer.MapOrigin - ((tileX * WlLiquidRasterizer.TileWorldSize) + localX);
+                float tileSpaceX = (minTileX + ((col / 3f) * (maxTileX - minTileX))) * WlLiquidRasterizer.TileWorldSize;
+                float worldY = WlLiquidRasterizer.MapOrigin - tileSpaceX;
                 block.Vertices[15 - ((row * 4) + col)] = new Vector3(worldX, worldY, surfaceZ);
             }
         }
