@@ -466,6 +466,9 @@ public static class Program
         bool includeGuideOnlyTiles = !HasFlag(args, "--pred-tiles-only");
         float detailWeight = ParseFloatOption(args, "--detail-weight", 1.0f);
         float steepBoost = ParseFloatOption(args, "--steep-boost", 0.35f);
+        float wdlTrust = ParseFloatOption(args, "--wdl-trust", 1.0f);
+        if (wdlTrust < 0f)
+            throw new ArgumentException($"Option '--wdl-trust' must be >= 0, got '{wdlTrust}'.");
         string? guideReportPath = GetOption(args, "--guide-report");
         string? donorManifestPath = GetOption(args, "--donor-manifest");
         float donorMinScore = ParseFloatOption(args, "--donor-min-score", 0.82f);
@@ -511,7 +514,8 @@ public static class Program
             DonorDetailStrength: donorDetailStrength,
             TransferObjects: transferObjects,
             DonorObjectMinScore: donorObjectMinScore,
-            Pm4PlacementsPath: pm4PlacementsPath);
+            Pm4PlacementsPath: pm4PlacementsPath,
+            WdlTrust: wdlTrust);
 
         MapBuilderCommand.Build(options);
         return 0;
@@ -784,7 +788,7 @@ public static class Program
         Console.WriteLine("            [--mccv-gain 1.0] [--mccv-sharpen 0.35] [--height-scale <f>]");
         Console.WriteLine("            [--no-wdl] [--height-file <name>]");
         Console.WriteLine("            [--guide-map-dir <dir>] [--no-preserve-real-adts] [--pred-tiles-only]");
-        Console.WriteLine("            [--detail-weight 1.0] [--steep-boost 0.35] [--guide-report <path>]");
+        Console.WriteLine("            [--detail-weight 1.0] [--steep-boost 0.35] [--wdl-trust 1.0] [--guide-report <path>]");
         Console.WriteLine("            [--donor-manifest <manifest.json>] [--donor-min-score 0.82]");
         Console.WriteLine("            [--donor-detail-min-score 0.68] [--donor-detail-strength 0.75] [--no-copy-guide-overlays]");
         Console.WriteLine("            [--no-transfer-objects] [--donor-object-min-score 0.85] [--pm4-placements <manifest.json>]");

@@ -6,9 +6,11 @@ using WowViewer.Core.IO.Maps;
 using WowViewer.Core.Maps;
 using WowViewer.Core.PM4.Services;
 
+using Xunit.Abstractions;
+
 namespace WowViewer.Tool.MinimapLab.Tests;
 
-public sealed class GuidedTerrainFusionTests
+public sealed class GuidedTerrainFusionTests(ITestOutputHelper output)
 {
     private const float TileSize = 533.3333333f;
 
@@ -596,9 +598,15 @@ public sealed class GuidedTerrainFusionTests
             Assert.True(root.TryGetProperty("median_tile_seam_kink", out _));
             Assert.True(root.TryGetProperty("median_chunk_crease_ratio", out _));
             Assert.True(root.TryGetProperty("median_inner_dev_ratio", out _));
+            Assert.Equal(2, root.GetProperty("wdl_evaluated_tile_count").GetInt32());
+            Assert.True(root.GetProperty("wdl_mean_abs_error_yards").GetSingle() < 2.0f);
+            Assert.True(root.TryGetProperty("wdl_p95_abs_error_yards", out _));
+            Assert.True(root.TryGetProperty("wdl_max_abs_error_yards", out _));
+            Assert.Equal(1.0f, root.GetProperty("options").GetProperty("wdl_trust").GetSingle());
             Assert.Equal(0f, root.GetProperty("max_mccv_seam_diff").GetSingle());
             Assert.Equal(0f, result.MaxMccvSeamDiff);
             Assert.Contains("Guided fusion:", logOut.ToString(), StringComparison.Ordinal);
+            Assert.Contains("wdlErr(n=2):", logOut.ToString(), StringComparison.Ordinal);
         }
         finally
         {
@@ -700,6 +708,7 @@ public sealed class GuidedTerrainFusionTests
             Assert.True(
                 result.MedianChunkCreaseRatio < 1.3f,
                 $"Expected smooth WDL chunk transitions with MedianChunkCreaseRatio < 1.3, got {result.MedianChunkCreaseRatio:F4}");
+            output.WriteLine($"TiltedSineHill: seamKink={result.MedianTileSeamKink:F4}, chunkCrease={result.MedianChunkCreaseRatio:F4}, wdlMae={result.WdlMeanAbsErrorYards:F3}, wdlP95={result.WdlP95AbsErrorYards:F3}, wdlMax={result.WdlMaxAbsErrorYards:F3}");
 
             // Verify overall elevation accuracy across all 4 tiles (including the 2 unanchored MinimapOnly tiles!)
             double sumAbsErr = 0.0;
@@ -916,7 +925,9 @@ public sealed class GuidedTerrainFusionTests
             double pinMean = pinLapSum / pinCnt;
             double otherMean = otherLapSum / otherCnt;
             double dimpleRatio = pinMean / Math.Max(otherMean, 1e-4);
+            output.WriteLine($"GuideOnly_SteepWdlCliff: dimpleRatio={dimpleRatio:F4}, chunkCrease={result.MedianChunkCreaseRatio:F4}, wdlMae={result.WdlMeanAbsErrorYards:F3}, wdlP95={result.WdlP95AbsErrorYards:F3}, wdlMax={result.WdlMaxAbsErrorYards:F3}");
             Assert.InRange(dimpleRatio, 0.0, 1.35);
+            Assert.True(result.WdlMeanAbsErrorYards < 1.5f, $"Expected WdlMeanAbsErrorYards < 1.5 yd, got {result.WdlMeanAbsErrorYards:F3}");
         }
         finally
         {
@@ -1201,11 +1212,22 @@ public sealed class GuidedTerrainFusionTests
         string tempDir = CreateTestTempDir();
         try
         {
-            string guideDir = Path.Combine(tempDir, "obj_damping_guide");
-            Directory.CreateDirectory(guideDir);
+            static float MeasureRange(float[,] h, int x0, int x1, int y0, int y1)
+            {
+                float min = float.PositiveInfinity, max = float.NegativeInfinity;
+                for (int y = y0; y <= y1; y++)
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        float v = h[y, x];
+                        if (v < min) min = v;
+                        if (v > max) max = v;
+                    }
+                return max - min;
+            }
 
-            // Smooth WDL plane at Z = 50 yd on tile (20, 20)
-            WdlWriter.Write(Path.Combine(guideDir, "objmap.wdl"), [CreateConstantWdlTile(20, 20, 50)]);
+            // (a) WDL-less MinimapOnly tile: proves object-mask damping independently of WDL.
+            string emptyGuideDir = Path.Combine(tempDir, "obj_damping_minimap_only");
+            Directory.CreateDirectory(emptyGuideDir);
 
             float[,] predH = new float[257, 257];
             float[,] objMask256 = new float[256, 256];
@@ -1213,11 +1235,9 @@ public sealed class GuidedTerrainFusionTests
             {
                 for (int x = 0; x < 257; x++)
                 {
-                    // Real hill on the left half (x < 100), centered at (50, 128)
                     float rHill = MathF.Sqrt(((x - 50f) * (x - 50f)) + ((y - 128f) * (y - 128f))) / 36f;
                     float hill = rHill < 1f ? 22f * 0.5f * (1f + MathF.Cos(MathF.PI * rHill)) : 0f;
 
-                    // Fake 30-yd building-shaped terrain spire on the right half (x in [140..200], y in [100..160])
                     float rBldg = MathF.Sqrt(((x - 170f) * (x - 170f)) + ((y - 130f) * (y - 130f))) / 26f;
                     float spire = rBldg < 1f ? 30f * 0.5f * (1f + MathF.Cos(MathF.PI * rBldg)) : 0f;
 
@@ -1232,33 +1252,19 @@ public sealed class GuidedTerrainFusionTests
             Dictionary<(int, int), float[,]> preds = new() { [(20, 20)] = predH };
             Dictionary<(int, int), float[,]> masks = new() { [(20, 20)] = objMask256 };
 
-            GuidedFusionResult damped = GuidedTerrainFusionService.Fuse(
+            GuidedFusionResult dampedNoWdl = GuidedTerrainFusionService.Fuse(
                 preds,
-                new GuidedFusionOptions(guideDir, "objmap", ExplicitHeightScale: 1.0f, ObjectMaskDamping: 0.85f),
+                new GuidedFusionOptions(emptyGuideDir, "objmap", ExplicitHeightScale: 1.0f, ObjectMaskDamping: 0.85f),
                 predictedObjectMasks: masks);
 
-            GuidedFusionResult undamped = GuidedTerrainFusionService.Fuse(
+            GuidedFusionResult undampedNoWdl = GuidedTerrainFusionService.Fuse(
                 preds,
-                new GuidedFusionOptions(guideDir, "objmap", ExplicitHeightScale: 1.0f, ObjectMaskDamping: 0.0f),
+                new GuidedFusionOptions(emptyGuideDir, "objmap", ExplicitHeightScale: 1.0f, ObjectMaskDamping: 0.0f),
                 predictedObjectMasks: masks);
 
-            static float MeasureRange(float[,] h, int x0, int x1, int y0, int y1)
-            {
-                float min = float.PositiveInfinity, max = float.NegativeInfinity;
-                for (int y = y0; y <= y1; y++)
-                    for (int x = x0; x <= x1; x++)
-                    {
-                        float v = h[y, x];
-                        if (v < min) min = v;
-                        if (v > max) max = v;
-                    }
-                return max - min;
-            }
+            float[,] hDamped = dampedNoWdl.Tiles[(20, 20)].Height257;
+            float[,] hUndamped = undampedNoWdl.Tiles[(20, 20)].Height257;
 
-            float[,] hDamped = damped.Tiles[(20, 20)].Height257;
-            float[,] hUndamped = undamped.Tiles[(20, 20)].Height257;
-
-            // 1. Under the object mask (x in [140..200], y in [100..160]), fake building spire relief is dramatically flattened
             float dampedBldgRange = MeasureRange(hDamped, 140, 200, 100, 160);
             float undampedBldgRange = MeasureRange(hUndamped, 140, 200, 100, 160);
             Assert.True(undampedBldgRange > 15f, $"Expected strong undamped building spire (> 15 yd), got {undampedBldgRange:F3}");
@@ -1266,13 +1272,290 @@ public sealed class GuidedTerrainFusionTests
                 dampedBldgRange < 0.35f * undampedBldgRange,
                 $"Expected damped building range < 0.35 * undamped ({0.35f * undampedBldgRange:F3}), got damped={dampedBldgRange:F3} vs undamped={undampedBldgRange:F3}");
 
-            // 2. Outside the object mask (real hill on left half x < 100), terrain relief is preserved (> 85%)
             float dampedHillRange = MeasureRange(hDamped, 0, 99, 0, 256);
             float undampedHillRange = MeasureRange(hUndamped, 0, 99, 0, 256);
-            Assert.True(undampedHillRange > 10f, $"Expected real hill relief > 10 yd, got {undampedHillRange:F3}");
+            Assert.True(undampedHillRange > 15f, $"Expected real hill relief > 15 yd, got {undampedHillRange:F3}");
             Assert.True(
                 dampedHillRange > 0.85f * undampedHillRange,
                 $"Expected preserved hill relief > 85% ({0.85f * undampedHillRange:F3}), got damped={dampedHillRange:F3} vs undamped={undampedHillRange:F3}");
+
+            // (b) WDL-backed tile where the real hill is in the WDL and a sharp sub-chunk fake building
+            //     spire (absent from WDL) sits under the object mask.
+            string wdlGuideDir = Path.Combine(tempDir, "obj_damping_with_wdl");
+            Directory.CreateDirectory(wdlGuideDir);
+
+            float[,] realHillGrid = new float[257, 257];
+            float[,] predWithSharpSpire = new float[257, 257];
+            for (int y = 0; y < 257; y++)
+            {
+                for (int x = 0; x < 257; x++)
+                {
+                    float rHill = MathF.Sqrt(((x - 50f) * (x - 50f)) + ((y - 128f) * (y - 128f))) / 36f;
+                    float hill = rHill < 1f ? 22f * 0.5f * (1f + MathF.Cos(MathF.PI * rHill)) : 0f;
+                    realHillGrid[y, x] = 50f + hill;
+
+                    // Sharp sub-chunk building spire (radius 10 dense px = 5 outer cells = ~21 yd)
+                    float rSpire = MathF.Sqrt(((x - 170f) * (x - 170f)) + ((y - 130f) * (y - 130f))) / 10f;
+                    float spire = rSpire < 1f ? 24f * 0.5f * (1f + MathF.Cos(MathF.PI * rSpire)) : 0f;
+                    predWithSharpSpire[y, x] = realHillGrid[y, x] + spire;
+                }
+            }
+
+            WdlWriter.Write(
+                Path.Combine(wdlGuideDir, "objwdl.wdl"),
+                [WdlWriter.ExtractTileHeightsFromAlpha(realHillGrid, 20, 20)]);
+
+            Dictionary<(int, int), float[,]> wdlPreds = new() { [(20, 20)] = predWithSharpSpire };
+            GuidedFusionResult dampedWdl = GuidedTerrainFusionService.Fuse(
+                wdlPreds,
+                new GuidedFusionOptions(wdlGuideDir, "objwdl", ExplicitHeightScale: 1.0f, ObjectMaskDamping: 0.85f),
+                predictedObjectMasks: masks);
+            GuidedFusionResult undampedWdl = GuidedTerrainFusionService.Fuse(
+                wdlPreds,
+                new GuidedFusionOptions(wdlGuideDir, "objwdl", ExplicitHeightScale: 1.0f, ObjectMaskDamping: 0.0f),
+                predictedObjectMasks: masks);
+
+            float dampedWdlSpire = MeasureRange(dampedWdl.Tiles[(20, 20)].Height257, 150, 190, 110, 150);
+            float undampedWdlSpire = MeasureRange(undampedWdl.Tiles[(20, 20)].Height257, 150, 190, 110, 150);
+            Assert.True(undampedWdlSpire > 10f, $"Expected sharp undamped sub-chunk spire > 10 yd on WDL tile, got {undampedWdlSpire:F3}");
+            Assert.True(
+                dampedWdlSpire < 0.35f * undampedWdlSpire,
+                $"Expected damped sub-chunk spire < 0.35 * undamped ({0.35f * undampedWdlSpire:F3}), got damped={dampedWdlSpire:F3} vs undamped={undampedWdlSpire:F3}");
+
+            float dampedWdlHill = MeasureRange(dampedWdl.Tiles[(20, 20)].Height257, 0, 99, 0, 256);
+            Assert.True(dampedWdlHill > 18f, $"Expected real WDL hill preserved (> 18 yd), got {dampedWdlHill:F3}");
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public void StrictWdlAdherence_ObeysSteepWdlMountainAndValley_EvenWhenStage3CPredictsFlatOrInverted_AndPreservesSubChunkDetail()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideDir = Path.Combine(tempDir, "steep_wdl_guide");
+            Directory.CreateDirectory(guideDir);
+
+            // Steep WDL mountain/valley spanning 0 -> 280 yd (smooth mountain centered at (8, 8) + valley)
+            short[] outer = new short[17 * 17];
+            short[] inner = new short[16 * 16];
+            static float EvalMountain(float cx, float cy)
+            {
+                float dx = (cx - 8f) / 4.2f;
+                float dy = (cy - 8f) / 4.2f;
+                float peak = 280f * MathF.Exp(-0.5f * ((dx * dx) + (dy * dy)));
+                return Math.Clamp(peak, 0f, 280f);
+            }
+
+            for (int r = 0; r < 17; r++)
+                for (int c = 0; c < 17; c++)
+                    outer[(r * 17) + c] = (short)MathF.Round(EvalMountain(c, r));
+            for (int r = 0; r < 16; r++)
+                for (int c = 0; c < 16; c++)
+                    inner[(r * 16) + c] = (short)MathF.Round(EvalMountain(c + 0.5f, r + 0.5f));
+
+            WdlWriter.Write(Path.Combine(guideDir, "mtnmap.wdl"), [new WdlHeightTile(30, 30, outer, inner)]);
+
+            // Stage 3C predicts a COMPLETELY INVERTED macro slope (-0.8 * mountain + tilted plane)
+            // PLUS crisp sub-chunk ridges (sin(pi*x/8) * sin(pi*y/8))!
+            float[,] predH = new float[257, 257];
+            for (int y = 0; y < 257; y++)
+            {
+                for (int x = 0; x < 257; x++)
+                {
+                    float invertedMacro = 200f - (0.8f * EvalMountain(x / 16f, y / 16f)) + (0.25f * x);
+                    float subChunkRidge = 5.5f * MathF.Sin(MathF.PI * x / 8f) * MathF.Sin(MathF.PI * y / 8f);
+                    predH[y, x] = invertedMacro + subChunkRidge;
+                }
+            }
+
+            GuidedFusionResult result = GuidedTerrainFusionService.Fuse(
+                new Dictionary<(int, int), float[,]> { [(30, 30)] = predH },
+                new GuidedFusionOptions(guideDir, "mtnmap", ExplicitHeightScale: 1.0f, DetailWeight: 1.0f));
+
+            Assert.Equal(1, result.WdlEvaluatedTileCount);
+            Assert.True(result.WdlMeanAbsErrorYards < 2.0f, $"Expected WdlMeanAbsErrorYards < 2.0 yd, got {result.WdlMeanAbsErrorYards:F3}");
+            Assert.True(result.WdlP95AbsErrorYards < 5.0f, $"Expected WdlP95AbsErrorYards < 5.0 yd, got {result.WdlP95AbsErrorYards:F3}");
+
+            float[,] h = result.Tiles[(30, 30)].Height257;
+            float peakZ = h[128, 128];
+            Assert.InRange(peakZ, 275f, 285f);
+
+            // Verify crisp sub-chunk interior detail (> 2.5 yd) preserved between WDL vertices
+            WdlSummary wdlSummary = WdlSummaryReader.Read(Path.Combine(guideDir, "mtnmap.wdl"));
+            Assert.True(wdlSummary.TryGetTile(30, 30, out WdlTileSummary? tileWdl));
+            float[,] pureWdl = GuidedTerrainFusionService.ExpandWdlSummary(tileWdl!);
+            float maxSubChunkDetail = 0f;
+            for (int r = 2; r < 14; r++)
+            {
+                for (int c = 2; c < 14; c++)
+                {
+                    // Peak of sin(pi*x/8)*sin(pi*y/8) at (c*16 + 4, r*16 + 4)
+                    int py = (r * 16) + 4, px = (c * 16) + 4;
+                    maxSubChunkDetail = MathF.Max(maxSubChunkDetail, MathF.Abs(h[py, px] - pureWdl[py, px]));
+                }
+            }
+            Assert.True(maxSubChunkDetail > 2.5f, $"Expected sub-chunk interior detail > 2.5 yd, got {maxSubChunkDetail:F3}");
+            output.WriteLine($"StrictWdl_SteepMountain: wdlMae={result.WdlMeanAbsErrorYards:F3}, wdlP95={result.WdlP95AbsErrorYards:F3}, wdlMax={result.WdlMaxAbsErrorYards:F3}, peakZ={peakZ:F2}, subChunkDetail={maxSubChunkDetail:F3}, chunkCrease={result.MedianChunkCreaseRatio:F4}");
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public void StrictWdlAdherence_ZFloatingDonorWithContradictingMacroSlope_ObeysTargetWdlWhileKeepingDonorChisel()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideDir = Path.Combine(tempDir, "donor_wdl_guide");
+            Directory.CreateDirectory(guideDir);
+
+            // Target WDL hill centered at (8, 8), rising from 40 -> 140 yd
+            short[] outer = new short[17 * 17];
+            short[] inner = new short[16 * 16];
+            static float EvalTargetHill(float cx, float cy)
+            {
+                float dx = (cx - 8f) / 5.0f;
+                float dy = (cy - 8f) / 5.0f;
+                return 40f + (100f * MathF.Exp(-0.5f * ((dx * dx) + (dy * dy))));
+            }
+            for (int r = 0; r < 17; r++)
+                for (int c = 0; c < 17; c++)
+                    outer[(r * 17) + c] = (short)MathF.Round(EvalTargetHill(c, r));
+            for (int r = 0; r < 16; r++)
+                for (int c = 0; c < 16; c++)
+                    inner[(r * 16) + c] = (short)MathF.Round(EvalTargetHill(c + 0.5f, r + 0.5f));
+
+            WdlWriter.Write(Path.Combine(guideDir, "donorfid.wdl"), [new WdlHeightTile(22, 22, outer, inner)]);
+
+            // Z-floating DonorAdt with a contradicting 80-yd macro ramp + 1.8 yd inner-diamond chisel
+            float[,] donorRaw = new float[257, 257];
+            for (int y = 0; y < 257; y++)
+                for (int x = 0; x < 257; x++)
+                {
+                    float ramp = 300f + (80f * (x / 256f)) - (40f * (y / 256f));
+                    float chisel = ((x & 1) == 1 && (y & 1) == 1) ? 1.8f : 0f;
+                    donorRaw[y, x] = ramp + chisel;
+                }
+
+            GuidedDonorTileAccumulator acc = new();
+            Assert.True(acc.AddVerbatimPatch(donorRaw, dstChunkX: 0, dstChunkY: 0, sizeChunks: 16));
+            GuidedDonorTile zFloatingDonor = acc.Build();
+            Assert.False(zFloatingDonor.HasTargetWdlAnchor);
+
+            GuidedFusionResult result = GuidedTerrainFusionService.Fuse(
+                new Dictionary<(int, int), float[,]>(),
+                new GuidedFusionOptions(guideDir, "donorfid", ExplicitHeightScale: 1.0f),
+                donorTiles: new Dictionary<(int, int), GuidedDonorTile> { [(22, 22)] = zFloatingDonor });
+
+            Assert.Equal(1, result.DonorAdtCount);
+            Assert.Equal(1, result.WdlEvaluatedTileCount);
+            Assert.True(result.WdlMeanAbsErrorYards < 2.5f, $"Expected WdlMeanAbsErrorYards < 2.5 yd, got {result.WdlMeanAbsErrorYards:F3}");
+
+            // Verify donor's 1.8 yd inner-diamond chisel is preserved across interior cells
+            float[,] h = result.Tiles[(22, 22)].Height257;
+            double innerSum = 0.0;
+            int innerCount = 0;
+            for (int r = 16; r < 112; r++)
+                for (int c = 16; c < 112; c++)
+                {
+                    float avg4 = 0.25f * (h[r * 2, c * 2] + h[r * 2, (c + 1) * 2] + h[(r + 1) * 2, c * 2] + h[(r + 1) * 2, (c + 1) * 2]);
+                    innerSum += h[(r * 2) + 1, (c * 2) + 1] - avg4;
+                    innerCount++;
+                }
+            float meanChisel = (float)(innerSum / innerCount);
+            Assert.InRange(meanChisel, 1.7f, 1.9f);
+            output.WriteLine($"StrictWdl_ZFloatingDonor: wdlMae={result.WdlMeanAbsErrorYards:F3}, wdlP95={result.WdlP95AbsErrorYards:F3}, wdlMax={result.WdlMaxAbsErrorYards:F3}, meanChisel={meanChisel:F3}");
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public void StrictWdlAdherence_RealAdtElevationCliffNeighbor_ConfinesTransitionToSeamAndPreservesInteriorWdl()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideDir = Path.Combine(tempDir, "cliff_neighbor_guide");
+            Directory.CreateDirectory(guideDir);
+
+            // Reproduce real development tile 27_36: RealAdt at Z = 0 adjacent to WDL tile at Z = +500
+            WriteSyntheticRootAdt(Path.Combine(guideDir, "devcliff_26_36.adt"), "devcliff", 26, 36, CreateConstantGrid(0f));
+            WdlWriter.Write(
+                Path.Combine(guideDir, "devcliff.wdl"),
+                [
+                    CreateConstantWdlTile(26, 36, 0),
+                    CreateConstantWdlTile(27, 36, 500),
+                ]);
+
+            GuidedFusionResult result = GuidedTerrainFusionService.Fuse(
+                new Dictionary<(int, int), float[,]>
+                {
+                    [(26, 36)] = CreateConstantGrid(0f),
+                    [(27, 36)] = CreateConstantGrid(0f),
+                },
+                new GuidedFusionOptions(guideDir, "devcliff", ExplicitHeightScale: 1.0f));
+
+            Assert.Equal(1, result.RealAdtCount);
+            Assert.Equal(1, result.WdlPlusMinimapCount);
+            Assert.InRange(result.MaxPostStitchSeamError, 0f, 1e-4f);
+
+            // Interior vertices (>= 16 dense px from RealAdt left border x = 0) adhere to Z = +500 within MAE < 3.0 yd
+            float[,] h = result.Tiles[(27, 36)].Height257;
+            double sumErr = 0.0;
+            int cnt = 0;
+            for (int y = 0; y < 257; y += 2)
+                for (int x = 16; x < 257; x += 2)
+                {
+                    sumErr += Math.Abs(h[y, x] - 500f);
+                    cnt++;
+                }
+            double interiorMae = sumErr / cnt;
+            Assert.True(interiorMae < 3.0, $"Expected interior MAE (< 3.0 yd) at x >= 16 from RealAdt cliff, got {interiorMae:F3} yd");
+            output.WriteLine($"StrictWdl_RealAdtCliff: maxSeamErr={result.MaxPostStitchSeamError:F6}, interiorMae={interiorMae:F3}, tileWdlMae={result.WdlMeanAbsErrorYards:F3}");
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public void StrictWdlAdherence_FlatNonZeroWdlPlateau_SuppressesFakeMacroDome()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideDir = Path.Combine(tempDir, "flat_plateau_guide");
+            Directory.CreateDirectory(guideDir);
+
+            // Flat non-zero WDL plateau at Z = +120 yd
+            WdlWriter.Write(Path.Combine(guideDir, "plateaumap.wdl"), [CreateConstantWdlTile(18, 18, 120)]);
+
+            // Attacked by a bogus 60-yd tile-wide Stage 3C dome
+            float[,] predDome = new float[257, 257];
+            for (int y = 0; y < 257; y++)
+                for (int x = 0; x < 257; x++)
+                    predDome[y, x] = 120f + (60f * MathF.Sin(MathF.PI * x / 256f) * MathF.Sin(MathF.PI * y / 256f));
+
+            GuidedFusionResult result = GuidedTerrainFusionService.Fuse(
+                new Dictionary<(int, int), float[,]> { [(18, 18)] = predDome },
+                new GuidedFusionOptions(guideDir, "plateaumap", ExplicitHeightScale: 1.0f));
+
+            Assert.Equal(1, result.WdlEvaluatedTileCount);
+            Assert.True(result.WdlMeanAbsErrorYards < 2.0f, $"Expected WdlMeanAbsErrorYards < 2.0 yd, got {result.WdlMeanAbsErrorYards:F3}");
+            Assert.True(result.WdlMaxAbsErrorYards < 8.0f, $"Expected WdlMaxAbsErrorYards < 8.0 yd, got {result.WdlMaxAbsErrorYards:F3}");
+            output.WriteLine($"StrictWdl_FlatPlateauDome: wdlMae={result.WdlMeanAbsErrorYards:F3}, wdlP95={result.WdlP95AbsErrorYards:F3}, wdlMax={result.WdlMaxAbsErrorYards:F3}");
         }
         finally
         {

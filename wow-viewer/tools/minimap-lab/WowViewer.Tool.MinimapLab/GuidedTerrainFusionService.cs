@@ -22,7 +22,8 @@ public sealed record GuidedFusionOptions(
     float SteepBoost = 0.35f,
     int SeamBlendWidth = 8,
     int HarmonicSweeps = 6,
-    float ObjectMaskDamping = 0.85f);
+    float ObjectMaskDamping = 0.85f,
+    float WdlTrust = 1.0f);
 
 public sealed record GuidedTileHeight(int TileX, int TileY, float[,] Height257, GuidedTileTier Tier, bool Anchored);
 
@@ -44,7 +45,11 @@ public sealed record GuidedFusionResult(
     int DonorAdtCount = 0,
     int WlFileCount = 0,
     int WlTileCount = 0,
-    int WlGroundedTileCount = 0);
+    int WlGroundedTileCount = 0,
+    int WdlEvaluatedTileCount = 0,
+    float WdlMeanAbsErrorYards = 0f,
+    float WdlP95AbsErrorYards = 0f,
+    float WdlMaxAbsErrorYards = 0f);
 
 /// <summary>
 /// Unified continent-wide 5-level multigrid Screened Poisson terrain fusion service.
@@ -55,8 +60,8 @@ public sealed record GuidedFusionResult(
 public static class GuidedTerrainFusionService
 {
     public const int DenseGridSize = 257;
-    private const int OuterCells = 128;
-    private const int OuterGridSize = 129;
+    internal const int OuterCells = 128;
+    internal const int OuterGridSize = 129;
     private const int MaxTileCoord = 63;
     private const float MapOrigin = 17066.6666667f;
     private const float TileSize = 533.3333333f;
@@ -71,13 +76,12 @@ public static class GuidedTerrainFusionService
 
     private static readonly int[] LevelCells = [8, 16, 32, 64, 128];
     private static readonly float[] LevelOmega = [1.85f, 1.75f, 1.65f, 1.55f, 1.45f];
-    private static readonly int[] LevelIterations = [400, 120, 60, 30, 25];
-    // Physically scaled uniform dense Screened Poisson weights (scale ~1/4 per 2x refinement,
-    // corresponding to a constant ~45 yd cutoff wavelength) against the C1 smooth WDL macro prior.
-    // Applying WDL densely instead of at isolated 1-in-64 point vertices eliminates 2D Laplacian
-    // ln(r) dimpling ("tufted mattress" / tenderizer artifacts) while preserving high-frequency detail.
-    private static readonly float[] LevelWdlWeight = [4.0f, 2.0f, 0.50f, 0.12f, 0.03f];
-    private static readonly float[] LevelGuideOnlyWdlWeight = [4.0f, 2.5f, 1.20f, 0.45f, 0.20f];
+    private static readonly int[] LevelIterations = [400, 120, 60, 40, 35];
+    // Physically scaled dense Screened Poisson weights paired with frequency-split WDL gradient
+    // locking so WDL-backed tiles obey WDL macro elevation (~1-2 yd MAE) without Laplacian dimpling.
+    private static readonly float[] LevelWdlWeight = [16.0f, 8.0f, 3.0f, 0.90f, 0.25f];
+    private static readonly float[] LevelGuideOnlyWdlWeight = [16.0f, 10.0f, 5.0f, 2.0f, 0.65f];
+    private static readonly float[] LevelAnchoredDonorWdlWeight = [4.0f, 2.0f, 0.50f, 0.12f, 0.03f];
     private static readonly float[] LevelDonorWeight = [6.0f, 4.0f, 2.00f, 1.00f, 0.50f];
     private static readonly float[] LevelWlWeight = [3.0f, 2.0f, 1.0f, 0.35f, 0.12f];
     private static readonly string[] WlFileExtensions = [".wlw", ".wlm", ".wlq", ".wll"];
@@ -107,6 +111,8 @@ public static class GuidedTerrainFusionService
             throw new ArgumentOutOfRangeException(nameof(options), $"HarmonicSweeps must be >= 0, got {options.HarmonicSweeps}.");
         if (!float.IsFinite(options.ObjectMaskDamping))
             throw new ArgumentOutOfRangeException(nameof(options), $"ObjectMaskDamping must be finite, got {options.ObjectMaskDamping}.");
+        if (!float.IsFinite(options.WdlTrust) || options.WdlTrust < 0f)
+            throw new ArgumentOutOfRangeException(nameof(options), $"WdlTrust must be finite and >= 0, got {options.WdlTrust}.");
 
         string fullGuideDir = Path.GetFullPath(options.GuideMapDir);
         if (!Directory.Exists(fullGuideDir))
@@ -139,19 +145,24 @@ public static class GuidedTerrainFusionService
         LinkTileNeighbors(tiles);
         AverageCrossTileGradients(tiles);
         SharedCorner[] sharedCorners = CollectSharedCorners(tiles);
+        float[][][] wdlPriors = GuidedWdlFidelityService.BuildWdlPriorPyramid(tiles, sharedCorners, LevelCells);
+        if (options.WdlTrust > 0f)
+            GuidedWdlFidelityService.FuseWdlMacroWithHighFreqGradients(tiles, sharedCorners, wdlPriors, LevelCells, options.WdlTrust);
         List<TileComponent> components = FindConnectedComponents(tiles, out int anchoredCompTiles, out int isolatedCompTiles);
 
-        float[][] solvedOuter = SolveUnifiedMultigrid(tiles, sharedCorners, components);
+        float[][] solvedOuter = SolveUnifiedMultigrid(tiles, sharedCorners, components, wdlPriors, options.WdlTrust);
         Dictionary<(int TileX, int TileY), GuidedTileHeight> finalTiles = AssembleDenseGridsAndApplyLiquidBeds(
             tiles, sharedCorners, solvedOuter, appliedHeightScale, options);
 
         ParityMetrics metrics = MeasureSeamAndParityMetrics(finalTiles);
+        WdlAdherenceMetrics wdlMetrics = GuidedWdlFidelityService.MeasureWdlAdherence(tiles, finalTiles);
         return new GuidedFusionResult(
             finalTiles, appliedHeightScale, calibrationSamples,
             realAdtCount, wdlPlusMinimapCount, guideOnlyCount, pm4PlusMinimapCount, minimapOnlyCount,
             anchoredCompTiles, isolatedCompTiles,
             metrics.MaxPostStitchSeamError, metrics.MedianTileSeamKink, metrics.MedianChunkCreaseRatio, metrics.MedianInnerDevRatio,
-            donorAdtCount, guides.WlFileCount, guides.Wls.Count, wlGroundedTileCount);
+            donorAdtCount, guides.WlFileCount, guides.Wls.Count, wlGroundedTileCount,
+            wdlMetrics.EvaluatedTileCount, wdlMetrics.MeanAbsErrorYards, wdlMetrics.P95AbsErrorYards, wdlMetrics.MaxAbsErrorYards);
     }
 
     /// <summary>Exact float equivalent of <see cref="OriginalWdlTerrain.Expand"/> (4-triangle barycentric per 16x16 cell).</summary>
@@ -882,12 +893,17 @@ public static class GuidedTerrainFusionService
         return map.Values.Where(static g => g.Count >= 2).Select(static g => new SharedCorner(g.ToArray())).ToArray();
     }
 
-    private static int ResolveCornerIndex(int slot, int n, int stride) => slot switch { 0 => 0, 1 => n, 2 => n * stride, _ => (n * stride) + n };
+    internal static int ResolveCornerIndex(int slot, int n, int stride) => slot switch { 0 => 0, 1 => n, 2 => n * stride, _ => (n * stride) + n };
     private static (int Y, int X) ResolveDenseCornerCoords(int slot) => slot switch { 0 => (0, 0), 1 => (0, 256), 2 => (256, 0), _ => (256, 256) };
 
     // Step 4: Unified 5-Level Multigrid Screened Poisson Solver
 
-    private static float[][] SolveUnifiedMultigrid(TileSolverData[] tiles, SharedCorner[] sharedCorners, List<TileComponent> components)
+    private static float[][] SolveUnifiedMultigrid(
+        TileSolverData[] tiles,
+        SharedCorner[] sharedCorners,
+        List<TileComponent> components,
+        float[][][] wdlPriors,
+        float wdlTrust)
     {
         int tileCount = tiles.Length, levels = LevelCells.Length;
         float[][][] gxLevels = new float[levels][][], gyLevels = new float[levels][][];
@@ -902,7 +918,6 @@ public static class GuidedTerrainFusionService
             Parallel.For(0, tileCount, i => { CoarsenTileGradients(tiles, i, nCoarse, gxFine, gyFine, out gxLevels[lvl][i], out gyLevels[lvl][i]); });
         }
 
-        float[][][] wdlPriors = BuildSmoothWdlPriorPyramid(tiles, sharedCorners);
         float[][] currentH = InitializeLevel0Heights(tiles, components);
 
         for (int lvl = 0; lvl < levels; lvl++)
@@ -913,7 +928,7 @@ public static class GuidedTerrainFusionService
             bool[][] fixedMask = new bool[tileCount][];
 
             float[][] wdlPriorLvl = wdlPriors[lvl];
-            Parallel.For(0, tileCount, i => BuildLocalAnchorsAtLevel(tiles[i], lvl, n, wdlPriorLvl[i], out anchorW[i], out anchorWZ[i], out fixedMask[i]));
+            Parallel.For(0, tileCount, i => BuildLocalAnchorsAtLevel(tiles[i], lvl, n, wdlPriorLvl[i], wdlTrust, out anchorW[i], out anchorWZ[i], out fixedMask[i]));
             MergeSharedBorderAnchors(tiles, sharedCorners, n, anchorW, anchorWZ, fixedMask, currentH);
             wdlPriors[lvl] = [];
 
@@ -1058,169 +1073,7 @@ public static class GuidedTerrainFusionService
         return h0;
     }
 
-    /// <summary>
-    /// Precomputes a continent-wide smooth WDL macro surface across all 5 multigrid levels (n = 8..128)
-    /// from the true 4-triangle WDL diamond mesh (<see cref="OriginalWdlTerrain.Expand"/>) followed by
-    /// cross-tile separable binomial smoothing. Respecting the true diamond topology avoids the axis-aligned
-    /// outer-vs-inner checkerboard sawtooth ("vertical cliff fluting" / dimpling) while rounding off
-    /// piecewise-linear chunk-edge creases cleanly with zero overshoot.
-    /// </summary>
-    private static float[][][] BuildSmoothWdlPriorPyramid(TileSolverData[] tiles, SharedCorner[] sharedCorners)
-    {
-        int tileCount = tiles.Length, levels = LevelCells.Length;
-        float[][][] pyramid = new float[levels][][];
-        bool[] hasMacroGuide = new bool[tileCount];
-        for (int i = 0; i < tileCount; i++)
-            hasMacroGuide[i] = tiles[i].WdlTile is not null || tiles[i].RealAdtHeight is not null;
-
-        // Build Level 4 (n = 128, 129x129) directly from exact WDL 4-triangle diamond expansion
-        // (and RealAdt outer heights for cross-tile boundary continuity), then apply 6 passes of
-        // cross-tile [1, 2, 1]/4 separable binomial smoothing (sigma ≈ 2.45 outer cells ≈ 10 yd).
-        // This preserves exact diamond geometry without outer-vs-inner fluting and smooths linear facets.
-        float[][] fine = new float[tileCount][];
-        Parallel.For(0, tileCount, i =>
-        {
-            if (!hasMacroGuide[i]) { fine[i] = []; return; }
-            TileSolverData t = tiles[i];
-            float[] g = new float[OuterGridSize * OuterGridSize];
-            if (t.WdlTile is not null)
-            {
-                if (t.IsFlatOcean)
-                {
-                    Array.Fill(g, t.WdlMean);
-                }
-                else
-                {
-                    float[] expanded257 = OriginalWdlTerrain.Expand(t.WdlTile);
-                    for (int r = 0; r <= OuterCells; r++)
-                        for (int c = 0; c <= OuterCells; c++)
-                            g[(r * OuterGridSize) + c] = expanded257[((r * 2) * DenseGridSize) + (c * 2)];
-                }
-            }
-            else if (t.RealAdtHeight is not null)
-            {
-                for (int r = 0; r <= OuterCells; r++)
-                    for (int c = 0; c <= OuterCells; c++)
-                        g[(r * OuterGridSize) + c] = t.RealAdtHeight[r * 2, c * 2];
-            }
-            fine[i] = g;
-        });
-
-        SyncWdlPriorBorders(tiles, sharedCorners, fine, hasMacroGuide, OuterCells);
-
-        // 6 separable cross-tile binomial [1, 2, 1]/4 passes (~Gaussian sigma = sqrt(6 * 0.5) ≈ 1.73 -> 10 passes = 2.24 cells ≈ 9.3 yd)
-        float[][] scratch = new float[tileCount][];
-        for (int i = 0; i < tileCount; i++)
-            scratch[i] = hasMacroGuide[i] ? new float[OuterGridSize * OuterGridSize] : [];
-
-        const int smoothPasses = 10;
-        for (int pass = 0; pass < smoothPasses; pass++)
-        {
-            // Horizontal pass (cross-tile)
-            Parallel.For(0, tileCount, i =>
-            {
-                if (!hasMacroGuide[i] || tiles[i].IsFlatOcean || tiles[i].Tier == GuidedTileTier.RealAdt)
-                {
-                    if (hasMacroGuide[i]) Array.Copy(fine[i], scratch[i], fine[i].Length);
-                    return;
-                }
-                TileSolverData t = tiles[i];
-                float[] src = fine[i], dst = scratch[i];
-                float[]? srcL = (t.Left >= 0 && hasMacroGuide[t.Left]) ? fine[t.Left] : null;
-                float[]? srcR = (t.Right >= 0 && hasMacroGuide[t.Right]) ? fine[t.Right] : null;
-                for (int r = 0; r <= OuterCells; r++)
-                {
-                    int rowOff = r * OuterGridSize;
-                    for (int c = 0; c <= OuterCells; c++)
-                    {
-                        float center = src[rowOff + c];
-                        float left = c > 0 ? src[rowOff + c - 1] : (srcL is not null ? srcL[rowOff + OuterCells - 1] : center);
-                        float right = c < OuterCells ? src[rowOff + c + 1] : (srcR is not null ? srcR[rowOff + 1] : center);
-                        dst[rowOff + c] = (0.25f * left) + (0.50f * center) + (0.25f * right);
-                    }
-                }
-            });
-            SyncWdlPriorBorders(tiles, sharedCorners, scratch, hasMacroGuide, OuterCells);
-
-            // Vertical pass (cross-tile)
-            Parallel.For(0, tileCount, i =>
-            {
-                if (!hasMacroGuide[i] || tiles[i].IsFlatOcean || tiles[i].Tier == GuidedTileTier.RealAdt)
-                {
-                    if (hasMacroGuide[i]) Array.Copy(scratch[i], fine[i], scratch[i].Length);
-                    return;
-                }
-                TileSolverData t = tiles[i];
-                float[] src = scratch[i], dst = fine[i];
-                float[]? srcT = (t.Top >= 0 && hasMacroGuide[t.Top]) ? scratch[t.Top] : null;
-                float[]? srcB = (t.Bottom >= 0 && hasMacroGuide[t.Bottom]) ? scratch[t.Bottom] : null;
-                for (int r = 0; r <= OuterCells; r++)
-                {
-                    int rowOff = r * OuterGridSize;
-                    for (int c = 0; c <= OuterCells; c++)
-                    {
-                        float center = src[rowOff + c];
-                        float up = r > 0 ? src[((r - 1) * OuterGridSize) + c] : (srcT is not null ? srcT[((OuterCells - 1) * OuterGridSize) + c] : center);
-                        float down = r < OuterCells ? src[((r + 1) * OuterGridSize) + c] : (srcB is not null ? srcB[OuterGridSize + c] : center);
-                        dst[rowOff + c] = (0.25f * up) + (0.50f * center) + (0.25f * down);
-                    }
-                }
-            });
-            SyncWdlPriorBorders(tiles, sharedCorners, fine, hasMacroGuide, OuterCells);
-        }
-
-        pyramid[levels - 1] = fine;
-
-        // Restrict fine smooth WDL prior down to coarser levels (n = 64, 32, 16, 8) by exact subsampling
-        for (int lvl = levels - 2; lvl >= 0; lvl--)
-        {
-            int nCur = LevelCells[lvl], stride = nCur + 1, step = OuterCells / nCur;
-            pyramid[lvl] = new float[tileCount][];
-            Parallel.For(0, tileCount, i =>
-            {
-                if (!hasMacroGuide[i]) { pyramid[lvl][i] = []; return; }
-                float[] g = new float[stride * stride], src = fine[i];
-                for (int r = 0; r <= nCur; r++)
-                    for (int c = 0; c <= nCur; c++)
-                        g[(r * stride) + c] = src[((r * step) * OuterGridSize) + (c * step)];
-                pyramid[lvl][i] = g;
-            });
-        }
-
-        return pyramid;
-    }
-
-    private static void SyncWdlPriorBorders(TileSolverData[] tiles, SharedCorner[] sharedCorners, float[][] priorAll, bool[] hasGuide, int n)
-    {
-        int stride = n + 1;
-        for (int i = 0; i < tiles.Length; i++)
-        {
-            if (!hasGuide[i]) continue;
-            TileSolverData t = tiles[i];
-            if (t.Right >= 0 && hasGuide[t.Right])
-            {
-                float[] ha = priorAll[i], hb = priorAll[t.Right];
-                for (int r = 1; r < n; r++) ha[(r * stride) + n] = hb[r * stride] = 0.5f * (ha[(r * stride) + n] + hb[r * stride]);
-            }
-            if (t.Bottom >= 0 && hasGuide[t.Bottom])
-            {
-                float[] ha = priorAll[i], hb = priorAll[t.Bottom];
-                for (int c = 1; c < n; c++) ha[(n * stride) + c] = hb[c] = 0.5f * (ha[(n * stride) + c] + hb[c]);
-            }
-        }
-        foreach (SharedCorner corner in sharedCorners)
-        {
-            float sum = 0f; int cnt = 0;
-            foreach ((int ti, int slot) in corner.Entries)
-                if (hasGuide[ti]) { sum += priorAll[ti][ResolveCornerIndex(slot, n, stride)]; cnt++; }
-            if (cnt < 2) continue;
-            float avg = sum / cnt;
-            foreach ((int ti, int slot) in corner.Entries)
-                if (hasGuide[ti]) priorAll[ti][ResolveCornerIndex(slot, n, stride)] = avg;
-        }
-    }
-
-    private static void BuildLocalAnchorsAtLevel(TileSolverData tile, int lvl, int n, float[] wdlPrior, out float[] w, out float[] wz, out bool[] fixedMask)
+    private static void BuildLocalAnchorsAtLevel(TileSolverData tile, int lvl, int n, float[] wdlPrior, float wdlTrust, out float[] w, out float[] wz, out bool[] fixedMask)
     {
         int stride = n + 1, verts = stride * stride;
         w = new float[verts]; wz = new float[verts]; fixedMask = new bool[verts];
@@ -1245,11 +1098,13 @@ public static class GuidedTerrainFusionService
                     }
                 if (anchoredDonor is null) return;
             }
-            else if (wdlPrior.Length == verts)
+            else if (wdlPrior.Length == verts && wdlTrust > 0f)
             {
-                float denseW = (tile.Tier == GuidedTileTier.GuideOnly && !tile.HasDetailDonor)
-                    ? LevelGuideOnlyWdlWeight[lvl]
-                    : LevelWdlWeight[lvl];
+                float denseW = (anchoredDonor is not null
+                    ? LevelAnchoredDonorWdlWeight[lvl]
+                    : ((tile.Tier == GuidedTileTier.GuideOnly && !tile.HasDetailDonor)
+                        ? LevelGuideOnlyWdlWeight[lvl]
+                        : LevelWdlWeight[lvl])) * wdlTrust;
                 for (int r = 0; r <= n; r++)
                     for (int c = 0; c <= n; c++)
                     {
@@ -1362,7 +1217,7 @@ public static class GuidedTerrainFusionService
     private static void AddAnchor(float[] w, float[] wz, int idx, float addW, float targetZ)
     {
         if (w[idx] <= 0f) { w[idx] = addW; wz[idx] = addW * targetZ; return; }
-        float combinedW = MathF.Min(6.0f, w[idx] + addW);
+        float combinedW = MathF.Min(MathF.Max(6.0f, w[idx]), w[idx] + addW);
         float blendedZ = (wz[idx] + (addW * targetZ)) / (w[idx] + addW);
         w[idx] = combinedW; wz[idx] = combinedW * blendedZ;
     }
@@ -1859,7 +1714,10 @@ public static class GuidedTerrainFusionService
                         sumDev += Math.Abs(h[y0 + 1, x0 + 1] - (0.25f * (hTL + hTR + hBL + hBR)));
                         sumSlope += 0.5 * (Math.Abs(hTR - hTL) + Math.Abs(hBL - hTL));
                     }
-                if ((sumSlope / (OuterCells * OuterCells)) >= 0.05) innerDevRatios.Add((float)(sumDev / sumSlope));
+                double meanSlope = sumSlope / (OuterCells * OuterCells);
+                double meanDev = sumDev / (OuterCells * OuterCells);
+                if (meanSlope >= 0.05) innerDevRatios.Add((float)(sumDev / sumSlope));
+                else if (meanDev >= 0.05) innerDevRatios.Add((float)(meanDev / 0.05));
             }
         }
         return new ParityMetrics(maxSeamErr, ComputeMedian(seamKinks), ComputeMedian(chunkCreases), ComputeMedian(innerDevRatios));
@@ -1936,10 +1794,10 @@ public static class GuidedTerrainFusionService
         tileX = tileY = 0; return false;
     }
 
-    private sealed record MprlContact(float DenseX, float DenseY, float WorldZ, bool IsInterior);
-    private sealed record PreparedAnchorContact(float DenseX, float DenseY, float TargetZ, float Weight);
-    private sealed record Pm4GuideData(MprrTerrainGrid? Grid, IReadOnlyList<MprlContact> Contacts);
-    private sealed record WlGuideData(float[,] SurfaceZ129, bool[,] Covered129, float MeanSurfaceZ, int CoveredCount, float CentroidX129, float CentroidY129);
+    internal sealed record MprlContact(float DenseX, float DenseY, float WorldZ, bool IsInterior);
+    internal sealed record PreparedAnchorContact(float DenseX, float DenseY, float TargetZ, float Weight);
+    internal sealed record Pm4GuideData(MprrTerrainGrid? Grid, IReadOnlyList<MprlContact> Contacts);
+    internal sealed record WlGuideData(float[,] SurfaceZ129, bool[,] Covered129, float MeanSurfaceZ, int CoveredCount, float CentroidX129, float CentroidY129);
     private sealed record ReferenceGuides(
         WdlSummary? Wdl,
         Dictionary<(int TileX, int TileY), float[,]> RealAdts,
@@ -1947,10 +1805,10 @@ public static class GuidedTerrainFusionService
         Dictionary<(int TileX, int TileY), WlGuideData> Wls,
         int WlFileCount);
     private sealed record TileComponent(int[] Members, bool HasAnchor);
-    private sealed record SharedCorner((int TileIdx, int CornerSlot)[] Entries);
+    internal sealed record SharedCorner((int TileIdx, int CornerSlot)[] Entries);
     private sealed record ParityMetrics(float MaxPostStitchSeamError, float MedianTileSeamKink, float MedianChunkCreaseRatio, float MedianInnerDevRatio);
 
-    private sealed class TileSolverData(
+    internal sealed class TileSolverData(
         int index, int tileX, int tileY, GuidedTileTier tier, bool anchored, bool isFlatOcean, float wdlMean,
         float[,]? realAdtHeight, GuidedDonorTile? donorTile, bool hasVerbatimDonor, bool hasDetailDonor, bool donorIsPartial, bool donorHasAnyAnchored,
         WdlTileSummary? wdlTile, Pm4GuideData? pm4, WlGuideData? wl,

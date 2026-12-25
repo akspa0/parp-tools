@@ -39,7 +39,8 @@ public sealed record MapBuilderOptions(
     float DonorDetailStrength = 0.75f,
     bool TransferObjects = true,
     float DonorObjectMinScore = 0.85f,
-    string? Pm4PlacementsPath = null);
+    string? Pm4PlacementsPath = null,
+    float WdlTrust = 1.0f);
 
 public sealed record MapBuilderResult(
     string MapDirectory,
@@ -102,6 +103,8 @@ public static class MapBuilderCommand
             throw new ArgumentOutOfRangeException(nameof(options), $"DonorDetailStrength must be in [0, 1], got {options.DonorDetailStrength}.");
         if (!float.IsFinite(options.DonorObjectMinScore) || options.DonorObjectMinScore < 0f || options.DonorObjectMinScore > 1f)
             throw new ArgumentOutOfRangeException(nameof(options), $"DonorObjectMinScore must be in [0, 1], got {options.DonorObjectMinScore}.");
+        if (!float.IsFinite(options.WdlTrust) || options.WdlTrust < 0f)
+            throw new ArgumentOutOfRangeException(nameof(options), $"WdlTrust must be finite and >= 0, got {options.WdlTrust}.");
 
         TextWriter logOut = output ?? Console.Out;
         TextWriter logErr = error ?? Console.Error;
@@ -490,7 +493,8 @@ public static class MapBuilderCommand
             IncludeGuideOnlyTiles: options.IncludeGuideOnlyTiles,
             ExplicitHeightScale: explicitScale,
             DetailWeight: options.DetailWeight,
-            SteepBoost: options.SteepBoost);
+            SteepBoost: options.SteepBoost,
+            WdlTrust: options.WdlTrust);
 
         Dictionary<(int TileX, int TileY), GuidedDonorTile>? donorTiles = null;
         int donorDetailPatchesLoaded = 0;
@@ -661,7 +665,7 @@ public static class MapBuilderCommand
         }
 
         logOut.WriteLine(
-            $"Guided fusion: Tier 1 (Real ADT)={fusion.RealAdtCount}, Tier 1.5 (Donor ADT)={fusion.DonorAdtCount}, Tier 2 (WDL+Minimap)={fusion.WdlPlusMinimapCount}, Tier 2b (Guide-Only)={fusion.GuideOnlyCount}, Tier 3 (PM4+Minimap)={fusion.Pm4PlusMinimapCount}, Tier 4 (Minimap-Only)={fusion.MinimapOnlyCount} | wlFiles={fusion.WlFileCount} wlTiles={fusion.WlTileCount} wlGrounded={fusion.WlGroundedTileCount} | scale={fusion.AppliedHeightScale:F4} (n={fusion.CalibrationSampleCount}) | anchoredComp={fusion.AnchoredComponentTiles} isolated={fusion.IsolatedComponentTiles} | maxSeamErr={fusion.MaxPostStitchSeamError:F5} yd | seamKink={fusion.MedianTileSeamKink:F3} chunkCrease={fusion.MedianChunkCreaseRatio:F3} innerDev={fusion.MedianInnerDevRatio:F3} mccvSeam={maxMccvSeamDiff:F3}");
+            $"Guided fusion: Tier 1 (Real ADT)={fusion.RealAdtCount}, Tier 1.5 (Donor ADT)={fusion.DonorAdtCount}, Tier 2 (WDL+Minimap)={fusion.WdlPlusMinimapCount}, Tier 2b (Guide-Only)={fusion.GuideOnlyCount}, Tier 3 (PM4+Minimap)={fusion.Pm4PlusMinimapCount}, Tier 4 (Minimap-Only)={fusion.MinimapOnlyCount} | wlFiles={fusion.WlFileCount} wlTiles={fusion.WlTileCount} wlGrounded={fusion.WlGroundedTileCount} | scale={fusion.AppliedHeightScale:F4} (n={fusion.CalibrationSampleCount}) | anchoredComp={fusion.AnchoredComponentTiles} isolated={fusion.IsolatedComponentTiles} | maxSeamErr={fusion.MaxPostStitchSeamError:F5} yd | seamKink={fusion.MedianTileSeamKink:F3} chunkCrease={fusion.MedianChunkCreaseRatio:F3} innerDev={fusion.MedianInnerDevRatio:F3} mccvSeam={maxMccvSeamDiff:F3} | wdlErr(n={fusion.WdlEvaluatedTileCount}): mae={fusion.WdlMeanAbsErrorYards:F2} p95={fusion.WdlP95AbsErrorYards:F2} max={fusion.WdlMaxAbsErrorYards:F2} yd");
 
         if (objectTransferReport is not null)
         {
@@ -727,12 +731,17 @@ public static class MapBuilderCommand
                 median_chunk_crease_ratio = fusion.MedianChunkCreaseRatio,
                 median_inner_dev_ratio = fusion.MedianInnerDevRatio,
                 max_mccv_seam_diff = maxMccvSeamDiff,
+                wdl_evaluated_tile_count = fusion.WdlEvaluatedTileCount,
+                wdl_mean_abs_error_yards = fusion.WdlMeanAbsErrorYards,
+                wdl_p95_abs_error_yards = fusion.WdlP95AbsErrorYards,
+                wdl_max_abs_error_yards = fusion.WdlMaxAbsErrorYards,
                 options = new
                 {
                     preserve_real_adts = options.PreserveRealAdts,
                     include_guide_only_tiles = options.IncludeGuideOnlyTiles,
                     detail_weight = options.DetailWeight,
                     steep_boost = options.SteepBoost,
+                    wdl_trust = options.WdlTrust,
                     explicit_height_scale = explicitScale,
                     donor_manifest_path = options.DonorManifestPath,
                     donor_min_score = options.DonorMinScore,
