@@ -6,8 +6,7 @@ from dataclasses import dataclass
 
 import torch
 import torch.nn as nn
-
-from minimap_lab.model import ResidualConvBlock, _DecoderStage, _PredictionHead
+import torch.nn.functional as nnf
 
 
 @dataclass(frozen=True)
@@ -17,6 +16,74 @@ class CanonicalizerConfig:
     in_channels: int = 3
     base_channels: int = 48
     levels: int = 4
+
+
+def _make_group_norm(channels: int) -> nn.GroupNorm:
+    for groups in (8, 4, 2, 1):
+        if channels % groups == 0:
+            return nn.GroupNorm(groups, channels)
+    return nn.GroupNorm(1, channels)
+
+
+class _ReplicateResidualConvBlock(nn.Module):
+    """Residual double 3x3 conv block with replicate padding (zero border/corner artifacts)."""
+
+    def __init__(self, in_channels: int, out_channels: int) -> None:
+        super().__init__()
+        self.conv1 = nn.Conv2d(
+            in_channels, out_channels, kernel_size=3, padding=1, padding_mode="replicate", bias=False
+        )
+        self.norm1 = _make_group_norm(out_channels)
+        self.conv2 = nn.Conv2d(
+            out_channels, out_channels, kernel_size=3, padding=1, padding_mode="replicate", bias=False
+        )
+        self.norm2 = _make_group_norm(out_channels)
+        self.act = nn.SiLU(inplace=False)
+        self.skip: nn.Module = (
+            nn.Identity()
+            if in_channels == out_channels
+            else nn.Conv2d(in_channels, out_channels, kernel_size=1, bias=False)
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        residual = self.skip(x)
+        h = self.act(self.norm1(self.conv1(x)))
+        h = self.norm2(self.conv2(h))
+        return self.act(h + residual)
+
+
+class _ReplicateDecoderStage(nn.Module):
+    """Bilinear upsample + replicate-padded 3x3 conv + skip fusion residual block."""
+
+    def __init__(self, in_channels: int, skip_channels: int, out_channels: int) -> None:
+        super().__init__()
+        self.up_conv = nn.Conv2d(
+            in_channels, out_channels, kernel_size=3, padding=1, padding_mode="replicate", bias=False
+        )
+        self.up_norm = _make_group_norm(out_channels)
+        self.act = nn.SiLU(inplace=False)
+        self.fuse = _ReplicateResidualConvBlock(out_channels + skip_channels, out_channels)
+
+    def forward(self, x: torch.Tensor, skip: torch.Tensor) -> torch.Tensor:
+        h = nnf.interpolate(x, size=skip.shape[-2:], mode="bilinear", align_corners=False)
+        h = self.act(self.up_norm(self.up_conv(h)))
+        return self.fuse(torch.cat([h, skip], dim=1))
+
+
+class _ReplicatePredictionHead(nn.Module):
+    """Lightweight replicate-padded 3x3 + 1x1 head off the final shared decoder features."""
+
+    def __init__(self, in_channels: int, out_channels: int) -> None:
+        super().__init__()
+        self.conv1 = nn.Conv2d(
+            in_channels, in_channels, kernel_size=3, padding=1, padding_mode="replicate", bias=False
+        )
+        self.norm1 = _make_group_norm(in_channels)
+        self.act = nn.SiLU(inplace=False)
+        self.proj = nn.Conv2d(in_channels, out_channels, kernel_size=1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.proj(self.act(self.norm1(self.conv1(x))))
 
 
 class CanonicalizerUNet(nn.Module):
@@ -40,24 +107,32 @@ class CanonicalizerUNet(nn.Module):
         self.downsamplers = nn.ModuleList()
         in_ch = self.config.in_channels
         for out_ch in enc_channels:
-            self.encoders.append(ResidualConvBlock(in_ch, out_ch))
+            self.encoders.append(_ReplicateResidualConvBlock(in_ch, out_ch))
             self.downsamplers.append(
-                nn.Conv2d(out_ch, out_ch, kernel_size=3, stride=2, padding=1, bias=False)
+                nn.Conv2d(
+                    out_ch,
+                    out_ch,
+                    kernel_size=3,
+                    stride=2,
+                    padding=1,
+                    padding_mode="replicate",
+                    bias=False,
+                )
             )
             in_ch = out_ch
 
-        self.bottleneck = ResidualConvBlock(enc_channels[-1], bottleneck_channels)
+        self.bottleneck = _ReplicateResidualConvBlock(enc_channels[-1], bottleneck_channels)
 
         self.decoders = nn.ModuleList()
         dec_in = bottleneck_channels
         for skip_ch in reversed(enc_channels):
-            self.decoders.append(_DecoderStage(dec_in, skip_ch, skip_ch))
+            self.decoders.append(_ReplicateDecoderStage(dec_in, skip_ch, skip_ch))
             dec_in = skip_ch
 
         head_ch = enc_channels[0]
-        self.clean_head = _PredictionHead(head_ch, 3)
-        self.obj_head = _PredictionHead(head_ch, 1)
-        self.water_head = _PredictionHead(head_ch, 1)
+        self.clean_head = _ReplicatePredictionHead(head_ch, 3)
+        self.obj_head = _ReplicatePredictionHead(head_ch, 1)
+        self.water_head = _ReplicatePredictionHead(head_ch, 1)
 
     def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
         skips: list[torch.Tensor] = []

@@ -32,7 +32,8 @@ public sealed record WmoGeometrySignature(
     float TotalArea,
     float[] NormalPitchHist8,
     float[] ZSliceHist8,
-    float[] SampledPoints3D);
+    float[] SampledPoints3D,
+    bool HasOriginRelativeZ = false);
 
 /// <summary>
 /// Serializable JSON library of 3D WMO collision-geometry signatures indexed from one or more
@@ -50,10 +51,17 @@ public sealed record Pm4ModelLibraryFile(
 /// </summary>
 public static partial class Pm4ModelLibraryIndex
 {
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
     public const int HistogramBins = 8;
     public const int SamplePointCount = 128;
     public const int SampleFloatCount = SamplePointCount * 3;
+
+    /// <summary>
+    /// Minimum unit-normal Z for walkable PM4 <c>MSUR</c> surfaces (<c>cos(53°) = 0.601815</c>),
+    /// verified in Titi's PM4 specification (<c>PM4.md</c>).
+    /// </summary>
+    public const float WalkableMinNormalZ = 0.601815f;
+    private const float WalkableNormalZRange = 1f - WalkableMinNormalZ;
 
     // Standard WoW WMO MOPY face flags (see Pm4Generator).
     private const byte WmoMopyNoCollide = 0x04;
@@ -95,6 +103,11 @@ public static partial class Pm4ModelLibraryIndex
                 Pm4ModelLibraryFile loaded = LoadIndex(fullLoadPath);
                 logOut.WriteLine(
                     $"[wmo-index] Loaded {loaded.Assets.Count} WMO signatures (v{loaded.Version}, built {loaded.BuiltUtc}) from '{fullLoadPath}'.");
+                if (loaded.Version < CurrentVersion)
+                {
+                    logErr.WriteLine(
+                        $"Warning: loaded WMO index '{fullLoadPath}' is v{loaded.Version} (current is v{CurrentVersion}: walkable-only + origin-relative Z). Rebuild for best PM4 matching accuracy.");
+                }
                 return loaded;
             }
 
@@ -277,9 +290,13 @@ public static partial class Pm4ModelLibraryIndex
 
     /// <summary>
     /// Pure 3D geometry fingerprint extractor shared by both MPQ WMO indexing, PM4 hull extraction,
-    /// and synthetic unit tests. Computes bounding box, area-weighted 8-bin <c>|nz|</c> normal-pitch
-    /// histogram, area-weighted 8-bin Z-slice histogram, and deterministic stratified area-weighted
-    /// 128-point 3D surface sample centered at <c>(0.5*(minX+maxX), 0.5*(minY+maxY), minZ)</c>.
+    /// and synthetic unit tests. Filters to walkable surfaces (<c>normal.Z &gt;= cos(53°) = 0.601815</c>,
+    /// falling back to <c>|normal.Z| &gt;= 0.601815</c> and then all collidable triangles if none exist),
+    /// computes bounding box, area-weighted 8-bin walkable normal-pitch histogram over <c>[0.601815, 1.0]</c>,
+    /// area-weighted 8-bin Z-slice histogram over <c>[minZ, maxZ]</c>, and deterministic stratified
+    /// area-weighted 128-point 3D surface sample centered in XY at <c>(0.5*(minX+maxX), 0.5*(minY+maxY))</c>.
+    /// When <paramref name="useOriginRelativeZ"/> is <c>true</c>, sample Z values are stored in true
+    /// local-origin coordinates (<c>pz - zOrigin</c>); otherwise they are shifted by <c>minZ</c>.
     /// </summary>
     public static WmoGeometrySignature? ExtractWmoGeometrySignatureFromTriangles(
         string clientRoot,
@@ -288,7 +305,10 @@ public static partial class Pm4ModelLibraryIndex
         IReadOnlyList<Vector3> vertices,
         IReadOnlyList<(int A, int B, int C)> triangles,
         IReadOnlyList<byte>? mopyFlags = null,
-        string assetKind = "WMO")
+        string assetKind = "WMO",
+        bool useOriginRelativeZ = true,
+        float zOrigin = 0f,
+        bool filterWalkable = true)
     {
         ArgumentNullException.ThrowIfNull(vertices);
         ArgumentNullException.ThrowIfNull(triangles);
@@ -296,7 +316,7 @@ public static partial class Pm4ModelLibraryIndex
         if (vertices.Count == 0 || triangles.Count == 0)
             return null;
 
-        List<TriangleSampleData> selected = CollectSelectedTriangles(vertices, triangles, mopyFlags);
+        List<TriangleSampleData> selected = CollectSelectedTriangles(vertices, triangles, mopyFlags, filterWalkable);
         if (selected.Count == 0)
             return null;
 
@@ -337,7 +357,8 @@ public static partial class Pm4ModelLibraryIndex
             cumulative += area;
             cdf[i] = cumulative;
 
-            int pitchBin = Math.Clamp((int)(tri.AbsNormalZ * HistogramBins), 0, HistogramBins - 1);
+            float pitchNorm = Math.Clamp((tri.AbsNormalZ - WalkableMinNormalZ) / WalkableNormalZRange, 0f, 1f);
+            int pitchBin = Math.Clamp((int)(pitchNorm * HistogramBins), 0, HistogramBins - 1);
             normalPitchHist[pitchBin] += area;
 
             float centroidZ = (tri.A.Z + tri.B.Z + tri.C.Z) * (1f / 3f);
@@ -351,6 +372,7 @@ public static partial class Pm4ModelLibraryIndex
 
         float midX = 0.5f * (minX + maxX);
         float midY = 0.5f * (minY + maxY);
+        float sampleZShift = useOriginRelativeZ ? zOrigin : minZ;
         float[] sampledPoints = new float[SampleFloatCount];
 
         for (int s = 0; s < SamplePointCount; s++)
@@ -374,7 +396,7 @@ public static partial class Pm4ModelLibraryIndex
             int baseOffset = s * 3;
             sampledPoints[baseOffset] = px - midX;
             sampledPoints[baseOffset + 1] = py - midY;
-            sampledPoints[baseOffset + 2] = pz - minZ;
+            sampledPoints[baseOffset + 2] = pz - sampleZShift;
         }
 
         return new WmoGeometrySignature(
@@ -394,7 +416,8 @@ public static partial class Pm4ModelLibraryIndex
             TotalArea: cumulative,
             NormalPitchHist8: normalPitchHist,
             ZSliceHist8: zSliceHist,
-            SampledPoints3D: sampledPoints);
+            SampledPoints3D: sampledPoints,
+            HasOriginRelativeZ: useOriginRelativeZ);
     }
 
     internal static bool IsWmoCollidableFace(byte flags)
@@ -604,6 +627,53 @@ public static partial class Pm4ModelLibraryIndex
     private static List<TriangleSampleData> CollectSelectedTriangles(
         IReadOnlyList<Vector3> vertices,
         IReadOnlyList<(int A, int B, int C)> triangles,
+        IReadOnlyList<byte>? mopyFlags,
+        bool filterWalkable)
+    {
+        List<TriangleSampleData> collidable = CollectCollidableTriangles(vertices, triangles, mopyFlags);
+        if (!filterWalkable || collidable.Count == 0)
+            return collidable;
+
+        // PM4 MSUR contains only walkable surfaces (normal.Z >= cos(53°) = 0.601815).
+        // Prefer upward-facing walkable triangles (normal.Z >= 0.601815), fall back to
+        // |normal.Z| >= 0.601815 if winding is inverted, and fall back to all collidable
+        // triangles only if zero walkable triangles exist.
+        List<TriangleSampleData> upwardWalkable = new(collidable.Count);
+        float upwardArea = 0f;
+        for (int i = 0; i < collidable.Count; i++)
+        {
+            TriangleSampleData tri = collidable[i];
+            if (tri.NormalZ >= WalkableMinNormalZ)
+            {
+                upwardWalkable.Add(tri);
+                upwardArea += tri.Area;
+            }
+        }
+
+        if (upwardWalkable.Count > 0 && upwardArea >= MinTotalArea)
+            return upwardWalkable;
+
+        List<TriangleSampleData> eitherWindingWalkable = new(collidable.Count);
+        float eitherArea = 0f;
+        for (int i = 0; i < collidable.Count; i++)
+        {
+            TriangleSampleData tri = collidable[i];
+            if (tri.AbsNormalZ >= WalkableMinNormalZ)
+            {
+                eitherWindingWalkable.Add(tri);
+                eitherArea += tri.Area;
+            }
+        }
+
+        if (eitherWindingWalkable.Count > 0 && eitherArea >= MinTotalArea)
+            return eitherWindingWalkable;
+
+        return collidable;
+    }
+
+    private static List<TriangleSampleData> CollectCollidableTriangles(
+        IReadOnlyList<Vector3> vertices,
+        IReadOnlyList<(int A, int B, int C)> triangles,
         IReadOnlyList<byte>? mopyFlags)
     {
         bool hasFlags = mopyFlags is not null && mopyFlags.Count >= triangles.Count;
@@ -665,8 +735,9 @@ public static partial class Pm4ModelLibraryIndex
             if (!float.IsFinite(doubleArea) || doubleArea <= MinTriangleDoubleArea)
                 continue;
 
-            float absNormalZ = Math.Clamp(MathF.Abs(cross.Z / doubleArea), 0f, 1f);
-            list.Add(new TriangleSampleData(a, b, c, 0.5f * doubleArea, absNormalZ));
+            float normalZ = Math.Clamp(cross.Z / doubleArea, -1f, 1f);
+            float absNormalZ = MathF.Abs(normalZ);
+            list.Add(new TriangleSampleData(a, b, c, 0.5f * doubleArea, normalZ, absNormalZ));
         }
 
         return list;
@@ -750,5 +821,6 @@ public static partial class Pm4ModelLibraryIndex
         Vector3 B,
         Vector3 C,
         float Area,
+        float NormalZ,
         float AbsNormalZ);
 }

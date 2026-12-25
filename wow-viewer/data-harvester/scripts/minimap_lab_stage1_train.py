@@ -38,7 +38,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-channels", type=int, default=48, help="U-Net base channel width.")
     parser.add_argument("--levels", type=int, default=4, help="Number of U-Net encoder/decoder levels.")
     parser.add_argument("--crop-size", type=int, default=256, help="Aligned square crop size (<=256).")
-    parser.add_argument("--num-workers", type=int, default=0, help="DataLoader worker processes.")
+    parser.add_argument(
+        "--num-workers",
+        type=int,
+        default=4,
+        help="DataLoader worker processes (default: 4).",
+    )
     parser.add_argument("--seed", type=int, default=42, help="Global RNG seed.")
     parser.add_argument(
         "--val-fraction",

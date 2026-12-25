@@ -17,6 +17,7 @@ from minimap_lab.dataset import (
     _load_single_channel_mask,
     discover_tiles,
 )
+from minimap_lab.stage3c.dataset import _evaluate_real_minimap_curation
 
 
 def discover_stage1_tiles(
@@ -24,18 +25,42 @@ def discover_stage1_tiles(
     curation: CurationFilter | None = None,
     curation_stats: dict[str, int] | None = None,
 ) -> list[TileRecord]:
-    """Discover factor tiles with both i_real.png and i_clean.png present."""
+    """Discover factor tiles with both i_real.png and i_clean.png present, applying visual curation."""
     records = discover_tiles(
         data_roots,
         input_mode="real",
         curation=curation,
         curation_stats=curation_stats,
     )
-    valid = [r for r in records if (r.tile_dir / "i_clean.png").is_file()]
-    if curation_stats is not None and len(valid) != len(records):
-        missing_clean = len(records) - len(valid)
-        curation_stats["kept"] = max(0, curation_stats.get("kept", len(records)) - missing_clean)
-        curation_stats["dropped"] = curation_stats.get("dropped", 0) + missing_clean
+    if curation_stats is not None:
+        curation_stats.setdefault("blackplate", 0)
+        curation_stats.setdefault("blank_minimap", 0)
+
+    check_visual = curation is not None and curation.enabled
+    valid: list[TileRecord] = []
+    for record in records:
+        if not (record.tile_dir / "i_clean.png").is_file():
+            if curation_stats is not None:
+                curation_stats["kept"] = max(0, curation_stats.get("kept", 0) - 1)
+                curation_stats["dropped"] = curation_stats.get("dropped", 0) + 1
+            continue
+
+        if check_visual:
+            i_real_path = (
+                record.input_path
+                if record.input_path.name == "i_real.png"
+                else record.tile_dir / "i_real.png"
+            )
+            visual_reasons = _evaluate_real_minimap_curation(i_real_path)
+            if visual_reasons:
+                if curation_stats is not None:
+                    curation_stats["kept"] = max(0, curation_stats.get("kept", 0) - 1)
+                    curation_stats["dropped"] = curation_stats.get("dropped", 0) + 1
+                    for reason in visual_reasons:
+                        curation_stats[reason] = curation_stats.get(reason, 0) + 1
+                continue
+
+        valid.append(record)
     return valid
 
 

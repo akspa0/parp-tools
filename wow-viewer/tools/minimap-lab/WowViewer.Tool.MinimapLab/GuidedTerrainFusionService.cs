@@ -21,7 +21,8 @@ public sealed record GuidedFusionOptions(
     float DetailWeight = 1.0f,
     float SteepBoost = 0.35f,
     int SeamBlendWidth = 8,
-    int HarmonicSweeps = 6);
+    int HarmonicSweeps = 6,
+    float ObjectMaskDamping = 0.85f);
 
 public sealed record GuidedTileHeight(int TileX, int TileY, float[,] Height257, GuidedTileTier Tier, bool Anchored);
 
@@ -87,7 +88,8 @@ public static class GuidedTerrainFusionService
         TextWriter? output = null,
         TextWriter? error = null,
         IReadOnlyDictionary<(int TileX, int TileY), float[,,]>? predictedNormals = null,
-        IReadOnlyDictionary<(int TileX, int TileY), GuidedDonorTile>? donorTiles = null)
+        IReadOnlyDictionary<(int TileX, int TileY), GuidedDonorTile>? donorTiles = null,
+        IReadOnlyDictionary<(int TileX, int TileY), float[,]>? predictedObjectMasks = null)
     {
         ArgumentNullException.ThrowIfNull(predictedHeights);
         ArgumentNullException.ThrowIfNull(options);
@@ -103,6 +105,8 @@ public static class GuidedTerrainFusionService
             throw new ArgumentOutOfRangeException(nameof(options), $"SeamBlendWidth must be in [0, 64], got {options.SeamBlendWidth}.");
         if (options.HarmonicSweeps < 0)
             throw new ArgumentOutOfRangeException(nameof(options), $"HarmonicSweeps must be >= 0, got {options.HarmonicSweeps}.");
+        if (!float.IsFinite(options.ObjectMaskDamping))
+            throw new ArgumentOutOfRangeException(nameof(options), $"ObjectMaskDamping must be finite, got {options.ObjectMaskDamping}.");
 
         string fullGuideDir = Path.GetFullPath(options.GuideMapDir);
         if (!Directory.Exists(fullGuideDir))
@@ -122,7 +126,7 @@ public static class GuidedTerrainFusionService
             .OrderBy(static c => c.TileY).ThenBy(static c => c.TileX).ToList();
 
         TileSolverData[] tiles = BuildTileSolverInputs(
-            orderedCoords, predictedHeights, predictedNormals, donorTiles, guides, appliedHeightScale, options,
+            orderedCoords, predictedHeights, predictedNormals, donorTiles, predictedObjectMasks, guides, appliedHeightScale, options,
             out int realAdtCount, out int donorAdtCount, out int wdlPlusMinimapCount, out int guideOnlyCount,
             out int pm4PlusMinimapCount, out int minimapOnlyCount, out int wlGroundedTileCount);
 
@@ -453,6 +457,7 @@ public static class GuidedTerrainFusionService
         IReadOnlyDictionary<(int TileX, int TileY), float[,]> predictedHeights,
         IReadOnlyDictionary<(int TileX, int TileY), float[,,]>? predictedNormals,
         IReadOnlyDictionary<(int TileX, int TileY), GuidedDonorTile>? donorTiles,
+        IReadOnlyDictionary<(int TileX, int TileY), float[,]>? predictedObjectMasks,
         ReferenceGuides guides, float appliedHeightScale, GuidedFusionOptions options,
         out int realAdtCount, out int donorAdtCount, out int wdlPlusMinimapCount, out int guideOnlyCount,
         out int pm4PlusMinimapCount, out int minimapOnlyCount, out int wlGroundedTileCount)
@@ -465,6 +470,8 @@ public static class GuidedTerrainFusionService
             predictedHeights.TryGetValue(coord, out float[,]? predH);
             float[,,]? predN = predictedNormals is not null && predictedNormals.TryGetValue(coord, out float[,,]? rawN)
                 && rawN.GetLength(0) == DenseGridSize && rawN.GetLength(1) == DenseGridSize && rawN.GetLength(2) == 3 ? rawN : null;
+            float[,]? predObj = predictedObjectMasks is not null && predictedObjectMasks.TryGetValue(coord, out float[,]? rawObj)
+                && rawObj.GetLength(0) > 0 && rawObj.GetLength(1) > 0 ? rawObj : null;
             bool hasMinimap = predH is not null || predN is not null;
             float[,]? adtHeight = options.PreserveRealAdts && guides.RealAdts.TryGetValue(coord, out float[,]? adt) ? adt : null;
             GuidedDonorTile? donorTile = donorTiles is not null && donorTiles.TryGetValue(coord, out GuidedDonorTile? dt)
@@ -538,7 +545,7 @@ public static class GuidedTerrainFusionService
 
             list.Add(new TileSolverData(
                 list.Count, coord.tx, coord.ty, tier, anchored, isFlatOcean, wdlMean,
-                adtHeight, donorTile, hasVerbatimDonor, hasDetailDonor, donorIsPartial, donorHasAnyAnchored, wdlTile, pm4, wl, clampedContacts, predH, predN));
+                adtHeight, donorTile, hasVerbatimDonor, hasDetailDonor, donorIsPartial, donorHasAnyAnchored, wdlTile, pm4, wl, clampedContacts, predH, predN, predObj));
         }
 
         TileSolverData[] tiles = list.ToArray();
@@ -577,9 +584,11 @@ public static class GuidedTerrainFusionService
             (tile.IsFlatOcean && !tile.HasVerbatimDonor)) return;
 
         float gradScale = appliedHeightScale * (tile.WdlTile is not null ? options.DetailWeight : 1.0f);
+        float objDamping = Math.Clamp(options.ObjectMaskDamping, 0f, 1f);
+        MprrTerrainGrid? mprr = tile.Pm4?.Grid;
+        float[,]? predObj = tile.PredObjMask256;
         if (tile.Tier != GuidedTileTier.GuideOnly && gradScale > 0f && !tile.IsFlatOcean)
         {
-            MprrTerrainGrid? mprr = tile.Pm4?.Grid;
             if (tile.PredNormals257 is not null)
             {
                 float[,,] n = tile.PredNormals257;
@@ -594,7 +603,11 @@ public static class GuidedTerrainFusionService
                         if (!float.IsFinite(nx) || !float.IsFinite(ny) || !float.IsFinite(nz)) continue;
                         float invNz = 1f / MathF.Max(nz, MinNormalZ);
                         float gx = gradScale * ny * invNz * OuterCellSpacing, gy = gradScale * nx * invNz * OuterCellSpacing;
-                        if (mprr is not null) ApplyMprrSlopeConstraint(ref gx, ref gy, mprr[Math.Min(511, c * 4), mprrY], options.SteepBoost);
+                        if (mprr is not null)
+                        {
+                            float sb = (objDamping > 0f && SampleObjectProb(mprr, predObj, dx, dy) > 0.1f) ? 0f : options.SteepBoost;
+                            ApplyMprrSlopeConstraint(ref gx, ref gy, mprr[Math.Min(511, c * 4), mprrY], sb);
+                        }
                         int idx = (r * OuterGridSize) + c;
                         gxV[idx] = gx; gyV[idx] = gy;
                     }
@@ -616,7 +629,7 @@ public static class GuidedTerrainFusionService
                 for (int r = 0; r < OuterCells; r++)
                     for (int c = 0; c < OuterGridSize; c++)
                     { float a = p[r * 2, c * 2], b = p[(r + 1) * 2, c * 2]; gyEdge[(r * OuterGridSize) + c] = (float.IsFinite(a) && float.IsFinite(b)) ? gradScale * (b - a) : 0f; }
-                if (mprr is not null) ApplyMprrSlopeConstraintToEdges(gxEdge, gyEdge, mprr, options.SteepBoost);
+                if (mprr is not null) ApplyMprrSlopeConstraintToEdges(gxEdge, gyEdge, mprr, options.SteepBoost, predObj, objDamping);
             }
         }
 
@@ -647,6 +660,22 @@ public static class GuidedTerrainFusionService
                     if (w > 0f && float.IsFinite(detailH[y0, x]) && float.IsFinite(detailH[y1, x]))
                         gyEdge[edgeIdx] += (detailH[y1, x] - detailH[y0, x]) * w;
                 }
+        }
+
+        // Harmonic terrain flattening under detected objects (MPRR IsObjectCovered / Stage 1 object mask).
+        // Applied before verbatim donor overrides so verbatim donor edges stay 100% untouched.
+        if (objDamping > 0f && (mprr is not null || predObj is not null))
+        {
+            for (int r = 0; r < OuterGridSize; r++)
+                for (int c = 0; c < OuterCells; c++)
+                { float p = SampleObjectProb(mprr, predObj, (c * 2) + 1, r * 2); if (p > 0.1f) gxEdge[(r * OuterCells) + c] *= 1f - (objDamping * p); }
+            for (int r = 0; r < OuterCells; r++)
+                for (int c = 0; c < OuterGridSize; c++)
+                { float p = SampleObjectProb(mprr, predObj, c * 2, (r * 2) + 1); if (p > 0.1f) gyEdge[(r * OuterGridSize) + c] *= 1f - (objDamping * p); }
+            if (tile.GxVertFine is not null && tile.GyVertFine is not null)
+                for (int r = 0; r < OuterGridSize; r++)
+                    for (int c = 0; c < OuterGridSize; c++)
+                    { float p = SampleObjectProb(mprr, predObj, c * 2, r * 2); if (p > 0.1f) { float s = 1f - (objDamping * p); int vi = (r * OuterGridSize) + c; tile.GxVertFine[vi] *= s; tile.GyVertFine[vi] *= s; } }
         }
 
         if (tile.Tier == GuidedTileTier.DonorAdt && tile.HasVerbatimDonor && tile.DonorTile is not null && tile.DonorIsPartial)
@@ -706,7 +735,7 @@ public static class GuidedTerrainFusionService
         }
     }
 
-    private static void ApplyMprrSlopeConstraintToEdges(float[] gxEdge, float[] gyEdge, MprrTerrainGrid mprr, float steepBoost)
+    private static void ApplyMprrSlopeConstraintToEdges(float[] gxEdge, float[] gyEdge, MprrTerrainGrid mprr, float steepBoost, float[,]? predObj, float objDamping)
     {
         float[] gxOut = new float[gxEdge.Length], gyOut = new float[gyEdge.Length];
         for (int r = 0; r < OuterGridSize; r++)
@@ -716,7 +745,8 @@ public static class GuidedTerrainFusionService
                 if (r > 0) { gy += 0.5f * (gyEdge[((r - 1) * OuterGridSize) + c] + gyEdge[((r - 1) * OuterGridSize) + c + 1]); cnt++; }
                 if (r < OuterCells) { gy += 0.5f * (gyEdge[(r * OuterGridSize) + c] + gyEdge[(r * OuterGridSize) + c + 1]); cnt++; }
                 if (cnt > 0) gy /= cnt;
-                ApplyMprrSlopeConstraint(ref gx, ref gy, mprr[Math.Min(511, (c * 4) + 2), Math.Min(511, r * 4)], steepBoost);
+                float sb = (objDamping > 0f && SampleObjectProb(mprr, predObj, (c * 2) + 1, r * 2) > 0.1f) ? 0f : steepBoost;
+                ApplyMprrSlopeConstraint(ref gx, ref gy, mprr[Math.Min(511, (c * 4) + 2), Math.Min(511, r * 4)], sb);
                 gxOut[(r * OuterCells) + c] = gx;
             }
         for (int r = 0; r < OuterCells; r++)
@@ -726,11 +756,26 @@ public static class GuidedTerrainFusionService
                 if (c > 0) { gx += 0.5f * (gxEdge[(r * OuterCells) + c - 1] + gxEdge[((r + 1) * OuterCells) + c - 1]); cnt++; }
                 if (c < OuterCells) { gx += 0.5f * (gxEdge[(r * OuterCells) + c] + gxEdge[((r + 1) * OuterCells) + c]); cnt++; }
                 if (cnt > 0) gx /= cnt;
-                ApplyMprrSlopeConstraint(ref gx, ref gy, mprr[Math.Min(511, c * 4), Math.Min(511, (r * 4) + 2)], steepBoost);
+                float sb = (objDamping > 0f && SampleObjectProb(mprr, predObj, c * 2, (r * 2) + 1) > 0.1f) ? 0f : steepBoost;
+                ApplyMprrSlopeConstraint(ref gx, ref gy, mprr[Math.Min(511, c * 4), Math.Min(511, (r * 4) + 2)], sb);
                 gyOut[(r * OuterGridSize) + c] = gy;
             }
         Array.Copy(gxOut, gxEdge, gxEdge.Length);
         Array.Copy(gyOut, gyEdge, gyEdge.Length);
+    }
+
+    private static float SampleObjectProb(MprrTerrainGrid? mprr, float[,]? predObj, int denseX, int denseY)
+    {
+        float prob = (mprr is not null && mprr[Math.Clamp(denseX * 2, 0, 511), Math.Clamp(denseY * 2, 0, 511)].IsObjectCovered) ? 1f : 0f;
+        if (predObj is not null)
+        {
+            int h = predObj.GetLength(0), w = predObj.GetLength(1);
+            int py = h == 256 ? Math.Clamp(denseY, 0, 255) : Math.Clamp((denseY * h) / DenseGridSize, 0, h - 1);
+            int px = w == 256 ? Math.Clamp(denseX, 0, 255) : Math.Clamp((denseX * w) / DenseGridSize, 0, w - 1);
+            float v = predObj[py, px];
+            if (float.IsFinite(v) && v > prob) prob = Math.Clamp(v, 0f, 1f);
+        }
+        return prob;
     }
 
     private static void LinkTileNeighbors(TileSolverData[] tiles)
@@ -1618,6 +1663,8 @@ public static class GuidedTerrainFusionService
             bool useNormals = canUseStage2 && t.PredNormals257 is not null && t.GxVertFine is not null && t.GyVertFine is not null;
             bool usePredH = canUseStage2 && !useNormals && t.PredHeight257 is not null;
             MprrTerrainGrid? mprr = t.Pm4?.Grid;
+            float[,]? predObj = t.PredObjMask256;
+            float objDamping = Math.Clamp(options.ObjectMaskDamping, 0f, 1f);
 
             for (int r = 0; r < OuterCells; r++)
             {
@@ -1646,6 +1693,7 @@ public static class GuidedTerrainFusionService
                     }
                     else
                     {
+                        float objProb = (objDamping > 0f && (mprr is not null || predObj is not null)) ? SampleObjectProb(mprr, predObj, dx, dy) : 0f;
                         if (useNormals)
                         {
                             float[] gxV = t.GxVertFine!, gyV = t.GyVertFine!;
@@ -1672,7 +1720,7 @@ public static class GuidedTerrainFusionService
                             if (float.IsFinite(pC) && float.IsFinite(pTL) && float.IsFinite(pTR) && float.IsFinite(pBL) && float.IsFinite(pBR))
                             {
                                 float dev = gradScale * (pC - (0.25f * (pTL + pTR + pBL + pBR)));
-                                if (mprr is not null && options.SteepBoost > 0f && mprr[Math.Min(511, (c * 4) + 2), Math.Min(511, (r * 4) + 2)].IsSteep) dev *= 1f + options.SteepBoost;
+                                if (mprr is not null && options.SteepBoost > 0f && objProb <= 0.1f && mprr[Math.Min(511, (c * 4) + 2), Math.Min(511, (r * 4) + 2)].IsSteep) dev *= 1f + options.SteepBoost;
                                 innerZ = avg4 + Math.Clamp(dev, -maxInnerDev, maxInnerDev);
                             }
                         }
@@ -1687,6 +1735,8 @@ public static class GuidedTerrainFusionService
                                     innerZ = avg4 + Math.Clamp((innerZ - avg4) + ((dC - (0.25f * (dTL + dTR + dBL + dBR))) * w), -maxInnerDev, maxInnerDev);
                             }
                         }
+
+                        if (objProb > 0.1f) innerZ = avg4 + ((innerZ - avg4) * (1f - (objDamping * objProb)));
                     }
                     dense[dy, dx] = innerZ;
                 }
@@ -1904,7 +1954,7 @@ public static class GuidedTerrainFusionService
         int index, int tileX, int tileY, GuidedTileTier tier, bool anchored, bool isFlatOcean, float wdlMean,
         float[,]? realAdtHeight, GuidedDonorTile? donorTile, bool hasVerbatimDonor, bool hasDetailDonor, bool donorIsPartial, bool donorHasAnyAnchored,
         WdlTileSummary? wdlTile, Pm4GuideData? pm4, WlGuideData? wl,
-        IReadOnlyList<PreparedAnchorContact> clampedContacts, float[,]? predHeight257, float[,,]? predNormals257)
+        IReadOnlyList<PreparedAnchorContact> clampedContacts, float[,]? predHeight257, float[,,]? predNormals257, float[,]? predObjMask256)
     {
         public int Index { get; } = index;
         public int TileX { get; } = tileX;
@@ -1925,6 +1975,7 @@ public static class GuidedTerrainFusionService
         public IReadOnlyList<PreparedAnchorContact> ClampedContacts { get; } = clampedContacts;
         public float[,]? PredHeight257 { get; } = predHeight257;
         public float[,,]? PredNormals257 { get; } = predNormals257;
+        public float[,]? PredObjMask256 { get; } = predObjMask256;
         public int Left = -1, Right = -1, Top = -1, Bottom = -1, TopLeft = -1, TopRight = -1, BottomLeft = -1, BottomRight = -1;
         public float[]? GxEdgeFine, GyEdgeFine, GxVertFine, GyVertFine;
     }

@@ -955,3 +955,144 @@ def test_stage3c_infer_parallel_prefetch_and_disk_write_parity(tmp_path: Path) -
             b = np.load(out_parallel / sub / fname)
             assert np.array_equal(a, b), f"Mismatch in {sub / fname}"
 
+
+def test_stage3c_infer_stage1_dir_integration_and_channel10_merge(tmp_path: Path) -> None:
+    parser = stage3c_infer.build_parser()
+    parsed = parser.parse_args(
+        ["--ckpt", "m.pt", "--out", "o", "--guide-pack-dir", "g", "--stage1-dir", "s1"]
+    )
+    assert parsed.stage1_dir == "s1"
+    assert parsed.stage1_mode == "masked-inpaint"
+
+    guide_root = tmp_path / "guide_s1"
+    _write_stage3c_synthetic_tile(
+        guide_root, "development", 30, 40, seed=80, include_wdl_and_mprr=True, height_offset=100.0
+    )
+    _write_stage3c_synthetic_tile(
+        guide_root, "development", 31, 40, seed=81, include_wdl_and_mprr=True, height_offset=104.0
+    )
+
+    # Create synthetic Stage 1 outputs for both adjacent tiles
+    stage1_root = tmp_path / "stage1_out"
+    s1_t0 = stage1_root / "development" / "30_40"
+    s1_t1 = stage1_root / "development" / "31_40"
+    s1_t0.mkdir(parents=True, exist_ok=True)
+    s1_t1.mkdir(parents=True, exist_ok=True)
+
+    # Distinct clean RGB (bright green) vs real minimap so blending is unambiguously verifiable
+    clean_rgb_u8 = np.zeros((256, 256, 3), dtype=np.uint8)
+    clean_rgb_u8[..., 0] = 20
+    clean_rgb_u8[..., 1] = 230
+    clean_rgb_u8[..., 2] = 40
+    Image.fromarray(clean_rgb_u8, mode="RGB").save(s1_t0 / "i_clean_pred.png")
+    Image.fromarray(clean_rgb_u8, mode="RGB").save(s1_t1 / "i_clean_pred.png")
+
+    # Center tile (30, 40): object patch at [60:90, 60:90]
+    obj_0 = np.zeros((256, 256), dtype=np.uint8)
+    obj_0[60:90, 60:90] = 255
+    Image.fromarray(obj_0, mode="L").save(s1_t0 / "m_obj_pred.png")
+
+    # Right neighbor tile (31, 40): object patch near left edge [80:120, 0:24] inside 32px halo
+    obj_1 = np.zeros((256, 256), dtype=np.uint8)
+    obj_1[80:120, 0:24] = 204  # ~0.8
+    Image.fromarray(obj_1, mode="L").save(s1_t1 / "m_obj_pred.png")
+
+    guide_tiles = stage3c_infer.discover_guide_pack_tiles(guide_root)
+    nbr_lookup = {(t.map_name.lower(), t.tile_x, t.tile_y): t for t in guide_tiles}
+    tile_30 = next(t for t in guide_tiles if t.tile_x == 30)
+
+    inp_no_s1, _, _ = stage3c_infer.assemble_halo_13ch(
+        tile_30, nbr_lookup, halo=32, height_norm_yards=100.0
+    )
+    inp_masked, _, _ = stage3c_infer.assemble_halo_13ch(
+        tile_30,
+        nbr_lookup,
+        halo=32,
+        height_norm_yards=100.0,
+        stage1_dir=stage1_root,
+        stage1_mode="masked-inpaint",
+    )
+    inp_full, _, _ = stage3c_infer.assemble_halo_13ch(
+        tile_30,
+        nbr_lookup,
+        halo=32,
+        height_norm_yards=100.0,
+        stage1_dir=stage1_root,
+        stage1_mode="full-clean",
+    )
+
+    clean_norm = clean_rgb_u8.astype(np.float32).transpose(2, 0, 1) / 255.0
+
+    # 1. Masked-inpaint: object interior gets Stage 1 clean RGB; far background stays exact real RGB
+    assert np.allclose(
+        inp_masked[:3, 32 + 65 : 32 + 85, 32 + 65 : 32 + 85],
+        clean_norm[:, 65:85, 65:85],
+        atol=1e-4,
+    )
+    assert np.allclose(
+        inp_masked[:3, 32 + 150 : 32 + 200, 32 + 150 : 32 + 200],
+        inp_no_s1[:3, 32 + 150 : 32 + 200, 32 + 150 : 32 + 200],
+        atol=1e-6,
+    )
+    # 2. Full-clean replaces the entire center tile RGB with i_clean_pred
+    assert np.allclose(
+        inp_full[:3, 32 : 32 + 256, 32 : 32 + 256],
+        clean_norm,
+        atol=1e-4,
+    )
+    # 3. Channel 10 merges m_obj_pred for both center tile AND right-neighbor halo!
+    assert float(np.max(inp_no_s1[10])) == 0.0
+    assert np.allclose(inp_masked[10, 32 + 60 : 32 + 90, 32 + 60 : 32 + 90], 1.0, atol=1e-4)
+    assert np.allclose(inp_masked[10, 32 + 80 : 32 + 120, 32 + 256 : 32 + 256 + 24], 204.0 / 255.0, atol=1e-4)
+
+    # 4. End-to-end run_stage3c_inference copies m_obj_pred.png and logs stage1_tiles_used
+    ckpt_path = tmp_path / "stage3c_s1_tiny.pt"
+    torch.manual_seed(91)
+    model = TerrainRefinerUNet(TerrainRefinerConfig(in_channels=13, base_channels=8, levels=2))
+    torch.save(
+        {
+            "stage": "stage3c",
+            "config": {
+                "in_channels": 13,
+                "base_channels": 8,
+                "levels": 2,
+                "height_norm_yards": 100.0,
+                "max_inner_dev_yards": 6.0,
+            },
+            "model_state": model.state_dict(),
+            "ema_state": model.state_dict(),
+        },
+        ckpt_path,
+    )
+
+    out_dir = tmp_path / "pred_with_s1"
+    summary = stage3c_infer.run_stage3c_inference(
+        ckpt_path=ckpt_path,
+        out_dir=out_dir,
+        guide_pack_dir=guide_root,
+        halo=32,
+        batch_size=2,
+        io_workers=2,
+        device="cpu",
+        no_amp=True,
+        stage1_dir=stage1_root,
+        stage1_mode="masked-inpaint",
+    )
+    assert summary["stage1_tiles_used"] == 2
+    assert summary["stage1_mode"] == "masked-inpaint"
+
+    disk_summary = json.loads((out_dir / "stage3c_infer_summary.json").read_text(encoding="utf-8"))
+    assert disk_summary["stage1_tiles_used"] == 2
+    assert disk_summary["stage1_mode"] == "masked-inpaint"
+
+    for tx, expected_obj in ((30, obj_0), (31, obj_1)):
+        td = out_dir / "development" / f"{tx:02d}_40"
+        obj_out = td / "m_obj_pred.png"
+        assert obj_out.is_file()
+        with Image.open(obj_out) as img:
+            assert img.mode == "L"
+            assert img.size == (256, 256)
+            assert np.array_equal(np.asarray(img, dtype=np.uint8), expected_obj)
+        tile_meta = json.loads((td / "meta.json").read_text(encoding="utf-8"))
+        assert tile_meta["used_stage1"] is True
+

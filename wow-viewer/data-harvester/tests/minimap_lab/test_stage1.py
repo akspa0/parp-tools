@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 import torch
+import torch.nn as nn
 from PIL import Image
 
 from minimap_lab.dataset import CurationFilter
@@ -24,7 +26,14 @@ from minimap_lab.stage1 import (
     save_stage1_contact_sheet,
     train_stage1,
 )
+from scripts.minimap_lab_stage1_train import build_parser as stage1_train_build_parser
 from scripts.minimap_lab_stage1_train import main as stage1_cli_main
+
+_SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+import minimap_lab_stage1_infer as stage1_infer  # noqa: E402
 
 
 def _write_stage1_synthetic_tile(
@@ -57,14 +66,16 @@ def _write_stage1_synthetic_tile(
     shade = np.clip(0.55 + 0.15 * np.sin(3.0 * xx + phase), 0.1, 1.0).astype(np.float32)
     np.save(tile_dir / "s_shade.npy", shade)
 
+    texture = rng.normal(0.0, 0.035, size=(256, 256, 3)).astype(np.float32)
     clean = np.stack(
         [
-            np.clip(xx + 0.05 * np.sin(4.0 * yy + phase), 0.05, 0.95),
-            np.clip(yy + 0.05 * np.cos(3.0 * xx - phase), 0.05, 0.95),
-            np.clip(0.35 + 0.25 * np.sin(xx + yy + phase), 0.05, 0.95),
+            np.clip(xx + 0.05 * np.sin(4.0 * yy + phase), 0.08, 0.92),
+            np.clip(yy + 0.05 * np.cos(3.0 * xx - phase), 0.08, 0.92),
+            np.clip(0.35 + 0.25 * np.sin(xx + yy + phase), 0.08, 0.92),
         ],
         axis=-1,
     )
+    clean = np.clip(clean + texture, 0.05, 0.95)
     clean_u8 = np.clip(clean * 255.0 + 0.5, 0, 255).astype(np.uint8)
     Image.fromarray(clean_u8, mode="RGB").save(tile_dir / "a_albedo.png")
     Image.fromarray(clean_u8, mode="RGB").save(tile_dir / "i_clean.png")
@@ -361,3 +372,170 @@ def test_stage1_train_resume_eval_only_and_contact_sheet_end_to_end(tmp_path: Pa
     assert nan_sheet.is_file()
     with Image.open(nan_sheet) as nan_img:
         assert nan_img.size == (256 * 6, 32 + 24 + 256)
+
+
+def test_stage1_replicate_padding_zero_corner_artifact_and_worker_defaults() -> None:
+    # Verify CLI default is 4 workers while Stage1TrainConfig stays 0 for fast CPU tests
+    train_args = stage1_train_build_parser().parse_args([])
+    assert train_args.num_workers == 4
+    cfg_default = Stage1TrainConfig(data_roots=["dummy"], out_dir="dummy_out")
+    assert cfg_default.num_workers == 0
+
+    torch.manual_seed(7)
+    cfg = CanonicalizerConfig(in_channels=3, base_channels=32, levels=4)
+    model = CanonicalizerUNet(cfg)
+    model.eval()
+
+    # Every padded Conv2d in CanonicalizerUNet must use replicate padding
+    padded_convs = [
+        m for m in model.modules() if isinstance(m, nn.Conv2d) and m.padding != (0, 0)
+    ]
+    assert len(padded_convs) > 0
+    assert all(m.padding_mode == "replicate" for m in padded_convs)
+
+    # Constant flat ocean input must produce spatially uniform outputs with zero corner glitch
+    x = torch.zeros(1, 3, 256, 256, dtype=torch.float32)
+    x[:, 0] = 0.08
+    x[:, 1] = 0.16
+    x[:, 2] = 0.34
+    with torch.no_grad():
+        out = model(x)
+
+    for key in ("clean", "obj_logits", "water_logits"):
+        arr = out[key][0]
+        corner = arr[:, :16, :16]
+        center_val = arr[:, 128:129, 128:129]
+        spatial_std = float(corner.std(dim=(1, 2)).max().item())
+        assert spatial_std < 1e-4, f"{key} corner_spatial_std={spatial_std}"
+        max_diff = float((corner - center_val).abs().max().item())
+        assert max_diff < 1e-4, f"{key} max_corner_minus_center={max_diff}"
+
+
+def test_stage1_discover_drops_solid_blue_ocean_even_with_curation_accepted(tmp_path: Path) -> None:
+    _write_stage1_synthetic_tile(tmp_path, "Azeroth", 30, 40, seed=10)
+
+    # Hidden-island solid-blue ocean tile (Northrend/15_12) with curation.accepted=true in meta.json
+    ocean_dir = _write_stage1_synthetic_tile(tmp_path, "Northrend", 15, 12, seed=11)
+    ocean_rgb = np.zeros((256, 256, 3), dtype=np.uint8)
+    ocean_rgb[..., 0] = 30
+    ocean_rgb[..., 1] = 56
+    ocean_rgb[..., 2] = 94
+    Image.fromarray(ocean_rgb, mode="RGB").save(ocean_dir / "i_real.png")
+    meta = json.loads((ocean_dir / "meta.json").read_text(encoding="utf-8"))
+    meta["curation"] = {
+        "accepted": True,
+        "water_fraction": 0.02,
+        "is_whiteplate": False,
+        "untextured_chunk_fraction": 0.0,
+        "height_range": 40.0,
+        "flat_chunk_fraction": 0.0,
+        "shade_std": 0.08,
+    }
+    (ocean_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+    # Solid-black Outland void tile (Expansion01/12_30) with curation.accepted=true
+    void_dir = _write_stage1_synthetic_tile(tmp_path, "Expansion01", 12, 30, seed=12)
+    Image.fromarray(np.full((256, 256, 3), 4, dtype=np.uint8), mode="RGB").save(
+        void_dir / "i_real.png"
+    )
+    meta_void = json.loads((void_dir / "meta.json").read_text(encoding="utf-8"))
+    meta_void["curation"] = {
+        "accepted": True,
+        "water_fraction": 0.0,
+        "is_whiteplate": False,
+        "untextured_chunk_fraction": 0.0,
+        "height_range": 35.0,
+        "flat_chunk_fraction": 0.0,
+        "shade_std": 0.05,
+    }
+    (void_dir / "meta.json").write_text(json.dumps(meta_void, indent=2), encoding="utf-8")
+
+    stats: dict[str, int] = {}
+    kept = discover_stage1_tiles([tmp_path], curation=CurationFilter(enabled=True), curation_stats=stats)
+    assert [t.tile_id for t in kept] == ["Azeroth/30_40"]
+    assert stats["kept"] == 1
+    assert stats["dropped"] == 2
+    assert stats["blank_minimap"] == 2
+    assert stats["blackplate"] == 1
+
+
+def test_stage1_infer_halo32_parallel_end_to_end(tmp_path: Path) -> None:
+    guide_root = tmp_path / "guide_pack"
+    for idx, tx in enumerate((29, 30, 31)):
+        _write_stage1_synthetic_tile(guide_root, "development", tx, 40, seed=50 + idx)
+
+    ckpt_path = tmp_path / "stage1_tiny.pt"
+    torch.manual_seed(17)
+    model_cfg = CanonicalizerConfig(in_channels=3, base_channels=8, levels=2)
+    model = CanonicalizerUNet(model_cfg)
+    torch.save(
+        {
+            "stage": 1,
+            "config": {"in_channels": 3, "base_channels": 8, "levels": 2},
+            "model_state": model.state_dict(),
+            "ema_state": model.state_dict(),
+        },
+        ckpt_path,
+    )
+
+    out_dir = tmp_path / "stage1_pred"
+    rc = stage1_infer.main(
+        [
+            "--ckpt",
+            str(ckpt_path),
+            "--guide-pack-dir",
+            str(guide_root),
+            "--out",
+            str(out_dir),
+            "--halo",
+            "32",
+            "--batch-size",
+            "2",
+            "--io-workers",
+            "4",
+            "--device",
+            "cpu",
+            "--no-amp",
+        ]
+    )
+    assert rc == 0
+
+    summary_path = out_dir / "stage1_infer_summary.json"
+    assert summary_path.is_file()
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert summary["tile_count"] == 3
+    assert summary["halo_px"] == 32
+    assert [t["tile_id"] for t in summary["tiles"]] == [
+        "development/29_40",
+        "development/30_40",
+        "development/31_40",
+    ]
+
+    for tx in (29, 30, 31):
+        td = out_dir / "development" / f"{tx:02d}_40"
+        clean_path = td / "i_clean_pred.png"
+        obj_path = td / "m_obj_pred.png"
+        water_path = td / "m_water_pred.png"
+        meta_path = td / "meta.json"
+        assert clean_path.is_file()
+        assert obj_path.is_file()
+        assert water_path.is_file()
+        assert meta_path.is_file()
+
+        with Image.open(clean_path) as c_img:
+            assert c_img.mode == "RGB"
+            assert c_img.size == (256, 256)
+        with Image.open(obj_path) as o_img:
+            assert o_img.mode == "L"
+            assert o_img.size == (256, 256)
+        with Image.open(water_path) as w_img:
+            assert w_img.mode == "L"
+            assert w_img.size == (256, 256)
+
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        assert meta["map"] == "development"
+        assert meta["tile_x"] == tx
+        assert meta["tile_y"] == 40
+        assert 0.0 <= float(meta["obj_fraction"]) <= 1.0
+        assert 0.0 <= float(meta["water_fraction"]) <= 1.0
+        assert Path(meta["source_input"]).is_file()

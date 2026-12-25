@@ -1195,6 +1195,153 @@ public sealed class GuidedTerrainFusionTests
         }
     }
 
+    [Fact]
+    public void ObjectMaskDamping_HarmonicallyFlattensFakeBuildingBumpUnderObjectMask_WhilePreservingSurroundingHills()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideDir = Path.Combine(tempDir, "obj_damping_guide");
+            Directory.CreateDirectory(guideDir);
+
+            // Smooth WDL plane at Z = 50 yd on tile (20, 20)
+            WdlWriter.Write(Path.Combine(guideDir, "objmap.wdl"), [CreateConstantWdlTile(20, 20, 50)]);
+
+            float[,] predH = new float[257, 257];
+            float[,] objMask256 = new float[256, 256];
+            for (int y = 0; y < 257; y++)
+            {
+                for (int x = 0; x < 257; x++)
+                {
+                    // Real hill on the left half (x < 100), centered at (50, 128)
+                    float rHill = MathF.Sqrt(((x - 50f) * (x - 50f)) + ((y - 128f) * (y - 128f))) / 36f;
+                    float hill = rHill < 1f ? 22f * 0.5f * (1f + MathF.Cos(MathF.PI * rHill)) : 0f;
+
+                    // Fake 30-yd building-shaped terrain spire on the right half (x in [140..200], y in [100..160])
+                    float rBldg = MathF.Sqrt(((x - 170f) * (x - 170f)) + ((y - 130f) * (y - 130f))) / 26f;
+                    float spire = rBldg < 1f ? 30f * 0.5f * (1f + MathF.Cos(MathF.PI * rBldg)) : 0f;
+
+                    predH[y, x] = 50f + hill + spire;
+                }
+            }
+
+            for (int y = 100; y <= 160; y++)
+                for (int x = 140; x <= 200; x++)
+                    objMask256[y, x] = 1.0f;
+
+            Dictionary<(int, int), float[,]> preds = new() { [(20, 20)] = predH };
+            Dictionary<(int, int), float[,]> masks = new() { [(20, 20)] = objMask256 };
+
+            GuidedFusionResult damped = GuidedTerrainFusionService.Fuse(
+                preds,
+                new GuidedFusionOptions(guideDir, "objmap", ExplicitHeightScale: 1.0f, ObjectMaskDamping: 0.85f),
+                predictedObjectMasks: masks);
+
+            GuidedFusionResult undamped = GuidedTerrainFusionService.Fuse(
+                preds,
+                new GuidedFusionOptions(guideDir, "objmap", ExplicitHeightScale: 1.0f, ObjectMaskDamping: 0.0f),
+                predictedObjectMasks: masks);
+
+            static float MeasureRange(float[,] h, int x0, int x1, int y0, int y1)
+            {
+                float min = float.PositiveInfinity, max = float.NegativeInfinity;
+                for (int y = y0; y <= y1; y++)
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        float v = h[y, x];
+                        if (v < min) min = v;
+                        if (v > max) max = v;
+                    }
+                return max - min;
+            }
+
+            float[,] hDamped = damped.Tiles[(20, 20)].Height257;
+            float[,] hUndamped = undamped.Tiles[(20, 20)].Height257;
+
+            // 1. Under the object mask (x in [140..200], y in [100..160]), fake building spire relief is dramatically flattened
+            float dampedBldgRange = MeasureRange(hDamped, 140, 200, 100, 160);
+            float undampedBldgRange = MeasureRange(hUndamped, 140, 200, 100, 160);
+            Assert.True(undampedBldgRange > 15f, $"Expected strong undamped building spire (> 15 yd), got {undampedBldgRange:F3}");
+            Assert.True(
+                dampedBldgRange < 0.35f * undampedBldgRange,
+                $"Expected damped building range < 0.35 * undamped ({0.35f * undampedBldgRange:F3}), got damped={dampedBldgRange:F3} vs undamped={undampedBldgRange:F3}");
+
+            // 2. Outside the object mask (real hill on left half x < 100), terrain relief is preserved (> 85%)
+            float dampedHillRange = MeasureRange(hDamped, 0, 99, 0, 256);
+            float undampedHillRange = MeasureRange(hUndamped, 0, 99, 0, 256);
+            Assert.True(undampedHillRange > 10f, $"Expected real hill relief > 10 yd, got {undampedHillRange:F3}");
+            Assert.True(
+                dampedHillRange > 0.85f * undampedHillRange,
+                $"Expected preserved hill relief > 85% ({0.85f * undampedHillRange:F3}), got damped={dampedHillRange:F3} vs undamped={undampedHillRange:F3}");
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public void MapBuilderCommand_AutoDiscoversObjectMaskPng_AndFlattensBuildingSpireEndToEnd()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideDir = Path.Combine(tempDir, "guide");
+            string predDir = Path.Combine(tempDir, "preds");
+            string outDir = Path.Combine(tempDir, "out");
+            Directory.CreateDirectory(guideDir);
+
+            WdlWriter.Write(Path.Combine(guideDir, "objcli.wdl"), [CreateConstantWdlTile(20, 20, 50)]);
+
+            float[,] predH = new float[257, 257];
+            for (int y = 0; y < 257; y++)
+                for (int x = 0; x < 257; x++)
+                {
+                    float rBldg = MathF.Sqrt(((x - 170f) * (x - 170f)) + ((y - 130f) * (y - 130f))) / 26f;
+                    predH[y, x] = 50f + (rBldg < 1f ? 30f * 0.5f * (1f + MathF.Cos(MathF.PI * rBldg)) : 0f);
+                }
+
+            string tileDir = Path.Combine(predDir, "20_20");
+            WritePredTile(tileDir, predH);
+            using (Image<L8> maskImg = new(256, 256, new L8(0)))
+            {
+                for (int y = 100; y <= 160; y++)
+                    for (int x = 140; x <= 200; x++)
+                        maskImg[x, y] = new L8(255);
+                maskImg.SaveAsPng(Path.Combine(tileDir, "m_obj_pred.png"));
+            }
+
+            using StringWriter logOut = new();
+            using StringWriter logErr = new();
+            MapBuilderResult res = MapBuilderCommand.Build(
+                new MapBuilderOptions(
+                    PredDir: predDir,
+                    MapName: "objcli",
+                    OutputDir: outDir,
+                    GuideMapDir: guideDir,
+                    ExplicitHeightScale: 1.0f,
+                    TransferObjects: false,
+                    CopyGuideOverlays: false),
+                logOut,
+                logErr);
+
+            Assert.Contains("objMaskTiles=1", logOut.ToString(), StringComparison.Ordinal);
+            float[,] h = res.GuidedFusion!.Tiles[(20, 20)].Height257;
+            float minZ = float.PositiveInfinity, maxZ = float.NegativeInfinity;
+            for (int y = 100; y <= 160; y++)
+                for (int x = 140; x <= 200; x++)
+                {
+                    if (h[y, x] < minZ) minZ = h[y, x];
+                    if (h[y, x] > maxZ) maxZ = h[y, x];
+                }
+            Assert.True((maxZ - minZ) < 6.0f, $"Expected auto-discovered m_obj_pred.png to flatten spire (< 6 yd), got {maxZ - minZ:F3} yd");
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
     private static void WriteSyntheticWlwFile(string path, int tileX, int tileY, float surfaceZ)
     {
         WlBlockRecord block = new();

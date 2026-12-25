@@ -294,7 +294,10 @@ def train_stage1(config: Stage1TrainConfig, resume: str | None = None) -> dict[s
         print(
             f"[minimap_lab.stage1] Curation: kept={curation_stats.get('kept', 0)}/{curation_stats.get('total', 0)} "
             f"(dropped={curation_stats.get('dropped', 0)}: ocean={curation_stats.get('ocean', 0)}, "
-            f"whiteplate={curation_stats.get('whiteplate', 0)}, flat={curation_stats.get('flat', 0)})"
+            f"whiteplate={curation_stats.get('whiteplate', 0)}, "
+            f"blackplate={curation_stats.get('blackplate', 0)}, "
+            f"blank_minimap={curation_stats.get('blank_minimap', 0)}, "
+            f"flat={curation_stats.get('flat', 0)})"
         )
     if not all_tiles:
         raise RuntimeError(
@@ -322,12 +325,14 @@ def train_stage1(config: Stage1TrainConfig, resume: str | None = None) -> dict[s
         photometric_jitter=False,
     )
     pin = device.type == "cuda"
+    persistent = config.num_workers > 0
     train_loader = DataLoader(
         train_ds,
         batch_size=config.batch_size,
         shuffle=True,
         num_workers=config.num_workers,
         pin_memory=pin,
+        persistent_workers=persistent,
     )
     val_loader = DataLoader(
         val_ds,
@@ -335,6 +340,7 @@ def train_stage1(config: Stage1TrainConfig, resume: str | None = None) -> dict[s
         shuffle=False,
         num_workers=config.num_workers,
         pin_memory=pin,
+        persistent_workers=persistent,
     )
 
     model_cfg = CanonicalizerConfig(
@@ -631,7 +637,13 @@ def evaluate_stage1_checkpoint(
         is_train=False,
         photometric_jitter=False,
     )
-    val_loader = DataLoader(val_ds, batch_size=eff_batch, shuffle=False, num_workers=num_workers)
+    val_loader = DataLoader(
+        val_ds,
+        batch_size=eff_batch,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=(exec_device.type == "cuda"),
+    )
 
     model_cfg = CanonicalizerConfig(
         in_channels=3,

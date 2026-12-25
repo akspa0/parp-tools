@@ -472,57 +472,13 @@ public static class MapBuilderCommand
         TextWriter logOut,
         TextWriter logErr)
     {
-        Dictionary<(int TileX, int TileY), float[,]> predictedHeights = new(ordered.Count);
-        Dictionary<(int TileX, int TileY), float[,,]> predictedNormals = new(ordered.Count);
-
-        foreach (TilePredictionCandidate candidate in ordered)
-        {
-            float[,] rawHeight257;
-            try
-            {
-                rawHeight257 = NpyReader.Read2DFloat32(candidate.HeightPath);
-            }
-            catch (Exception ex) when (ex is InvalidDataException or IOException)
-            {
-                skipped++;
-                logErr.WriteLine($"Warning: skipping unreadable heightmap '{candidate.HeightPath}': {ex.Message}");
-                continue;
-            }
-
-            if (rawHeight257.GetLength(0) != ExpectedHeightGridSize || rawHeight257.GetLength(1) != ExpectedHeightGridSize)
-            {
-                skipped++;
-                logErr.WriteLine(
-                    $"Warning: skipping '{candidate.HeightPath}' with shape ({rawHeight257.GetLength(0)}, {rawHeight257.GetLength(1)}); expected ({ExpectedHeightGridSize}, {ExpectedHeightGridSize}).");
-                continue;
-            }
-
-            (int TileX, int TileY) key = (candidate.TileX, candidate.TileY);
-            predictedHeights[key] = rawHeight257;
-
-            if (!string.IsNullOrWhiteSpace(candidate.NormalPath))
-            {
-                try
-                {
-                    float[,,] loadedNormals = NpyReader.Read3DFloat32(candidate.NormalPath);
-                    if (loadedNormals.GetLength(0) == ExpectedHeightGridSize &&
-                        loadedNormals.GetLength(1) == ExpectedHeightGridSize &&
-                        loadedNormals.GetLength(2) == 3)
-                    {
-                        predictedNormals[key] = loadedNormals;
-                    }
-                    else
-                    {
-                        logErr.WriteLine(
-                            $"Warning: ignoring normal grid '{candidate.NormalPath}' with shape ({loadedNormals.GetLength(0)}, {loadedNormals.GetLength(1)}, {loadedNormals.GetLength(2)}); deriving gradients from heightmap instead.");
-                    }
-                }
-                catch (Exception ex) when (ex is InvalidDataException or IOException)
-                {
-                    logErr.WriteLine($"Warning: ignoring unreadable normal grid '{candidate.NormalPath}': {ex.Message}");
-                }
-            }
-        }
+        (Dictionary<(int TileX, int TileY), float[,]> predictedHeights,
+         Dictionary<(int TileX, int TileY), float[,,]> predictedNormals,
+         Dictionary<(int TileX, int TileY), float[,]> predictedObjectMasks,
+         int loadedSkipped) = LoadPredictedTileMaps(ordered, logErr);
+        skipped += loadedSkipped;
+        if (predictedObjectMasks.Count > 0)
+            logOut.WriteLine($"Loaded predicted object masks: objMaskTiles={predictedObjectMasks.Count}");
 
         float? explicitScale = options.ExplicitHeightScale
             ?? (MathF.Abs(options.HeightScale - 1.0f) > 1e-6f ? options.HeightScale : null);
@@ -560,7 +516,8 @@ public static class MapBuilderCommand
             logOut,
             logErr,
             predictedNormals,
-            donorTiles);
+            donorTiles,
+            predictedObjectMasks.Count > 0 ? predictedObjectMasks : null);
 
         if (fusion.Tiles.Count == 0)
         {
@@ -808,6 +765,91 @@ public static class MapBuilderCommand
             CopiedPm4Overlays: copiedPm4Overlays,
             CopiedWlOverlays: copiedWlOverlays,
             ObjectTransfer: objectTransferReport);
+    }
+
+    private static (
+        Dictionary<(int TileX, int TileY), float[,]> Heights,
+        Dictionary<(int TileX, int TileY), float[,,]> Normals,
+        Dictionary<(int TileX, int TileY), float[,]> ObjectMasks,
+        int Skipped) LoadPredictedTileMaps(List<TilePredictionCandidate> ordered, TextWriter logErr)
+    {
+        float[,]?[] heights = new float[,]?[ordered.Count];
+        float[,,]?[] normals = new float[,,]?[ordered.Count];
+        float[,]?[] objMasks = new float[,]?[ordered.Count];
+        bool[] skippedArr = new bool[ordered.Count];
+        List<string>?[] warnings = new List<string>?[ordered.Count];
+
+        Parallel.For(0, ordered.Count, i =>
+        {
+            TilePredictionCandidate c = ordered[i];
+            List<string>? w = null;
+            float[,] rawH;
+            try { rawH = NpyReader.Read2DFloat32(c.HeightPath); }
+            catch (Exception ex) when (ex is InvalidDataException or IOException)
+            { skippedArr[i] = true; warnings[i] = [$"Warning: skipping unreadable heightmap '{c.HeightPath}': {ex.Message}"]; return; }
+
+            if (rawH.GetLength(0) != ExpectedHeightGridSize || rawH.GetLength(1) != ExpectedHeightGridSize)
+            { skippedArr[i] = true; warnings[i] = [$"Warning: skipping '{c.HeightPath}' with shape ({rawH.GetLength(0)}, {rawH.GetLength(1)}); expected ({ExpectedHeightGridSize}, {ExpectedHeightGridSize})."]; return; }
+
+            heights[i] = rawH;
+            if (!string.IsNullOrWhiteSpace(c.NormalPath))
+            {
+                try
+                {
+                    float[,,] n = NpyReader.Read3DFloat32(c.NormalPath);
+                    if (n.GetLength(0) == ExpectedHeightGridSize && n.GetLength(1) == ExpectedHeightGridSize && n.GetLength(2) == 3) normals[i] = n;
+                    else (w ??= []).Add($"Warning: ignoring normal grid '{c.NormalPath}' with shape ({n.GetLength(0)}, {n.GetLength(1)}, {n.GetLength(2)}); deriving gradients from heightmap instead.");
+                }
+                catch (Exception ex) when (ex is InvalidDataException or IOException)
+                { (w ??= []).Add($"Warning: ignoring unreadable normal grid '{c.NormalPath}': {ex.Message}"); }
+            }
+
+            if (!string.IsNullOrWhiteSpace(c.ObjectMaskPath))
+            {
+                try { objMasks[i] = LoadObjectMask256(c.ObjectMaskPath); }
+                catch (Exception ex) when (ex is IOException or UnknownImageFormatException or InvalidImageContentException)
+                { (w ??= []).Add($"Warning: ignoring unreadable object mask '{c.ObjectMaskPath}': {ex.Message}"); }
+            }
+            warnings[i] = w;
+        });
+
+        Dictionary<(int TileX, int TileY), float[,]> hDict = new(ordered.Count);
+        Dictionary<(int TileX, int TileY), float[,,]> nDict = new(ordered.Count);
+        Dictionary<(int TileX, int TileY), float[,]> oDict = new();
+        int skippedCount = 0;
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            if (warnings[i] is { Count: > 0 } ws) foreach (string msg in ws) logErr.WriteLine(msg);
+            if (skippedArr[i]) { skippedCount++; continue; }
+            (int TileX, int TileY) key = (ordered[i].TileX, ordered[i].TileY);
+            if (heights[i] is not null) hDict[key] = heights[i]!;
+            if (normals[i] is not null) nDict[key] = normals[i]!;
+            if (objMasks[i] is not null) oDict[key] = objMasks[i]!;
+        }
+        return (hDict, nDict, oDict, skippedCount);
+    }
+
+    private static float[,] LoadObjectMask256(string imagePath)
+    {
+        using Image<L8> img = Image.Load<L8>(imagePath);
+        int w = img.Width, h = img.Height;
+        float[,] raw = new float[h, w];
+        img.ProcessPixelRows(accessor =>
+        {
+            for (int y = 0; y < h; y++)
+            {
+                Span<L8> row = accessor.GetRowSpan(y);
+                for (int x = 0; x < w; x++) raw[y, x] = row[x].PackedValue / 255f;
+            }
+        });
+        if (w == 256 && h == 256) return raw;
+        float[,] resized = new float[256, 256];
+        for (int y = 0; y < 256; y++)
+        {
+            int sy = Math.Clamp((y * h) / 256, 0, h - 1);
+            for (int x = 0; x < 256; x++) resized[y, x] = raw[sy, Math.Clamp((x * w) / 256, 0, w - 1)];
+        }
+        return resized;
     }
 
     private static void CopyGuideOverlayFiles(
@@ -1777,6 +1819,7 @@ public static class MapBuilderCommand
                 continue;
 
             string? normalPath = SelectFirstExisting(dir, "n_mcnr_pred.npy", "n_mcnr.npy");
+            string? objectMaskPath = SelectFirstExisting(dir, "m_obj_pred.png");
             string? mccvImagePath = options.MccvSource switch
             {
                 MccvSourceMode.Albedo => SelectFirstExisting(dir, "a_albedo_pred.png", "a_albedo.png"),
@@ -1791,7 +1834,8 @@ public static class MapBuilderCommand
                 dir,
                 heightPath,
                 normalPath,
-                mccvImagePath));
+                mccvImagePath,
+                objectMaskPath));
         }
 
         return results;
@@ -1898,5 +1942,6 @@ public static class MapBuilderCommand
         string TileDir,
         string HeightPath,
         string? NormalPath,
-        string? MccvImagePath);
+        string? MccvImagePath,
+        string? ObjectMaskPath);
 }

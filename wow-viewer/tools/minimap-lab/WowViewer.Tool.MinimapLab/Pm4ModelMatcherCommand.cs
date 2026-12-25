@@ -64,13 +64,23 @@ public sealed record Pm4MatchManifestFile(
 
 /// <summary>
 /// Extracted 3D PM4 object hull ready for in-memory matching against a <see cref="WmoGeometrySignature"/> library.
+/// When <see cref="HasExactModfZ"/> is <c>true</c> (ordinary WMO <c>MSUR</c> class <c>0x10</c> without <c>0x04</c>),
+/// <see cref="ExactModfZ"/> holds the bit-exact <c>MODF.PositionZ</c> from <c>MSUR+0x1C</c>.
 /// </summary>
 public sealed record Pm4HullCandidate(
     int TileX,
     int TileY,
     uint Ck24,
     int TriangleCount,
-    WmoGeometrySignature Signature);
+    WmoGeometrySignature Signature,
+    bool HasExactModfZ = false,
+    float ExactModfZ = 0f,
+    byte SurfaceClass = 0)
+{
+    public float LocalMinZ => HasExactModfZ ? Signature.BoundsMinZ - ExactModfZ : 0f;
+
+    public float LocalMaxZ => HasExactModfZ ? Signature.BoundsMaxZ - ExactModfZ : Signature.SpanZ;
+}
 
 /// <summary>
 /// Scored Stage 2 candidate match for one PM4 hull, including solved yaw and world placement origin.
@@ -135,10 +145,16 @@ public static class Pm4ModelMatcherCommand
 
     private const int MinHullTriangles = 12;
     private const float MinHullHorizontalSpanYd = 2.0f;
-    private const float MinHullVerticalSpanYd = 0.25f;
-    private const float SameCk24MergeGapYd = 4.0f;
+    private const float SameModfZMergeGapXY = 4.0f;
+    private const float SameModfZMergeGapZ = 48.0f;
     private const float Obj0VerifyRadiusYd = 20.0f;
     private const int TileProgressInterval = 25;
+
+    // Titi's verified MSUR+0x00 class flag bits (PM4.md):
+    // 0x10 = WMO surface, 0x04 = under-WMO-liquid (0x1C holds liquid surface Z, not MODF.Z), 0x03 = M2 doodad.
+    private const byte MsurClassWmoBit = 0x10;
+    private const byte MsurClassUnderLiquidBit = 0x04;
+    private const byte MsurClassM2 = 0x03;
 
     private static readonly JsonSerializerOptions ManifestJsonOptions = new()
     {
@@ -338,10 +354,20 @@ public static class Pm4ModelMatcherCommand
         int tileY = 0,
         uint ck24 = 0,
         float minScore = 0.58f,
-        int topK = 5)
+        int topK = 5,
+        bool hasExactModfZ = false,
+        float exactModfZ = 0f)
     {
         ArgumentNullException.ThrowIfNull(hullSignature);
-        Pm4HullCandidate candidate = new(tileX, tileY, ck24, MinHullTriangles, hullSignature);
+        Pm4HullCandidate candidate = new(
+            tileX,
+            tileY,
+            ck24,
+            MinHullTriangles,
+            hullSignature,
+            HasExactModfZ: hasExactModfZ,
+            ExactModfZ: exactModfZ,
+            SurfaceClass: hasExactModfZ ? MsurClassWmoBit : (byte)0);
         return MatchInMemory([candidate], library, minScore, topK)[0];
     }
 
@@ -349,20 +375,31 @@ public static class Pm4ModelMatcherCommand
     /// Extracts distinct 3D PM4 object hulls from a <c>.pm4</c> file on disk using
     /// <see cref="Pm4ResearchReader.ReadFile"/> and <see cref="Pm4CoordinateService.Pm4LocalToAdtPlacement(Vector3)"/>.
     /// </summary>
-    public static IReadOnlyList<Pm4HullCandidate> ExtractPm4HullsFromFile(string pm4Path, int tileX, int tileY)
+    public static IReadOnlyList<Pm4HullCandidate> ExtractPm4HullsFromFile(
+        string pm4Path,
+        int tileX,
+        int tileY,
+        bool includeM2Hulls = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pm4Path);
         Pm4ResearchDocument doc = Pm4ResearchReader.ReadFile(pm4Path);
-        return ExtractPm4Hulls(doc, tileX, tileY);
+        return ExtractPm4Hulls(doc, tileX, tileY, includeM2Hulls);
     }
 
     /// <summary>
     /// Extracts distinct 3D PM4 object hulls from a parsed <see cref="Pm4ResearchDocument"/>.
+    /// Ordinary WMO floors (<c>(MSUR+0x00 &amp; 0x10) != 0</c> and <c>(MSUR+0x00 &amp; 0x04) == 0</c>)
+    /// are grouped by exact 32-bit <c>MSUR+0x1C</c> (<c>MODF.PositionZ</c>) and connected components,
+    /// anchoring sample Z directly to the WMO local origin (<c>worldZ - modfZ</c>). Under-liquid WMO
+    /// surfaces (<c>0x04</c>) are excluded because their <c>0x1C</c> stores liquid height rather than
+    /// <c>MODF.Z</c>. M2 doodad surfaces (<c>0x03</c>) are skipped by default for WMO matching unless
+    /// <paramref name="includeM2Hulls"/> is <c>true</c>.
     /// </summary>
     public static IReadOnlyList<Pm4HullCandidate> ExtractPm4Hulls(
         Pm4ResearchDocument document,
         int tileX,
-        int tileY)
+        int tileY,
+        bool includeM2Hulls = false)
     {
         ArgumentNullException.ThrowIfNull(document);
 
@@ -380,8 +417,12 @@ public static class Pm4ModelMatcherCommand
         for (int i = 0; i < rawMsvt.Count; i++)
             worldVertices[i] = Pm4CoordinateService.Pm4LocalToAdtPlacement(rawMsvt[i]);
 
-        // Collect valid surfaces grouped by CK24 (which encodes MODF PlacementZ for WMO floors).
-        Dictionary<uint, List<int>> surfacesByCk24 = [];
+        uint sameTileLinkId = 0xFFFF_0000u | ((uint)(tileY & 0xFF) << 8) | (uint)(tileX & 0xFF);
+
+        // Group ordinary WMO floors by exact bit-identical MSUR+0x1C (MODF.PositionZ).
+        Dictionary<uint, List<int>> wmoSurfacesByModfZBits = [];
+        List<int>? m2Surfaces = includeM2Hulls ? [] : null;
+
         for (int sIdx = 0; sIdx < msur.Count; sIdx++)
         {
             Pm4MsurEntry s = msur[sIdx];
@@ -390,27 +431,55 @@ public static class Pm4ModelMatcherCommand
             if ((long)s.MsviFirstIndex + s.IndexCount > msvi.Count)
                 continue;
 
-            if (!surfacesByCk24.TryGetValue(s.Ck24, out List<int>? list))
-            {
-                list = [];
-                surfacesByCk24[s.Ck24] = list;
-            }
+            byte classByte = s.GroupKey;
+            bool isWmo = (classByte & MsurClassWmoBit) != 0;
+            bool isUnderLiquid = (classByte & MsurClassUnderLiquidBit) != 0;
 
-            list.Add(sIdx);
+            if (isWmo)
+            {
+                // Skip 0x04 under-WMO-liquid surfaces (0x1C is MODF.Z + MLIQ.height, not MODF.Z,
+                // and steep underwater walls can be included).
+                if (isUnderLiquid)
+                    continue;
+
+                uint rawModfZBits = s.PackedParams;
+                if (rawModfZBits == 0x8000_0000u)
+                    rawModfZBits = 0u; // Canonicalize -0.0f to +0.0f.
+
+                float modfZ = BitConverter.UInt32BitsToSingle(rawModfZBits);
+                if (!float.IsFinite(modfZ))
+                    continue;
+
+                if (!wmoSurfacesByModfZBits.TryGetValue(rawModfZBits, out List<int>? list))
+                {
+                    list = [];
+                    wmoSurfacesByModfZBits[rawModfZBits] = list;
+                }
+
+                list.Add(sIdx);
+            }
+            else if (includeM2Hulls && classByte == MsurClassM2)
+            {
+                m2Surfaces!.Add(sIdx);
+            }
         }
 
         List<Pm4HullCandidate> hulls = [];
-        foreach (KeyValuePair<uint, List<int>> kv in surfacesByCk24.OrderBy(static p => p.Key))
+        foreach (KeyValuePair<uint, List<int>> kv in wmoSurfacesByModfZBits.OrderBy(static p => p.Key))
         {
-            uint ck24 = kv.Key;
+            uint modfZBits = kv.Key;
+            float exactModfZ = BitConverter.UInt32BitsToSingle(modfZBits);
+            uint ck24 = (modfZBits >> 8) & 0x00FF_FFFFu;
             List<int> groupSurfaces = kv.Value;
+
             List<List<int>> components = SplitIntoConnectedObjectComponents(
                 groupSurfaces,
                 msur,
                 msvi,
                 mslk,
                 worldVertices,
-                mergeNearbySameCk24: ck24 != 0u);
+                sameTileLinkId,
+                mergeNearbySameModfZ: true);
 
             for (int c = 0; c < components.Count; c++)
             {
@@ -418,7 +487,42 @@ public static class Pm4ModelMatcherCommand
                     tileX,
                     tileY,
                     ck24,
+                    hasExactModfZ: true,
+                    exactModfZ: exactModfZ,
+                    surfaceClass: msur[components[c][0]].GroupKey,
+                    assetKind: "PM4",
                     components[c],
+                    msur,
+                    msvi,
+                    worldVertices);
+
+                if (hull is not null)
+                    hulls.Add(hull);
+            }
+        }
+
+        if (m2Surfaces is { Count: > 0 })
+        {
+            List<List<int>> m2Components = SplitIntoConnectedObjectComponents(
+                m2Surfaces,
+                msur,
+                msvi,
+                mslk,
+                worldVertices,
+                sameTileLinkId,
+                mergeNearbySameModfZ: false);
+
+            for (int c = 0; c < m2Components.Count; c++)
+            {
+                Pm4HullCandidate? hull = BuildHullCandidate(
+                    tileX,
+                    tileY,
+                    ck24: 0u,
+                    hasExactModfZ: false,
+                    exactModfZ: 0f,
+                    surfaceClass: MsurClassM2,
+                    assetKind: "M2",
+                    m2Components[c],
                     msur,
                     msvi,
                     worldVertices);
@@ -529,7 +633,10 @@ public static class Pm4ModelMatcherCommand
         for (int h = 0; h < hulls.Count; h++)
         {
             Pm4HullCandidate hull = hulls[h];
-            PreparedSignature? preparedHull = TryPrepareSignature(hull.Signature);
+            PreparedSignature? preparedHull = TryPrepareSignature(
+                hull.Signature,
+                hasExactModfZ: hull.HasExactModfZ,
+                exactModfZ: hull.ExactModfZ);
             if (preparedHull is null || preparedLibrary.Length == 0)
             {
                 results[h] = new Pm4HullMatchResult(hull, null, []);
@@ -581,16 +688,22 @@ public static class Pm4ModelMatcherCommand
         PreparedSignature hull,
         PreparedSignature[] library)
     {
-        if (hull.MajorSpan < 1e-3f || hull.SpanZ < 1e-3f)
+        if (hull.MajorSpan < 1e-3f)
             return [];
 
         float hullMinorClamped = MathF.Max(hull.MinorSpan, 0.5f);
+        float hullSpanZClamped = MathF.Max(hull.SpanZ, 0.5f);
+        bool hullIsM2 = string.Equals(hull.Signature.AssetKind, "M2", StringComparison.OrdinalIgnoreCase);
         List<Stage1Candidate> candidates = new(Stage1TopN + 1);
 
         for (int i = 0; i < library.Length; i++)
         {
             PreparedSignature asset = library[i];
-            if (asset.MajorSpan < 1e-3f || asset.SpanZ < 1e-3f)
+            if (asset.MajorSpan < 1e-3f)
+                continue;
+
+            bool assetIsM2 = string.Equals(asset.Signature.AssetKind, "M2", StringComparison.OrdinalIgnoreCase);
+            if (hullIsM2 != assetIsM2)
                 continue;
 
             float majorRatio = hull.MajorSpan / asset.MajorSpan;
@@ -602,9 +715,24 @@ public static class Pm4ModelMatcherCommand
             if (minorRatio < 0.55f || minorRatio > 1.80f)
                 continue;
 
-            float zRatio = hull.SpanZ / asset.SpanZ;
+            float assetSpanZClamped = MathF.Max(asset.SpanZ, 0.5f);
+            float zRatio = hullSpanZClamped / assetSpanZClamped;
             if (zRatio < 0.55f || zRatio > 1.80f)
                 continue;
+
+            float originZSim = 1f;
+            if (hull.HasExactModfZ)
+            {
+                float spanZRef = MathF.Max(hull.SpanZ, asset.SpanZ);
+                float zTol = MathF.Max(4.0f, 0.35f * spanZRef);
+                float minZDiff = MathF.Abs(hull.LocalMinZ - asset.LocalMinZ);
+                float maxZDiff = MathF.Abs(hull.LocalMaxZ - asset.LocalMaxZ);
+                if (minZDiff > zTol || maxZDiff > zTol)
+                    continue;
+
+                float meanZErr = 0.5f * (minZDiff + maxZDiff);
+                originZSim = MathF.Exp(-meanZErr / MathF.Max(2.0f, 0.25f * spanZRef));
+            }
 
             float normalHistSim = Dot8(hull.Signature.NormalPitchHist8, asset.Signature.NormalPitchHist8);
             float zSliceSim = Dot8(hull.Signature.ZSliceHist8, asset.Signature.ZSliceHist8);
@@ -612,9 +740,11 @@ public static class Pm4ModelMatcherCommand
             float sizeSim = (
                 MinMaxRatio(hull.MajorSpan, asset.MajorSpan) +
                 MinMaxRatio(hullMinorClamped, assetMinorClamped) +
-                MinMaxRatio(hull.SpanZ, asset.SpanZ)) * (1f / 3f);
+                MinMaxRatio(hullSpanZClamped, assetSpanZClamped)) * (1f / 3f);
 
-            float coarse = (0.45f * normalHistSim) + (0.35f * zSliceSim) + (0.20f * sizeSim);
+            float coarse = hull.HasExactModfZ
+                ? (0.35f * normalHistSim) + (0.25f * zSliceSim) + (0.20f * sizeSim) + (0.20f * originZSim)
+                : (0.45f * normalHistSim) + (0.35f * zSliceSim) + (0.20f * sizeSim);
 
             if (candidates.Count < Stage1TopN)
             {
@@ -648,8 +778,11 @@ public static class Pm4ModelMatcherCommand
         float zSliceSim,
         float hullDiag)
     {
-        ReadOnlySpan<float> pPts = hull.CenteredPoints;
-        ReadOnlySpan<float> qPts = asset.CenteredPoints;
+        // When MSUR+0x1C gives exact MODF.PositionZ, compare origin-relative Z directly (zero Z drift);
+        // otherwise fall back to minZ-aligned Z comparison.
+        bool useOriginZ = hull.HasExactModfZ;
+        ReadOnlySpan<float> pPts = useOriginZ ? hull.CenteredPointsOriginZ : hull.CenteredPointsMinZ;
+        ReadOnlySpan<float> qPts = useOriginZ ? asset.CenteredPointsOriginZ : asset.CenteredPointsMinZ;
         int pointCount = hull.PointCount;
 
         // 1. Coarse 16-yaw sweep (0, 22.5, ..., 337.5 deg).
@@ -698,11 +831,23 @@ public static class Pm4ModelMatcherCommand
         float combinedScore = (0.65f * chamferScore) + (0.20f * normalHistSim) + (0.15f * zSliceSim);
 
         // Recover exact world origin of the WMO local coordinate frame:
-        //   v_world = RotateZ(v_local, yaw) + Position
-        //   => Position = pm4WorldCentroid - RotateZ(wmoLocalCentroid, yaw)
-        // where both centroids share the base minZ anchor (RotateZ preserves Z).
-        Vector3 rotatedWmoCentroid = RotateZ(asset.ReferenceCentroid, bestYawRad);
-        Vector3 solvedPosition = hull.ReferenceCentroid - rotatedWmoCentroid;
+        //   v_world.XY = RotateZ(v_local, yaw).XY + Position.XY
+        //   When HasExactModfZ is true, Position.Z is bit-exact MODF.PositionZ from MSUR+0x1C;
+        //   otherwise fall back to minZ-anchored Position.Z.
+        Vector3 solvedPosition;
+        if (useOriginZ)
+        {
+            Vector3 rotatedWmoCentroid = RotateZ(asset.ReferenceCentroidOriginZ, bestYawRad);
+            solvedPosition = new Vector3(
+                hull.ReferenceCentroidOriginZ.X - rotatedWmoCentroid.X,
+                hull.ReferenceCentroidOriginZ.Y - rotatedWmoCentroid.Y,
+                hull.ExactModfZ);
+        }
+        else
+        {
+            Vector3 rotatedWmoCentroid = RotateZ(asset.ReferenceCentroidMinZ, bestYawRad);
+            solvedPosition = hull.ReferenceCentroidMinZ - rotatedWmoCentroid;
+        }
 
         (Vector3 worldMin, Vector3 worldMax) = ComputeRotatedWorldBounds(
             asset.Signature,
@@ -860,7 +1005,10 @@ public static class Pm4ModelMatcherCommand
         return prepared.ToArray();
     }
 
-    private static PreparedSignature? TryPrepareSignature(WmoGeometrySignature sig)
+    private static PreparedSignature? TryPrepareSignature(
+        WmoGeometrySignature sig,
+        bool hasExactModfZ = false,
+        float exactModfZ = 0f)
     {
         if (sig.SampledPoints3D is null ||
             sig.SampledPoints3D.Length != Pm4ModelLibraryIndex.SampleFloatCount ||
@@ -888,7 +1036,11 @@ public static class Pm4ModelMatcherCommand
         float meanX = (float)(sumX / count);
         float meanY = (float)(sumY / count);
 
-        float[] centered = new float[Pm4ModelLibraryIndex.SampleFloatCount];
+        float localMinZ = hasExactModfZ ? sig.BoundsMinZ - exactModfZ : sig.BoundsMinZ;
+        float localMaxZ = hasExactModfZ ? sig.BoundsMaxZ - exactModfZ : sig.BoundsMaxZ;
+
+        float[] centeredOriginZ = new float[Pm4ModelLibraryIndex.SampleFloatCount];
+        float[] centeredMinZ = new float[Pm4ModelLibraryIndex.SampleFloatCount];
         double covXX = 0.0;
         double covXY = 0.0;
         double covYY = 0.0;
@@ -898,9 +1050,28 @@ public static class Pm4ModelMatcherCommand
             int o = i * 3;
             float cx = src[o] - meanX;
             float cy = src[o + 1] - meanY;
-            centered[o] = cx;
-            centered[o + 1] = cy;
-            centered[o + 2] = src[o + 2];
+            float srcZ = src[o + 2];
+
+            float zOrigin;
+            float zMinAligned;
+            if (sig.HasOriginRelativeZ)
+            {
+                zOrigin = srcZ;
+                zMinAligned = srcZ - localMinZ;
+            }
+            else
+            {
+                zMinAligned = srcZ;
+                zOrigin = srcZ + localMinZ;
+            }
+
+            centeredOriginZ[o] = cx;
+            centeredOriginZ[o + 1] = cy;
+            centeredOriginZ[o + 2] = zOrigin;
+
+            centeredMinZ[o] = cx;
+            centeredMinZ[o + 1] = cy;
+            centeredMinZ[o + 2] = zMinAligned;
 
             covXX += (double)cx * cx;
             covXY += (double)cx * cy;
@@ -920,8 +1091,8 @@ public static class Pm4ModelMatcherCommand
         for (int i = 0; i < count; i++)
         {
             int o = i * 3;
-            float cx = centered[o];
-            float cy = centered[o + 1];
+            float cx = centeredOriginZ[o];
+            float cy = centeredOriginZ[o + 1];
             float u = (cx * ax) + (cy * ay);
             float v = (-cx * ay) + (cy * ax);
             if (u < minU) minU = u;
@@ -943,18 +1114,25 @@ public static class Pm4ModelMatcherCommand
 
         float aabbMidX = 0.5f * (sig.BoundsMinX + sig.BoundsMaxX);
         float aabbMidY = 0.5f * (sig.BoundsMinY + sig.BoundsMaxY);
-        Vector3 referenceCentroid = new(aabbMidX + meanX, aabbMidY + meanY, sig.BoundsMinZ);
+        Vector3 referenceCentroidMinZ = new(aabbMidX + meanX, aabbMidY + meanY, sig.BoundsMinZ);
+        Vector3 referenceCentroidOriginZ = new(aabbMidX + meanX, aabbMidY + meanY, 0f);
 
         float diag = MathF.Sqrt((sig.SpanX * sig.SpanX) + (sig.SpanY * sig.SpanY) + (sig.SpanZ * sig.SpanZ));
         return new PreparedSignature(
             sig,
-            centered,
+            centeredOriginZ,
+            centeredMinZ,
             count,
             majorSpan,
             minorSpan,
             sig.SpanZ,
             diag,
-            referenceCentroid);
+            hasExactModfZ,
+            exactModfZ,
+            localMinZ,
+            localMaxZ,
+            referenceCentroidMinZ,
+            referenceCentroidOriginZ);
     }
 
     private static List<List<int>> SplitIntoConnectedObjectComponents(
@@ -963,7 +1141,8 @@ public static class Pm4ModelMatcherCommand
         IReadOnlyList<uint> msvi,
         IReadOnlyList<Pm4MslkEntry> mslk,
         Vector3[] worldVertices,
-        bool mergeNearbySameCk24)
+        uint sameTileLinkId,
+        bool mergeNearbySameModfZ)
     {
         int n = surfaceIndices.Count;
         if (n == 0)
@@ -994,7 +1173,7 @@ public static class Pm4ModelMatcherCommand
             }
         }
 
-        // 2. Union surfaces linked via MSLK adjacency window (_0x18 .. _0x18 + AttributeMask).
+        // 2. Union same-tile surfaces linked via MSLK adjacency window (_0x18 .. _0x18 + AttributeMask).
         for (int i = 0; i < n; i++)
         {
             Pm4MsurEntry s = msur[surfaceIndices[i]];
@@ -1005,7 +1184,12 @@ public static class Pm4ModelMatcherCommand
 
             for (int k = (int)linkStart; k < (int)linkEnd; k++)
             {
-                int neighborGlobal = mslk[k].RefIndex;
+                Pm4MslkEntry link = mslk[k];
+                // Skip cross-tile links whose RefIndex indexes the neighbouring tile's MSUR.
+                if (link.LinkId != 0u && link.LinkId != sameTileLinkId)
+                    continue;
+
+                int neighborGlobal = link.RefIndex;
                 if (globalToLocal.TryGetValue(neighborGlobal, out int neighborLocal))
                     Union(parent, i, neighborLocal);
             }
@@ -1025,11 +1209,12 @@ public static class Pm4ModelMatcherCommand
         }
 
         List<List<int>> components = compMap.Values.ToList();
-        if (!mergeNearbySameCk24 || components.Count <= 1)
+        if (!mergeNearbySameModfZ || components.Count <= 1)
             return components;
 
-        // 3. For non-zero CK24 (shared placement Z), merge disconnected floors/roofs belonging to the
-        // same building whose 3D AABBs lie within SameCk24MergeGapYd of each other.
+        // 3. For bit-identical MODF.PositionZ, merge disconnected floors/roofs belonging to the
+        // same building whose XY footprints lie within SameModfZMergeGapXY (allowing stacked
+        // stories/roofs separated vertically by up to SameModfZMergeGapZ since PM4 omits walls).
         int cCount = components.Count;
         (Vector3 Min, Vector3 Max)[] compBounds = new (Vector3, Vector3)[cCount];
         for (int c = 0; c < cCount; c++)
@@ -1043,8 +1228,16 @@ public static class Pm4ModelMatcherCommand
         {
             for (int b = a + 1; b < cCount; b++)
             {
-                if (BoxesWithinGap(compBounds[a].Min, compBounds[a].Max, compBounds[b].Min, compBounds[b].Max, SameCk24MergeGapYd))
+                if (BoxesWithinGap(
+                    compBounds[a].Min,
+                    compBounds[a].Max,
+                    compBounds[b].Min,
+                    compBounds[b].Max,
+                    SameModfZMergeGapXY,
+                    SameModfZMergeGapZ))
+                {
                     Union(compParent, a, b);
+                }
             }
         }
 
@@ -1067,6 +1260,10 @@ public static class Pm4ModelMatcherCommand
         int tileX,
         int tileY,
         uint ck24,
+        bool hasExactModfZ,
+        float exactModfZ,
+        byte surfaceClass,
+        string assetKind,
         List<int> surfaceIndices,
         IReadOnlyList<Pm4MsurEntry> msur,
         IReadOnlyList<uint> msvi,
@@ -1108,15 +1305,26 @@ public static class Pm4ModelMatcherCommand
             vertices: worldVertices,
             triangles: triangles,
             mopyFlags: null,
-            assetKind: "PM4");
+            assetKind: assetKind,
+            useOriginRelativeZ: hasExactModfZ,
+            zOrigin: exactModfZ,
+            filterWalkable: true);
 
         if (sig is null)
             return null;
 
-        if (MathF.Max(sig.SpanX, sig.SpanY) < MinHullHorizontalSpanYd || sig.SpanZ < MinHullVerticalSpanYd)
+        if (MathF.Max(sig.SpanX, sig.SpanY) < MinHullHorizontalSpanYd)
             return null;
 
-        return new Pm4HullCandidate(tileX, tileY, ck24, triangles.Count, sig);
+        return new Pm4HullCandidate(
+            tileX,
+            tileY,
+            ck24,
+            triangles.Count,
+            sig,
+            HasExactModfZ: hasExactModfZ,
+            ExactModfZ: exactModfZ,
+            SurfaceClass: surfaceClass);
     }
 
     private static (Vector3 Min, Vector3 Max) ComputeSurfacesBounds(
@@ -1148,11 +1356,17 @@ public static class Pm4ModelMatcherCommand
         return (min, max);
     }
 
-    private static bool BoxesWithinGap(Vector3 minA, Vector3 maxA, Vector3 minB, Vector3 maxB, float gap)
+    private static bool BoxesWithinGap(
+        Vector3 minA,
+        Vector3 maxA,
+        Vector3 minB,
+        Vector3 maxB,
+        float gapXY,
+        float gapZ)
     {
-        return (minA.X - gap <= maxB.X && maxA.X + gap >= minB.X)
-            && (minA.Y - gap <= maxB.Y && maxA.Y + gap >= minB.Y)
-            && (minA.Z - gap <= maxB.Z && maxA.Z + gap >= minB.Z);
+        return (minA.X - gapXY <= maxB.X && maxA.X + gapXY >= minB.X)
+            && (minA.Y - gapXY <= maxB.Y && maxA.Y + gapXY >= minB.Y)
+            && (minA.Z - gapZ <= maxB.Z && maxA.Z + gapZ >= minB.Z);
     }
 
     private static List<Pm4TileWorkItem> DiscoverPm4Tiles(string guideMapDir, string mapName)
@@ -1398,13 +1612,19 @@ public static class Pm4ModelMatcherCommand
 
     private sealed record PreparedSignature(
         WmoGeometrySignature Signature,
-        float[] CenteredPoints,
+        float[] CenteredPointsOriginZ,
+        float[] CenteredPointsMinZ,
         int PointCount,
         float MajorSpan,
         float MinorSpan,
         float SpanZ,
         float Diag,
-        Vector3 ReferenceCentroid);
+        bool HasExactModfZ,
+        float ExactModfZ,
+        float LocalMinZ,
+        float LocalMaxZ,
+        Vector3 ReferenceCentroidMinZ,
+        Vector3 ReferenceCentroidOriginZ);
 
     private readonly record struct Stage1Candidate(
         PreparedSignature Asset,

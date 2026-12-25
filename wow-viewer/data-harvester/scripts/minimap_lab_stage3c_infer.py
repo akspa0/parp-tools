@@ -265,6 +265,55 @@ def _load_rgb_cached(path_str: str) -> np.ndarray:
 
 
 @_threadsafe_lru_cache(maxsize=256)
+def _load_mask_cached(path_str: str) -> np.ndarray:
+    with Image.open(path_str) as img:
+        gray = img.convert("L")
+        if gray.size != (TILE_SIZE, TILE_SIZE):
+            gray = gray.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.BILINEAR)
+        return np.asarray(gray, dtype=np.float32) / 255.0
+
+
+def _find_stage1_tile_files(
+    stage1_dir: Path | None,
+    tile: GuidePackTile,
+) -> tuple[Path | None, Path | None]:
+    """Locate optional Stage 1 `(i_clean_pred.png, m_obj_pred.png)` for a tile."""
+    if stage1_dir is None:
+        return None, None
+    candidate_dirs = (
+        stage1_dir / tile.map_name / f"{tile.tile_x:02d}_{tile.tile_y:02d}",
+        stage1_dir / tile.map_name / f"{tile.tile_x}_{tile.tile_y}",
+        stage1_dir / f"{tile.tile_x:02d}_{tile.tile_y:02d}",
+        stage1_dir / f"{tile.tile_x}_{tile.tile_y}",
+    )
+    for cand_dir in candidate_dirs:
+        clean_path = cand_dir / "i_clean_pred.png"
+        obj_path = cand_dir / "m_obj_pred.png"
+        has_clean = clean_path.is_file()
+        has_obj = obj_path.is_file()
+        if has_clean or has_obj:
+            return (clean_path if has_clean else None), (obj_path if has_obj else None)
+    return None, None
+
+
+def _dilate_mask_2d(mask: np.ndarray, radius: int = 2) -> np.ndarray:
+    """Separable `(2*radius+1)x(2*radius+1)` morphological max dilation on a 2D `[0, 1]` mask."""
+    if radius <= 0:
+        return mask
+    h, w = mask.shape
+    padded_c = np.pad(mask, ((0, 0), (radius, radius)), mode="edge")
+    horiz = padded_c[:, :w].copy()
+    for shift in range(1, 2 * radius + 1):
+        np.maximum(horiz, padded_c[:, shift : shift + w], out=horiz)
+
+    padded_r = np.pad(horiz, ((radius, radius), (0, 0)), mode="edge")
+    out = padded_r[:h, :].copy()
+    for shift in range(1, 2 * radius + 1):
+        np.maximum(out, padded_r[shift : shift + h, :], out=out)
+    return out
+
+
+@_threadsafe_lru_cache(maxsize=256)
 def _load_wdl_256_cached(path_str: str) -> np.ndarray:
     """Load exact unsmoothed WDL grid at `(256, 256)` so coastline heights are not blurred."""
     raw = np.load(path_str).astype(np.float32, copy=False)
@@ -307,6 +356,8 @@ def assemble_halo_13ch(
     neighbor_lookup: dict[tuple[str, int, int], GuidePackTile],
     halo: int,
     height_norm_yards: float,
+    stage1_dir: Path | None = None,
+    stage1_mode: str = "masked-inpaint",
 ) -> tuple[np.ndarray, float, bool]:
     """Assemble seamless `(13, 256 + 2*halo, 256 + 2*halo)` multi-signal tensor with real 8-neighbor context."""
     h_sz = TILE_SIZE
@@ -315,6 +366,14 @@ def assemble_halo_13ch(
     out_w = w_sz + 2 * halo
 
     center_rgb = _load_rgb_cached(str(tile.input_path))
+    center_s1_clean_path, center_s1_obj_path = _find_stage1_tile_files(stage1_dir, tile)
+    center_s1_clean = (
+        _load_rgb_cached(str(center_s1_clean_path)) if center_s1_clean_path is not None else None
+    )
+    center_s1_obj = (
+        _load_mask_cached(str(center_s1_obj_path)) if center_s1_obj_path is not None else None
+    )
+
     has_donor_files = tile.donor_height_path is not None and tile.donor_mask_path is not None
     if has_donor_files:
         assert tile.donor_height_path is not None and tile.donor_mask_path is not None
@@ -340,6 +399,9 @@ def assemble_halo_13ch(
         str(tile.mprr_masks_path) if tile.mprr_masks_path is not None else None,
         str(tile.wl_height_path) if tile.wl_height_path is not None else None,
     )
+    if center_s1_obj is not None:
+        center_mprr = center_mprr.copy()
+        center_mprr[3] = np.maximum(center_mprr[3], center_s1_obj)
 
     if has_donor_files:
         center_dh_rel = np.where(center_dm > 1e-4, center_dh - z_ref, 0.0).astype(np.float32)
@@ -347,7 +409,20 @@ def assemble_halo_13ch(
         center_dh_rel = np.zeros((h_sz, w_sz), dtype=np.float32)
 
     if halo == 0:
-        rgb_canvas = center_rgb.transpose(2, 0, 1)
+        if center_s1_clean is not None:
+            if stage1_mode == "full-clean":
+                rgb_blended = center_s1_clean
+            else:
+                m_obj_dil = (
+                    _dilate_mask_2d(center_s1_obj, radius=2)
+                    if center_s1_obj is not None
+                    else np.zeros((h_sz, w_sz), dtype=np.float32)
+                )
+                blend = m_obj_dil[..., None]
+                rgb_blended = center_rgb * (1.0 - blend) + center_s1_clean * blend
+            rgb_canvas = rgb_blended.transpose(2, 0, 1)
+        else:
+            rgb_canvas = center_rgb.transpose(2, 0, 1)
         wdl_canvas = center_wdl_rel
         wdl_mask_canvas = np.full((h_sz, w_sz), 1.0 if has_wdl else 0.0, dtype=np.float32)
         mprr_canvas = center_mprr
@@ -360,6 +435,23 @@ def assemble_halo_13ch(
         mprr_canvas = np.pad(center_mprr, ((0, 0), (halo, halo), (halo, halo)), mode="reflect")
         dh_canvas = np.pad(center_dh_rel, ((halo, halo), (halo, halo)), mode="constant", constant_values=0.0)
         dm_canvas = np.pad(center_dm, ((halo, halo), (halo, halo)), mode="constant", constant_values=0.0)
+
+        s1_clean_pad: np.ndarray | None = None
+        s1_obj_pad: np.ndarray | None = None
+        s1_has_clean_pad: np.ndarray | None = None
+        if stage1_dir is not None:
+            if center_s1_clean is not None:
+                s1_clean_pad = np.pad(
+                    center_s1_clean, ((halo, halo), (halo, halo), (0, 0)), mode="reflect"
+                )
+                s1_has_clean_pad = np.ones((out_h, out_w), dtype=bool)
+            else:
+                s1_clean_pad = rgb_pad.copy()
+                s1_has_clean_pad = np.zeros((out_h, out_w), dtype=bool)
+            if center_s1_obj is not None:
+                s1_obj_pad = np.pad(center_s1_obj, ((halo, halo), (halo, halo)), mode="reflect")
+            else:
+                s1_obj_pad = np.zeros((out_h, out_w), dtype=np.float32)
 
         row_slices = {
             -1: (slice(h_sz - halo, h_sz), slice(0, halo)),
@@ -396,6 +488,29 @@ def assemble_halo_13ch(
                 )
                 mprr_canvas[:, dst_r, dst_c] = nbr_mprr[:, src_r, src_c]
 
+                if stage1_dir is not None:
+                    assert s1_clean_pad is not None
+                    assert s1_obj_pad is not None
+                    assert s1_has_clean_pad is not None
+                    nbr_s1_clean_path, nbr_s1_obj_path = _find_stage1_tile_files(stage1_dir, nbr)
+                    if nbr_s1_obj_path is not None:
+                        nbr_s1_obj = _load_mask_cached(str(nbr_s1_obj_path))
+                        nbr_obj_slice = nbr_s1_obj[src_r, src_c]
+                        mprr_canvas[3, dst_r, dst_c] = np.maximum(
+                            mprr_canvas[3, dst_r, dst_c], nbr_obj_slice
+                        )
+                        s1_obj_pad[dst_r, dst_c] = nbr_obj_slice
+                    else:
+                        s1_obj_pad[dst_r, dst_c] = 0.0
+
+                    if nbr_s1_clean_path is not None:
+                        nbr_s1_clean = _load_rgb_cached(str(nbr_s1_clean_path))
+                        s1_clean_pad[dst_r, dst_c, :] = nbr_s1_clean[src_r, src_c, :]
+                        s1_has_clean_pad[dst_r, dst_c] = True
+                    else:
+                        s1_clean_pad[dst_r, dst_c, :] = nbr_rgb[src_r, src_c, :]
+                        s1_has_clean_pad[dst_r, dst_c] = False
+
                 if nbr.donor_height_path is not None and nbr.donor_mask_path is not None:
                     nbr_dh, nbr_dm = _load_donor_cached(
                         str(nbr.donor_height_path), str(nbr.donor_mask_path)
@@ -405,6 +520,14 @@ def assemble_halo_13ch(
                         nbr_dm_slice > 1e-4, nbr_dh[src_r, src_c] - z_ref, 0.0
                     )
                     dm_canvas[dst_r, dst_c] = nbr_dm_slice
+
+        if stage1_dir is not None and s1_clean_pad is not None and s1_obj_pad is not None and s1_has_clean_pad is not None:
+            if stage1_mode == "full-clean":
+                rgb_pad = np.where(s1_has_clean_pad[..., None], s1_clean_pad, rgb_pad)
+            else:
+                m_obj_dilated = _dilate_mask_2d(s1_obj_pad, radius=2)
+                blend = np.where(s1_has_clean_pad, m_obj_dilated, 0.0)[..., None]
+                rgb_pad = rgb_pad * (1.0 - blend) + s1_clean_pad * blend
 
         rgb_canvas = rgb_pad.transpose(2, 0, 1)
 
@@ -537,6 +660,15 @@ def _load_pil_rgb_256(path: Path) -> Image.Image:
         return alb_img
 
 
+def _mask_float_to_pil(mask_hw: np.ndarray) -> Image.Image:
+    clean = np.nan_to_num(mask_hw.astype(np.float32, copy=False), nan=0.0, posinf=1.0, neginf=0.0)
+    u8 = np.clip(clean * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
+    img = Image.fromarray(u8, mode="L")
+    if img.size != (TILE_SIZE, TILE_SIZE):
+        img = img.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.BILINEAR)
+    return img
+
+
 def _prepare_tile_input(
     tile: GuidePackTile,
     neighbor_lookup: dict[tuple[str, int, int], GuidePackTile],
@@ -544,13 +676,24 @@ def _prepare_tile_input(
     height_norm_yards: float,
     albedo_root: Path | None,
     has_stage2: bool,
-) -> tuple[np.ndarray, float, bool, float, np.ndarray, Image.Image | None]:
+    stage1_root: Path | None,
+    stage1_mode: str,
+) -> tuple[np.ndarray, float, bool, float, np.ndarray, Image.Image | None, bool, np.ndarray | None]:
     inp_13, z_ref, has_wdl = assemble_halo_13ch(
-        tile, neighbor_lookup, halo=halo, height_norm_yards=height_norm_yards
+        tile,
+        neighbor_lookup,
+        halo=halo,
+        height_norm_yards=height_norm_yards,
+        stage1_dir=stage1_root,
+        stage1_mode=stage1_mode,
     )
     center_dm = inp_13[12, halo : halo + TILE_SIZE, halo : halo + TILE_SIZE]
     donor_cov = float(np.mean(center_dm > 1e-4))
     center_rgb = _load_rgb_cached(str(tile.input_path))
+
+    s1_clean_path, s1_obj_path = _find_stage1_tile_files(stage1_root, tile)
+    used_stage1 = (s1_clean_path is not None) or (s1_obj_path is not None)
+    stage1_obj_mask = _load_mask_cached(str(s1_obj_path)) if s1_obj_path is not None else None
 
     preloaded_albedo: Image.Image | None = None
     reuse_path = _find_reusable_albedo(albedo_root, tile)
@@ -562,7 +705,16 @@ def _prepare_tile_input(
         else:
             preloaded_albedo = _rgb_float_to_pil(center_rgb)
 
-    return inp_13, z_ref, has_wdl, donor_cov, center_rgb, preloaded_albedo
+    return (
+        inp_13,
+        z_ref,
+        has_wdl,
+        donor_cov,
+        center_rgb,
+        preloaded_albedo,
+        used_stage1,
+        stage1_obj_mask,
+    )
 
 
 def _write_tile_outputs(
@@ -576,6 +728,8 @@ def _write_tile_outputs(
     donor_cov: float,
     halo: int,
     preview_limit: int,
+    used_stage1: bool = False,
+    stage1_obj_mask: np.ndarray | None = None,
 ) -> tuple[dict[str, Any], dict[str, float] | None]:
     tile_out = dest_root / tile.map_name / f"{tile.tile_x:02d}_{tile.tile_y:02d}"
     tile_out.mkdir(parents=True, exist_ok=True)
@@ -589,6 +743,8 @@ def _write_tile_outputs(
     _atomic_npy_save(inner_16.astype("<i2", copy=False), tile_out / "wdl_inner_16.npy")
     _atomic_png_save(albedo_img, tile_out / "a_albedo_pred.png")
     _atomic_png_save(_rgb_float_to_pil(center_rgb), tile_out / "i_input.png")
+    if stage1_obj_mask is not None:
+        _atomic_png_save(_mask_float_to_pil(stage1_obj_mask), tile_out / "m_obj_pred.png")
 
     atomic_json_save(
         {
@@ -600,6 +756,7 @@ def _write_tile_outputs(
             "has_wdl": has_wdl,
             "has_donor": donor_cov > 0.0,
             "donor_coverage": donor_cov,
+            "used_stage1": used_stage1,
             "source_input": str(tile.input_path),
         },
         tile_out / "meta.json",
@@ -630,6 +787,7 @@ def _write_tile_outputs(
         "has_wdl": has_wdl,
         "has_donor": donor_cov > 0.0,
         "donor_coverage": donor_cov,
+        "used_stage1": used_stage1,
         "metrics": tile_metrics,
     }
     return record, tile_metrics
@@ -647,6 +805,8 @@ def run_stage3c_inference(
     device: str = "auto",
     amp_mode: str = "auto",
     no_amp: bool = False,
+    stage1_dir: str | Path | None = None,
+    stage1_mode: str = "masked-inpaint",
     stage2_ckpt: str | Path | None = None,
     albedo_dir: str | Path | None = None,
     stitch: bool = False,
@@ -662,6 +822,10 @@ def run_stage3c_inference(
         raise ValueError(f"halo must be a multiple of 16 in [0, 128], got {halo}.")
     if batch_size < 1:
         raise ValueError(f"batch_size must be >= 1, got {batch_size}.")
+    if stage1_mode not in ("masked-inpaint", "full-clean"):
+        raise ValueError(
+            f"stage1_mode must be 'masked-inpaint' or 'full-clean', got {stage1_mode!r}."
+        )
     io_workers = max(1, int(io_workers))
 
     t_total_start = time.perf_counter()
@@ -671,6 +835,7 @@ def run_stage3c_inference(
     model, model_cfg, _ = _load_stage3c_model(Path(ckpt_path), exec_device)
     stage2_model = _load_optional_stage2(stage2_ckpt, exec_device)
     albedo_root = Path(albedo_dir) if albedo_dir is not None else None
+    stage1_root = Path(stage1_dir) if stage1_dir is not None else None
 
     if guide_pack_dir is not None:
         all_tiles = discover_guide_pack_tiles(guide_pack_dir, map_name_override=map_name)
@@ -691,7 +856,9 @@ def run_stage3c_inference(
     dest_root.mkdir(parents=True, exist_ok=True)
     print(
         f"[stage3c-infer] Tiles={total_tiles} | halo={halo}px | batch={batch_size} | "
-        f"io_workers={io_workers} | stitch={stitch} | device={exec_device} | amp={amp_dtype}",
+        f"io_workers={io_workers} | stitch={stitch} | "
+        f"stage1={stage1_mode if stage1_root is not None else 'off'} | "
+        f"device={exec_device} | amp={amp_dtype}",
         flush=True,
     )
 
@@ -700,6 +867,8 @@ def run_stage3c_inference(
     donor_coverages: list[float] = []
     albedo_images: list[Image.Image] = []
     rgb_cache_for_preview: list[np.ndarray] = []
+    used_stage1_flags: list[bool] = []
+    stage1_obj_masks: list[np.ndarray | None] = []
 
     batches = [selected[i : i + batch_size] for i in range(0, total_tiles, batch_size)]
     has_stage2 = stage2_model is not None
@@ -707,7 +876,20 @@ def run_stage3c_inference(
     def _submit_batch(
         pool: ThreadPoolExecutor,
         chunk: list[GuidePackTile],
-    ) -> list[Future[tuple[np.ndarray, float, bool, float, np.ndarray, Image.Image | None]]]:
+    ) -> list[
+        Future[
+            tuple[
+                np.ndarray,
+                float,
+                bool,
+                float,
+                np.ndarray,
+                Image.Image | None,
+                bool,
+                np.ndarray | None,
+            ]
+        ]
+    ]:
         return [
             pool.submit(
                 _prepare_tile_input,
@@ -717,6 +899,8 @@ def run_stage3c_inference(
                 model_cfg.height_norm_yards,
                 albedo_root,
                 has_stage2,
+                stage1_root,
+                stage1_mode,
             )
             for tile in chunk
         ]
@@ -765,14 +949,23 @@ def run_stage3c_inference(
                     alb_t = alb_t[:, :, halo : halo + TILE_SIZE, halo : halo + TILE_SIZE]
                 stage2_albedos = alb_t.cpu().numpy()
 
-            for local_idx, (_inp, z_ref, has_wdl, donor_cov, center_rgb, preloaded_alb) in enumerate(
-                prepared
-            ):
+            for local_idx, (
+                _inp,
+                z_ref,
+                has_wdl,
+                donor_cov,
+                center_rgb,
+                preloaded_alb,
+                used_s1,
+                s1_obj_mask,
+            ) in enumerate(prepared):
                 h_257 = (dense_t[local_idx, 0] + z_ref).astype(np.float32)
                 heights_257_list.append(h_257)
                 has_wdl_flags.append(has_wdl)
                 donor_coverages.append(donor_cov)
                 rgb_cache_for_preview.append(center_rgb)
+                used_stage1_flags.append(used_s1)
+                stage1_obj_masks.append(s1_obj_mask)
 
                 if preloaded_alb is not None:
                     albedo_images.append(preloaded_alb)
@@ -840,6 +1033,8 @@ def run_stage3c_inference(
                 donor_coverages[idx],
                 halo,
                 preview_limit,
+                used_stage1_flags[idx],
+                stage1_obj_masks[idx],
             ): idx
             for idx, tile in enumerate(selected)
         }
@@ -862,6 +1057,7 @@ def run_stage3c_inference(
 
     donor_tile_count = sum(1 for cov in donor_coverages if cov > 0.0)
     mean_donor_coverage = float(np.mean(donor_coverages)) if donor_coverages else 0.0
+    stage1_tiles_used = sum(1 for used in used_stage1_flags if used)
 
     agg: dict[str, float] = {}
     if gt_metrics_list:
@@ -875,6 +1071,9 @@ def run_stage3c_inference(
         "ckpt": str(ckpt_path),
         "guide_pack_dir": str(guide_pack_dir) if guide_pack_dir is not None else None,
         "minimap_dir": str(minimap_dir) if minimap_dir is not None else None,
+        "stage1_dir": str(stage1_dir) if stage1_dir is not None else None,
+        "stage1_mode": stage1_mode if stage1_dir is not None else None,
+        "stage1_tiles_used": stage1_tiles_used,
         "halo_px": halo,
         "stitched": bool(stitch),
         "seam_feathered": bool(stitch and seam_feather),
@@ -892,6 +1091,7 @@ def run_stage3c_inference(
         f"[stage3c-infer] Wrote {total_tiles} tile(s) "
         f"(donor_tiles={donor_tile_count}/{total_tiles}, "
         f"mean_donor_coverage={mean_donor_coverage:.1%}, "
+        f"stage1_tiles_used={stage1_tiles_used}/{total_tiles}, "
         f"total={total_elapsed:.1f}s) -> {summary_path}",
         flush=True,
     )
@@ -948,6 +1148,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--no-amp", action="store_true", help="Disable AMP on CUDA.")
     parser.add_argument(
+        "--stage1-dir",
+        type=str,
+        default=None,
+        help="Optional directory produced by minimap_lab_stage1_infer.py (i_clean_pred.png + m_obj_pred.png).",
+    )
+    parser.add_argument(
+        "--stage1-mode",
+        choices=("masked-inpaint", "full-clean"),
+        default="masked-inpaint",
+        help=(
+            "How to apply Stage 1 clean minimap RGB when --stage1-dir is set: "
+            "'masked-inpaint' (default, replaces only dilated object pixels) or 'full-clean'."
+        ),
+    )
+    parser.add_argument(
         "--stage2-ckpt",
         type=str,
         default=None,
@@ -995,6 +1210,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         device=args.device,
         amp_mode=args.amp,
         no_amp=args.no_amp,
+        stage1_dir=args.stage1_dir,
+        stage1_mode=args.stage1_mode,
         stage2_ckpt=args.stage2_ckpt,
         albedo_dir=args.albedo_dir,
         stitch=args.stitch,
