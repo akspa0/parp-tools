@@ -40,7 +40,9 @@ public sealed record MapBuilderOptions(
     bool TransferObjects = true,
     float DonorObjectMinScore = 0.85f,
     string? Pm4PlacementsPath = null,
-    float WdlTrust = 1.0f);
+    float WdlTrust = 1.0f,
+    bool TransferSurfaces = true,
+    float DonorSurfaceMinScore = 0.82f);
 
 public sealed record MapBuilderResult(
     string MapDirectory,
@@ -55,7 +57,8 @@ public sealed record MapBuilderResult(
     float MaxMccvSeamDiff = 0f,
     int CopiedPm4Overlays = 0,
     int CopiedWlOverlays = 0,
-    MapObjectTransferReport? ObjectTransfer = null);
+    MapObjectTransferReport? ObjectTransfer = null,
+    MapSurfaceTransferReport? SurfaceTransfer = null);
 
 /// <summary>
 /// Builds a playable/viewable LK v18 WoW loose map directory (<c>World/Maps/&lt;map&gt;</c>)
@@ -103,6 +106,8 @@ public static class MapBuilderCommand
             throw new ArgumentOutOfRangeException(nameof(options), $"DonorDetailStrength must be in [0, 1], got {options.DonorDetailStrength}.");
         if (!float.IsFinite(options.DonorObjectMinScore) || options.DonorObjectMinScore < 0f || options.DonorObjectMinScore > 1f)
             throw new ArgumentOutOfRangeException(nameof(options), $"DonorObjectMinScore must be in [0, 1], got {options.DonorObjectMinScore}.");
+        if (!float.IsFinite(options.DonorSurfaceMinScore) || options.DonorSurfaceMinScore < 0f || options.DonorSurfaceMinScore > 1f)
+            throw new ArgumentOutOfRangeException(nameof(options), $"DonorSurfaceMinScore must be in [0, 1], got {options.DonorSurfaceMinScore}.");
         if (!float.IsFinite(options.WdlTrust) || options.WdlTrust < 0f)
             throw new ArgumentOutOfRangeException(nameof(options), $"WdlTrust must be finite and >= 0, got {options.WdlTrust}.");
 
@@ -331,7 +336,8 @@ public static class MapBuilderCommand
         float mccvGain,
         IReadOnlyList<string> textureNames,
         IReadOnlyList<LkMclyEntry> chunkLayers,
-        TileObjectPlacements? objectPlacements = null)
+        TileObjectPlacements? objectPlacements = null,
+        TileSurfaceData? tileSurface = null)
     {
         List<int>[]? doodadRefsByChunk = null;
         List<int>[]? wmoRefsByChunk = null;
@@ -345,6 +351,8 @@ public static class MapBuilderCommand
                 objectPlacements.WorldModelPlacements);
         }
 
+        bool tileHasSurfaceTextures = tileSurface is { TextureNames.Count: > 0 };
+        IReadOnlyList<string> effectiveTextures = tileHasSurfaceTextures ? tileSurface!.TextureNames : textureNames;
         List<LkMcnkData> chunks = new(ChunksPerAxis * ChunksPerAxis);
         float[] absZ = new float[SamplesPerChunk];
         const float invUShortMax = 1f / 65535f;
@@ -366,9 +374,15 @@ public static class MapBuilderCommand
                         baseHeight = z;
                 }
 
+                int chunkIdx = (chunkY * ChunksPerAxis) + chunkX;
+                TileChunkSurface? cs = tileSurface?.Chunks[chunkIdx];
+                bool hasSurfTex = cs is { HasTextureData: true };
+                bool hasAuthenticMccv = cs?.AuthenticMccvColors is { Length: >= MccvByteCount };
+                bool encodePredictedMccv = !hasAuthenticMccv && !hasSurfTex && mccvDense257 is not null;
+
                 float[] relHeights = new float[SamplesPerChunk];
                 byte[] normals = new byte[McnrByteCount];
-                byte[]? mccv = mccvDense257 is not null ? new byte[MccvByteCount] : null;
+                byte[]? mccv = hasAuthenticMccv ? cs!.AuthenticMccvColors : (encodePredictedMccv ? new byte[MccvByteCount] : null);
 
                 for (int i = 0; i < SamplesPerChunk; i++)
                 {
@@ -388,7 +402,7 @@ public static class MapBuilderCommand
                     normals[nOff + 1] = unchecked((byte)nyByte);
                     normals[nOff + 2] = unchecked((byte)nzByte);
 
-                    if (mccv is not null && mccvDense257 is not null)
+                    if (encodePredictedMccv && mccv is not null && mccvDense257 is not null)
                     {
                         int rgbOff = ((sampleY * ExpectedHeightGridSize) + sampleX) * 3;
                         float r = mccvDense257[rgbOff + 0] * invUShortMax;
@@ -403,22 +417,28 @@ public static class MapBuilderCommand
                     }
                 }
 
-                int chunkIdx = (chunkY * ChunksPerAxis) + chunkX;
+                IReadOnlyList<LkMclyEntry> layers = hasSurfTex ? cs!.Layers : (tileHasSurfaceTextures ? [] : chunkLayers);
                 chunks.Add(new LkMcnkData
                 {
                     IndexX = chunkX,
                     IndexY = chunkY,
-                    Flags = 0,
-                    AreaId = 0,
-                    NLayers = chunkLayers.Count,
-                    HoleMask = 0,
+                    Flags = hasSurfTex ? (cs?.Flags ?? 0) : ((cs?.Flags ?? 0) & ~0x01),
+                    AreaId = cs?.AreaId ?? 0,
+                    NLayers = layers.Count,
+                    HoleMask = cs?.HoleMask ?? 0,
                     BaseHeight = baseHeight,
                     Heights = relHeights,
                     Normals = normals,
-                    Layers = chunkLayers,
+                    ShadowMap = hasSurfTex ? cs!.ShadowMap : null,
+                    AlphaMapData = hasSurfTex ? cs!.AlphaMapData : null,
+                    AlphaMapSize = hasSurfTex ? (cs!.AlphaMapData?.Length ?? 0) : 0,
+                    Layers = layers,
                     DoodadRefs = doodadRefsByChunk is not null ? doodadRefsByChunk[chunkIdx] : [],
                     WorldModelRefs = wmoRefsByChunk is not null ? wmoRefsByChunk[chunkIdx] : [],
+                    LiquidData = cs?.LiquidData,
                     MccvColors = mccv,
+                    MclvLighting = cs?.MclvLighting,
+                    McseData = cs?.McseData,
                     PosX = posX,
                     PosY = posY,
                     PosZ = baseHeight,
@@ -431,12 +451,14 @@ public static class MapBuilderCommand
             MapName = mapName,
             TileX = tileX,
             TileY = tileY,
-            TextureNames = textureNames,
+            TextureNames = effectiveTextures,
             ModelNames = objectPlacements?.ModelNames ?? (IReadOnlyList<string>)[],
             WorldModelNames = objectPlacements?.WorldModelNames ?? (IReadOnlyList<string>)[],
             ModelPlacements = objectPlacements?.ModelPlacements ?? (IReadOnlyList<LkMddfEntry>)[],
             WorldModelPlacements = objectPlacements?.WorldModelPlacements ?? (IReadOnlyList<LkModfEntry>)[],
             Chunks = chunks,
+            MhdrFlags = tileSurface?.MhdrFlags ?? 0u,
+            MfboFlightBounds = tileSurface?.MfboFlightBounds,
         };
     }
 
@@ -532,18 +554,15 @@ public static class MapBuilderCommand
         Dictionary<(int TileX, int TileY), TileObjectPlacements>? placementsByTile = null;
         MapObjectTransferReport? objectTransferReport = null;
         if (options.TransferObjects)
-        {
             (placementsByTile, objectTransferReport) = MapObjectTransferService.TransferAll(
-                mapName,
-                options.GuideMapDir,
-                fusion.Tiles,
-                options.DonorManifestPath,
-                options.DonorObjectMinScore,
-                options.Pm4PlacementsPath,
-                options.PreserveRealAdts,
-                logOut,
-                logErr);
-        }
+                mapName, options.GuideMapDir, fusion.Tiles, options.DonorManifestPath,
+                options.DonorObjectMinScore, options.Pm4PlacementsPath, options.PreserveRealAdts, logOut, logErr);
+
+        Dictionary<(int TileX, int TileY), TileSurfaceData>? surfacesByTile = null;
+        MapSurfaceTransferReport? surfaceTransferReport = null;
+        if (options.TransferSurfaces)
+            (surfacesByTile, surfaceTransferReport) = MapSurfaceTransferService.TransferAll(
+                mapName, options.GuideMapDir, fusion.Tiles, options.DonorManifestPath, options.DonorSurfaceMinScore, logOut, logErr);
 
         List<GuidedTileHeight> orderedFused = fusion.Tiles.Values
             .OrderBy(static t => t.TileY)
@@ -606,29 +625,19 @@ public static class MapBuilderCommand
                 bottomRightTile?.Height257);
 
             mccvByTile.Remove((tile.TileX, tile.TileY), out ushort[]? mccvDense257);
-            TileObjectPlacements? tileObjects = placementsByTile is not null &&
-                placementsByTile.TryGetValue((tile.TileX, tile.TileY), out TileObjectPlacements? obj)
-                ? obj
-                : null;
+            TileObjectPlacements? tileObjects = placementsByTile is not null && placementsByTile.TryGetValue((tile.TileX, tile.TileY), out TileObjectPlacements? obj) ? obj : null;
+            TileSurfaceData? tileSurface = surfacesByTile is not null && surfacesByTile.TryGetValue((tile.TileX, tile.TileY), out TileSurfaceData? surf) ? surf : null;
 
             LkAdtData adt = BuildLkAdt(
-                mapName,
-                tile.TileX,
-                tile.TileY,
-                h,
-                normals257,
-                mccvDense257,
-                options.MccvGain,
-                textureNames,
-                chunkLayers,
-                tileObjects);
+                mapName, tile.TileX, tile.TileY, h, normals257, mccvDense257,
+                options.MccvGain, textureNames, chunkLayers, tileObjects, tileSurface);
 
             string adtPath = Path.Combine(mapDir, $"{mapName}_{tile.TileX}_{tile.TileY}.adt");
             LkAdtWriter.Write(adtPath, adt, MapConversionTargetFormat.LkAdtV18);
 
             existingTiles.Add((tile.TileX, tile.TileY));
             tilesWritten++;
-            if (mccvDense257 is not null)
+            if (adt.Chunks.Any(static c => c.MccvColors is { Length: >= MccvByteCount }))
                 mccvTilesWritten++;
 
             if (options.BuildWdl)
@@ -668,10 +677,9 @@ public static class MapBuilderCommand
             $"Guided fusion: Tier 1 (Real ADT)={fusion.RealAdtCount}, Tier 1.5 (Donor ADT)={fusion.DonorAdtCount}, Tier 2 (WDL+Minimap)={fusion.WdlPlusMinimapCount}, Tier 2b (Guide-Only)={fusion.GuideOnlyCount}, Tier 3 (PM4+Minimap)={fusion.Pm4PlusMinimapCount}, Tier 4 (Minimap-Only)={fusion.MinimapOnlyCount} | wlFiles={fusion.WlFileCount} wlTiles={fusion.WlTileCount} wlGrounded={fusion.WlGroundedTileCount} | scale={fusion.AppliedHeightScale:F4} (n={fusion.CalibrationSampleCount}) | anchoredComp={fusion.AnchoredComponentTiles} isolated={fusion.IsolatedComponentTiles} | maxSeamErr={fusion.MaxPostStitchSeamError:F5} yd | seamKink={fusion.MedianTileSeamKink:F3} chunkCrease={fusion.MedianChunkCreaseRatio:F3} innerDev={fusion.MedianInnerDevRatio:F3} mccvSeam={maxMccvSeamDiff:F3} | wdlErr(n={fusion.WdlEvaluatedTileCount}): mae={fusion.WdlMeanAbsErrorYards:F2} p95={fusion.WdlP95AbsErrorYards:F2} max={fusion.WdlMaxAbsErrorYards:F2} yd");
 
         if (objectTransferReport is not null)
-        {
-            logOut.WriteLine(
-                $"Object transfer: tier1={objectTransferReport.Tier1AuthoredTiles}, tier2={objectTransferReport.Tier2DonorTiles}, tier3={objectTransferReport.Tier3Pm4Tiles}, mddf={objectTransferReport.TotalMddf}, modf={objectTransferReport.TotalModf}, skippedMirrored={objectTransferReport.SkippedMirroredDonors}");
-        }
+            logOut.WriteLine($"Object transfer: tier1={objectTransferReport.Tier1AuthoredTiles}, tier2={objectTransferReport.Tier2DonorTiles}, tier3={objectTransferReport.Tier3Pm4Tiles}, mddf={objectTransferReport.TotalMddf}, modf={objectTransferReport.TotalModf}, skippedMirrored={objectTransferReport.SkippedMirroredDonors}");
+        if (surfaceTransferReport is not null)
+            logOut.WriteLine($"Surface transfer: tier1Tex={surfaceTransferReport.Tier1TexturedTiles}, tier1Liq={surfaceTransferReport.Tier1LiquidTiles}, tier2Whole={surfaceTransferReport.Tier2WholeTiles}, tier2Patch={surfaceTransferReport.Tier2PatchTiles}, texChunks={surfaceTransferReport.TotalTexturedChunks}, liqChunks={surfaceTransferReport.TotalLiquidChunks}, skippedZeroTex={surfaceTransferReport.SkippedZeroTextureDonors}");
 
         string skippedSuffix = skipped > 0 ? $", skipped={skipped}" : string.Empty;
         string wdlDisplay = wdlPath ?? "none";
@@ -713,17 +721,19 @@ public static class MapBuilderCommand
                 wl_grounded_tile_count = fusion.WlGroundedTileCount,
                 copied_pm4_overlays = copiedPm4Overlays,
                 copied_wl_overlays = copiedWlOverlays,
-                object_transfer = objectTransferReport is null
-                    ? null
-                    : new
-                    {
-                        tier1_authored_tiles = objectTransferReport.Tier1AuthoredTiles,
-                        tier2_donor_tiles = objectTransferReport.Tier2DonorTiles,
-                        tier3_pm4_tiles = objectTransferReport.Tier3Pm4Tiles,
-                        total_mddf = objectTransferReport.TotalMddf,
-                        total_modf = objectTransferReport.TotalModf,
-                        skipped_mirrored_donors = objectTransferReport.SkippedMirroredDonors,
-                    },
+                object_transfer = objectTransferReport is null ? null : new
+                {
+                    tier1_authored_tiles = objectTransferReport.Tier1AuthoredTiles, tier2_donor_tiles = objectTransferReport.Tier2DonorTiles,
+                    tier3_pm4_tiles = objectTransferReport.Tier3Pm4Tiles, total_mddf = objectTransferReport.TotalMddf,
+                    total_modf = objectTransferReport.TotalModf, skipped_mirrored_donors = objectTransferReport.SkippedMirroredDonors,
+                },
+                surface_transfer = surfaceTransferReport is null ? null : new
+                {
+                    tier1_textured_tiles = surfaceTransferReport.Tier1TexturedTiles, tier1_liquid_tiles = surfaceTransferReport.Tier1LiquidTiles,
+                    tier2_whole_tiles = surfaceTransferReport.Tier2WholeTiles, tier2_patch_tiles = surfaceTransferReport.Tier2PatchTiles,
+                    total_textured_chunks = surfaceTransferReport.TotalTexturedChunks, total_liquid_chunks = surfaceTransferReport.TotalLiquidChunks,
+                    skipped_zero_texture_donors = surfaceTransferReport.SkippedZeroTextureDonors,
+                },
                 anchored_component_tiles = fusion.AnchoredComponentTiles,
                 isolated_component_tiles = fusion.IsolatedComponentTiles,
                 max_post_stitch_seam_error = fusion.MaxPostStitchSeamError,
@@ -751,6 +761,8 @@ public static class MapBuilderCommand
                     transfer_objects = options.TransferObjects,
                     donor_object_min_score = options.DonorObjectMinScore,
                     pm4_placements_path = options.Pm4PlacementsPath,
+                    transfer_surfaces = options.TransferSurfaces,
+                    donor_surface_min_score = options.DonorSurfaceMinScore,
                 },
             };
 
@@ -761,19 +773,11 @@ public static class MapBuilderCommand
         }
 
         return new MapBuilderResult(
-            MapDirectory: mapDir,
-            WdtPath: wdtPath,
-            WdlPath: wdlPath,
-            TilesWritten: tilesWritten,
-            MccvTilesWritten: mccvTilesWritten,
-            SkippedCount: skipped,
-            MinHeight: globalMinHeight,
-            MaxHeight: globalMaxHeight,
-            GuidedFusion: fusion,
-            MaxMccvSeamDiff: maxMccvSeamDiff,
-            CopiedPm4Overlays: copiedPm4Overlays,
-            CopiedWlOverlays: copiedWlOverlays,
-            ObjectTransfer: objectTransferReport);
+            MapDirectory: mapDir, WdtPath: wdtPath, WdlPath: wdlPath,
+            TilesWritten: tilesWritten, MccvTilesWritten: mccvTilesWritten, SkippedCount: skipped,
+            MinHeight: globalMinHeight, MaxHeight: globalMaxHeight, GuidedFusion: fusion,
+            MaxMccvSeamDiff: maxMccvSeamDiff, CopiedPm4Overlays: copiedPm4Overlays, CopiedWlOverlays: copiedWlOverlays,
+            ObjectTransfer: objectTransferReport, SurfaceTransfer: surfaceTransferReport);
     }
 
     private static (

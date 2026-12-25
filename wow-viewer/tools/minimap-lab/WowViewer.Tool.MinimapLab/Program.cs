@@ -480,6 +480,8 @@ public static class Program
         bool transferObjects = !HasFlag(args, "--no-transfer-objects");
         float donorObjectMinScore = ParseFloatOption(args, "--donor-object-min-score", 0.85f);
         string? pm4PlacementsPath = GetOption(args, "--pm4-placements");
+        bool transferSurfaces = !HasFlag(args, "--no-transfer-surfaces");
+        float donorSurfaceMinScore = ParseFloatOption(args, "--donor-surface-min-score", 0.82f);
 
         if (string.IsNullOrWhiteSpace(predDir) ||
             string.IsNullOrWhiteSpace(mapName) ||
@@ -517,7 +519,9 @@ public static class Program
             TransferObjects: transferObjects,
             DonorObjectMinScore: donorObjectMinScore,
             Pm4PlacementsPath: pm4PlacementsPath,
-            WdlTrust: wdlTrust);
+            WdlTrust: wdlTrust,
+            TransferSurfaces: transferSurfaces,
+            DonorSurfaceMinScore: donorSurfaceMinScore);
 
         MapBuilderCommand.Build(options);
         return 0;
@@ -866,6 +870,7 @@ public static class Program
         Console.WriteLine("            [--donor-manifest <manifest.json>] [--donor-min-score 0.82]");
         Console.WriteLine("            [--donor-detail-min-score 0.68] [--donor-detail-strength 0.75] [--no-copy-guide-overlays]");
         Console.WriteLine("            [--no-transfer-objects] [--donor-object-min-score 0.85] [--pm4-placements <manifest.json>]");
+        Console.WriteLine("            [--no-transfer-surfaces] [--donor-surface-min-score 0.82]");
         Console.WriteLine("      Build an LK v18 loose WoW map folder (<map>.wdt, <map>.wdl, <map>_<x>_<y>.adt) with seamless cross-tile MCCV.");
         Console.WriteLine("      When --guide-map-dir is set, runs unified continent-wide multigrid Screened Poisson fusion with Real ADT/WDL/WL*/PM4/Donor guides");
         Console.WriteLine("      and transfers authentic _obj0.adt, matched donor MDDF/MODF, and optional PM4-matched placements with per-chunk MCRF refs.");
