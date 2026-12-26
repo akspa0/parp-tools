@@ -1,6 +1,10 @@
 # Active Context — wow-viewer
 
-**Updated 2026-12-25.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release `v0.7.3` (prepared 2026-12-17, awaiting tag/push). Full pre-compression detail: [`archive/2026-12-17-pre-compression-active-context.md`](archive/2026-12-17-pre-compression-active-context.md).
+**Updated 2026-12-26.** Registry: [`specs/STATUS.md`](../specs/STATUS.md). Release `v0.7.3` (prepared 2026-12-17, awaiting tag/push). Full pre-compression detail: [`archive/2026-12-17-pre-compression-active-context.md`](archive/2026-12-17-pre-compression-active-context.md).
+
+- **Spec 325 read-only target-domain ceiling LANDED 2026-12-26 (`T001`–`T009`, `T011`–`T013`; `T010` gated off).** New `development_tile_loader.py` enumerator + `v325_development_minimap_ceiling.py` measurement over the development map's own 352 paired root ADTs (273 non-flat, 79 flat, 0 load failures; 216 with `_tex0` alpha, 165 with `_obj0`). Best light az 225° / el 45° on 55 calibration tiles; **held-out r = 0.3259** (`shadow_vs_shade_raw`, 218 held-out tiles) vs the `r ≥ 0.7` gate → **FAIL, no training**. Controls shuffled `−0.0090`, wrong-tile `+0.0091`. Verified: focused pytest **7/7**, `ruff` clean, `--counts-only` and full measurement exit 0. Development-map terrain remains the Museum base + the 1,337-tile Spec 317 rebuild; the 1,144 WDT-indexed slots without an original root ADT are not recoverable from the minimap. No datastore created. [Counts](../specs/325-development-map-terrain-lane/evidence/target-domain-counts-2026-12-18.md) · [Ceiling](../specs/325-development-map-terrain-lane/evidence/target-domain-ceiling-2026-12-18.md) · [Gate](../specs/325-development-map-terrain-lane/evidence/gate-decision-2026-12-18.md)
+
+- **Spec 328 Amendment A1 (`T017`–`T020`) LANDED 2026-12-26** via `grill-with-docs` (rounds 1–3, operator-approved). Pinned `channels` to the 10-bit `PhaseDataChannel` mask (`All = 1023`) with `invalid_channels`; made `DonorLockManifest.Validate()` the single entry-rule table with `DonorLockResolver` delegating and one `DonorLockValidationCodes` vocabulary; corrected contract precedence to `(layer_index, list order)` ascending; created [`GLOSSARY.md`](../GLOSSARY.md) and [`ADR 0001`](../docs/adr/0001-donor-lock-resolution.md). Verified: `Debug` build 0 errors; focused `DonorLock` core tests **16/16**; `MinimapLab.Tests` **199/199**. `MapBuilderCommand.cs` (1,997 lines) left untouched; headroom risk logged. Operator-owned proof unchanged. [Amendment](../specs/328-donor-area-locks/AMENDMENT-2026-12-26.md) · [Receipt](../specs/328-donor-area-locks/tasks.md)
 
 - **Spec 328 UI-Authored Donor-Area Locks (`T001`–`T016`) LANDED 2026-12-25.** `Export Locked Donors` in the Layers panel writes a deterministic v1 `DonorLockManifest` from locked Cartography placements; `MinimapLab build-map --donor-lock-manifest` resolves locks authoritatively over automatic surface/liquid/texture/MCCV/object transfer with deterministic conflict diagnostics. Donor liquid is gated against target fused `height257` (`2.6666667 yd` tolerance from Spec 327's buried-`WL*` ceiling) and donor textures carry donor MCCV atomically with a zero-dropout invariant. Verified: `Debug` build 0 errors; `MinimapLab.Tests` **140/140**; focused `WowViewer.Core.Tests` **13/13**; `Verify-UiReference.ps1` errors=0. **Next (operator-owned):** live viewer click-through of `Export Locked Donors`, bounded real-corpus `build-map` with an exported lock manifest, two-run tile SHA-256 comparison, and visual acceptance of locked areas. [Spec 328](../specs/328-donor-area-locks/spec.md) · [Receipt](../specs/328-donor-area-locks/evidence/implementation-receipt-2026-12-25.md). **Working tree note:** uncommitted 2026-12-24 Tier 1 `_obj0` WMO propagation + PM4 hull exclusion in `MapObjectTransferService.cs` / `Pm4ModelMatcherCommand.cs` / `MapBuilderCommand.cs` was preserved verbatim by Spec 328; do not discard it.
 
@@ -46,9 +50,12 @@ minimaps (development minimaps carry ~2× the shading signal of 0.5.3: raw 0.386
 high-pass 0.44 vs 0.21 at k=41). Development-map gaps: **G2** the target-domain paired set was
 never used; **G3** the alpha-decoupled shadow signal (Spec 264: 78–82 % of minimap luminance is
 MCAL albedo, not shading) was never fed to the model. Next bounded step: a read-only target-domain
-measurement on the 352 root ADTs + minimaps with the alpha-decoupled shadow signal; if held-out
-r ≥ 0.7, train a target-domain model on the 352 tiles; if not, the development map's terrain is
-the Museum base + the 1,337-tile rebuild. G1/G5 are reclassified as pre-alpha-lane gaps.
+measurement on the 352 root ADTs + minimaps with the alpha-decoupled shadow signal **completed
+2026-12-26 (Spec 325)**: held-out r = **0.3259** (`shadow_vs_shade_raw`, 218 held-out tiles;
+controls −0.0090 / +0.0091), below the r ≥ 0.7 gate → **no training**. The development map's
+terrain is the Museum base + the 1,337-tile rebuild; the 1,144 WDT-indexed slots without an
+original root ADT are not recoverable from the minimap. G1/G5 are reclassified as pre-alpha-lane
+gaps. [Gate decision](../specs/325-development-map-terrain-lane/evidence/gate-decision-2026-12-18.md)
 
 **Parked (do not extend):** the paste atlas lane, the whole-tile donor lane, the `42_52` staging.
 

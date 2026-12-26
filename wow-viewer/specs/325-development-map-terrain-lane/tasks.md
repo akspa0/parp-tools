@@ -24,19 +24,20 @@
 
 ## Phase 1: Setup
 
-- [ ] T001 Confirm the development corpus counts (352 root ADTs with minimaps, 333 `_tex0.adt`,
+- [x] T001 Confirm the development corpus counts (352 root ADTs with minimaps, 333 `_tex0.adt`,
   426 `_obj0.adt`, 2,132 minimaps) and record the baseline in
-  `specs/325-development-map-terrain-lane/evidence/baseline.md`
+  `specs/325-development-map-terrain-lane/evidence/baseline.md` (measured 2026-12-26: 352 paired
+  non-empty root ADTs, 333 `_tex0`, 426 `_obj0`, 2,252 loose minimap PNGs, 273 non-flat)
 
 ---
 
 ## Phase 2: Foundational
 
-- [ ] T002 Add a read-only development-tile enumerator (root ADT + minimap + optional `_tex0`
+- [x] T002 Add a read-only development-tile enumerator (root ADT + minimap + optional `_tex0`
   alpha + `_obj0` building mask) in
   `wow-viewer/data-harvester/src/harvester/v60/development_tile_loader.py`; no datastore, reads
   the loose files directly
-- [ ] T003 [P] Add focused tests for the enumerator in
+- [x] T003 [P] Add focused tests for the enumerator in
   `wow-viewer/data-harvester/tests/v60/test_development_tile_loader.py` (a synthetic tile with
   and without `_tex0.adt`)
 
@@ -52,9 +53,9 @@ from the loose files, no datastore.
 **Independent Test**: run the enumerator over the 352 root ADTs; report the counts and the
 non-flat subset.
 
-- [ ] T004 [US1] Implement the enumerator over the 352 root ADTs; report total, with-minimap,
+- [x] T004 [US1] Implement the enumerator over the 352 root ADTs; report total, with-minimap,
   with-alpha, non-flat, and the skipped reasons
-- [ ] T005 [US1] Write the counts receipt in
+- [x] T005 [US1] Write the counts receipt in
   `specs/325-development-map-terrain-lane/evidence/target-domain-counts-2026-12-18.md`
 
 ---
@@ -68,15 +69,15 @@ height, with controls.
 **Independent Test**: run the measurement; the receipt reports per-tile and aggregate
 correlations (raw and high-pass), the shuffled and wrong-tile controls, and the gate decision.
 
-- [ ] T006 [US2] Implement the measurement in
+- [x] T006 [US2] Implement the measurement in
   `wow-viewer/data-harvester/scripts/v325_development_minimap_ceiling.py`: load the tile, skip
   flat, compute the raw luma and the `MinimapShadowStripper` shadow signal, render the true
   hillshade over a light grid, correlate raw and high-pass (box k=9, replicate padding), add
   shuffled and wrong-tile controls
-- [ ] T007 [P] [US2] Add focused tests in
+- [x] T007 [P] [US2] Add focused tests in
   `wow-viewer/data-harvester/tests/v60/test_development_minimap_ceiling.py` (synthetic height +
   minimap; correlation of a perfect hillshade is 1.0; shuffled control is ~0)
-- [ ] T008 [US2] Run the measurement over the 352 root ADTs; write
+- [x] T008 [US2] Run the measurement over the 352 root ADTs; write
   `specs/325-development-map-terrain-lane/evidence/target-domain-ceiling-2026-12-18.md` with the
   per-tile and aggregate values, the controls, and the gate decision
 
@@ -92,13 +93,13 @@ fail and stop.
 **Independent Test**: apply the gate to the T008 receipt; if pass, train and evaluate on held-out
 development tiles; if fail, record the fail and run no training.
 
-- [ ] T009 [US3] Apply the gate to the T008 receipt; record pass/fail in
+- [x] T009 [US3] Apply the gate to the T008 receipt; record pass/fail in
   `specs/325-development-map-terrain-lane/evidence/gate-decision-2026-12-18.md`
 - [ ] T010 [US3] If pass: build the target-domain training set (352 tiles, 5-fold by tile hash)
   and train the model (shadow signal + optional WDL/normals → height) with the decomposed loss;
   evaluate held-out MAE (yards), shape MAE, gradient correlation, high-pass correlation; write
-  the receipt
-- [ ] T011 [US3] If fail: record that the development map's terrain is the Museum base + the
+  the receipt (not executed: gate failed)
+- [x] T011 [US3] If fail: record that the development map's terrain is the Museum base + the
   1,337-tile rebuild and the 1,144 tiles are not recoverable from the minimap; no training
 
 ---
@@ -110,10 +111,10 @@ development tiles; if fail, record the fail and run no training.
 **Independent Test**: run `extract-minimap-tiles` on a client root; confirm the minimap count
 from `md5translate.trs`; confirm no datastore is written.
 
-- [ ] T012 [US4] Confirm the existing `extract-minimap-tiles` path reads `md5translate.trs` /
+- [x] T012 [US4] Confirm the existing `extract-minimap-tiles` path reads `md5translate.trs` /
   `minimap.trs` and the BLP from the MPQ (3.0.1.8303 Northrend 736/736 verified 2026-12-18);
   record the command and count in the receipt
-- [ ] T013 [US4] Confirm no zarr/v60 store is created by the lane; record the data-path rule in
+- [x] T013 [US4] Confirm no zarr/v60 store is created by the lane; record the data-path rule in
   the receipt
 
 ---
@@ -122,6 +123,26 @@ from `md5translate.trs`; confirm no datastore is written.
 
 - T001 → T002 → T003 → T004 → T005 → T006 → T007 → T008 → T009 → T010/T011
 - T012/T013 are independent of the measurement.
+
+## §9.2 Receipt (2026-12-26)
+
+| Command | Exit | Real output |
+|---|---:|---|
+| `cd wow-viewer/data-harvester && uv run pytest tests/v60/test_development_tile_loader.py tests/v60/test_development_minimap_ceiling.py -q` | 0 | `7 passed in 3.21s` |
+| `cd wow-viewer/data-harvester && uv run pytest tests/v60 -q` | 0 | `335 passed, 1 skipped in 44.24s` |
+| `cd wow-viewer/data-harvester && uv run ruff check src/harvester/v60/development_tile_loader.py scripts/v325_development_minimap_ceiling.py tests/v60/test_development_tile_loader.py tests/v60/test_development_minimap_ceiling.py` | 0 | `All checks passed!` |
+| `cd wow-viewer/data-harvester && uv run python scripts/v325_development_minimap_ceiling.py --counts-only` | 0 | `root_adts=352 with_minimap=352 with_alpha=216 with_objects=165 minimap_png_count=2252 non_flat=273 flat=79 load_failed=0` |
+| `cd wow-viewer/data-harvester && uv run python -u scripts/v325_development_minimap_ceiling.py --progress --out-json ../output/tmp/v325-ceiling-2026-12-26.json` | 0 | `measured=273`, `held_out_tiles=218`, `best_light=(225,45)`, `held_out_r=0.32590886617838827`, `passed=false`, `decision=fail_no_training`, controls `−0.0090 / +0.0091` |
+
+| Criterion | Evidence | Result |
+|---|---|---|
+| SC-001 / FR-004 per-tile + aggregate correlations and controls | [ceiling receipt](evidence/target-domain-ceiling-2026-12-18.md); `output/tmp/v325-ceiling-2026-12-26.json` | PASS |
+| SC-002 / FR-005 gate decision | [gate receipt](evidence/gate-decision-2026-12-18.md): `0.3259 < 0.7`, `fail_no_training` | PASS |
+| SC-003 / FR-002 no datastore | loose `original_development` reads only; one JSON under `output/tmp/` | PASS |
+| SC-004 / T011 fail recorded, no training | [gate receipt](evidence/gate-decision-2026-12-18.md); T010 not executed | PASS |
+| US4 / FR-003 MPQ path | `ExtractMinimapTilesCommand.cs` + `Md5TranslateResolver.cs`; 736/736 2026-12-18 run | PASS |
+
+Proof boundary: read-only measurement + focused tests. No training, GPU job, live viewer, or real-client proof.
 
 ## Out of scope
 
