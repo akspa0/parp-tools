@@ -51,17 +51,17 @@ Best alternative checkpoint `stage2-real-v1/best.pt`: held-out r = **0.4804**; `
 The 2026-12-26 `fail_no_training` decision in [`gate-decision-2026-12-18.md`](gate-decision-2026-12-18.md) was measured with the wrong signal extractor (hand-crafted stripper, 0.3259). With the trained decomposer the held-out r is **0.4804** (median 0.5539, 26.6% of tiles ≥ 0.7), and synthetic controls prove the model can reach 0.89 when the forward law is matched. **The gate is reopened: target-domain fine-tuning of Stage 2 on the 352 development tiles is justified.** Training remains operator-owned (§9.2); exact command below.
 
 ```powershell
-# Operator-owned GPU job: fine-tune Stage 2 on development factor packs (i_real -> S_shade)
+# Operator-owned GPU job: fine-tune Stage 2 on the 292 development factor packs (i_real -> S_shade)
 cd I:\parp\parp-tools\wow-viewer\data-harvester
 uv run python scripts/minimap_lab_train.py `
-  --data-root <development-factor-export-dir> `
+  --data-root ..\output\minimap-lab\factors-development `
   --input-mode real --sun-mode real_matched `
   --init-from ..\output\minimap-lab\runs\stage2-real-v1\best.pt `
   --out ..\output\minimap-lab\runs\stage2-development-v1 `
   --epochs 60 --val-fraction 0.2 --device cuda
 ```
 
-Then re-run `uv run python scripts/v325_stage2_ceiling.py --checkpoint ..\output\minimap-lab\runs\stage2-development-v1\best.pt` to measure the held-out r against the 0.7 gate.
+`factors-development` was built by `scripts/v325_build_dev_factor_packs.py` from the loose C# guide packs (`dev-guide-packs/development`): 292 tiles with `i_real.png`, `n_mcnr.npy`, `h_mcvt.npy`, `a_albedo.png`, `s_shade.npy`, `meta.json`; `discover_tiles(..., 'real')` finds 292 / 292 curated. Then re-run `uv run python scripts/v325_stage2_ceiling.py --checkpoint ..\output\minimap-lab\runs\stage2-development-v1\best.pt` to measure the held-out r against the 0.7 gate.
 
 ## Commands and exit status
 
