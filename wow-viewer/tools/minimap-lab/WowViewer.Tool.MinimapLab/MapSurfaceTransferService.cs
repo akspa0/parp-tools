@@ -39,7 +39,9 @@ public sealed record MapSurfaceTransferReport(
     int Tier2PatchTiles,
     int TotalTexturedChunks,
     int TotalLiquidChunks,
-    int SkippedZeroTextureDonors);
+    int SkippedZeroTextureDonors,
+    int RejectedFloatingLiquidChunks = 0,
+    int TextureMccvDropouts = 0);
 
 /// <summary>
 /// Two-tier terrain surface transfer service (<c>MTEX</c>, <c>MCLY</c>, canonical Big-Alpha 64x64 <c>MCAL</c>,
@@ -58,6 +60,18 @@ public static class MapSurfaceTransferService
     public const int MaxTextureLayersPerChunk = 4;
     public const int MccvByteCount = 580;
 
+    /// <summary>
+    /// Maximum yards a Z-rebased donor liquid surface may sit above local target fused ground before
+    /// the liquid chunk is rejected as floating. Derived from the empirical buried-<c>WL*</c> ceiling in
+    /// <see cref="GuidedWaterwayPriorService.WdlBuriedPlaneCeilingYards"/> (<c>8/3 = 2.6666667 yd</c>):
+    /// Spec 327 measured that WDL-backed <c>WL*</c> planes more than <c>2.667 yd</c> above terrain are
+    /// buried under dry hillsides; the same half-band collar bounds plausible shoreline liquid over ground.
+    /// </summary>
+    public const float DonorLiquidGroundToleranceYards = GuidedWaterwayPriorService.WdlBuriedPlaneCeilingYards;
+
+    private const int MccvVertexCount = 145;
+    private const byte NeutralMccvChannel = 127;
+    private const byte OpaqueMccvAlpha = 255;
     private const int MaxTileCoord = 63;
     private const uint MclyUseAlphaFlag = 0x100u;
     private const uint MclyCompressedAlphaFlag = 0x200u;
@@ -75,7 +89,9 @@ public static class MapSurfaceTransferService
         string? donorManifestPath = null,
         float donorSurfaceMinScore = 0.82f,
         TextWriter? output = null,
-        TextWriter? error = null)
+        TextWriter? error = null,
+        bool transferTextures = true,
+        float alpha053MinScore = WholeTileDonorCopyPolicy.Alpha053WholeTileMinScore)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
         ArgumentNullException.ThrowIfNull(fusedTiles);
@@ -101,7 +117,7 @@ public static class MapSurfaceTransferService
                 tex0Paths.TryGetValue((tx, ty), out string? tex0Path);
                 if (rootPath is null && tex0Path is null) continue;
 
-                TileSurfaceData? surface = LoadTier1FromPaths(rootPath, tex0Path, trimmedMap, tx, ty, guideWdtBigAlpha, logErr);
+                TileSurfaceData? surface = LoadTier1FromPaths(rootPath, tex0Path, trimmedMap, tx, ty, guideWdtBigAlpha, logErr, transferTextures);
                 if (surface is null) continue;
 
                 surfacesByTile[(tx, ty)] = surface;
@@ -111,7 +127,7 @@ public static class MapSurfaceTransferService
         }
 
         // Tier 2: Matched Blizzard client donors (whole-tile + 4x4/2x2 chunk patches).
-        int tier2WholeTiles = 0, tier2PatchTiles = 0, skippedZeroTextureDonors = 0;
+        int tier2WholeTiles = 0, tier2PatchTiles = 0, skippedZeroTextureDonors = 0, rejectedFloatingLiquidChunks = 0;
         if (!string.IsNullOrWhiteSpace(donorManifestPath) && File.Exists(donorManifestPath))
         {
             DonorMatchManifest? manifest = null;
@@ -127,14 +143,16 @@ public static class MapSurfaceTransferService
             if (manifest is not null)
             {
                 TransferTier2DonorSurfaces(
-                    manifest, fusedTiles, surfacesByTile, donorSurfaceMinScore, logOut, logErr,
-                    out tier2WholeTiles, out tier2PatchTiles, out skippedZeroTextureDonors);
+                    manifest, fusedTiles, surfacesByTile, donorSurfaceMinScore, alpha053MinScore, logOut, logErr, transferTextures,
+                    out tier2WholeTiles, out tier2PatchTiles, out skippedZeroTextureDonors,
+                    out rejectedFloatingLiquidChunks);
             }
         }
 
-        int totalTexturedChunks = 0, totalLiquidChunks = 0;
+        int totalTexturedChunks = 0, totalLiquidChunks = 0, textureMccvDropouts = 0;
         foreach (TileSurfaceData surface in surfacesByTile.Values)
         {
+            textureMccvDropouts += CountTextureMccvDropouts(surface.TextureNames, surface.Chunks);
             for (int i = 0; i < surface.Chunks.Length; i++)
             {
                 TileChunkSurface? c = surface.Chunks[i];
@@ -146,7 +164,8 @@ public static class MapSurfaceTransferService
 
         return (surfacesByTile, new MapSurfaceTransferReport(
             tier1TexturedTiles, tier1LiquidTiles, tier2WholeTiles, tier2PatchTiles,
-            totalTexturedChunks, totalLiquidChunks, skippedZeroTextureDonors));
+            totalTexturedChunks, totalLiquidChunks, skippedZeroTextureDonors,
+            rejectedFloatingLiquidChunks, textureMccvDropouts));
     }
 
     public static TileSurfaceData? LoadTier1TileSurface(
@@ -166,7 +185,8 @@ public static class MapSurfaceTransferService
     }
 
     public static TileSurfaceData? BuildCanonicalTileSurface(
-        byte[]? rootBytes, byte[]? tex0Bytes, string mapName, int tileX, int tileY, bool wdtBigAlpha, string sourceTag)
+        byte[]? rootBytes, byte[]? tex0Bytes, string mapName, int tileX, int tileY, bool wdtBigAlpha, string sourceTag,
+        bool transferTextures = true)
     {
         bool hasRoot = rootBytes is { Length: > 0 };
         bool hasTex0 = tex0Bytes is { Length: > 0 };
@@ -208,9 +228,10 @@ public static class MapSurfaceTransferService
         }
 
         bool useSplitTextures = splitTexFile is { TextureNames.Count: > 0 };
-        List<string> textureNames = useSplitTextures
-            ? [.. splitTexFile!.TextureNames]
-            : (rootAdt is { TextureNames.Count: > 0 } ? [.. rootAdt.TextureNames] : []);
+        List<string> textureNames = !transferTextures ? []
+            : (useSplitTextures
+                ? [.. splitTexFile!.TextureNames]
+                : (rootAdt is { TextureNames.Count: > 0 } ? [.. rootAdt.TextureNames] : []));
 
         TileChunkSurface?[] chunks = new TileChunkSurface?[ChunksPerTile];
         bool anyChunkPopulated = false;
@@ -225,13 +246,13 @@ public static class MapSurfaceTransferService
             byte[]? alphaData = null, shadowMap = null;
             bool hasTextureData = false;
 
-            if (useSplitTextures && tc is { Layers.Count: > 0 })
+            if (transferTextures && useSplitTextures && tc is { Layers.Count: > 0 })
             {
                 (layers, alphaData) = RepackDecodedTextureChunkLayers(tc.Layers, textureNames.Count);
                 hasTextureData = layers.Count > 0;
                 shadowMap = NormalizeShadowMapTo512(tc.ShadowMap) ?? NormalizeShadowMapTo512(rc?.ShadowMap);
             }
-            else if (!useSplitTextures && rc is { Layers.Count: > 0 } && textureNames.Count > 0)
+            else if (transferTextures && !useSplitTextures && rc is { Layers.Count: > 0 } && textureNames.Count > 0)
             {
                 (layers, alphaData) = NormalizeChunkLayersToBigAlpha(
                     rc.Layers, rc.AlphaMapData, textureNames.Count,
@@ -245,17 +266,17 @@ public static class MapSurfaceTransferService
             }
 
             AdtLiquidChunk? liquid = rc?.LiquidData is { Layers.Count: > 0 } ? rc.LiquidData : null;
-            byte[]? authenticMccv = rc?.MccvColors is { Length: >= MccvByteCount } ? CloneBytes(rc.MccvColors, MccvByteCount) : null;
+            byte[]? mccv = ResolveChunkMccv(rc?.MccvColors, hasTextureData);
             byte[]? mclv = rc?.MclvLighting is { Length: >= MccvByteCount } ? CloneBytes(rc.MclvLighting, MccvByteCount) : null;
             byte[]? mcse = rc?.McseData is { Length: > 0 } ? (byte[])rc.McseData.Clone() : null;
             int areaId = rc?.AreaId ?? 0, holeMask = rc?.HoleMask ?? 0;
-            int flags = SanitizeMcnkFlags(rc?.Flags ?? 0, shadowMap is not null, alphaData is not null, authenticMccv is not null);
+            int flags = SanitizeMcnkFlags(rc?.Flags ?? 0, shadowMap is not null, alphaData is not null, mccv is not null);
 
             if (hasTextureData || liquid is not null || shadowMap is not null || areaId != 0 || holeMask != 0 ||
-                authenticMccv is not null || mclv is not null || mcse is not null || flags != 0)
+                mccv is not null || mclv is not null || mcse is not null || flags != 0)
             {
                 chunks[idx] = new TileChunkSurface(
-                    layers, alphaData, shadowMap, liquid, areaId, holeMask, flags, authenticMccv, mclv, mcse, hasTextureData);
+                    layers, alphaData, shadowMap, liquid, areaId, holeMask, flags, mccv, mclv, mcse, hasTextureData);
                 anyChunkPopulated = true;
             }
         }
@@ -402,12 +423,42 @@ public static class MapSurfaceTransferService
         DonorDihedralTransform transform,
         float[,] targetFusedHeight257,
         ref TileSurfaceData? targetSurface,
-        out bool skippedZeroTexture)
+        out bool skippedZeroTexture,
+        bool transferTextures = true)
+        => ApplyDonorTileSurface(
+            donorSurface, donorHeight257, donorChunkX, donorChunkY, targetChunkX, targetChunkY,
+            sizeChunks, transform, targetFusedHeight257, ref targetSurface, out skippedZeroTexture,
+            out _, out _, preferDonorVertexColors: false, transferTextures);
+
+    /// <summary>
+    /// Applies a donor surface patch with terrain-conforming liquid gating and atomic texture/MCCV pairing.
+    /// <paramref name="preferDonorVertexColors"/> is the hook for an explicit <c>VertexColors</c> lock override
+    /// (Slice C): when true, donor MCCV replaces authentic target MCCV alongside donor texture layers.
+    /// </summary>
+    public static bool ApplyDonorTileSurface(
+        TileSurfaceData donorSurface,
+        float[,]? donorHeight257,
+        int donorChunkX,
+        int donorChunkY,
+        int targetChunkX,
+        int targetChunkY,
+        int sizeChunks,
+        DonorDihedralTransform transform,
+        float[,] targetFusedHeight257,
+        ref TileSurfaceData? targetSurface,
+        out bool skippedZeroTexture,
+        out int rejectedFloatingLiquidChunks,
+        out int textureMccvDropouts,
+        bool preferDonorVertexColors = false,
+        bool transferTextures = true)
     {
         ArgumentNullException.ThrowIfNull(donorSurface);
         ArgumentNullException.ThrowIfNull(targetFusedHeight257);
 
-        if (donorSurface.TextureNames.Count == 0)
+        rejectedFloatingLiquidChunks = 0;
+        textureMccvDropouts = 0;
+
+        if (donorSurface.TextureNames.Count == 0 && transferTextures)
         {
             skippedZeroTexture = true;
             return false;
@@ -441,14 +492,27 @@ public static class MapSurfaceTransferService
                 if (srcChunk is null) continue;
 
                 TileChunkSurface? existing = targetChunks[dstIdx];
-                bool needTexture = existing?.HasTextureData != true && srcChunk.HasTextureData && srcChunk.Layers.Count > 0;
+                bool needTexture = transferTextures && existing?.HasTextureData != true && srcChunk.HasTextureData && srcChunk.Layers.Count > 0;
                 bool needLiquid = existing?.LiquidData is not { Layers.Count: > 0 } && srcChunk.LiquidData is { Layers.Count: > 0 };
-                if (!needTexture && !needLiquid) continue;
+                bool needMetadata = !transferTextures && existing is null;
+                if (!needTexture && !needLiquid && !needMetadata) continue;
 
                 IReadOnlyList<LkMclyEntry> outLayers = existing?.Layers ?? [];
                 byte[]? outAlpha = existing?.AlphaMapData, outShadow = existing?.ShadowMap;
+                byte[]? outMccv = existing?.AuthenticMccvColors;
                 int outAreaId = existing?.AreaId ?? 0, outHoleMask = existing?.HoleMask ?? 0, outFlags = existing?.Flags ?? 0;
                 bool outHasTexture = existing?.HasTextureData ?? false;
+
+                if (needMetadata)
+                {
+                    outAreaId = srcChunk.AreaId;
+                    outHoleMask = 0; // Donor holes never punch holes in the target surface.
+                    outMccv = srcChunk.AuthenticMccvColors is { Length: >= MccvByteCount }
+                        ? TransformMccv145(srcChunk.AuthenticMccvColors, transform) : null;
+                    outFlags = SanitizeMcnkFlags(srcChunk.Flags, outShadow is not null, outAlpha is not null, outMccv is not null);
+                    if (outAreaId == 0 && outHoleMask == 0 && outMccv is null && !needLiquid) continue;
+                    anyApplied = true;
+                }
 
                 if (needTexture)
                 {
@@ -462,17 +526,24 @@ public static class MapSurfaceTransferService
                         if (outShadow is null && srcChunk.ShadowMap is { Length: >= ShadowMapPackedBytes })
                             outShadow = TransformShadowMap512(srcChunk.ShadowMap, transform);
 
+                        // Atomic texture + MCCV: donor vertex colors travel with donor layers unless
+                        // authentic target MCCV exists (or an explicit VertexColors lock override wins).
+                        byte[]? authenticMccv = existing?.AuthenticMccvColors is { Length: >= MccvByteCount }
+                            ? CloneBytes(existing.AuthenticMccvColors, MccvByteCount) : null;
+                        byte[]? donorMccv = srcChunk.AuthenticMccvColors is { Length: >= MccvByteCount }
+                            ? TransformMccv145(srcChunk.AuthenticMccvColors, transform) : null;
+                        outMccv = (!preferDonorVertexColors && authenticMccv is not null)
+                            ? authenticMccv
+                            : (donorMccv ?? CreateNeutralMccvFallback());
+
                         if (existing is null)
                         {
                             outAreaId = srcChunk.AreaId;
-                            outHoleMask = TransformHoleMask16(srcChunk.HoleMask, transform);
-                            outFlags = SanitizeMcnkFlags(srcChunk.Flags, outShadow is not null, outAlpha is not null, false);
+                            outHoleMask = 0; // Donor holes never punch holes in the target surface.
                         }
-                        else
-                        {
-                            outFlags = SanitizeMcnkFlags(
-                                existing.Flags, outShadow is not null, outAlpha is not null, existing.AuthenticMccvColors is { Length: >= MccvByteCount });
-                        }
+                        outFlags = SanitizeMcnkFlags(
+                            existing is null ? srcChunk.Flags : existing.Flags,
+                            outShadow is not null, outAlpha is not null, outMccv is not null);
                         anyApplied = true;
                     }
                 }
@@ -481,15 +552,40 @@ public static class MapSurfaceTransferService
                 if (needLiquid)
                 {
                     float dz = ComputeChunkCenterHeightDelta(targetFusedHeight257, dstCx, dstCy, donorHeight257, srcCx, srcCy);
-                    outLiquid = TransformLiquidChunk(srcChunk.LiquidData!, dstIdx, transform, dz);
-                    anyApplied = true;
+                    AdtLiquidChunk rebased = TransformLiquidChunk(srcChunk.LiquidData!, dstIdx, transform, dz);
+                    bool conforming = rebased.Layers.Count > 0 && rebased.Layers.All(
+                        l => IsLiquidLayerTerrainConforming(l, targetFusedHeight257, dstCx, dstCy));
+                    if (conforming)
+                    {
+                        outLiquid = rebased;
+                        anyApplied = true;
+                    }
+                    else
+                    {
+                        rejectedFloatingLiquidChunks++;
+                    }
                 }
 
                 targetChunks[dstIdx] = new TileChunkSurface(
                     outLayers, outAlpha, outShadow, outLiquid, outAreaId, outHoleMask, outFlags,
-                    existing?.AuthenticMccvColors, existing?.MclvLighting, existing?.McseData, outHasTexture);
+                    outMccv, existing?.MclvLighting, existing?.McseData, outHasTexture);
             }
         }
+
+        // Post-transfer per-chunk invariant: no textured chunk may silently lose its MCCV payload.
+        for (int i = 0; i < targetChunks.Length; i++)
+        {
+            TileChunkSurface? c = targetChunks[i];
+            if (c is null || !c.HasTextureData || c.AuthenticMccvColors is { Length: >= MccvByteCount }) continue;
+            targetChunks[i] = c with
+            {
+                AuthenticMccvColors = CreateNeutralMccvFallback(),
+                Flags = SanitizeMcnkFlags(c.Flags, c.ShadowMap is not null, c.AlphaMapData is not null, hasAuthenticMccv: true),
+            };
+            anyApplied = true;
+        }
+
+        textureMccvDropouts = CountTextureMccvDropouts(targetTextures, targetChunks);
 
         if (anyApplied)
         {
@@ -504,57 +600,134 @@ public static class MapSurfaceTransferService
         return anyApplied;
     }
 
+    /// <summary>
+    /// Builds a verbatim whole-tile donor surface: donor <c>MTEX</c> table and all 256 chunks transformed
+    /// by the D4 pullback, with <c>HoleMask = 0</c> on every chunk and no Tier 1 merge.
+    /// Liquid is admitted only when terrain-conforming against the target fused height257.
+    /// </summary>
+    public static TileSurfaceData ApplyVerbatimWholeTileSurface(
+        TileSurfaceData donorSurface,
+        float[,]? donorHeight257,
+        DonorDihedralTransform transform,
+        float[,] targetFusedHeight257)
+        => ApplyVerbatimWholeTileSurface(donorSurface, donorHeight257, transform, targetFusedHeight257, out _);
+
+    /// <summary>
+    /// Builds a verbatim whole-tile donor surface and reports the number of floating liquid chunks
+    /// rejected by <see cref="IsLiquidLayerTerrainConforming"/>.
+    /// </summary>
+    public static TileSurfaceData ApplyVerbatimWholeTileSurface(
+        TileSurfaceData donorSurface,
+        float[,]? donorHeight257,
+        DonorDihedralTransform transform,
+        float[,] targetFusedHeight257,
+        out int rejectedFloatingLiquidChunks)
+    {
+        ArgumentNullException.ThrowIfNull(donorSurface);
+        ArgumentNullException.ThrowIfNull(targetFusedHeight257);
+        rejectedFloatingLiquidChunks = 0;
+
+        List<string> targetTextures = [.. donorSurface.TextureNames];
+        Dictionary<string, uint> texLookup = BuildTextureLookup(targetTextures);
+        TileChunkSurface?[] targetChunks = new TileChunkSurface?[ChunksPerTile];
+
+        for (int dstCy = 0; dstCy < ChunksPerAxis; dstCy++)
+        {
+            for (int dstCx = 0; dstCx < ChunksPerAxis; dstCx++)
+            {
+                (int srcCx, int srcCy) = TransformDiscretePoint(dstCx, dstCy, transform, ChunksPerAxis - 1);
+                TileChunkSurface? srcChunk = donorSurface.Chunks[(srcCy * ChunksPerAxis) + srcCx];
+                if (srcChunk is null) continue;
+
+                int dstIdx = (dstCy * ChunksPerAxis) + dstCx;
+                (IReadOnlyList<LkMclyEntry> layers, byte[]? alpha) = RemapAndTransformChunkLayers(
+                    srcChunk, donorSurface.TextureNames, targetTextures, texLookup, transform);
+                bool hasTextureData = layers.Count > 0;
+                byte[]? shadow = srcChunk.ShadowMap is { Length: >= ShadowMapPackedBytes }
+                    ? TransformShadowMap512(srcChunk.ShadowMap, transform) : null;
+                byte[]? mccv = srcChunk.AuthenticMccvColors is { Length: >= MccvByteCount }
+                    ? TransformMccv145(srcChunk.AuthenticMccvColors, transform)
+                    : (hasTextureData ? CreateNeutralMccvFallback() : null);
+                byte[]? mclv = srcChunk.MclvLighting is { Length: >= MccvByteCount }
+                    ? CloneBytes(srcChunk.MclvLighting, MccvByteCount) : null;
+                byte[]? mcse = srcChunk.McseData is { Length: > 0 } ? (byte[])srcChunk.McseData.Clone() : null;
+
+                AdtLiquidChunk? liquid = null;
+                if (srcChunk.LiquidData is { Layers.Count: > 0 })
+                {
+                    float dz = ComputeChunkCenterHeightDelta(targetFusedHeight257, dstCx, dstCy, donorHeight257, srcCx, srcCy);
+                    AdtLiquidChunk rebased = TransformLiquidChunk(srcChunk.LiquidData, dstIdx, transform, dz);
+                    bool conforming = rebased.Layers.Count > 0 && rebased.Layers.All(
+                        l => IsLiquidLayerTerrainConforming(l, targetFusedHeight257, dstCx, dstCy));
+                    if (conforming)
+                        liquid = rebased;
+                    else
+                        rejectedFloatingLiquidChunks++;
+                }
+
+                int flags = SanitizeMcnkFlags(srcChunk.Flags, shadow is not null, alpha is not null, mccv is not null);
+                targetChunks[dstIdx] = new TileChunkSurface(
+                    layers, alpha, shadow, liquid, srcChunk.AreaId, HoleMask: 0, flags,
+                    mccv, mclv, mcse, hasTextureData);
+            }
+        }
+
+        // Post-transfer per-chunk invariant: no textured chunk may silently lose its MCCV payload.
+        for (int i = 0; i < targetChunks.Length; i++)
+        {
+            TileChunkSurface? c = targetChunks[i];
+            if (c is null || !c.HasTextureData || c.AuthenticMccvColors is { Length: >= MccvByteCount }) continue;
+            targetChunks[i] = c with
+            {
+                AuthenticMccvColors = CreateNeutralMccvFallback(),
+                Flags = SanitizeMcnkFlags(c.Flags, c.ShadowMap is not null, c.AlphaMapData is not null, hasAuthenticMccv: true),
+            };
+        }
+
+        return new TileSurfaceData(
+            targetTextures, targetChunks, donorSurface.MfboFlightBounds, donorSurface.MhdrFlags, "Tier2_DonorWholeVerbatim");
+    }
+
     private static void TransferTier2DonorSurfaces(
         DonorMatchManifest manifest,
         IReadOnlyDictionary<(int TileX, int TileY), GuidedTileHeight> fusedTiles,
         Dictionary<(int TileX, int TileY), TileSurfaceData> surfacesByTile,
         float donorSurfaceMinScore,
+        float alpha053MinScore,
         TextWriter logOut,
         TextWriter logErr,
+        bool transferTextures,
         out int tier2WholeTiles,
         out int tier2PatchTiles,
-        out int skippedZeroTextureDonors)
+        out int skippedZeroTextureDonors,
+        out int rejectedFloatingLiquidChunks)
     {
-        tier2WholeTiles = tier2PatchTiles = skippedZeroTextureDonors = 0;
+        tier2WholeTiles = tier2PatchTiles = skippedZeroTextureDonors = rejectedFloatingLiquidChunks = 0;
         List<Tier2SurfaceItem> items = [];
 
         foreach (TargetDonorMatchRow row in manifest.Tiles)
         {
             (int TileX, int TileY) coord = (row.TileX, row.TileY);
             if (!fusedTiles.ContainsKey(coord)) continue;
-            if (surfacesByTile.TryGetValue(coord, out TileSurfaceData? existingSurface) && AreAllChunksTextured(existingSurface))
+
+            DonorCandidateMatch? best = WholeTileDonorCopyPolicy.SelectWholeTileBest(row, donorSurfaceMinScore, alpha053MinScore);
+            if (best is null) continue;
+            bool isVerbatimCopy = WholeTileDonorCopyPolicy.IsVerbatimCopy(best);
+            if (!isVerbatimCopy && transferTextures &&
+                surfacesByTile.TryGetValue(coord, out TileSurfaceData? existingSurface) && AreAllChunksTextured(existingSurface))
                 continue;
 
-            if (row.Best is not null && row.Best.CombinedScore >= donorSurfaceMinScore)
-            {
-                if (!DonorHeight257Sampler.TryParseTransform(row.Best.Transform, out DonorDihedralTransform transform))
-                    transform = DonorDihedralTransform.Identity;
-                items.Add(new Tier2SurfaceItem(
-                    row.TileX, row.TileY, 0, 0, ChunksPerAxis, row.Best.ClientRoot,
-                    row.Best.DonorMap, row.Best.DonorFormat, row.Best.DonorTileX, row.Best.DonorTileY,
-                    0, 0, transform, row.Best.CombinedScore, IsWholeTile: true));
-                continue;
-            }
-
-            if (row.ChunkPatches is not { Count: > 0 }) continue;
-            foreach (TargetChunkPatchMatchRow patch in row.ChunkPatches
-                .Where(p => p.Best is not null && p.Best.CombinedScore >= donorSurfaceMinScore && p.SizeChunks is > 0 and <= ChunksPerAxis)
-                .OrderByDescending(static p => p.Best!.CombinedScore)
-                .ThenByDescending(static p => p.SizeChunks))
-            {
-                DonorChunkCandidateMatch best = patch.Best!;
-                if (!DonorHeight257Sampler.TryParseTransform(best.Transform, out DonorDihedralTransform transform))
-                    transform = DonorDihedralTransform.Identity;
-                items.Add(new Tier2SurfaceItem(
-                    row.TileX, row.TileY, patch.TargetChunkX, patch.TargetChunkY, patch.SizeChunks, best.ClientRoot,
-                    best.DonorMap, best.DonorFormat, best.DonorTileX, best.DonorTileY,
-                    best.DonorChunkX, best.DonorChunkY, transform, best.CombinedScore, IsWholeTile: false));
-            }
+            if (!DonorHeight257Sampler.TryParseTransform(best.Transform, out DonorDihedralTransform transform))
+                transform = DonorDihedralTransform.Identity;
+            items.Add(new Tier2SurfaceItem(
+                row.TileX, row.TileY, 0, 0, ChunksPerAxis, best.ClientRoot,
+                best.DonorMap, best.DonorFormat, best.DonorTileX, best.DonorTileY,
+                0, 0, transform, best.CombinedScore, IsWholeTile: true, IsVerbatimCopy: isVerbatimCopy));
         }
 
         if (items.Count == 0) return;
 
-        HashSet<(int TileX, int TileY)> wholeModified = [], patchModified = [];
+        HashSet<(int TileX, int TileY)> wholeModified = [];
         foreach (IGrouping<string, Tier2SurfaceItem> group in items
             .GroupBy(static i => i.ClientRoot, StringComparer.OrdinalIgnoreCase)
             .OrderBy(static g => g.Key, StringComparer.OrdinalIgnoreCase))
@@ -578,42 +751,52 @@ public static class MapSurfaceTransferService
                 var cacheKey = (item.DonorMap.ToLowerInvariant(), item.DonorFormat.ToLowerInvariant(), item.DonorTileX, item.DonorTileY);
                 if (!donorCache.TryGetValue(cacheKey, out CachedDonorTile? cached))
                 {
-                    cached = LoadDonorTileFromSession(session, alphaWdtCache, wdtBigAlphaCache, item.DonorMap, item.DonorFormat, item.DonorTileX, item.DonorTileY, logErr);
+                    cached = LoadDonorTileFromSession(session, alphaWdtCache, wdtBigAlphaCache, item.DonorMap, item.DonorFormat, item.DonorTileX, item.DonorTileY, logErr, transferTextures);
                     donorCache[cacheKey] = cached;
                 }
 
-                if (cached.IsZeroTexture) { skippedZeroTextureDonors++; continue; }
+                if (cached.IsZeroTexture && transferTextures) { skippedZeroTextureDonors++; continue; }
                 if (cached.Surface is null) continue;
 
                 (int TileX, int TileY) targetKey = (item.TargetTileX, item.TargetTileY);
                 surfacesByTile.TryGetValue(targetKey, out TileSurfaceData? targetSurface);
 
+                if (item.IsVerbatimCopy)
+                {
+                    targetSurface = ApplyVerbatimWholeTileSurface(
+                        cached.Surface, cached.Height257, item.Transform, fusedTiles[targetKey].Height257,
+                        out int verbatimRejectedLiquid);
+                    rejectedFloatingLiquidChunks += verbatimRejectedLiquid;
+                    surfacesByTile[targetKey] = targetSurface;
+                    wholeModified.Add(targetKey);
+                    continue;
+                }
+
                 bool applied = ApplyDonorTileSurface(
                     cached.Surface, cached.Height257, item.DonorChunkX, item.DonorChunkY,
                     item.TargetChunkX, item.TargetChunkY, item.SizeChunks, item.Transform,
-                    fusedTiles[targetKey].Height257, ref targetSurface, out bool skippedZero);
+                    fusedTiles[targetKey].Height257, ref targetSurface, out bool skippedZero,
+                    out int chunkRejectedLiquid, out _, transferTextures: transferTextures);
+                rejectedFloatingLiquidChunks += chunkRejectedLiquid;
 
                 if (skippedZero) { skippedZeroTextureDonors++; continue; }
                 if (applied && targetSurface is not null)
                 {
                     surfacesByTile[targetKey] = targetSurface;
                     if (item.IsWholeTile) wholeModified.Add(targetKey);
-                    else patchModified.Add(targetKey);
                 }
             }
         }
 
-        patchModified.ExceptWith(wholeModified);
         tier2WholeTiles = wholeModified.Count;
-        tier2PatchTiles = patchModified.Count;
-        logOut.WriteLine($"Tier 2 donor surface transfer: wholeTiles={tier2WholeTiles}, patchTiles={tier2PatchTiles}, skippedZeroTexture={skippedZeroTextureDonors}.");
+        logOut.WriteLine($"Tier 2 donor surface transfer: wholeTiles={tier2WholeTiles}, patchTiles=0, skippedZeroTexture={skippedZeroTextureDonors}, rejectedFloatingLiquidChunks={rejectedFloatingLiquidChunks}.");
     }
 
     private static CachedDonorTile LoadDonorTileFromSession(
         ViewerClientSession session,
         Dictionary<string, byte[]?> alphaWdtCache,
         Dictionary<string, bool> wdtBigAlphaCache,
-        string mapName, string format, int tileX, int tileY, TextWriter logErr)
+        string mapName, string format, int tileX, int tileY, TextWriter logErr, bool transferTextures)
     {
         bool isAlpha = string.Equals(format?.Trim(), nameof(ClientMapFormat.Alpha053), StringComparison.OrdinalIgnoreCase)
             || string.Equals(format?.Trim(), "alpha", StringComparison.OrdinalIgnoreCase);
@@ -631,9 +814,9 @@ public static class MapSurfaceTransferService
                     return CachedDonorTile.Empty;
 
                 LkAdtData converted = AlphaToLkConverter.ConvertTile(alphaTile, tileX, tileY);
-                if (converted.TextureNames.Count == 0) return CachedDonorTile.ZeroTexture;
+                if (transferTextures && converted.TextureNames.Count == 0) return CachedDonorTile.ZeroTexture;
 
-                TileSurfaceData surface = NormalizeLkAdtToCanonicalSurface(converted, wdtBigAlpha: true, "Tier2_Alpha053");
+                TileSurfaceData surface = NormalizeLkAdtToCanonicalSurface(converted, wdtBigAlpha: true, "Tier2_Alpha053", transferTextures);
                 float[,]? height257 = DonorClientIndex.LoadDonorHeight257(session, mapName, format ?? "Alpha053", tileX, tileY, DonorDihedralTransform.Identity);
                 return new CachedDonorTile(surface, height257, IsZeroTexture: false);
             }
@@ -658,8 +841,8 @@ public static class MapSurfaceTransferService
 
         try
         {
-            TileSurfaceData? surface = BuildCanonicalTileSurface(rootBytes, tex0Bytes, mapName, tileX, tileY, wdtBigAlpha, "Tier2_StandardLK");
-            if (surface is null || surface.TextureNames.Count == 0) return CachedDonorTile.ZeroTexture;
+            TileSurfaceData? surface = BuildCanonicalTileSurface(rootBytes, tex0Bytes, mapName, tileX, tileY, wdtBigAlpha, "Tier2_StandardLK", transferTextures);
+            if (surface is null || (transferTextures && surface.TextureNames.Count == 0)) return CachedDonorTile.ZeroTexture;
 
             float[,]? height257 = DonorClientIndex.LoadDonorHeight257(session, mapName, format ?? "StandardLK", tileX, tileY, DonorDihedralTransform.Identity);
             return new CachedDonorTile(surface, height257, IsZeroTexture: false);
@@ -671,9 +854,9 @@ public static class MapSurfaceTransferService
         }
     }
 
-    private static TileSurfaceData NormalizeLkAdtToCanonicalSurface(LkAdtData adt, bool wdtBigAlpha, string sourceTag)
+    private static TileSurfaceData NormalizeLkAdtToCanonicalSurface(LkAdtData adt, bool wdtBigAlpha, string sourceTag, bool transferTextures = true)
     {
-        List<string> textureNames = [.. adt.TextureNames];
+        List<string> textureNames = transferTextures ? [.. adt.TextureNames] : [];
         TileChunkSurface?[] chunks = new TileChunkSurface?[ChunksPerTile];
 
         foreach (LkMcnkData chunk in adt.Chunks)
@@ -681,26 +864,29 @@ public static class MapSurfaceTransferService
             if ((uint)chunk.IndexX >= ChunksPerAxis || (uint)chunk.IndexY >= ChunksPerAxis) continue;
 
             int idx = (chunk.IndexY * ChunksPerAxis) + chunk.IndexX;
-            (IReadOnlyList<LkMclyEntry> layers, byte[]? alphaData) = NormalizeChunkLayersToBigAlpha(
-                chunk.Layers, chunk.AlphaMapData, textureNames.Count,
-                InferChunkBigAlpha(chunk, wdtBigAlpha), wdtBigAlpha || (chunk.Flags & McnkFlagDoNotFixAlpha) != 0, AdtMcalDecodeProfile.LichKingStrict);
+            (IReadOnlyList<LkMclyEntry> layers, byte[]? alphaData) = transferTextures
+                ? NormalizeChunkLayersToBigAlpha(
+                    chunk.Layers, chunk.AlphaMapData, textureNames.Count,
+                    InferChunkBigAlpha(chunk, wdtBigAlpha), wdtBigAlpha || (chunk.Flags & McnkFlagDoNotFixAlpha) != 0, AdtMcalDecodeProfile.LichKingStrict)
+                : ([], null);
 
             byte[]? shadowMap = NormalizeShadowMapTo512(chunk.ShadowMap);
             AdtLiquidChunk? liquid = chunk.LiquidData is { Layers.Count: > 0 } ? chunk.LiquidData : null;
-            byte[]? authenticMccv = chunk.MccvColors is { Length: >= MccvByteCount } ? CloneBytes(chunk.MccvColors, MccvByteCount) : null;
+            byte[]? mccv = ResolveChunkMccv(chunk.MccvColors, layers.Count > 0);
             byte[]? mclv = chunk.MclvLighting is { Length: >= MccvByteCount } ? CloneBytes(chunk.MclvLighting, MccvByteCount) : null;
             byte[]? mcse = chunk.McseData is { Length: > 0 } ? (byte[])chunk.McseData.Clone() : null;
-            int flags = SanitizeMcnkFlags(chunk.Flags, shadowMap is not null, alphaData is not null, authenticMccv is not null);
+            int flags = SanitizeMcnkFlags(chunk.Flags, shadowMap is not null, alphaData is not null, mccv is not null);
 
             chunks[idx] = new TileChunkSurface(
-                layers, alphaData, shadowMap, liquid, chunk.AreaId, chunk.HoleMask, flags, authenticMccv, mclv, mcse, layers.Count > 0);
+                layers, alphaData, shadowMap, liquid, chunk.AreaId, chunk.HoleMask, flags, mccv, mclv, mcse, layers.Count > 0);
         }
 
         return new TileSurfaceData(textureNames, chunks, adt.MfboFlightBounds, adt.MhdrFlags, sourceTag);
     }
 
     private static TileSurfaceData? LoadTier1FromPaths(
-        string? rootPath, string? tex0Path, string mapName, int tileX, int tileY, bool guideWdtBigAlpha, TextWriter logErr)
+        string? rootPath, string? tex0Path, string mapName, int tileX, int tileY, bool guideWdtBigAlpha, TextWriter logErr,
+        bool transferTextures = true)
     {
         byte[]? rootBytes = TryReadNonEmptyFile(rootPath, "Tier 1 root ADT", logErr);
         byte[]? tex0Bytes = TryReadNonEmptyFile(tex0Path, "Tier 1 _tex0 ADT", logErr);
@@ -711,7 +897,7 @@ public static class MapSurfaceTransferService
             : "Tier1_GuideRoot";
         try
         {
-            return BuildCanonicalTileSurface(rootBytes, tex0Bytes, mapName, tileX, tileY, guideWdtBigAlpha, sourceTag);
+            return BuildCanonicalTileSurface(rootBytes, tex0Bytes, mapName, tileX, tileY, guideWdtBigAlpha, sourceTag, transferTextures);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)
         {
@@ -941,6 +1127,125 @@ public static class MapSurfaceTransferService
         return float.IsFinite(hFused) && float.IsFinite(hDonor) ? hFused - hDonor : 0f;
     }
 
+    /// <summary>
+    /// Terrain-conformance gate for one Z-rebased donor liquid layer. Every corner of every existing
+    /// liquid cell is checked against the local target fused <c>height257</c> (liquid vertex spacing is
+    /// 2 dense grid steps); a layer is admitted only when all sampled surfaces are finite, ordered,
+    /// and at most <see cref="DonorLiquidGroundToleranceYards"/> above local ground.
+    /// </summary>
+    private static bool IsLiquidLayerTerrainConforming(
+        AdtLiquidLayer layer, float[,] targetFusedHeight257, int dstCx, int dstCy)
+    {
+        if (!float.IsFinite(layer.MinHeight) || !float.IsFinite(layer.MaxHeight) || layer.MinHeight > layer.MaxHeight)
+            return false;
+
+        int existingCells = 0;
+        for (int cy = 0; cy < 8; cy++)
+        {
+            for (int cx = 0; cx < 8; cx++)
+            {
+                if (!layer.TileExists(cx, cy)) continue;
+                existingCells++;
+                for (int oy = 0; oy <= 1; oy++)
+                {
+                    for (int ox = 0; ox <= 1; ox++)
+                    {
+                        int gx = (dstCx * 16) + ((cx + ox) * 2);
+                        int gy = (dstCy * 16) + ((cy + oy) * 2);
+                        if ((uint)gy >= (uint)targetFusedHeight257.GetLength(0) ||
+                            (uint)gx >= (uint)targetFusedHeight257.GetLength(1))
+                            return false;
+
+                        float ground = targetFusedHeight257[gy, gx];
+                        float water = layer.Heights is { Length: >= 81 }
+                            ? layer.Heights[((cy + oy) * 9) + (cx + ox)]
+                            : layer.MaxHeight;
+                        if (!float.IsFinite(ground) || !float.IsFinite(water)) return false;
+                        if (water > ground + DonorLiquidGroundToleranceYards) return false;
+                    }
+                }
+            }
+        }
+        return existingCells > 0;
+    }
+
+    /// <summary>Exact D4 pullback of a 145-vertex MCCV payload on the native half-step lattice.</summary>
+    private static byte[] TransformMccv145(ReadOnlySpan<byte> src580, DonorDihedralTransform transform)
+    {
+        byte[] dst = new byte[MccvByteCount];
+        if (transform == DonorDihedralTransform.Identity)
+        {
+            src580[..MccvByteCount].CopyTo(dst);
+            return dst;
+        }
+
+        for (int i = 0; i < MccvVertexCount; i++)
+        {
+            TerrainVertexLattice.ResolveLocalHalfStepCoordinates(i, out int lx, out int ly);
+            (int tx, int ty) = TransformDiscretePoint(lx, ly, transform, 16);
+            int dstIdx = TerrainVertexLattice.ResolveSampleIndex(tx, ty);
+            int srcOff = i * 4, dstOff = dstIdx * 4;
+            dst[dstOff + 0] = src580[srcOff + 0];
+            dst[dstOff + 1] = src580[srcOff + 1];
+            dst[dstOff + 2] = src580[srcOff + 2];
+            dst[dstOff + 3] = src580[srcOff + 3];
+        }
+        return dst;
+    }
+
+    /// <summary>
+    /// Deterministic neutral MCCV fallback (BGRA <c>127,127,127,255</c>) for textured chunks with
+    /// neither authentic nor donor vertex color. Neutral <c>127.5</c> avoids double-multiplying
+    /// predicted minimap albedo over real texture layers while satisfying the textured-chunk invariant.
+    /// </summary>
+    private static byte[] CreateNeutralMccvFallback()
+    {
+        byte[] mccv = new byte[MccvByteCount];
+        for (int i = 0; i < MccvVertexCount; i++)
+        {
+            int off = i * 4;
+            mccv[off + 0] = NeutralMccvChannel;
+            mccv[off + 1] = NeutralMccvChannel;
+            mccv[off + 2] = NeutralMccvChannel;
+            mccv[off + 3] = OpaqueMccvAlpha;
+        }
+        return mccv;
+    }
+
+    private static byte[]? ResolveChunkMccv(byte[]? authenticMccv, bool hasTextureData)
+    {
+        if (authenticMccv is { Length: >= MccvByteCount })
+            return CloneBytes(authenticMccv, MccvByteCount);
+        return hasTextureData ? CreateNeutralMccvFallback() : null;
+    }
+
+    /// <summary>
+    /// Post-transfer per-chunk invariant: <c>HasTextureData</c> implies valid layer references,
+    /// canonical Big-Alpha data for every overlay layer, and a 580-byte MCCV payload with its MCNK flag set.
+    /// </summary>
+    private static int CountTextureMccvDropouts(IReadOnlyList<string> textureNames, TileChunkSurface?[] chunks)
+    {
+        int dropouts = 0;
+        for (int i = 0; i < chunks.Length; i++)
+        {
+            TileChunkSurface? c = chunks[i];
+            if (c is null || !c.HasTextureData) continue;
+
+            int layerCount = c.Layers.Count;
+            bool layersValid = layerCount is > 0 and <= MaxTextureLayersPerChunk
+                && c.Layers.All(l => l.TextureId < (uint)textureNames.Count);
+            bool alphaValid = layerCount == 1
+                ? c.AlphaMapData is null or { Length: >= BigAlphaLayerBytes }
+                : c.AlphaMapData is { Length: >= BigAlphaLayerBytes }
+                  && c.AlphaMapData.Length >= (layerCount - 1) * BigAlphaLayerBytes;
+            bool mccvValid = c.AuthenticMccvColors is { Length: >= MccvByteCount }
+                && (c.Flags & McnkFlagHasMccv) != 0;
+
+            if (!layersValid || !alphaValid || !mccvValid) dropouts++;
+        }
+        return dropouts;
+    }
+
     private static bool InferChunkBigAlpha(LkMcnkData chunk, bool wdtBigAlpha)
     {
         if (wdtBigAlpha) return true;
@@ -984,7 +1289,8 @@ public static class MapSurfaceTransferService
     {
         int flags = hasShadow ? (rawFlags | McnkFlagHasMcsh) : (rawFlags & ~McnkFlagHasMcsh);
         if (hasBigAlpha) flags |= McnkFlagDoNotFixAlpha;
-        if (!hasAuthenticMccv) flags &= ~McnkFlagHasMccv;
+        if (hasAuthenticMccv) flags |= McnkFlagHasMccv;
+        else flags &= ~McnkFlagHasMccv;
         return flags;
     }
 
@@ -1120,5 +1426,6 @@ public static class MapSurfaceTransferService
     private sealed record Tier2SurfaceItem(
         int TargetTileX, int TargetTileY, int TargetChunkX, int TargetChunkY, int SizeChunks,
         string ClientRoot, string DonorMap, string DonorFormat, int DonorTileX, int DonorTileY,
-        int DonorChunkX, int DonorChunkY, DonorDihedralTransform Transform, float CombinedScore, bool IsWholeTile);
+        int DonorChunkX, int DonorChunkY, DonorDihedralTransform Transform, float CombinedScore,
+        bool IsWholeTile, bool IsVerbatimCopy = false);
 }

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using WowViewer.Core.Maps;
 
 namespace WowViewer.Tool.MinimapLab;
 
@@ -474,6 +475,7 @@ public static class Program
         string? guideReportPath = GetOption(args, "--guide-report");
         string? donorManifestPath = GetOption(args, "--donor-manifest");
         float donorMinScore = ParseFloatOption(args, "--donor-min-score", 0.82f);
+        float alpha053WholeTileMinScore = ParseFloatOption(args, "--alpha053-whole-tile-min-score", WholeTileDonorCopyPolicy.Alpha053WholeTileMinScore);
         float donorDetailMinScore = ParseFloatOption(args, "--donor-detail-min-score", 0.68f);
         float donorDetailStrength = ParseFloatOption(args, "--donor-detail-strength", 0.75f);
         bool copyGuideOverlays = !HasFlag(args, "--no-copy-guide-overlays");
@@ -481,7 +483,10 @@ public static class Program
         float donorObjectMinScore = ParseFloatOption(args, "--donor-object-min-score", 0.85f);
         string? pm4PlacementsPath = GetOption(args, "--pm4-placements");
         bool transferSurfaces = !HasFlag(args, "--no-transfer-surfaces");
+        bool transferTextures = !HasFlag(args, "--no-transfer-textures");
         float donorSurfaceMinScore = ParseFloatOption(args, "--donor-surface-min-score", 0.82f);
+        string? donorLockManifestPath = GetOption(args, "--donor-lock-manifest");
+        bool detectMinimapHoles = HasFlag(args, "--detect-minimap-holes");
 
         if (string.IsNullOrWhiteSpace(predDir) ||
             string.IsNullOrWhiteSpace(mapName) ||
@@ -492,6 +497,19 @@ public static class Program
         }
 
         MccvSourceMode mccvSource = ParseMccvSourceMode(mccvSourceRaw);
+
+        if (!string.IsNullOrWhiteSpace(donorLockManifestPath))
+        {
+            try
+            {
+                DonorLockManifest.Load(donorLockManifestPath);
+            }
+            catch (DonorLockManifestException ex)
+            {
+                Console.Error.WriteLine($"Error: [{ex.Code}] {ex.Message}");
+                return 2;
+            }
+        }
 
         MapBuilderOptions options = new(
             PredDir: predDir,
@@ -521,9 +539,21 @@ public static class Program
             Pm4PlacementsPath: pm4PlacementsPath,
             WdlTrust: wdlTrust,
             TransferSurfaces: transferSurfaces,
-            DonorSurfaceMinScore: donorSurfaceMinScore);
+            TransferTextures: transferTextures,
+            DonorSurfaceMinScore: donorSurfaceMinScore,
+            DonorLockManifestPath: donorLockManifestPath,
+            Alpha053WholeTileMinScore: alpha053WholeTileMinScore,
+            DetectMinimapHoles: detectMinimapHoles);
 
-        MapBuilderCommand.Build(options);
+        try
+        {
+            MapBuilderCommand.Build(options);
+        }
+        catch (DonorLockManifestException ex)
+        {
+            Console.Error.WriteLine($"Error: [{ex.Code}] {ex.Message}");
+            return 2;
+        }
         return 0;
     }
 
@@ -583,6 +613,7 @@ public static class Program
         string? donorMapsRaw = GetOption(args, "--donor-maps");
         string? excludeMapsRaw = GetOption(args, "--exclude-maps");
         bool allowSelfMap = HasFlag(args, "--allow-self-map");
+        bool includeFlatDonors = HasFlag(args, "--include-flat-donors");
         int topK = ParseIntOption(args, "--top-k", 3);
         float minScore = ParseFloatOption(args, "--min-score", 0.72f);
         bool allowD4 = !HasFlag(args, "--no-d4");
@@ -633,7 +664,8 @@ public static class Program
             Granularity: granularity,
             ChunkStride: chunkStride,
             ExcludeMaps: excludeMaps,
-            AllowSelfMap: allowSelfMap);
+            AllowSelfMap: allowSelfMap,
+            IncludeFlatDonors: includeFlatDonors);
 
         DonorMatcherCommand.Match(options);
         return 0;
@@ -867,10 +899,11 @@ public static class Program
         Console.WriteLine("            [--no-wdl] [--height-file <name>]");
         Console.WriteLine("            [--guide-map-dir <dir>] [--no-preserve-real-adts] [--pred-tiles-only]");
         Console.WriteLine("            [--detail-weight 1.0] [--steep-boost 0.35] [--wdl-trust 1.0] [--guide-report <path>]");
-        Console.WriteLine("            [--donor-manifest <manifest.json>] [--donor-min-score 0.82]");
+        Console.WriteLine("            [--donor-manifest <manifest.json>] [--donor-min-score 0.82] [--alpha053-whole-tile-min-score 0.70]");
         Console.WriteLine("            [--donor-detail-min-score 0.68] [--donor-detail-strength 0.75] [--no-copy-guide-overlays]");
         Console.WriteLine("            [--no-transfer-objects] [--donor-object-min-score 0.85] [--pm4-placements <manifest.json>]");
-        Console.WriteLine("            [--no-transfer-surfaces] [--donor-surface-min-score 0.82]");
+        Console.WriteLine("            [--no-transfer-surfaces] [--no-transfer-textures] [--donor-surface-min-score 0.82]");
+        Console.WriteLine("            [--donor-lock-manifest <locked-donors.json>] [--detect-minimap-holes]");
         Console.WriteLine("      Build an LK v18 loose WoW map folder (<map>.wdt, <map>.wdl, <map>_<x>_<y>.adt) with seamless cross-tile MCCV.");
         Console.WriteLine("      When --guide-map-dir is set, runs unified continent-wide multigrid Screened Poisson fusion with Real ADT/WDL/WL*/PM4/Donor guides");
         Console.WriteLine("      and transfers authentic _obj0.adt, matched donor MDDF/MODF, and optional PM4-matched placements with per-chunk MCRF refs.");
@@ -880,8 +913,8 @@ public static class Program
         Console.WriteLine("               [--guide-map-dir <dir>] [--pred-dir <dir>] [--minimap-dir <dir>]");
         Console.WriteLine("               [--donor-maps <list>] [--exclude-maps <list>] [--allow-self-map]");
         Console.WriteLine("               [--granularity tile|chunk4|chunk2|both|multi] [--chunk-stride 2|4]");
-        Console.WriteLine("               [--top-k 3] [--min-score 0.72] [--no-d4] [--include-real-adts]");
-        Console.WriteLine("      Match target map tiles, 4x4-chunk, and 2x2-chunk patches against ALL maps in real WoW client MPQs (0.5.3/3.0.1/3.3.5, zero zarr store).");
+        Console.WriteLine("               [--top-k 3] [--min-score 0.72] [--no-d4] [--include-real-adts] [--include-flat-donors]");
+        Console.WriteLine("      Match target map tiles, 4x4/8x2/2x2-chunk patches (all-or-nothing agreement) against ALL maps in real WoW client MPQs (0.5.3/3.0.1/3.3.5, zero zarr store).");
         Console.WriteLine();
         Console.WriteLine("  match-pm4-objects --map <name> --guide-map-dir <dir> --out <manifest.json>");
         Console.WriteLine("                    [--client-root <dir> ...] [--load-wmo-index <idx.json>] [--save-wmo-index <idx.json>]");

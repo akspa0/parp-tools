@@ -951,6 +951,23 @@ internal sealed partial class ArchaeologyPanelService
             }
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("Replaces the live layer stack with this map's saved project.");
+            ImGui.SameLine();
+            // Spec 328 T005 (FR-001): export locked, included placements from the saved project.
+            if (ImGui.Button("Export Locked Donors"))
+            {
+                try
+                {
+                    CartographyDonorLockExportResult result = CartographyDonorLockExportService.Export(
+                        terrain.MapName ?? string.Empty, liveLayers: layers);
+                    _statusMessage = result.StatusMessage;
+                }
+                catch (Exception ex)
+                {
+                    _statusMessage = $"Locked donor export failed: {ex.Message}";
+                }
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Exports locked, included placements from enabled layers of the saved layer project as a versioned donor lock manifest (v1) under the viewer output folder.");
             ImGui.Separator();
         }
 

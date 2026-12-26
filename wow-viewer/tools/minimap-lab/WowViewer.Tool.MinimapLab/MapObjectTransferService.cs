@@ -65,7 +65,9 @@ public sealed record MapObjectTransferReport(
     int Tier3Pm4Tiles,
     int TotalMddf,
     int TotalModf,
-    int SkippedMirroredDonors);
+    int SkippedMirroredDonors,
+    int Tier1PropagatedWmos = 0,
+    int SuppressedTier1ConflictWmos = 0);
 
 /// <summary>
 /// Populates real LK v18 <c>MDDF</c>/<c>MODF</c>/<c>MMDX</c>/<c>MMID</c>/<c>MWMO</c>/<c>MWID</c>
@@ -76,7 +78,7 @@ public sealed record MapObjectTransferReport(
 ///   <item>Tier 3: Optional <c>--pm4-placements</c> manifest merged with 4-yd duplicate suppression.</item>
 /// </list>
 /// </summary>
-public static class MapObjectTransferService
+public static partial class MapObjectTransferService
 {
     public const float MapOrigin = 17066.666f;
     public const float TileSize = 533.3333333f;
@@ -86,6 +88,8 @@ public static class MapObjectTransferService
     public const float DefaultPm4GatePadding = 8.0f;
     public const float DefaultPm4GateVisualCorrBypass = 0.80f;
     public const float DefaultDuplicateRadiusYards = 4.0f;
+    public const float DefaultProtectedWmoOverlapFraction = 0.20f;
+    public const float DefaultProtectedWmoZToleranceYards = 25.0f;
 
     private const int ChunksPerAxis = 16;
     private const int MaxTileCoord = 63;
@@ -133,7 +137,8 @@ public static class MapObjectTransferService
             string? pm4PlacementsPath = null,
             bool preserveRealAdts = true,
             TextWriter? output = null,
-            TextWriter? error = null)
+            TextWriter? error = null,
+            float alpha053MinScore = WholeTileDonorCopyPolicy.Alpha053WholeTileMinScore)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
         ArgumentNullException.ThrowIfNull(fusedTiles);
@@ -142,10 +147,13 @@ public static class MapObjectTransferService
         TextWriter logErr = error ?? TextWriter.Null;
 
         Dictionary<(int TileX, int TileY), TileObjectPlacements> placementsByTile = new();
+        HashSet<(int TileX, int TileY)> ownTier1Coords = [];
         int tier1AuthoredTiles = 0;
+        int tier1PropagatedWmos = 0;
         int tier2DonorTiles = 0;
         int tier3Pm4Tiles = 0;
         int skippedMirroredDonors = 0;
+        int suppressedTier1ConflictWmos = 0;
 
         // Tier 1: Authentic _obj0.adt + root .adt placements from guideMapDir.
         Dictionary<(int TileX, int TileY), string> obj0Paths = new();
@@ -164,10 +172,17 @@ public static class MapObjectTransferService
                 if (tier1 is not null)
                 {
                     placementsByTile[coord] = tier1;
+                    ownTier1Coords.Add(coord);
                     tier1AuthoredTiles++;
                 }
             }
         }
+
+        // Cross-tile Tier 1 authentic WMO propagation & 3D footprint protection map.
+        (tier1PropagatedWmos, Dictionary<(int TileX, int TileY), List<(Vector3 Min, Vector3 Max)>> tier1ProtectedWmoBounds) =
+            PropagateTier1MultiTileWmos(fusedTiles.Keys, placementsByTile, ownTier1Coords);
+        if (tier1PropagatedWmos > 0)
+            logOut.WriteLine($"Tier 1 cross-tile WMO propagation: propagated={tier1PropagatedWmos}.");
 
         // Tier 2: Matched verbatim donor tile / 4x4-chunk placements from donor manifest (rigid rotations only).
         if (!string.IsNullOrWhiteSpace(donorManifestPath) && File.Exists(donorManifestPath))
@@ -188,21 +203,33 @@ public static class MapObjectTransferService
                     manifest,
                     fusedTiles,
                     placementsByTile,
+                    ownTier1Coords,
+                    tier1ProtectedWmoBounds,
                     pm4Paths,
                     donorObjectMinScore,
+                    alpha053MinScore,
                     preserveRealAdts,
                     logOut,
                     logErr,
                     out tier2DonorTiles,
-                    out skippedMirroredDonors);
+                    out skippedMirroredDonors,
+                    out int suppressedTier2Conflicts);
+                suppressedTier1ConflictWmos += suppressedTier2Conflicts;
             }
         }
 
-        // Tier 3: Optional --pm4-placements manifest merged with 4-yd duplicate suppression.
+        // Tier 3: Optional --pm4-placements manifest merged with 4-yd duplicate & Tier 1 WMO conflict suppression.
         if (!string.IsNullOrWhiteSpace(pm4PlacementsPath))
         {
             Pm4MatchedPlacementManifest pm4Manifest = LoadPm4PlacementManifest(pm4PlacementsPath);
-            tier3Pm4Tiles = MergeTier3Pm4Manifest(pm4Manifest, fusedTiles.Keys, placementsByTile);
+            tier3Pm4Tiles = MergeTier3Pm4Manifest(
+                pm4Manifest,
+                fusedTiles.Keys,
+                placementsByTile,
+                DefaultDuplicateRadiusYards,
+                tier1ProtectedWmoBounds,
+                out int suppressedTier3Conflicts);
+            suppressedTier1ConflictWmos += suppressedTier3Conflicts;
         }
 
         int totalMddf = 0;
@@ -219,9 +246,360 @@ public static class MapObjectTransferService
             Tier3Pm4Tiles: tier3Pm4Tiles,
             TotalMddf: totalMddf,
             TotalModf: totalModf,
-            SkippedMirroredDonors: skippedMirroredDonors);
+            SkippedMirroredDonors: skippedMirroredDonors,
+            Tier1PropagatedWmos: tier1PropagatedWmos,
+            SuppressedTier1ConflictWmos: suppressedTier1ConflictWmos);
 
         return (placementsByTile, report);
+    }
+
+    /// <summary>
+    /// Assigns map-wide sequential <c>UniqueId</c> values to every non-authentic placement across all
+    /// tiles, so donor/PM4/lock objects never restart at 1 per tile. Authentic Tier 1 placements keep
+    /// their original IDs (already map-wide unique and referenced by PM4/MDOS); the auto-increment
+    /// counter starts above the global maximum authentic ID and skips any reserved authentic ID.
+    /// MCRF chunk refs are MDDF/MODF indices, so they remain valid after renumbering.
+    /// </summary>
+    /// <returns>The number of placements whose <c>UniqueId</c> was reassigned.</returns>
+    public static int RenumberMapWideUniqueIds(
+        Dictionary<(int TileX, int TileY), TileObjectPlacements> placementsByTile,
+        int minStartUniqueId = 1)
+    {
+        ArgumentNullException.ThrowIfNull(placementsByTile);
+        if (placementsByTile.Count == 0) return 0;
+
+        // Authentic Tier 1 IDs are map-wide unique; donor/PM4 IDs restart at 1 on each tile.
+        // Collect candidate IDs from Tier 1 tiles and keep only those occurring on a single tile.
+        Dictionary<int, int> tileCountById = [];
+        HashSet<int> candidateAuthenticIds = [];
+        foreach (TileObjectPlacements p in placementsByTile.Values)
+        {
+            HashSet<int> tileIds = [];
+            foreach (LkMddfEntry m in p.ModelPlacements) tileIds.Add(m.UniqueId);
+            foreach (LkModfEntry w in p.WorldModelPlacements) tileIds.Add(w.UniqueId);
+            foreach (int id in tileIds)
+                tileCountById[id] = tileCountById.TryGetValue(id, out int count) ? count + 1 : 1;
+            if (IsAuthenticTier1Tag(p.SourceTag))
+                foreach (int id in tileIds) candidateAuthenticIds.Add(id);
+        }
+
+        HashSet<int> authenticIds = candidateAuthenticIds
+            .Where(id => tileCountById[id] == 1)
+            .ToHashSet();
+        int maxAuthenticId = authenticIds.Count > 0 ? authenticIds.Max() : 0;
+
+        long nextId = Math.Max((long)minStartUniqueId, (long)maxAuthenticId + 1);
+        int reassigned = 0;
+
+        foreach (((int TileX, int TileY) coord, TileObjectPlacements p) in placementsByTile
+                     .OrderBy(static kv => kv.Key.TileY).ThenBy(static kv => kv.Key.TileX))
+        {
+            List<LkMddfEntry>? newModels = null;
+            for (int i = 0; i < p.ModelPlacements.Count; i++)
+            {
+                LkMddfEntry m = p.ModelPlacements[i];
+                if (authenticIds.Contains(m.UniqueId)) continue;
+                newModels ??= [.. p.ModelPlacements];
+                while (authenticIds.Contains((int)nextId))
+                {
+                    if (++nextId > int.MaxValue)
+                        throw new InvalidOperationException("Map-wide uniqueID space exhausted.");
+                }
+                newModels[i] = m with { UniqueId = (int)nextId++ };
+                reassigned++;
+            }
+
+            List<LkModfEntry>? newWmos = null;
+            for (int i = 0; i < p.WorldModelPlacements.Count; i++)
+            {
+                LkModfEntry w = p.WorldModelPlacements[i];
+                if (authenticIds.Contains(w.UniqueId)) continue;
+                newWmos ??= [.. p.WorldModelPlacements];
+                while (authenticIds.Contains((int)nextId))
+                {
+                    if (++nextId > int.MaxValue)
+                        throw new InvalidOperationException("Map-wide uniqueID space exhausted.");
+                }
+                newWmos[i] = w with { UniqueId = (int)nextId++ };
+                reassigned++;
+            }
+
+            if (newModels is not null || newWmos is not null)
+                placementsByTile[coord] = new TileObjectPlacements(
+                    p.ModelNames, p.WorldModelNames,
+                    newModels ?? p.ModelPlacements, newWmos ?? p.WorldModelPlacements, p.SourceTag);
+        }
+
+        return reassigned;
+    }
+
+    private static bool IsAuthenticTier1Tag(string sourceTag)
+        => sourceTag.Contains("Tier1_Authored", StringComparison.Ordinal)
+           || sourceTag.Contains("Tier1_Propagated", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Computes the clamped <c>[0, 63]</c> ADT tile coordinate range touched by a world-space 3D AABB.
+    /// Returns <see langword="false"/> if the bounds are zero/non-finite or lie entirely outside <c>[0, 63]</c>.
+    /// </summary>
+    public static bool TryGetTouchedTileRange(
+        Vector3 boundsMin,
+        Vector3 boundsMax,
+        out int txMin,
+        out int txMax,
+        out int tyMin,
+        out int tyMax)
+    {
+        (Vector3 min, Vector3 max) = NormalizeBounds(boundsMin, boundsMax);
+        if (!HasNonZeroBounds(min, max))
+        {
+            txMin = txMax = tyMin = tyMax = 0;
+            return false;
+        }
+
+        int rawTxMin = (int)MathF.Floor((MapOrigin - max.Y) / TileSize);
+        int rawTxMax = (int)MathF.Floor((MapOrigin - min.Y) / TileSize);
+        int rawTyMin = (int)MathF.Floor((MapOrigin - max.X) / TileSize);
+        int rawTyMax = (int)MathF.Floor((MapOrigin - min.X) / TileSize);
+
+        if (rawTxMax < 0 || rawTxMin > MaxTileCoord || rawTyMax < 0 || rawTyMin > MaxTileCoord)
+        {
+            txMin = txMax = tyMin = tyMax = 0;
+            return false;
+        }
+
+        txMin = Math.Clamp(rawTxMin, 0, MaxTileCoord);
+        txMax = Math.Clamp(rawTxMax, 0, MaxTileCoord);
+        tyMin = Math.Clamp(rawTyMin, 0, MaxTileCoord);
+        tyMax = Math.Clamp(rawTyMax, 0, MaxTileCoord);
+        return true;
+    }
+
+    /// <summary>
+    /// Propagates authentic Tier 1 multi-tile WMOs into every touched target tile that does not already carry
+    /// the exact placement, and returns the resulting per-tile Tier 1 protected WMO 3D bounds map.
+    /// </summary>
+    public static (int PropagatedCount, Dictionary<(int TileX, int TileY), List<(Vector3 Min, Vector3 Max)>> ProtectedWmoBoundsByTile)
+        PropagateTier1MultiTileWmos(
+            IEnumerable<(int TileX, int TileY)> targetCoords,
+            Dictionary<(int TileX, int TileY), TileObjectPlacements> placementsByTile,
+            IReadOnlySet<(int TileX, int TileY)> ownTier1Coords)
+    {
+        ArgumentNullException.ThrowIfNull(targetCoords);
+        ArgumentNullException.ThrowIfNull(placementsByTile);
+        ArgumentNullException.ThrowIfNull(ownTier1Coords);
+
+        HashSet<(int TileX, int TileY)> targetSet = targetCoords.ToHashSet();
+        List<((int TileX, int TileY) SrcCoord, string ModelPath, LkModfEntry Entry, Vector3 Min, Vector3 Max)> sourceWmos = [];
+
+        foreach ((int TileX, int TileY) srcCoord in ownTier1Coords.OrderBy(static c => c.TileY).ThenBy(static c => c.TileX))
+        {
+            if (!placementsByTile.TryGetValue(srcCoord, out TileObjectPlacements? srcPlacements))
+                continue;
+
+            for (int i = 0; i < srcPlacements.WorldModelPlacements.Count; i++)
+            {
+                LkModfEntry w = srcPlacements.WorldModelPlacements[i];
+                if ((uint)w.NameId >= (uint)srcPlacements.WorldModelNames.Count)
+                    continue;
+
+                (Vector3 bMin, Vector3 bMax) = NormalizeBounds(w.BoundsMin, w.BoundsMax);
+                if (!HasNonZeroBounds(bMin, bMax))
+                    continue;
+
+                string modelPath = NormalizeModelPath(srcPlacements.WorldModelNames[w.NameId]);
+                if (string.IsNullOrWhiteSpace(modelPath))
+                    continue;
+
+                sourceWmos.Add((srcCoord, modelPath, w, bMin, bMax));
+            }
+        }
+
+        int propagatedCount = 0;
+        for (int i = 0; i < sourceWmos.Count; i++)
+        {
+            ((int TileX, int TileY) srcCoord, string modelPath, LkModfEntry w, Vector3 bMin, Vector3 bMax) = sourceWmos[i];
+            if (!TryGetTouchedTileRange(bMin, bMax, out int txMin, out int txMax, out int tyMin, out int tyMax))
+                continue;
+
+            for (int ty = tyMin; ty <= tyMax; ty++)
+            {
+                for (int tx = txMin; tx <= txMax; tx++)
+                {
+                    (int TileX, int TileY) dstCoord = (tx, ty);
+                    if (dstCoord == srcCoord || !targetSet.Contains(dstCoord))
+                        continue;
+
+                    if (placementsByTile.TryGetValue(dstCoord, out TileObjectPlacements? existing))
+                    {
+                        if (HasMatchingTier1Wmo(existing, modelPath, w.UniqueId, w.Position))
+                            continue;
+
+                        List<string> wmoNames = [.. existing.WorldModelNames];
+                        Dictionary<string, int> wmoIds = BuildNameIdLookup(wmoNames);
+                        int nameId = GetOrAddNameId(wmoNames, wmoIds, modelPath);
+                        List<LkModfEntry> modf = [.. existing.WorldModelPlacements, w with { NameId = nameId, BoundsMin = bMin, BoundsMax = bMax }];
+
+                        string tag = existing.SourceTag;
+                        if (!ownTier1Coords.Contains(dstCoord) && !tag.Contains("Tier1_Propagated", StringComparison.Ordinal))
+                            tag = string.IsNullOrWhiteSpace(tag) ? "Tier1_Propagated" : $"{tag}+Tier1_Propagated";
+
+                        placementsByTile[dstCoord] = new TileObjectPlacements(
+                            existing.ModelNames,
+                            wmoNames,
+                            existing.ModelPlacements,
+                            modf,
+                            tag);
+                    }
+                    else
+                    {
+                        LkModfEntry propagated = w with { NameId = 0, BoundsMin = bMin, BoundsMax = bMax };
+                        placementsByTile[dstCoord] = new TileObjectPlacements(
+                            ModelNames: [],
+                            WorldModelNames: [modelPath],
+                            ModelPlacements: [],
+                            WorldModelPlacements: [propagated],
+                            SourceTag: "Tier1_Propagated");
+                    }
+
+                    propagatedCount++;
+                }
+            }
+        }
+
+        Dictionary<(int TileX, int TileY), List<(Vector3 Min, Vector3 Max)>> protectedBoundsByTile = new();
+        foreach (((int TileX, int TileY) coord, TileObjectPlacements placements) in placementsByTile)
+        {
+            for (int i = 0; i < placements.WorldModelPlacements.Count; i++)
+            {
+                LkModfEntry w = placements.WorldModelPlacements[i];
+                (Vector3 bMin, Vector3 bMax) = NormalizeBounds(w.BoundsMin, w.BoundsMax);
+                if (!HasNonZeroBounds(bMin, bMax))
+                    continue;
+
+                if (!protectedBoundsByTile.TryGetValue(coord, out List<(Vector3 Min, Vector3 Max)>? list))
+                    protectedBoundsByTile[coord] = list = [];
+
+                if (!ContainsNearlyEqualBounds(list, bMin, bMax))
+                    list.Add((bMin, bMax));
+            }
+        }
+
+        return (propagatedCount, protectedBoundsByTile);
+    }
+
+    /// <summary>
+    /// Scans all authentic <c>_obj0.adt</c> and root <c>.adt</c> files in <paramref name="guideMapDir"/>
+    /// and maps every valid Tier 1 WMO 3D AABB to all <c>(TileX, TileY)</c> tiles it touches.
+    /// </summary>
+    public static Dictionary<(int TileX, int TileY), List<(Vector3 Min, Vector3 Max)>> LoadAuthenticWmoBoundsByTouchedTile(
+        string guideMapDir,
+        string mapName,
+        TextWriter? error = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(guideMapDir);
+        ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
+
+        Dictionary<(int TileX, int TileY), List<(Vector3 Min, Vector3 Max)>> boundsByTile = new();
+        string fullGuideDir = Path.GetFullPath(guideMapDir);
+        if (!Directory.Exists(fullGuideDir))
+            return boundsByTile;
+
+        TextWriter logErr = error ?? TextWriter.Null;
+        Dictionary<(int TileX, int TileY), string> obj0Paths = new();
+        Dictionary<(int TileX, int TileY), string> rootAdtPaths = new();
+        Dictionary<(int TileX, int TileY), string> pm4Paths = new();
+        IndexGuideObjectFiles(fullGuideDir, mapName.Trim(), obj0Paths, rootAdtPaths, pm4Paths);
+
+        HashSet<(int TileX, int TileY)> coords = [.. obj0Paths.Keys, .. rootAdtPaths.Keys];
+        foreach ((int TileX, int TileY) coord in coords.OrderBy(static c => c.TileY).ThenBy(static c => c.TileX))
+        {
+            obj0Paths.TryGetValue(coord, out string? obj0Path);
+            rootAdtPaths.TryGetValue(coord, out string? rootPath);
+            TileObjectPlacements? tier1 = LoadTier1FromPaths(obj0Path, rootPath, logErr);
+            if (tier1 is null || tier1.WorldModelPlacements.Count == 0)
+                continue;
+
+            for (int i = 0; i < tier1.WorldModelPlacements.Count; i++)
+            {
+                LkModfEntry w = tier1.WorldModelPlacements[i];
+                (Vector3 bMin, Vector3 bMax) = NormalizeBounds(w.BoundsMin, w.BoundsMax);
+                if (!HasNonZeroBounds(bMin, bMax))
+                    continue;
+                if (!TryGetTouchedTileRange(bMin, bMax, out int txMin, out int txMax, out int tyMin, out int tyMax))
+                    continue;
+
+                for (int ty = tyMin; ty <= tyMax; ty++)
+                {
+                    for (int tx = txMin; tx <= txMax; tx++)
+                    {
+                        (int TileX, int TileY) touched = (tx, ty);
+                        if (!boundsByTile.TryGetValue(touched, out List<(Vector3 Min, Vector3 Max)>? list))
+                            boundsByTile[touched] = list = [];
+
+                        if (!ContainsNearlyEqualBounds(list, bMin, bMax))
+                            list.Add((bMin, bMax));
+                    }
+                }
+            }
+        }
+
+        return boundsByTile;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when a candidate WMO (or PM4 hull) conflicts with any authentic Tier 1
+    /// protected WMO AABB via either horizontal XY area overlap (<c>&gt;= 20%</c> of smaller footprint with Z within
+    /// <c>25 yd</c>) or candidate position/centroid falling inside the protected AABB (Z within <c>25 yd</c>).
+    /// </summary>
+    public static bool ConflictsWithProtectedWmo(
+        Vector3 candidatePosition,
+        Vector3 candidateBoundsMin,
+        Vector3 candidateBoundsMax,
+        IReadOnlyList<(Vector3 Min, Vector3 Max)>? protectedWmoBounds,
+        float minOverlapFraction = DefaultProtectedWmoOverlapFraction,
+        float zToleranceYards = DefaultProtectedWmoZToleranceYards)
+    {
+        if (protectedWmoBounds is null || protectedWmoBounds.Count == 0)
+            return false;
+
+        (Vector3 cMin, Vector3 cMax) = NormalizeBounds(candidateBoundsMin, candidateBoundsMax);
+        bool candHasBounds = HasNonZeroBounds(cMin, cMax);
+        float candAreaXy = candHasBounds
+            ? MathF.Max(0f, cMax.X - cMin.X) * MathF.Max(0f, cMax.Y - cMin.Y)
+            : 0f;
+        bool candPosFinite = IsFiniteVector(candidatePosition);
+
+        for (int i = 0; i < protectedWmoBounds.Count; i++)
+        {
+            (Vector3 pMin, Vector3 pMax) = NormalizeBounds(protectedWmoBounds[i].Min, protectedWmoBounds[i].Max);
+            if (!HasNonZeroBounds(pMin, pMax))
+                continue;
+
+            if (candHasBounds &&
+                cMax.Z >= pMin.Z - zToleranceYards &&
+                cMin.Z <= pMax.Z + zToleranceYards)
+            {
+                float ix = MathF.Min(cMax.X, pMax.X) - MathF.Max(cMin.X, pMin.X);
+                float iy = MathF.Min(cMax.Y, pMax.Y) - MathF.Max(cMin.Y, pMin.Y);
+                if (ix > 0f && iy > 0f)
+                {
+                    float protAreaXy = MathF.Max(0f, pMax.X - pMin.X) * MathF.Max(0f, pMax.Y - pMin.Y);
+                    float minArea = MathF.Min(candAreaXy, protAreaXy);
+                    if (minArea > 1e-4f && (ix * iy) >= minOverlapFraction * minArea)
+                        return true;
+                }
+            }
+
+            if (candPosFinite &&
+                candidatePosition.X >= pMin.X && candidatePosition.X <= pMax.X &&
+                candidatePosition.Y >= pMin.Y && candidatePosition.Y <= pMax.Y &&
+                candidatePosition.Z >= pMin.Z - zToleranceYards && candidatePosition.Z <= pMax.Z + zToleranceYards)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -234,10 +612,32 @@ public static class MapObjectTransferService
         Dictionary<(int TileX, int TileY), TileObjectPlacements> placementsByTile,
         float duplicateRadiusYards = DefaultDuplicateRadiusYards)
     {
+        return MergeTier3Pm4Manifest(
+            manifest,
+            targetCoords,
+            placementsByTile,
+            duplicateRadiusYards,
+            protectedWmoBoundsByTile: null,
+            suppressedConflictWmos: out _);
+    }
+
+    /// <summary>
+    /// Merges a Tier 3 <see cref="Pm4MatchedPlacementManifest"/> onto target tiles while suppressing any candidate
+    /// WMO that conflicts with an authentic Tier 1 protected WMO AABB on that tile.
+    /// </summary>
+    public static int MergeTier3Pm4Manifest(
+        Pm4MatchedPlacementManifest manifest,
+        IEnumerable<(int TileX, int TileY)> targetCoords,
+        Dictionary<(int TileX, int TileY), TileObjectPlacements> placementsByTile,
+        float duplicateRadiusYards,
+        IReadOnlyDictionary<(int TileX, int TileY), List<(Vector3 Min, Vector3 Max)>>? protectedWmoBoundsByTile,
+        out int suppressedConflictWmos)
+    {
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentNullException.ThrowIfNull(targetCoords);
         ArgumentNullException.ThrowIfNull(placementsByTile);
 
+        suppressedConflictWmos = 0;
         HashSet<(int TileX, int TileY)> allowedCoords = targetCoords.ToHashSet();
         Dictionary<(int TileX, int TileY), List<Pm4MatchedPlacementEntry>> grouped = new();
         foreach (Pm4MatchedPlacementEntry entry in manifest.Entries)
@@ -254,8 +654,12 @@ public static class MapObjectTransferService
         foreach (((int TileX, int TileY) coord, List<Pm4MatchedPlacementEntry> entries) in grouped.OrderBy(static kv => kv.Key.TileY).ThenBy(static kv => kv.Key.TileX))
         {
             placementsByTile.TryGetValue(coord, out TileObjectPlacements? existing);
+            List<(Vector3 Min, Vector3 Max)>? protectedBounds = null;
+            protectedWmoBoundsByTile?.TryGetValue(coord, out protectedBounds);
+
             int beforeCount = existing is null ? 0 : existing.ModelPlacements.Count + existing.WorldModelPlacements.Count;
-            TileObjectPlacements merged = MergePm4Placements(existing, entries, duplicateRadiusYards);
+            TileObjectPlacements merged = MergePm4Placements(existing, entries, duplicateRadiusYards, protectedBounds, out int tileSuppressed);
+            suppressedConflictWmos += tileSuppressed;
             int afterCount = merged.ModelPlacements.Count + merged.WorldModelPlacements.Count;
             if (afterCount > beforeCount)
             {
@@ -373,11 +777,68 @@ public static class MapObjectTransferService
         out bool skippedMirrored,
         MprrTerrainGrid? targetMprr = null,
         IReadOnlyList<Vector2>? targetMprlWorldXy = null,
-        float visualCorr = 0f)
+        float visualCorr = 0f,
+        IReadOnlyList<(Vector3 Min, Vector3 Max)>? protectedWmoBounds = null,
+        int heightChunks = 0)
+    {
+        return TryTransformDonorPlacements(
+            donorCatalog,
+            donorHeight257,
+            donorTileX,
+            donorTileY,
+            donorChunkX,
+            donorChunkY,
+            targetTileX,
+            targetTileY,
+            targetChunkX,
+            targetChunkY,
+            sizeChunks,
+            transform,
+            targetFusedHeight257,
+            accumulateInto,
+            out result,
+            out skippedMirrored,
+            out _,
+            targetMprr,
+            targetMprlWorldXy,
+            visualCorr,
+            protectedWmoBounds,
+            heightChunks);
+    }
+
+    /// <summary>
+    /// Overload of <see cref="TryTransformDonorPlacements"/> that also reports the count of donor WMOs
+    /// suppressed due to 3D footprint conflict with authentic Tier 1 protected WMOs.
+    /// </summary>
+    public static bool TryTransformDonorPlacements(
+        AdtPlacementCatalog donorCatalog,
+        float[,] donorHeight257,
+        int donorTileX,
+        int donorTileY,
+        int donorChunkX,
+        int donorChunkY,
+        int targetTileX,
+        int targetTileY,
+        int targetChunkX,
+        int targetChunkY,
+        int sizeChunks,
+        DonorDihedralTransform transform,
+        float[,] targetFusedHeight257,
+        TileObjectPlacements? accumulateInto,
+        out TileObjectPlacements? result,
+        out bool skippedMirrored,
+        out int suppressedTier1ConflictWmos,
+        MprrTerrainGrid? targetMprr = null,
+        IReadOnlyList<Vector2>? targetMprlWorldXy = null,
+        float visualCorr = 0f,
+        IReadOnlyList<(Vector3 Min, Vector3 Max)>? protectedWmoBounds = null,
+        int heightChunks = 0)
     {
         ArgumentNullException.ThrowIfNull(donorCatalog);
         ArgumentNullException.ThrowIfNull(donorHeight257);
         ArgumentNullException.ThrowIfNull(targetFusedHeight257);
+
+        suppressedTier1ConflictWmos = 0;
 
         if (!IsProperRigidRotation(transform))
         {
@@ -396,9 +857,19 @@ public static class MapObjectTransferService
         Dictionary<string, int> wmoNameIds = BuildNameIdLookup(wmoNames);
         List<LkModfEntry> modf = accumulateInto is not null ? [.. accumulateInto.WorldModelPlacements] : [];
 
+        int patchHeightChunks = heightChunks > 0 ? heightChunks : sizeChunks;
+        if (patchHeightChunks != sizeChunks && !ChunkPatchGeometry.IsAxisPreserving(transform))
+        {
+            skippedMirrored = true;
+            result = accumulateInto;
+            return false;
+        }
+
         int nextUniqueId = ComputeNextUniqueId(mddf, modf);
-        float patchSpan = sizeChunks * ChunkSize;
-        bool isWholeTile = sizeChunks >= ChunksPerAxis && donorChunkX == 0 && donorChunkY == 0 && targetChunkX == 0 && targetChunkY == 0;
+        float patchSpanX = sizeChunks * ChunkSize;
+        float patchSpanY = patchHeightChunks * ChunkSize;
+        bool isWholeTile = sizeChunks >= ChunksPerAxis && patchHeightChunks >= ChunksPerAxis &&
+            donorChunkX == 0 && donorChunkY == 0 && targetChunkX == 0 && targetChunkY == 0;
 
         float donorPatchOriginX = MapOrigin - (donorTileY * TileSize) - (donorChunkY * ChunkSize);
         float donorPatchOriginY = MapOrigin - (donorTileX * TileSize) - (donorChunkX * ChunkSize);
@@ -411,7 +882,7 @@ public static class MapObjectTransferService
         float targetTileOriginY = MapOrigin - (targetTileX * TileSize);
 
         bool includeMaxCol = donorChunkX + sizeChunks >= ChunksPerAxis;
-        bool includeMaxRow = donorChunkY + sizeChunks >= ChunksPerAxis;
+        bool includeMaxRow = donorChunkY + patchHeightChunks >= ChunksPerAxis;
         float yawDelta = GetProperRotationYawDeltaDegrees(transform);
 
         int addedCount = 0;
@@ -424,10 +895,10 @@ public static class MapObjectTransferService
             float u = donorPatchOriginY - p.Position.Y; // local col in yards
             float v = donorPatchOriginX - p.Position.X; // local row in yards
 
-            if (!IsInsideDonorPatch(u, v, patchSpan, isWholeTile, includeMaxCol, includeMaxRow))
+            if (!IsInsideDonorPatch(u, v, patchSpanX, isWholeTile, includeMaxCol, includeMaxRow, patchSpanY))
                 continue;
 
-            (float uNew, float vNew) = ApplyProperRotationForward(u, v, patchSpan, transform);
+            (float uNew, float vNew) = ApplyProperRotationForward(u, v, patchSpanX, transform, patchSpanY);
             float newX = targetPatchOriginX - vNew;
             float newY = targetPatchOriginY - uNew;
 
@@ -456,10 +927,10 @@ public static class MapObjectTransferService
             float u = donorPatchOriginY - w.Position.Y;
             float v = donorPatchOriginX - w.Position.X;
 
-            if (!IsInsideDonorPatch(u, v, patchSpan, isWholeTile, includeMaxCol, includeMaxRow))
+            if (!IsInsideDonorPatch(u, v, patchSpanX, isWholeTile, includeMaxCol, includeMaxRow, patchSpanY))
                 continue;
 
-            (float uNew, float vNew) = ApplyProperRotationForward(u, v, patchSpan, transform);
+            (float uNew, float vNew) = ApplyProperRotationForward(u, v, patchSpanX, transform, patchSpanY);
             float newX = targetPatchOriginX - vNew;
             float newY = targetPatchOriginY - uNew;
 
@@ -482,14 +953,21 @@ public static class MapObjectTransferService
                     donorPatchOriginY,
                     targetPatchOriginX,
                     targetPatchOriginY,
-                    patchSpan,
+                    patchSpanX,
                     transform,
-                    dz);
+                    dz,
+                    patchSpanY);
             }
 
             if (targetMprr is not null &&
                 !PassesPm4WmoGate(targetMprr, targetMprlWorldXy, targetTileOriginX, targetTileOriginY, newPos, newMin, newMax, visualCorr))
             {
+                continue;
+            }
+
+            if (ConflictsWithProtectedWmo(newPos, newMin, newMax, protectedWmoBounds))
+            {
+                suppressedTier1ConflictWmos++;
                 continue;
             }
 
@@ -519,7 +997,11 @@ public static class MapObjectTransferService
             return false;
         }
 
-        string tag = accumulateInto is not null ? accumulateInto.SourceTag : "Tier2_Donor";
+        string tag = accumulateInto is null
+            ? "Tier2_Donor"
+            : (addedCount > 0 && !accumulateInto.SourceTag.Contains("Tier2_Donor", StringComparison.Ordinal)
+                ? $"{accumulateInto.SourceTag}+Tier2_Donor"
+                : accumulateInto.SourceTag);
         result = new TileObjectPlacements(modelNames, wmoNames, mddf, modf, tag);
         return addedCount > 0;
     }
@@ -535,7 +1017,23 @@ public static class MapObjectTransferService
         IReadOnlyList<Pm4MatchedPlacementEntry> entries,
         float duplicateRadiusYards = DefaultDuplicateRadiusYards)
     {
+        return MergePm4Placements(existing, entries, duplicateRadiusYards, protectedWmoBounds: null, suppressedConflictWmos: out _);
+    }
+
+    /// <summary>
+    /// Overload of <see cref="MergePm4Placements"/> that also suppresses candidate Tier 3 WMOs conflicting
+    /// with authentic Tier 1 protected WMO AABBs on the tile.
+    /// </summary>
+    public static TileObjectPlacements MergePm4Placements(
+        TileObjectPlacements? existing,
+        IReadOnlyList<Pm4MatchedPlacementEntry> entries,
+        float duplicateRadiusYards,
+        IReadOnlyList<(Vector3 Min, Vector3 Max)>? protectedWmoBounds,
+        out int suppressedConflictWmos)
+    {
         ArgumentNullException.ThrowIfNull(entries);
+
+        suppressedConflictWmos = 0;
 
         List<string> modelNames = existing is not null ? [.. existing.ModelNames] : [];
         Dictionary<string, int> modelNameIds = BuildNameIdLookup(modelNames);
@@ -573,10 +1071,17 @@ public static class MapObjectTransferService
                 if (IsDuplicateWmo(wmoNames, modf, normalizedPath, pos, dupRadiusSq))
                     continue;
 
-                int nameId = GetOrAddNameId(wmoNames, wmoNameIds, normalizedPath);
                 (Vector3 bMin, Vector3 bMax) = NormalizeBounds(
                     new Vector3(entry.BoundsMinX, entry.BoundsMinY, entry.BoundsMinZ),
                     new Vector3(entry.BoundsMaxX, entry.BoundsMaxY, entry.BoundsMaxZ));
+
+                if (ConflictsWithProtectedWmo(pos, bMin, bMax, protectedWmoBounds))
+                {
+                    suppressedConflictWmos++;
+                    continue;
+                }
+
+                int nameId = GetOrAddNameId(wmoNames, wmoNameIds, normalizedPath);
 
                 modf.Add(new LkModfEntry(
                     nameId,
@@ -758,15 +1263,19 @@ public static class MapObjectTransferService
     /// (where <c>u</c> is column yards west-to-east and <c>v</c> is row yards north-to-south) to target
     /// local patch coordinates <c>(u', v')</c>, matching the inverse of <see cref="DonorHeight257Sampler.TransformDensePoint"/>.
     /// </summary>
-    public static (float U, float V) ApplyProperRotationForward(float u, float v, float span, DonorDihedralTransform transform) =>
-        transform switch
+    public static (float U, float V) ApplyProperRotationForward(
+        float u, float v, float span, DonorDihedralTransform transform, float spanY = 0f)
+    {
+        float vSpan = spanY > 0f ? spanY : span;
+        return transform switch
         {
             DonorDihedralTransform.Identity => (u, v),
             DonorDihedralTransform.Rot90 => (v, span - u),
-            DonorDihedralTransform.Rot180 => (span - u, span - v),
+            DonorDihedralTransform.Rot180 => (span - u, vSpan - v),
             DonorDihedralTransform.Rot270 => (span - v, u),
             _ => throw new ArgumentOutOfRangeException(nameof(transform), $"Transform '{transform}' is not a proper rigid rotation."),
         };
+    }
 
     /// <summary>
     /// Yaw delta in degrees (applied to <c>Rotation.Z</c>) corresponding to each proper rigid rotation.
@@ -785,93 +1294,23 @@ public static class MapObjectTransferService
         DonorMatchManifest manifest,
         IReadOnlyDictionary<(int TileX, int TileY), GuidedTileHeight> fusedTiles,
         Dictionary<(int TileX, int TileY), TileObjectPlacements> placementsByTile,
+        IReadOnlySet<(int TileX, int TileY)> ownTier1Coords,
+        IReadOnlyDictionary<(int TileX, int TileY), List<(Vector3 Min, Vector3 Max)>> tier1ProtectedWmoBounds,
         Dictionary<(int TileX, int TileY), string> pm4Paths,
         float donorObjectMinScore,
+        float alpha053MinScore,
         bool preserveRealAdts,
         TextWriter logOut,
         TextWriter logErr,
         out int tier2DonorTiles,
-        out int skippedMirroredDonors)
+        out int skippedMirroredDonors,
+        out int suppressedTier1ConflictWmos)
     {
         tier2DonorTiles = 0;
-        skippedMirroredDonors = 0;
-        float patchMinScore = MathF.Max(donorObjectMinScore, 0.88f);
+        suppressedTier1ConflictWmos = 0;
 
-        List<Tier2TransferItem> items = [];
-
-        foreach (TargetDonorMatchRow row in manifest.Tiles)
-        {
-            (int TileX, int TileY) coord = (row.TileX, row.TileY);
-            if (!fusedTiles.TryGetValue(coord, out GuidedTileHeight? targetTile))
-                continue;
-            if (placementsByTile.ContainsKey(coord))
-                continue;
-            if (preserveRealAdts && targetTile.Tier == GuidedTileTier.RealAdt)
-                continue;
-
-            if (row.Best is not null && row.Best.CombinedScore >= donorObjectMinScore)
-            {
-                if (!DonorHeight257Sampler.TryParseTransform(row.Best.Transform, out DonorDihedralTransform transform))
-                    transform = DonorDihedralTransform.Identity;
-
-                if (!IsProperRigidRotation(transform))
-                {
-                    skippedMirroredDonors++;
-                    continue;
-                }
-
-                items.Add(new Tier2TransferItem(
-                    TargetTileX: row.TileX,
-                    TargetTileY: row.TileY,
-                    TargetChunkX: 0,
-                    TargetChunkY: 0,
-                    SizeChunks: ChunksPerAxis,
-                    ClientRoot: row.Best.ClientRoot,
-                    DonorMap: row.Best.DonorMap,
-                    DonorFormat: row.Best.DonorFormat,
-                    DonorTileX: row.Best.DonorTileX,
-                    DonorTileY: row.Best.DonorTileY,
-                    DonorChunkX: 0,
-                    DonorChunkY: 0,
-                    Transform: transform,
-                    VisualCorr: MathF.Max(row.Best.MinimapCorr, row.Best.AlbedoCorr)));
-                continue;
-            }
-
-            if (row.ChunkPatches is not { Count: > 0 })
-                continue;
-
-            foreach (TargetChunkPatchMatchRow patch in row.ChunkPatches)
-            {
-                if (patch.SizeChunks < 4 || patch.Best is null || patch.Best.CombinedScore < patchMinScore)
-                    continue;
-
-                if (!DonorHeight257Sampler.TryParseTransform(patch.Best.Transform, out DonorDihedralTransform transform))
-                    transform = DonorDihedralTransform.Identity;
-
-                if (!IsProperRigidRotation(transform))
-                {
-                    skippedMirroredDonors++;
-                    continue;
-                }
-
-                items.Add(new Tier2TransferItem(
-                    TargetTileX: row.TileX,
-                    TargetTileY: row.TileY,
-                    TargetChunkX: patch.TargetChunkX,
-                    TargetChunkY: patch.TargetChunkY,
-                    SizeChunks: patch.SizeChunks,
-                    ClientRoot: patch.Best.ClientRoot,
-                    DonorMap: patch.Best.DonorMap,
-                    DonorFormat: patch.Best.DonorFormat,
-                    DonorTileX: patch.Best.DonorTileX,
-                    DonorTileY: patch.Best.DonorTileY,
-                    DonorChunkX: patch.Best.DonorChunkX,
-                    DonorChunkY: patch.Best.DonorChunkY,
-                    Transform: transform,
-                    VisualCorr: MathF.Max(patch.Best.MinimapCorr, patch.Best.AlbedoCorr)));
-            }
-        }
+        (List<Tier2TransferItem> items, int patchItemCount, skippedMirroredDonors) = BuildTier2TransferItems(
+            manifest, fusedTiles, ownTier1Coords, donorObjectMinScore, alpha053MinScore, preserveRealAdts);
 
         if (items.Count == 0)
             return;
@@ -925,26 +1364,34 @@ public static class MapObjectTransferService
                 }
 
                 placementsByTile.TryGetValue(targetKey, out TileObjectPlacements? existing);
-                if (TryTransformDonorPlacements(
-                        donorCatalog,
-                        donorHeight257,
-                        item.DonorTileX,
-                        item.DonorTileY,
-                        item.DonorChunkX,
-                        item.DonorChunkY,
-                        item.TargetTileX,
-                        item.TargetTileY,
-                        item.TargetChunkX,
-                        item.TargetChunkY,
-                        item.SizeChunks,
-                        item.Transform,
-                        targetFusedHeight257,
-                        existing,
-                        out TileObjectPlacements? updated,
-                        out _,
-                        pm4Gate?.Grid,
-                        pm4Gate?.MprlWorldXy,
-                        item.VisualCorr) && updated is not null)
+                tier1ProtectedWmoBounds.TryGetValue(targetKey, out List<(Vector3 Min, Vector3 Max)>? protectedBounds);
+                // Verbatim Alpha053 whole-tile copies replace all Tier 1 / propagated placements on the tile.
+                TileObjectPlacements? accumulateInto = item.IsVerbatimCopy ? null : existing;
+                bool added = TryTransformDonorPlacements(
+                    donorCatalog,
+                    donorHeight257,
+                    item.DonorTileX,
+                    item.DonorTileY,
+                    item.DonorChunkX,
+                    item.DonorChunkY,
+                    item.TargetTileX,
+                    item.TargetTileY,
+                    item.TargetChunkX,
+                    item.TargetChunkY,
+                    item.SizeChunks,
+                    item.Transform,
+                    targetFusedHeight257,
+                    accumulateInto,
+                    out TileObjectPlacements? updated,
+                    out _,
+                    out int itemSuppressedConflicts,
+                    pm4Gate?.Grid,
+                    pm4Gate?.MprlWorldXy,
+                    item.VisualCorr,
+                    protectedBounds,
+                    item.HeightChunks);
+                suppressedTier1ConflictWmos += itemSuppressedConflicts;
+                if (added && updated is not null)
                 {
                     placementsByTile[targetKey] = updated;
                     tier2ModifiedTiles.Add(targetKey);
@@ -953,7 +1400,7 @@ public static class MapObjectTransferService
         }
 
         tier2DonorTiles = tier2ModifiedTiles.Count;
-        logOut.WriteLine($"Tier 2 donor object transfer: tiles={tier2DonorTiles}, skippedMirrored={skippedMirroredDonors}.");
+        logOut.WriteLine($"Tier 2 donor object transfer: tiles={tier2DonorTiles}, patchItems={patchItemCount}, skippedMirrored={skippedMirroredDonors}, suppressedTier1Conflict={suppressedTier1ConflictWmos}.");
     }
 
     private static AdtPlacementCatalog? LoadDonorCatalogFromSession(
@@ -1250,7 +1697,8 @@ public static class MapObjectTransferService
         float targetPatchOriginY,
         float patchSpan,
         DonorDihedralTransform transform,
-        float dz)
+        float dz,
+        float patchSpanY = 0f)
     {
         Span<Vector2> corners =
         [
@@ -1269,7 +1717,7 @@ public static class MapObjectTransferService
         {
             float u = donorPatchOriginY - corners[i].Y;
             float v = donorPatchOriginX - corners[i].X;
-            (float uNew, float vNew) = ApplyProperRotationForward(u, v, patchSpan, transform);
+            (float uNew, float vNew) = ApplyProperRotationForward(u, v, patchSpan, transform, patchSpanY);
             float nx = targetPatchOriginX - vNew;
             float ny = targetPatchOriginY - uNew;
             if (nx < outMinX) outMinX = nx;
@@ -1302,18 +1750,20 @@ public static class MapObjectTransferService
         float patchSpan,
         bool isWholeTile,
         bool includeMaxCol,
-        bool includeMaxRow)
+        bool includeMaxRow,
+        float patchSpanY = 0f)
     {
+        float vSpan = patchSpanY > 0f ? patchSpanY : patchSpan;
         if (isWholeTile)
         {
             // Whole-tile donor ADTs occasionally place large edge WMOs slightly outside [0, TileSize].
             const float wholeTileMargin = 64.0f;
             return u >= -wholeTileMargin && u <= patchSpan + wholeTileMargin &&
-                   v >= -wholeTileMargin && v <= patchSpan + wholeTileMargin;
+                   v >= -wholeTileMargin && v <= vSpan + wholeTileMargin;
         }
 
         bool colOk = u >= 0f && (includeMaxCol ? u <= patchSpan : u < patchSpan);
-        bool rowOk = v >= 0f && (includeMaxRow ? v <= patchSpan : v < patchSpan);
+        bool rowOk = v >= 0f && (includeMaxRow ? v <= vSpan : v < vSpan);
         return colOk && rowOk;
     }
 
@@ -1333,6 +1783,41 @@ public static class MapObjectTransferService
                 continue;
             if (Vector3.DistanceSquared(existing.Position, pos) <= dupRadiusSq)
                 return true;
+        }
+
+        return false;
+    }
+
+    private static bool HasMatchingTier1Wmo(TileObjectPlacements existing, string normalizedPath, int uniqueId, Vector3 pos)
+    {
+        const float matchRadiusSq = 1.0f * 1.0f;
+        for (int i = 0; i < existing.WorldModelPlacements.Count; i++)
+        {
+            LkModfEntry w = existing.WorldModelPlacements[i];
+            if (uniqueId != 0 && w.UniqueId == uniqueId)
+                return true;
+
+            if ((uint)w.NameId < (uint)existing.WorldModelNames.Count &&
+                string.Equals(NormalizeModelPath(existing.WorldModelNames[w.NameId]), normalizedPath, StringComparison.OrdinalIgnoreCase) &&
+                Vector3.DistanceSquared(w.Position, pos) <= matchRadiusSq)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsNearlyEqualBounds(List<(Vector3 Min, Vector3 Max)> bounds, Vector3 min, Vector3 max)
+    {
+        const float epsSq = 0.1f * 0.1f;
+        for (int i = 0; i < bounds.Count; i++)
+        {
+            if (Vector3.DistanceSquared(bounds[i].Min, min) <= epsSq &&
+                Vector3.DistanceSquared(bounds[i].Max, max) <= epsSq)
+            {
+                return true;
+            }
         }
 
         return false;
@@ -1437,6 +1922,7 @@ public static class MapObjectTransferService
         int TargetChunkX,
         int TargetChunkY,
         int SizeChunks,
+        int HeightChunks,
         string ClientRoot,
         string DonorMap,
         string DonorFormat,
@@ -1445,5 +1931,6 @@ public static class MapObjectTransferService
         int DonorChunkX,
         int DonorChunkY,
         DonorDihedralTransform Transform,
-        float VisualCorr);
+        float VisualCorr,
+        bool IsVerbatimCopy = false);
 }

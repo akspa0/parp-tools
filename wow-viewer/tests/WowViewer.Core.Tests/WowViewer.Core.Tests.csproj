@@ -69,6 +69,11 @@
              Link="PM4\Pm4ObjectIdentityBuilder.cs" />
     <Compile Include="..\..\src\viewer\WoWViewer\Terrain\Pm4\Services\Pm4TerrainWeakSignalAmplifier.cs"
              Link="PM4\Pm4TerrainWeakSignalAmplifier.cs" />
+    <!-- Spec 328 Slice A: the donor lock export service and project path store are pure file/model logic. -->
+    <Compile Include="..\..\src\viewer\WoWViewer\Workbench\Services\Archaeology\CartographyDonorLockExportService.cs"
+             Link="Archaeology\CartographyDonorLockExportService.cs" />
+    <Compile Include="..\..\src\viewer\WoWViewer\Terrain\CartographyProjectStore.cs"
+             Link="Terrain\CartographyProjectStore.cs" />
   </ItemGroup>
 
   <ItemGroup>

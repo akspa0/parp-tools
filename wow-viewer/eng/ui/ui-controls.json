@@ -443,6 +443,14 @@
       "visible": true
     },
     {
+      "id": "export-locked-donors",
+      "label": "Export Locked Donors",
+      "region": "Right sidebar > Archaeology > Phase layers",
+      "shortcut": null,
+      "help": "Export locked donor placements from the saved Cartography layer project as a v1 donor-lock manifest for MinimapLab build-map.",
+      "visible": true
+    },
+    {
       "id": "bottom-doodads-toggle",
       "label": "Doodads",
       "region": "Bottom toolbar",

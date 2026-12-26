@@ -504,6 +504,53 @@ public sealed class MapObjectTransferTests
         }
     }
 
+    [Fact]
+    public void RenumberMapWideUniqueIds_AssignsSequentialMapWideIdsAndPreservesAuthenticTier1()
+    {
+        Vector3 pos = new(100f, 200f, 50f);
+        Dictionary<(int, int), TileObjectPlacements> byTile = new()
+        {
+            [(0, 0)] = new(
+                ModelNames: [@"a.m2"], WorldModelNames: [@"a.wmo"],
+                ModelPlacements: [new LkMddfEntry(0, 4900, pos, Vector3.Zero, 1f)],
+                WorldModelPlacements: [new LkModfEntry(0, 5000, pos, Vector3.Zero, pos - Vector3.One, pos + Vector3.One, 0, 0, 0, 1f)],
+                SourceTag: "Tier1_Authored_Obj0"),
+            [(1, 0)] = new(
+                ModelNames: [@"b.m2"], WorldModelNames: [],
+                ModelPlacements: [new LkMddfEntry(0, 1, pos, Vector3.Zero, 1f), new LkMddfEntry(0, 2, pos, Vector3.Zero, 1f)],
+                WorldModelPlacements: [],
+                SourceTag: "Tier2_Donor"),
+            [(0, 1)] = new(
+                ModelNames: [], WorldModelNames: [@"c.wmo"],
+                ModelPlacements: [],
+                WorldModelPlacements: [new LkModfEntry(0, 1, pos, Vector3.Zero, pos - Vector3.One, pos + Vector3.One, 0, 0, 0, 1f), new LkModfEntry(0, 3, pos, Vector3.Zero, pos - Vector3.One, pos + Vector3.One, 0, 0, 0, 1f)],
+                SourceTag: "Tier3_PM4"),
+            [(1, 1)] = new(
+                ModelNames: [@"d.m2"], WorldModelNames: [],
+                ModelPlacements: [new LkMddfEntry(0, 6000, pos, Vector3.Zero, 1f), new LkMddfEntry(0, 1, pos, Vector3.Zero, 1f)],
+                WorldModelPlacements: [],
+                SourceTag: "Tier1_Authored_Obj0+Tier2_Donor"),
+        };
+
+        int reassigned = MapObjectTransferService.RenumberMapWideUniqueIds(byTile);
+
+        Assert.Equal(5, reassigned);
+        List<int> allIds = byTile.Values
+            .SelectMany(p => p.ModelPlacements.Select(static m => m.UniqueId)
+                .Concat(p.WorldModelPlacements.Select(static w => w.UniqueId)))
+            .ToList();
+        Assert.Equal(allIds.Count, allIds.Distinct().Count());
+        Assert.Contains(4900, allIds);
+        Assert.Contains(5000, allIds);
+        Assert.Contains(6000, allIds);
+        Assert.Equal(6001, byTile[(1, 0)].ModelPlacements[0].UniqueId);
+        Assert.Equal(6002, byTile[(1, 0)].ModelPlacements[1].UniqueId);
+        Assert.Equal(6003, byTile[(0, 1)].WorldModelPlacements[0].UniqueId);
+        Assert.Equal(6004, byTile[(0, 1)].WorldModelPlacements[1].UniqueId);
+        Assert.Equal(6000, byTile[(1, 1)].ModelPlacements[0].UniqueId);
+        Assert.Equal(6005, byTile[(1, 1)].ModelPlacements[1].UniqueId);
+    }
+
     private static void WriteSyntheticObj0Adt(
         string path,
         IReadOnlyList<string> modelNames,

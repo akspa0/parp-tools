@@ -44,6 +44,7 @@ internal static class DonorChunkMatcherKernel
         public required float[] HeightMean { get; init; }
         public required float[] HeightStd { get; init; }
         public required float[] HeightVar { get; init; }
+        public required float[] VisualStd { get; init; }
         public required float[] HeightVectors { get; init; }
         public required float[] VisualVectors { get; init; }
     }
@@ -56,7 +57,7 @@ internal static class DonorChunkMatcherKernel
         float minCombinedScore,
         int chunkStride,
         int sizeChunks,
-        IReadOnlyDictionary<(int TileX, int TileY), HashSet<(int ChunkX, int ChunkY)>>? excludeChunk4ByTile,
+        IReadOnlyDictionary<(int TileX, int TileY), HashSet<(int ChunkX, int ChunkY)>>? coveredChunksByTile,
         TextWriter? logOut = null)
     {
         Dictionary<(int TileX, int TileY), IReadOnlyList<TargetChunkPatchMatchRow>> result = new();
@@ -95,18 +96,19 @@ internal static class DonorChunkMatcherKernel
         Parallel.For(0, totalTargets, i =>
         {
             TargetTileSignals target = orderedTargets[i];
-            HashSet<(int ChunkX, int ChunkY)>? excludedQuads = null;
-            excludeChunk4ByTile?.TryGetValue((target.TileX, target.TileY), out excludedQuads);
+            HashSet<(int ChunkX, int ChunkY)>? coveredChunks = null;
+            coveredChunksByTile?.TryGetValue((target.TileX, target.TileY), out coveredChunks);
 
             List<TargetChunkPatchMatchRow> patches = MatchTargetChunkPatches(
                 target,
                 table,
+                transforms,
                 inverseTransforms,
                 transformNames,
                 topK,
                 minCombinedScore,
                 sizeChunks,
-                excludedQuads);
+                coveredChunks);
             if (patches.Count > 0)
                 matchedPerTarget[i] = patches;
 
@@ -209,6 +211,7 @@ internal static class DonorChunkMatcherKernel
                         ChunkY: (byte)dcy,
                         HeightMean: hMean,
                         HeightStd: hStd,
+                        VisualStd: thumbStd,
                         HeightUnit: heightUnit,
                         VisualUnit: visualUnit));
                 }
@@ -241,6 +244,7 @@ internal static class DonorChunkMatcherKernel
         float[] heightMean = new float[totalCount];
         float[] heightStd = new float[totalCount];
         float[] heightVar = new float[totalCount];
+        float[] visualStd = new float[totalCount];
         float[] heightVectors = new float[heightCount * heightStride];
         float[] visualVectors = new float[visualCount * visualStride];
 
@@ -260,6 +264,7 @@ internal static class DonorChunkMatcherKernel
                 heightMean[idx] = item.HeightMean;
                 heightStd[idx] = item.HeightStd;
                 heightVar[idx] = item.HeightStd * item.HeightStd;
+                visualStd[idx] = item.VisualStd;
 
                 if (item.HeightUnit is { } hu)
                 {
@@ -304,6 +309,7 @@ internal static class DonorChunkMatcherKernel
             HeightMean = heightMean,
             HeightStd = heightStd,
             HeightVar = heightVar,
+            VisualStd = visualStd,
             HeightVectors = heightVectors,
             VisualVectors = visualVectors,
         };
@@ -312,12 +318,13 @@ internal static class DonorChunkMatcherKernel
     private static List<TargetChunkPatchMatchRow> MatchTargetChunkPatches(
         TargetTileSignals target,
         PreparedDonorChunkTable table,
+        DonorDihedralTransform[] forwardTransforms,
         DonorDihedralTransform[] inverseTransforms,
         string[] transformNames,
         int topK,
         float minCombinedScore,
         int sizeChunks,
-        HashSet<(int ChunkX, int ChunkY)>? matchedChunk4Quadrants)
+        HashSet<(int ChunkX, int ChunkY)>? coveredChunks)
     {
         bool hasTargetWdl = target.TargetWdl17 is { Length: DonorClientIndex.OuterHeightCount };
         bool hasTargetPred = target.TargetPredHeight17 is { Length: DonorClientIndex.OuterHeightCount };
@@ -355,6 +362,7 @@ internal static class DonorChunkMatcherKernel
         float[] donorHeightMeanArr = table.HeightMean;
         float[] donorHeightStdArr = table.HeightStd;
         float[] donorHeightVarArr = table.HeightVar;
+        float[] donorVisualStdArr = table.VisualStd;
         float[] donorHeightVectors = table.HeightVectors;
         float[] donorVisualVectors = table.VisualVectors;
 
@@ -369,11 +377,17 @@ internal static class DonorChunkMatcherKernel
         {
             for (int tcx = 0; tcx <= maxStart; tcx += sizeChunks)
             {
-                if (isFine2 && matchedChunk4Quadrants is not null)
+                if (coveredChunks is not null)
                 {
-                    int parentQx = (tcx / DonorMatcherCommand.ChunkPatchSizeChunks) * DonorMatcherCommand.ChunkPatchSizeChunks;
-                    int parentQy = (tcy / DonorMatcherCommand.ChunkPatchSizeChunks) * DonorMatcherCommand.ChunkPatchSizeChunks;
-                    if (matchedChunk4Quadrants.Contains((parentQx, parentQy)))
+                    bool anyCovered = false;
+                    for (int sy = 0; sy < sizeChunks && !anyCovered; sy++)
+                        for (int sx = 0; sx < sizeChunks; sx++)
+                            if (coveredChunks.Contains((tcx + sx, tcy + sy)))
+                            {
+                                anyCovered = true;
+                                break;
+                            }
+                    if (anyCovered)
                         continue;
                 }
 
@@ -487,6 +501,12 @@ internal static class DonorChunkMatcherKernel
                     if (!canCompareHeight && !canCompareVis)
                         continue;
 
+                    // Flat-donor guard: reject height-less donors when the target carries height signal.
+                    if (hasTargetHeightUnits && !canCompareHeight)
+                        continue;
+                    if (donorHeightStdArr[di] < FlatChunkHeightStd && donorVisualStdArr[di] < FlatChunkVisualStd)
+                        continue;
+
                     float donorHStd = donorHeightStdArr[di];
                     if (!canCompareVis && (!targetMeetsHeightOnlyStd || donorHStd < minHeightOnlyStd))
                         continue;
@@ -524,7 +544,9 @@ internal static class DonorChunkMatcherKernel
                                 DotProductPadded(targetHeightFlat, ti * hStride, donorHeightVectors, hOff, hStride),
                                 -1f,
                                 1f);
-                            posHeightCorr = heightCorr > 0f ? heightCorr : 0f;
+                            if (heightCorr <= 0f)
+                                continue;
+                            posHeightCorr = heightCorr;
 
                             // WDL-Exact rule only applies when hasTargetWdl && heightCorr >= 0.985f && shiftRmseYd <= 3.0f.
                             bool mayBeWdlExact = hasTargetWdl && bothMeetHeightOnlyStd && heightCorr >= 0.985f;
@@ -658,6 +680,19 @@ internal static class DonorChunkMatcherKernel
                     }
 
                     if (!hasBestForPatch)
+                        continue;
+
+                    // All-or-nothing agreement: every constituent 1x1 chunk must carry non-flat
+                    // signal and positively correlate under the same donor transform.
+                    DonorTileDescriptor bestDescriptor = donorPool[donorIndices[di]];
+                    if (!ChunkPatchGeometry.VerifyAllChunksAgree(
+                            targetHeight17,
+                            bestDescriptor.Outer17,
+                            targetMm32,
+                            DonorClientIndex.ResolveThumb32Rgb(bestDescriptor),
+                            tcx, tcy, donorChunkXArr[di], donorChunkYArr[di],
+                            sizeChunks, sizeChunks,
+                            forwardTransforms[bestTi]))
                         continue;
 
                     // Quick check against kth before allocating record.
@@ -978,7 +1013,7 @@ internal static class DonorChunkMatcherKernel
         return "None";
     }
 
-    private static bool IsBetterChunkCandidate(DonorChunkCandidateMatch a, DonorChunkCandidateMatch b)
+    internal static bool IsBetterChunkCandidate(DonorChunkCandidateMatch a, DonorChunkCandidateMatch b)
     {
         int confRankA = ConfidenceRank(a.Confidence);
         int confRankB = ConfidenceRank(b.Confidence);
@@ -1010,7 +1045,7 @@ internal static class DonorChunkMatcherKernel
         return a.DonorChunkX < b.DonorChunkX;
     }
 
-    private static void InsertTopKChunk(List<DonorChunkCandidateMatch> list, DonorChunkCandidateMatch candidate, int topK)
+    internal static void InsertTopKChunk(List<DonorChunkCandidateMatch> list, DonorChunkCandidateMatch candidate, int topK)
     {
         int insertAt = list.Count;
         for (int i = 0; i < list.Count; i++)
@@ -1036,6 +1071,7 @@ internal static class DonorChunkMatcherKernel
         byte ChunkY,
         float HeightMean,
         float HeightStd,
+        float VisualStd,
         float[]? HeightUnit,
         float[]? VisualUnit);
 }

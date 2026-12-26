@@ -128,8 +128,15 @@ public sealed class MapSurfaceTransferTests
             Assert.Equal(expectedShadow512, c0.ShadowMap);
             Assert.Equal(1234, c0.AreaId);
             Assert.Equal(0x0024, c0.HoleMask);
-            Assert.Null(c0.AuthenticMccvColors);
-            Assert.Equal(0, c0.Flags & 0x40); // stale MCCV bit masked out
+            // Spec 328 US3: textured chunks without authentic MCCV receive the deterministic neutral fallback.
+            Assert.NotNull(c0.AuthenticMccvColors);
+            Assert.Equal(580, c0.AuthenticMccvColors!.Length);
+            Assert.All(Enumerable.Range(0, 145), i =>
+            {
+                int off = i * 4;
+                Assert.Equal(new byte[] { 127, 127, 127, 255 }, c0.AuthenticMccvColors[off..(off + 4)]);
+            });
+            Assert.NotEqual(0, c0.Flags & 0x40); // MCCV flag set for the neutral fallback
             Assert.NotEqual(0, c0.Flags & 0x01); // MCSH bit set
             Assert.NotNull(c0.LiquidData);
             Assert.Single(c0.LiquidData!.Layers);
@@ -278,9 +285,11 @@ public sealed class MapSurfaceTransferTests
         const int srcCy = 5;
         int srcIdx = (srcCy * 16) + srcCx;
 
-        // Asymmetric donor 257x257 heightfield: donor chunk (2, 5) center sits at Z = 100 yd; target fused terrain sits at Z = 165 yd (dz = +65 yd).
-        float[,] donorH257 = CreateConstantGrid(100f);
-        float[,] targetFusedH257 = CreateConstantGrid(165f);
+        // Asymmetric donor 257x257 heightfield: donor chunk (2, 5) center sits at Z = 110 yd; target fused terrain sits at Z = 175 yd (dz = +65 yd).
+        // Donor liquid (102..108.5 yd) sits below donor ground and rebased liquid (167..173.5 yd) sits below
+        // target ground, so the Spec 328 terrain-conformance gate admits it (tolerance 2.6666667 yd).
+        float[,] donorH257 = CreateConstantGrid(110f);
+        float[,] targetFusedH257 = CreateConstantGrid(175f);
 
         // Unique 64x64 MCAL pattern (distinct value at asymmetric pixel (11, 27)).
         byte[] srcAlpha = new byte[4096];
@@ -419,20 +428,8 @@ public sealed class MapSurfaceTransferTests
         }
         Assert.Equal(1, shadowBitsSet);
 
-        // 3. Verify 4x4 HoleMask parity.
-        int holeBitsSet = 0;
-        for (int hy = 0; hy < 4; hy++)
-        {
-            for (int hx = 0; hx < 4; hx++)
-            {
-                bool actualHole = (dstChunk.HoleMask & (1 << ((hy * 4) + hx))) != 0;
-                (float shx, float shy) = DonorHeight257Sampler.TransformDensePoint(hx, hy, transform, 3f);
-                bool expectedHole = (srcHoleMask & (1 << (((int)MathF.Round(shy) * 4) + (int)MathF.Round(shx)))) != 0;
-                Assert.Equal(expectedHole, actualHole);
-                if (actualHole) holeBitsSet++;
-            }
-        }
-        Assert.Equal(1, holeBitsSet);
+        // 3. Donor HoleMask is always cleared to 0 (donor holes never punch holes in the target).
+        Assert.Equal(0, dstChunk.HoleMask);
 
         // 4. Verify MH2O liquid 8x8 mask, FishableMask/DeepMask, and 9x9 heights Z-rebased by +65 yd!
         Assert.NotNull(dstChunk.LiquidData);
@@ -709,7 +706,10 @@ public sealed class MapSurfaceTransferTests
             Assert.Equal(expectedShadow, c0.ShadowMap);
             Assert.Equal(4321, c0.AreaId);
             Assert.Equal(0x0011, c0.HoleMask);
-            Assert.Null(c0.MccvColors); // textured chunk omits predicted MCCV!
+            // Spec 328 US3: neutral MCCV fallback (no double-multiplied predicted minimap albedo).
+            Assert.NotNull(c0.MccvColors);
+            Assert.Equal(580, c0.MccvColors!.Length);
+            Assert.Equal(new byte[] { 127, 127, 127, 255 }, c0.MccvColors[..4]);
             Assert.NotNull(c0.LiquidData);
             Assert.Single(c0.LiquidData!.Layers);
             Assert.Equal(55.25f, c0.LiquidData.Layers[0].MinHeight, precision: 3);
@@ -727,7 +727,7 @@ public sealed class MapSurfaceTransferTests
             Assert.Empty(rt2120.TextureNames);
             Assert.NotNull(rt2120.Chunks[0].MccvColors);
             Assert.Equal(580, rt2120.Chunks[0].MccvColors!.Length);
-            Assert.Equal(1, result.MccvTilesWritten); // only tile (21, 20) carries MCCV
+            Assert.Equal(2, result.MccvTilesWritten); // both tiles carry MCCV (neutral fallback on textured tile)
 
             // Verify guide-report.json includes surface_transfer block.
             using JsonDocument reportDoc = JsonDocument.Parse(File.ReadAllText(reportPath));
@@ -759,6 +759,779 @@ public sealed class MapSurfaceTransferTests
         finally
         {
             CleanupTestTempDir(tempDir);
+        }
+    }
+
+    [Theory]
+    [InlineData(2.0f, true)]
+    [InlineData(MapSurfaceTransferService.DonorLiquidGroundToleranceYards - 0.1f, true)]
+    [InlineData(MapSurfaceTransferService.DonorLiquidGroundToleranceYards + 0.1f, false)]
+    [InlineData(8.0f, false)]
+    public void Tier2_LiquidConformanceTolerance_AdmitsWithinToleranceAndRejectsFloating(float aboveGround, bool expectedAdmitted)
+    {
+        const int cx = 2, cy = 3;
+        int idx = (cy * 16) + cx;
+        TileChunkSurface?[] donorChunks = new TileChunkSurface?[256];
+        donorChunks[idx] = CreateTexturedChunk(
+            layers: [new LkMclyEntry(0u, 0u, 0u, 0u)],
+            liquid: CreateLiquidChunk(idx, 100f + aboveGround));
+
+        TileSurfaceData donor = CreateDonorSurface(donorChunks, @"tileset\donor.blp");
+        TileSurfaceData? target = null;
+
+        bool applied = MapSurfaceTransferService.ApplyDonorTileSurface(
+            donor, CreateConstantGrid(100f), 0, 0, 0, 0, 16, DonorDihedralTransform.Identity,
+            CreateConstantGrid(100f), ref target, out bool skippedZero,
+            out int rejectedFloatingLiquidChunks, out int textureMccvDropouts);
+
+        Assert.True(applied);
+        Assert.False(skippedZero);
+        Assert.NotNull(target);
+        Assert.Equal(expectedAdmitted ? 0 : 1, rejectedFloatingLiquidChunks);
+        Assert.Equal(0, textureMccvDropouts);
+        Assert.True(target!.Chunks[idx]!.HasTextureData);
+        AssertNeutralMccv(target.Chunks[idx]!.AuthenticMccvColors);
+        if (expectedAdmitted)
+        {
+            Assert.NotNull(target.Chunks[idx]!.LiquidData);
+            Assert.Equal(100f + aboveGround, target.Chunks[idx]!.LiquidData!.Layers[0].MinHeight, precision: 3);
+        }
+        else
+        {
+            Assert.Null(target.Chunks[idx]!.LiquidData);
+        }
+    }
+
+    [Fact]
+    public void Tier2_ConformingValleyLiquid_AdmittedWithFiniteOrderedRebasedHeights()
+    {
+        const int cx = 6, cy = 9;
+        int idx = (cy * 16) + cx;
+        TileChunkSurface?[] donorChunks = new TileChunkSurface?[256];
+        donorChunks[idx] = CreateTexturedChunk(
+            layers: [new LkMclyEntry(0u, 0u, 0u, 0u)],
+            liquid: CreateLiquidChunk(idx, 98.5f));
+
+        TileSurfaceData donor = CreateDonorSurface(donorChunks, @"tileset\valley.blp");
+        TileSurfaceData? target = null;
+
+        bool applied = MapSurfaceTransferService.ApplyDonorTileSurface(
+            donor, CreateConstantGrid(100f), 0, 0, 0, 0, 16, DonorDihedralTransform.Identity,
+            CreateConstantGrid(120f), ref target, out _,
+            out int rejectedFloatingLiquidChunks, out int textureMccvDropouts);
+
+        Assert.True(applied);
+        Assert.Equal(0, rejectedFloatingLiquidChunks);
+        Assert.Equal(0, textureMccvDropouts);
+        AdtLiquidLayer layer = Assert.Single(target!.Chunks[idx]!.LiquidData!.Layers);
+        Assert.Equal(118.5f, layer.MinHeight, precision: 3);
+        Assert.Equal(118.5f, layer.MaxHeight, precision: 3);
+        Assert.True(layer.MinHeight <= layer.MaxHeight);
+        Assert.NotNull(layer.Heights);
+        Assert.All(layer.Heights!, h => Assert.True(float.IsFinite(h)));
+        Assert.All(layer.Heights!, h => Assert.Equal(118.5f, h, precision: 3));
+    }
+
+    [Fact]
+    public void Tier2_ChunkCenterDzReliefMismatch_RejectsFloatingCornerWhileAdmittingMatchedValley()
+    {
+        const int badCx = 2, badCy = 2, goodCx = 5, goodCy = 5;
+        int badIdx = (badCy * 16) + badCx, goodIdx = (goodCy * 16) + goodCx;
+
+        TileChunkSurface?[] donorChunks = new TileChunkSurface?[256];
+        donorChunks[badIdx] = CreateTexturedChunk([new LkMclyEntry(0u, 0u, 0u, 0u)], liquid: CreateLiquidChunk(badIdx, 99f));
+        donorChunks[goodIdx] = CreateTexturedChunk([new LkMclyEntry(0u, 0u, 0u, 0u)], liquid: CreateLiquidChunk(goodIdx, 99f));
+
+        // Target chunk (2,2) has a deep pocket at its top-left corner (80 yd) while its center stays at 100 yd,
+        // so the single chunk-center dz=0 leaves the 99 yd donor water floating 19 yd above that corner.
+        float[,] targetGround = CreateConstantGrid(100f);
+        targetGround[badCy * 16, badCx * 16] = 80f;
+
+        TileSurfaceData donor = CreateDonorSurface(donorChunks, @"tileset\relief.blp");
+        TileSurfaceData? target = null;
+
+        MapSurfaceTransferService.ApplyDonorTileSurface(
+            donor, CreateConstantGrid(100f), 0, 0, 0, 0, 16, DonorDihedralTransform.Identity,
+            targetGround, ref target, out _,
+            out int rejectedFloatingLiquidChunks, out int textureMccvDropouts);
+
+        Assert.Equal(1, rejectedFloatingLiquidChunks);
+        Assert.Equal(0, textureMccvDropouts);
+        Assert.Null(target!.Chunks[badIdx]!.LiquidData);
+        Assert.NotNull(target.Chunks[goodIdx]!.LiquidData);
+        Assert.Equal(99f, target.Chunks[goodIdx]!.LiquidData!.Layers[0].MinHeight, precision: 3);
+    }
+
+    [Fact]
+    public void Tier2_AuthenticTargetLiquid_PreservedOverFloatingDonorLiquid()
+    {
+        const int cx = 4, cy = 4;
+        int idx = (cy * 16) + cx;
+        AdtLiquidChunk authenticLiquid = CreateLiquidChunk(idx, 30f, AdtLiquidBasicType.Water);
+        TileChunkSurface?[] targetChunks = new TileChunkSurface?[256];
+        targetChunks[idx] = new TileChunkSurface(
+            [], null, null, authenticLiquid, 999, 0x000F, 0, null, null, null, false);
+        TileSurfaceData? target = new([], targetChunks, null, 0u, "Tier1_GuideRoot");
+
+        TileChunkSurface?[] donorChunks = new TileChunkSurface?[256];
+        donorChunks[idx] = CreateTexturedChunk(
+            [new LkMclyEntry(0u, 0u, 0u, 0u)], liquid: CreateLiquidChunk(idx, 200f, AdtLiquidBasicType.Magma));
+        TileSurfaceData donor = CreateDonorSurface(donorChunks, @"tileset\donor.blp");
+
+        bool applied = MapSurfaceTransferService.ApplyDonorTileSurface(
+            donor, CreateConstantGrid(50f), 0, 0, 0, 0, 16, DonorDihedralTransform.Identity,
+            CreateConstantGrid(50f), ref target, out _,
+            out int rejectedFloatingLiquidChunks, out int textureMccvDropouts);
+
+        Assert.True(applied);
+        Assert.Equal(0, rejectedFloatingLiquidChunks); // authentic liquid wins before donor gating
+        Assert.Equal(0, textureMccvDropouts);
+        Assert.Same(authenticLiquid, target!.Chunks[idx]!.LiquidData);
+        Assert.Equal(AdtLiquidBasicType.Water, target.Chunks[idx]!.LiquidData!.Layers[0].BasicType);
+        Assert.Equal(30f, target.Chunks[idx]!.LiquidData!.Layers[0].MinHeight, precision: 3);
+        Assert.True(target.Chunks[idx]!.HasTextureData);
+        AssertNeutralMccv(target.Chunks[idx]!.AuthenticMccvColors);
+    }
+
+    [Theory]
+    [InlineData(DonorDihedralTransform.Identity)]
+    [InlineData(DonorDihedralTransform.Rot90)]
+    [InlineData(DonorDihedralTransform.FlipX)]
+    [InlineData(DonorDihedralTransform.Transpose)]
+    public void Tier2_DonorTexturesAndMccv_AppliedAtomicallyUnderD4Transform(DonorDihedralTransform transform)
+    {
+        const int srcCx = 2, srcCy = 5;
+        int srcIdx = (srcCy * 16) + srcCx;
+        byte[] donorMccv = CreateMccvPattern(17);
+        byte[] donorAlpha = CreateGradientAlpha64(offset: 29);
+
+        TileChunkSurface?[] donorChunks = new TileChunkSurface?[256];
+        donorChunks[srcIdx] = CreateTexturedChunk(
+            [new LkMclyEntry(0u, 0u, 0u, 0u), new LkMclyEntry(1u, 0x100u, 0u, 0u)],
+            alpha: donorAlpha,
+            mccv: donorMccv);
+        TileSurfaceData donor = CreateDonorSurface(donorChunks, @"tileset\donor_base.blp", @"tileset\donor_overlay.blp");
+
+        TileSurfaceData? target = null;
+        MapSurfaceTransferService.ApplyDonorTileSurface(
+            donor, CreateConstantGrid(100f), 0, 0, 0, 0, 16, transform,
+            CreateConstantGrid(100f), ref target, out _,
+            out int rejectedFloatingLiquidChunks, out int textureMccvDropouts);
+
+        Assert.Equal(0, rejectedFloatingLiquidChunks);
+        Assert.Equal(0, textureMccvDropouts);
+        Assert.NotNull(target);
+
+        int dstCx = -1, dstCy = -1;
+        for (int cy = 0; cy < 16; cy++)
+            for (int cx = 0; cx < 16; cx++)
+                if (MapSurfaceTransferService.TransformDiscretePoint(cx, cy, transform, 15) == (srcCx, srcCy))
+                {
+                    dstCx = cx;
+                    dstCy = cy;
+                }
+        Assert.InRange(dstCx, 0, 15);
+        Assert.InRange(dstCy, 0, 15);
+
+        TileChunkSurface dst = target!.Chunks[(dstCy * 16) + dstCx]!;
+        Assert.True(dst.HasTextureData);
+        Assert.Equal(2, dst.Layers.Count);
+        Assert.Equal(MapSurfaceTransferService.TransformAlphaLayer64(donorAlpha, transform), dst.AlphaMapData);
+        Assert.NotEqual(0, dst.Flags & 0x40);
+
+        byte[] expectedMccv = new byte[580];
+        for (int i = 0; i < 145; i++)
+        {
+            TerrainVertexLattice.ResolveLocalHalfStepCoordinates(i, out int lx, out int ly);
+            (int tx, int ty) = MapSurfaceTransferService.TransformDiscretePoint(lx, ly, transform, 16);
+            int dstIdx = TerrainVertexLattice.ResolveSampleIndex(tx, ty);
+            Buffer.BlockCopy(donorMccv, i * 4, expectedMccv, dstIdx * 4, 4);
+        }
+        Assert.Equal(expectedMccv, dst.AuthenticMccvColors);
+        AssertTextureMccvInvariant(target);
+    }
+
+    [Fact]
+    public void Tier2_AuthenticTargetMccvWinsOverDonorMccv_AndExplicitVertexColorsOverrideWins()
+    {
+        const int cx = 3, cy = 3;
+        int idx = (cy * 16) + cx;
+        byte[] authenticMccv = CreateMccvPattern(91);
+        byte[] donorMccv = CreateMccvPattern(17);
+
+        TileChunkSurface?[] donorChunks = new TileChunkSurface?[256];
+        donorChunks[idx] = CreateTexturedChunk(
+            [new LkMclyEntry(0u, 0u, 0u, 0u), new LkMclyEntry(1u, 0x100u, 0u, 0u)],
+            alpha: CreateGradientAlpha64(offset: 7),
+            mccv: donorMccv);
+        TileSurfaceData donor = CreateDonorSurface(donorChunks, @"tileset\donor_a.blp", @"tileset\donor_b.blp");
+
+        TileChunkSurface?[] MakeTargetChunks() =>
+        [
+            .. Enumerable.Range(0, 256).Select(_ => (TileChunkSurface?)null),
+        ];
+
+        TileChunkSurface?[] defaultTargetChunks = MakeTargetChunks();
+        defaultTargetChunks[idx] = new TileChunkSurface([], null, null, null, 0, 0, 0x40, authenticMccv, null, null, false);
+        TileSurfaceData? defaultTarget = new([], defaultTargetChunks, null, 0u, "Tier1_GuideRoot");
+
+        MapSurfaceTransferService.ApplyDonorTileSurface(
+            donor, CreateConstantGrid(100f), 0, 0, 0, 0, 16, DonorDihedralTransform.Identity,
+            CreateConstantGrid(100f), ref defaultTarget, out _,
+            out _, out int defaultDropouts);
+
+        Assert.Equal(0, defaultDropouts);
+        Assert.Equal(2, defaultTarget!.Chunks[idx]!.Layers.Count);
+        Assert.Equal(authenticMccv, defaultTarget.Chunks[idx]!.AuthenticMccvColors);
+        AssertTextureMccvInvariant(defaultTarget);
+
+        TileChunkSurface?[] overrideTargetChunks = MakeTargetChunks();
+        overrideTargetChunks[idx] = new TileChunkSurface([], null, null, null, 0, 0, 0x40, authenticMccv, null, null, false);
+        TileSurfaceData? overrideTarget = new([], overrideTargetChunks, null, 0u, "Tier1_GuideRoot");
+
+        MapSurfaceTransferService.ApplyDonorTileSurface(
+            donor, CreateConstantGrid(100f), 0, 0, 0, 0, 16, DonorDihedralTransform.Identity,
+            CreateConstantGrid(100f), ref overrideTarget, out _,
+            out _, out int overrideDropouts, preferDonorVertexColors: true);
+
+        Assert.Equal(0, overrideDropouts);
+        Assert.Equal(donorMccv, overrideTarget!.Chunks[idx]!.AuthenticMccvColors);
+        AssertTextureMccvInvariant(overrideTarget);
+    }
+
+    [Fact]
+    public void Tier2_DonorTexturesWithoutAnyMccv_GetDeterministicNeutralFallback()
+    {
+        const int idx = (7 * 16) + 11;
+        TileChunkSurface?[] donorChunks = new TileChunkSurface?[256];
+        donorChunks[idx] = CreateTexturedChunk([new LkMclyEntry(0u, 0u, 0u, 0u)], mccv: null);
+        TileSurfaceData donor = CreateDonorSurface(donorChunks, @"tileset\plain.blp");
+
+        TileSurfaceData? first = null, second = null;
+        MapSurfaceTransferService.ApplyDonorTileSurface(
+            donor, CreateConstantGrid(100f), 0, 0, 0, 0, 16, DonorDihedralTransform.Identity,
+            CreateConstantGrid(100f), ref first, out _, out _, out int firstDropouts);
+        MapSurfaceTransferService.ApplyDonorTileSurface(
+            donor, CreateConstantGrid(100f), 0, 0, 0, 0, 16, DonorDihedralTransform.Identity,
+            CreateConstantGrid(100f), ref second, out _, out _, out int secondDropouts);
+
+        Assert.Equal(0, firstDropouts);
+        Assert.Equal(0, secondDropouts);
+        AssertNeutralMccv(first!.Chunks[idx]!.AuthenticMccvColors);
+        Assert.Equal(first.Chunks[idx]!.AuthenticMccvColors, second!.Chunks[idx]!.AuthenticMccvColors);
+        Assert.NotEqual(0, first.Chunks[idx]!.Flags & 0x40);
+        AssertTextureMccvInvariant(first);
+    }
+
+    [Fact]
+    public void Tier2_MixedAuthenticAndDonorTile_ZeroTextureMccvDropouts()
+    {
+        int idx00 = 0, idx01 = 1, idx10 = 16, idx11 = 17;
+        byte[] authenticMccv00 = CreateMccvPattern(31);
+        byte[] authenticMccv10 = CreateMccvPattern(41);
+        byte[] donorMccv00 = CreateMccvPattern(17);
+        byte[] donorMccv10 = CreateMccvPattern(23);
+        byte[] authenticAlpha00 = CreateGradientAlpha64(offset: 3);
+        byte[] donorAlpha00 = CreateGradientAlpha64(offset: 19);
+        byte[] donorAlpha10 = CreateGradientAlpha64(offset: 37);
+        AdtLiquidChunk authenticLiquid = CreateLiquidChunk(idx00, 30f, AdtLiquidBasicType.Water);
+
+        TileChunkSurface?[] targetChunks = new TileChunkSurface?[256];
+        targetChunks[idx00] = CreateTexturedChunk(
+            [new LkMclyEntry(0u, 0u, 0u, 0u), new LkMclyEntry(1u, 0x100u, 0u, 0u)],
+            alpha: authenticAlpha00, mccv: authenticMccv00, liquid: authenticLiquid, areaId: 999);
+        targetChunks[idx01] = CreateTexturedChunk([new LkMclyEntry(0u, 0u, 0u, 0u)], mccv: null, areaId: 888);
+        targetChunks[idx10] = new TileChunkSurface([], null, null, null, 0, 0, 0x40, authenticMccv10, null, null, false);
+        TileSurfaceData? target = new([@"tileset\authentic_a.blp", @"tileset\authentic_b.blp"], targetChunks, null, 0u, "Tier1_GuideSplit");
+
+        TileChunkSurface?[] donorChunks = new TileChunkSurface?[256];
+        donorChunks[idx00] = CreateTexturedChunk(
+            [new LkMclyEntry(0u, 0u, 0u, 0u), new LkMclyEntry(1u, 0x100u, 0u, 0u)],
+            alpha: donorAlpha00, mccv: donorMccv00, liquid: CreateLiquidChunk(idx00, 200f, AdtLiquidBasicType.Magma));
+        donorChunks[idx01] = CreateTexturedChunk([new LkMclyEntry(0u, 0u, 0u, 0u)], mccv: null);
+        donorChunks[idx10] = CreateTexturedChunk(
+            [new LkMclyEntry(0u, 0u, 0u, 0u), new LkMclyEntry(1u, 0x100u, 0u, 0u)],
+            alpha: donorAlpha10, mccv: donorMccv10);
+        TileSurfaceData donor = CreateDonorSurface(donorChunks, @"tileset\donor_a.blp", @"tileset\donor_b.blp");
+
+        MapSurfaceTransferService.ApplyDonorTileSurface(
+            donor, CreateConstantGrid(100f), 0, 0, 0, 0, 16, DonorDihedralTransform.Identity,
+            CreateConstantGrid(100f), ref target, out _,
+            out int rejectedFloatingLiquidChunks, out int textureMccvDropouts);
+
+        Assert.Equal(0, rejectedFloatingLiquidChunks);
+        Assert.Equal(0, textureMccvDropouts);
+        AssertTextureMccvInvariant(target!);
+
+        // Authentic chunk (0,0): layers, alpha, MCCV, liquid and AreaId all preserved.
+        Assert.Equal(authenticAlpha00, target!.Chunks[idx00]!.AlphaMapData);
+        Assert.Equal(authenticMccv00, target.Chunks[idx00]!.AuthenticMccvColors);
+        Assert.Same(authenticLiquid, target.Chunks[idx00]!.LiquidData);
+        Assert.Equal(999, target.Chunks[idx00]!.AreaId);
+
+        // Authentic chunk (0,1): layers preserved, deterministic neutral MCCV fills the gap.
+        Assert.Equal(888, target.Chunks[idx01]!.AreaId);
+        AssertNeutralMccv(target.Chunks[idx01]!.AuthenticMccvColors);
+
+        // Chunk (1,0): donor layers applied, authentic MCCV wins over donor MCCV.
+        Assert.Equal(2, target.Chunks[idx10]!.Layers.Count);
+        Assert.Equal(donorAlpha10, target.Chunks[idx10]!.AlphaMapData);
+        Assert.Equal(authenticMccv10, target.Chunks[idx10]!.AuthenticMccvColors);
+
+        // Chunk (1,1): no authentic or donor data, remains untouched.
+        Assert.Null(target.Chunks[idx11]);
+    }
+
+    [Fact]
+    public void TransferAll_ReportExposesLiquidRejectionAndTextureMccvDropoutCounters()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideDir = Path.Combine(tempDir, "guide");
+            Directory.CreateDirectory(guideDir);
+            LkAdtData rootAdt = CreateSyntheticRootAdt(
+                "countermap", 8, 9, 50f,
+                textures: [@"tileset\grass.blp", @"tileset\dirt.blp"],
+                customizeChunk: (cx, cy, chunk) => (cx == 0 && cy == 0)
+                    ? CloneChunk(chunk, layers: [new LkMclyEntry(0u, 0u, 0u, 0u), new LkMclyEntry(1u, 0x100u, 0u, 0u)], alphaData: CreateGradientAlpha64(offset: 11))
+                    : chunk);
+            File.WriteAllBytes(Path.Combine(guideDir, "countermap_8_9.adt"), LkAdtWriter.Build(rootAdt, MapConversionTargetFormat.LkAdtV18));
+
+            Dictionary<(int TileX, int TileY), GuidedTileHeight> fused = new()
+            {
+                [(8, 9)] = new GuidedTileHeight(8, 9, CreateConstantGrid(50f), GuidedTileTier.RealAdt, Anchored: true),
+            };
+
+            (Dictionary<(int TileX, int TileY), TileSurfaceData> surfaces, MapSurfaceTransferReport report) =
+                MapSurfaceTransferService.TransferAll("countermap", guideDir, fused);
+
+            Assert.Single(surfaces);
+            Assert.Equal(1, report.Tier1TexturedTiles);
+            Assert.Equal(1, report.TotalTexturedChunks);
+            Assert.Equal(0, report.RejectedFloatingLiquidChunks);
+            Assert.Equal(0, report.TextureMccvDropouts);
+            AssertTextureMccvInvariant(surfaces[(8, 9)]);
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public void TransferAll_TransferTexturesFalse_SuppressesTexturesButPreservesLiquidHolesAreaAndAuthenticMccv()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideDir = Path.Combine(tempDir, "guide");
+            Directory.CreateDirectory(guideDir);
+            byte[] authenticMccv = CreateMccvPattern(17);
+            AdtLiquidChunk liquid = CreateLiquidChunk(0, 50f);
+            LkAdtData rootAdt = CreateSyntheticRootAdt(
+                "notex", 3, 4, 50f,
+                textures: [@"tileset\grass.blp", @"tileset\dirt.blp"],
+                customizeChunk: (cx, cy, chunk) => (cx == 0 && cy == 0)
+                    ? CloneChunk(chunk, areaId: 4321, holeMask: 0x0011, liquid: liquid, mccv: authenticMccv, flags: 0x40)
+                    : ((cx == 1 && cy == 0) ? CloneChunk(chunk, mccv: authenticMccv, flags: 0x40) : chunk));
+            File.WriteAllBytes(Path.Combine(guideDir, "notex_3_4.adt"), LkAdtWriter.Build(rootAdt, MapConversionTargetFormat.LkAdtV18));
+            WriteHeaderlessCataclysmTex0Adt(
+                Path.Combine(guideDir, "notex_3_4_tex0.adt"),
+                textures: [@"tileset\grass.blp", @"tileset\dirt.blp"],
+                chunk0Alpha1: CreateGradientAlpha64(offset: 7),
+                chunk0Shadow512: CreateCheckerShadow512());
+
+            Dictionary<(int TileX, int TileY), GuidedTileHeight> fused = new()
+            {
+                [(3, 4)] = new GuidedTileHeight(3, 4, CreateConstantGrid(50f), GuidedTileTier.RealAdt, Anchored: true),
+            };
+
+            (Dictionary<(int TileX, int TileY), TileSurfaceData> surfaces, MapSurfaceTransferReport report) =
+                MapSurfaceTransferService.TransferAll("notex", guideDir, fused, transferTextures: false);
+
+            Assert.Single(surfaces);
+            Assert.Equal(0, report.Tier1TexturedTiles);
+            Assert.Equal(0, report.TotalTexturedChunks);
+            Assert.Equal(1, report.Tier1LiquidTiles);
+            Assert.Equal(1, report.TotalLiquidChunks);
+            Assert.Equal(0, report.TextureMccvDropouts);
+
+            TileSurfaceData surface = surfaces[(3, 4)];
+            Assert.Empty(surface.TextureNames);
+            TileChunkSurface? c0 = surface.Chunks[0];
+            Assert.NotNull(c0);
+            Assert.False(c0!.HasTextureData);
+            Assert.Empty(c0.Layers);
+            Assert.Null(c0.AlphaMapData);
+            Assert.NotNull(c0.LiquidData);
+            Assert.Single(c0.LiquidData!.Layers);
+            Assert.Equal(4321, c0.AreaId);
+            Assert.Equal(0x0011, c0.HoleMask);
+            Assert.Equal(authenticMccv, c0.AuthenticMccvColors);
+            Assert.Equal(authenticMccv, surface.Chunks[1]!.AuthenticMccvColors);
+            Assert.Null(surface.Chunks[2]?.AuthenticMccvColors); // no neutral fallback for untextured chunks
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public void ApplyDonorTileSurface_TransferTexturesFalse_SuppressesLayersButTransfersConformingLiquidAndMetadata()
+    {
+        byte[] donorMccv = CreateMccvPattern(31);
+        TileChunkSurface?[] donorChunks = new TileChunkSurface?[256];
+        donorChunks[0] = CreateTexturedChunk(
+            [new LkMclyEntry(0u, 0u, 0u, 0u), new LkMclyEntry(1u, 0x100u, 0u, 0u)],
+            alpha: CreateGradientAlpha64(offset: 3),
+            mccv: donorMccv,
+            liquid: CreateLiquidChunk(0, 100f),
+            areaId: 777,
+            holeMask: 0x0005,
+            flags: 0x40);
+        TileSurfaceData donor = CreateDonorSurface(donorChunks, @"tileset\a.blp", @"tileset\b.blp");
+
+        TileSurfaceData? target = null;
+        bool applied = MapSurfaceTransferService.ApplyDonorTileSurface(
+            donor, CreateConstantGrid(100f), 0, 0, 0, 0, 16, DonorDihedralTransform.Identity,
+            CreateConstantGrid(100f), ref target, out bool skippedZeroTexture,
+            out int rejectedLiquid, out int dropouts, transferTextures: false);
+
+        Assert.True(applied);
+        Assert.False(skippedZeroTexture);
+        Assert.Equal(0, rejectedLiquid);
+        Assert.Equal(0, dropouts);
+        Assert.NotNull(target);
+        Assert.Empty(target!.TextureNames);
+        TileChunkSurface? c0 = target.Chunks[0];
+        Assert.NotNull(c0);
+        Assert.False(c0!.HasTextureData);
+        Assert.Empty(c0.Layers);
+        Assert.Null(c0.AlphaMapData);
+        Assert.NotNull(c0.LiquidData);
+        Assert.Single(c0.LiquidData!.Layers);
+        Assert.Equal(777, c0.AreaId);
+        Assert.Equal(0, c0.HoleMask); // Donor holes are cleared even on metadata-only paths.
+        Assert.Equal(donorMccv, c0.AuthenticMccvColors);
+
+        // Floating donor liquid is still rejected by the terrain-conformance gate.
+        TileChunkSurface?[] floatingChunks = new TileChunkSurface?[256];
+        floatingChunks[0] = CreateTexturedChunk(
+            [new LkMclyEntry(0u, 0u, 0u, 0u)],
+            mccv: donorMccv,
+            liquid: CreateLiquidChunk(0, 110f),
+            flags: 0x40);
+        TileSurfaceData floatingDonor = CreateDonorSurface(floatingChunks, @"tileset\a.blp");
+        TileSurfaceData? floatingTarget = null;
+        MapSurfaceTransferService.ApplyDonorTileSurface(
+            floatingDonor, CreateConstantGrid(100f), 0, 0, 0, 0, 16, DonorDihedralTransform.Identity,
+            CreateConstantGrid(50f), ref floatingTarget, out _, out int floatingRejected, out _, transferTextures: false);
+        Assert.Equal(1, floatingRejected);
+        Assert.Null(floatingTarget!.Chunks[0]!.LiquidData);
+    }
+
+    [Fact]
+    public void EndToEnd_MapBuilderNoTransferTexturesMinimapMccv_BakesMinimapMccvAndPreservesLiquid()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideDir = Path.Combine(tempDir, "guide");
+            string predDir = Path.Combine(tempDir, "preds");
+            string outDir = Path.Combine(tempDir, "out");
+            string reportPath = Path.Combine(tempDir, "guide-report.json");
+            Directory.CreateDirectory(guideDir);
+
+            AdtLiquidChunk water = CreateLiquidChunk(0, 55.25f);
+            LkAdtData root = CreateSyntheticRootAdt(
+                "minimapnotex", 20, 20, 60f,
+                textures: [@"tileset\dev\grass.blp", @"tileset\dev\rock.blp"],
+                customizeChunk: (cx, cy, chunk) => (cx == 0 && cy == 0)
+                    ? CloneChunk(chunk, areaId: 4321, holeMask: 0x0011, liquid: water)
+                    : chunk);
+            File.WriteAllBytes(Path.Combine(guideDir, "minimapnotex_20_20.adt"), LkAdtWriter.Build(root, MapConversionTargetFormat.LkAdtV18));
+            WriteHeaderlessCataclysmTex0Adt(
+                Path.Combine(guideDir, "minimapnotex_20_20_tex0.adt"),
+                textures: [@"tileset\dev\grass.blp", @"tileset\dev\rock.blp"],
+                chunk0Alpha1: CreateGradientAlpha64(offset: 5),
+                chunk0Shadow512: CreateCheckerShadow512());
+
+            string tilePredDir = Path.Combine(predDir, "20_20");
+            WritePredTile(tilePredDir, baseZ: 60f, color: new Rgba32(220, 60, 40, 255));
+            using (Image<Rgba32> minimap = new(64, 64, new Rgba32(40, 180, 220, 255)))
+                minimap.SaveAsPng(Path.Combine(tilePredDir, "i_input.png"));
+
+            MapBuilderResult result = MapBuilderCommand.Build(
+                new MapBuilderOptions(
+                    PredDir: predDir,
+                    MapName: "minimapnotex",
+                    OutputDir: outDir,
+                    MccvSource: MccvSourceMode.Minimap,
+                    MccvGain: 1f,
+                    MccvSharpen: 0f,
+                    BuildWdl: false,
+                    GuideMapDir: guideDir,
+                    GuideReportPath: reportPath,
+                    TransferSurfaces: true,
+                    TransferTextures: false),
+                TextWriter.Null,
+                TextWriter.Null);
+
+            Assert.Equal(1, result.TilesWritten);
+            Assert.Equal(1, result.MccvTilesWritten);
+            Assert.NotNull(result.SurfaceTransfer);
+            Assert.Equal(0, result.SurfaceTransfer!.Tier1TexturedTiles);
+            Assert.Equal(0, result.SurfaceTransfer.TotalTexturedChunks);
+            Assert.Equal(1, result.SurfaceTransfer.Tier1LiquidTiles);
+            Assert.Equal(1, result.SurfaceTransfer.TotalLiquidChunks);
+
+            LkAdtData adt = LkAdtReader.Read(
+                File.ReadAllBytes(Path.Combine(result.MapDirectory, "minimapnotex_20_20.adt")), null, null, 20, 20);
+            Assert.Empty(adt.TextureNames);
+            Assert.All(adt.Chunks, c =>
+            {
+                Assert.Empty(c.Layers);
+                Assert.Null(c.AlphaMapData);
+                Assert.NotNull(c.MccvColors);
+                Assert.Equal(580, c.MccvColors!.Length);
+                Assert.NotEqual(new byte[] { 127, 127, 127, 255 }, c.MccvColors[..4]);
+            });
+            // Minimap (40,180,220) encoded as BGRA MCCV = (110,90,20,255), not albedo (20,30,110,255).
+            Assert.Equal(new byte[] { 110, 90, 20, 255 }, adt.Chunks[0].MccvColors![..4]);
+            Assert.NotNull(adt.Chunks[0].LiquidData);
+            Assert.Single(adt.Chunks[0].LiquidData!.Layers);
+            Assert.Equal(4321, adt.Chunks[0].AreaId);
+            Assert.Equal(0x0011, adt.Chunks[0].HoleMask);
+
+            using JsonDocument reportDoc = JsonDocument.Parse(File.ReadAllText(reportPath));
+            Assert.False(reportDoc.RootElement.GetProperty("options").GetProperty("transfer_textures").GetBoolean());
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public void DonorLockTextureLayersOverride_AppliesEvenWhenAutomaticTextureTransferDisabled()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideDir = Path.Combine(tempDir, "guide");
+            string lockDonorDir = Path.Combine(tempDir, "lockdonor");
+            string predDir = Path.Combine(tempDir, "preds");
+            string outDir = Path.Combine(tempDir, "out");
+            string lockPath = Path.Combine(tempDir, "locks.json");
+            Directory.CreateDirectory(guideDir);
+            Directory.CreateDirectory(lockDonorDir);
+
+            byte[] lockMccv = CreateMccvPattern(53);
+            LkAdtData lockDonorAdt = CreateSyntheticRootAdt(
+                "lockdonor", 20, 20, 60f,
+                textures: [@"tileset\locked\stone.blp"],
+                customizeChunk: (cx, cy, chunk) => CloneChunk(
+                    chunk,
+                    layers: [new LkMclyEntry(0u, 0u, 0u, 0u)],
+                    mccv: lockMccv,
+                    flags: 0x40));
+            File.WriteAllBytes(
+                Path.Combine(lockDonorDir, "lockdonor_20_20.adt"),
+                LkAdtWriter.Build(lockDonorAdt, MapConversionTargetFormat.LkAdtV18));
+
+            DonorLockManifest lockManifest = new()
+            {
+                MapName = "locktest",
+                Locks =
+                [
+                    new DonorLockEntry
+                    {
+                        LayerName = "lockdonor",
+                        DonorTileX = 20,
+                        DonorTileY = 20,
+                        TargetTileX = 20,
+                        TargetTileY = 20,
+                        Channels = (int)PhaseDataChannel.TextureLayers,
+                    },
+                ],
+            };
+            lockManifest.Save(lockPath);
+
+            string tilePredDir = Path.Combine(predDir, "20_20");
+            WritePredTile(tilePredDir, baseZ: 60f, color: new Rgba32(220, 60, 40, 255));
+            using (Image<Rgba32> minimap = new(64, 64, new Rgba32(40, 180, 220, 255)))
+                minimap.SaveAsPng(Path.Combine(tilePredDir, "i_input.png"));
+
+            MapBuilderResult result = MapBuilderCommand.Build(
+                new MapBuilderOptions(
+                    PredDir: predDir,
+                    MapName: "locktest",
+                    OutputDir: outDir,
+                    MccvSource: MccvSourceMode.Minimap,
+                    MccvGain: 1f,
+                    MccvSharpen: 0f,
+                    BuildWdl: false,
+                    GuideMapDir: guideDir,
+                    DonorLockManifestPath: lockPath,
+                    TransferSurfaces: true,
+                    TransferTextures: false),
+                TextWriter.Null,
+                TextWriter.Null);
+
+            Assert.NotNull(result.LockTransfer);
+            Assert.Equal(1, result.LockTransfer!.AppliedLocks);
+            Assert.Equal(0, result.SurfaceTransfer!.TotalTexturedChunks);
+
+            LkAdtData adt = LkAdtReader.Read(
+                File.ReadAllBytes(Path.Combine(result.MapDirectory, "locktest_20_20.adt")), null, null, 20, 20);
+            Assert.Equal([@"tileset\locked\stone.blp"], adt.TextureNames);
+            Assert.Single(adt.Chunks[0].Layers);
+            Assert.Equal(0u, adt.Chunks[0].Layers[0].TextureId);
+            Assert.Equal(lockMccv, adt.Chunks[0].MccvColors);
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
+    [Fact]
+    public void EndToEnd_MapBuilderGuided_TransferredObjectsReceiveMapWideSequentialUniqueIds()
+    {
+        string tempDir = CreateTestTempDir();
+        try
+        {
+            string guideDir = Path.Combine(tempDir, "guide");
+            string predDir = Path.Combine(tempDir, "preds");
+            string outDir = Path.Combine(tempDir, "out");
+            string pm4Path = Path.Combine(tempDir, "pm4.json");
+            Directory.CreateDirectory(guideDir);
+
+            // Two tiles whose PM4 placements both restart their source uniqueIDs at 1.
+            List<Pm4MatchedPlacementEntry> entries = [];
+            foreach ((int tx, int ty) in new[] { (20, 20), (21, 20) })
+            {
+                float originX = MapOrigin - (ty * TileSize);
+                float originY = MapOrigin - (tx * TileSize);
+                WritePredTile(Path.Combine(predDir, $"{tx}_{ty}"), baseZ: 60f, color: new Rgba32(120, 120, 120, 255));
+                for (int i = 0; i < 3; i++)
+                {
+                    entries.Add(new Pm4MatchedPlacementEntry(
+                        tx, ty,
+                        ModelPath: @"World\Generic\Lamp.m2",
+                        AssetKind: "m2",
+                        PositionX: originX - 100f - (i * 10f), PositionY: originY - 100f, PositionZ: 60f,
+                        RotationX: 0f, RotationY: 0f, RotationZ: 0f,
+                        Scale: 1.0f,
+                        BoundsMinX: 0f, BoundsMinY: 0f, BoundsMinZ: 0f,
+                        BoundsMaxX: 0f, BoundsMaxY: 0f, BoundsMaxZ: 0f,
+                        Score: 0.9f));
+                }
+            }
+            File.WriteAllText(pm4Path, JsonSerializer.Serialize(new Pm4MatchedPlacementManifest("uidmap", entries.Count, entries)));
+
+            MapBuilderResult result = MapBuilderCommand.Build(
+                new MapBuilderOptions(
+                    PredDir: predDir,
+                    MapName: "uidmap",
+                    OutputDir: outDir,
+                    MccvSource: MccvSourceMode.None,
+                    BuildWdl: false,
+                    GuideMapDir: guideDir,
+                    Pm4PlacementsPath: pm4Path,
+                    TransferSurfaces: false),
+                TextWriter.Null,
+                TextWriter.Null);
+
+            Assert.Equal(2, result.TilesWritten);
+            List<int> ids = [];
+            foreach ((int tx, int ty) in new[] { (20, 20), (21, 20) })
+            {
+                LkAdtData adt = LkAdtReader.Read(
+                    File.ReadAllBytes(Path.Combine(result.MapDirectory, $"uidmap_{tx}_{ty}.adt")), null, null, tx, ty);
+                Assert.Equal(3, adt.ModelPlacements.Count);
+                ids.AddRange(adt.ModelPlacements.Select(static p => p.UniqueId));
+            }
+            Assert.Equal([1, 2, 3, 4, 5, 6], ids);
+        }
+        finally
+        {
+            CleanupTestTempDir(tempDir);
+        }
+    }
+
+    private static AdtLiquidChunk CreateLiquidChunk(
+        int chunkIndex, float height, AdtLiquidBasicType basicType = AdtLiquidBasicType.Water)
+    {
+        float[] heights = new float[81];
+        Array.Fill(heights, height);
+        return new AdtLiquidChunk(
+            chunkIndex, null, null,
+            [
+                new AdtLiquidLayer(
+                    1, basicType, AdtLiquidVertexFormat.HeightDepth, height, height,
+                    0, 0, 8, 8, [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
+                    heights, new byte[81], null),
+            ]);
+    }
+
+    private static TileChunkSurface CreateTexturedChunk(
+        IReadOnlyList<LkMclyEntry> layers,
+        byte[]? alpha = null,
+        byte[]? mccv = null,
+        AdtLiquidChunk? liquid = null,
+        int areaId = 0,
+        int holeMask = 0,
+        int flags = 0)
+    {
+        int sanitizedFlags = flags;
+        if (alpha is not null) sanitizedFlags |= 0x8000;
+        if (mccv is { Length: >= 580 }) sanitizedFlags |= 0x40;
+        return new TileChunkSurface(
+            layers, alpha, null, liquid, areaId, holeMask, sanitizedFlags, mccv, null, null, true);
+    }
+
+    private static TileSurfaceData CreateDonorSurface(TileChunkSurface?[] chunks, params string[] textures) =>
+        new([.. textures], chunks, null, 0u, "SyntheticDonor");
+
+    private static byte[] CreateMccvPattern(byte seed)
+    {
+        byte[] mccv = new byte[580];
+        for (int i = 0; i < 145; i++)
+        {
+            int off = i * 4;
+            mccv[off + 0] = (byte)((i * 3) + seed);
+            mccv[off + 1] = (byte)((i * 5) + seed);
+            mccv[off + 2] = (byte)((i * 7) + seed);
+            mccv[off + 3] = 255;
+        }
+        return mccv;
+    }
+
+    private static void AssertNeutralMccv(byte[]? mccv)
+    {
+        Assert.NotNull(mccv);
+        Assert.Equal(580, mccv!.Length);
+        for (int i = 0; i < 145; i++)
+            Assert.Equal(new byte[] { 127, 127, 127, 255 }, mccv[(i * 4)..((i * 4) + 4)]);
+    }
+
+    private static void AssertTextureMccvInvariant(TileSurfaceData surface)
+    {
+        for (int i = 0; i < surface.Chunks.Length; i++)
+        {
+            TileChunkSurface? c = surface.Chunks[i];
+            if (c is null || !c.HasTextureData) continue;
+            Assert.True(c.Layers.Count is > 0 and <= 4, $"chunk {i} has invalid layer count");
+            Assert.All(c.Layers, l => Assert.True(l.TextureId < (uint)surface.TextureNames.Count, $"chunk {i} has out-of-range texture id"));
+            if (c.Layers.Count > 1)
+                Assert.True(c.AlphaMapData is { Length: >= 4096 } && c.AlphaMapData.Length >= (c.Layers.Count - 1) * 4096,
+                    $"chunk {i} is missing canonical Big-Alpha data");
+            Assert.NotNull(c.AuthenticMccvColors);
+            Assert.Equal(580, c.AuthenticMccvColors!.Length);
+            Assert.NotEqual(0, c.Flags & 0x40);
         }
     }
 

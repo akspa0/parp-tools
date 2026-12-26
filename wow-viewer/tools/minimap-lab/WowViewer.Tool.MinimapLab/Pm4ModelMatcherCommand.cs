@@ -128,7 +128,8 @@ public sealed record Pm4ModelMatchRunResult(
     int TilesSkippedAuthored,
     int HullsExtracted,
     int HullsMatched,
-    Pm4Obj0VerificationSummary? Verification = null);
+    Pm4Obj0VerificationSummary? Verification = null,
+    int HullsSkippedTier1Overlap = 0);
 
 /// <summary>
 /// Two-stage 3D geometric matcher that maps PM4 <c>MSUR</c>/<c>MSVT</c> object hulls to real WoW client
@@ -197,6 +198,17 @@ public static class Pm4ModelMatcherCommand
         List<Pm4TileWorkItem> tiles = DiscoverPm4Tiles(fullGuideDir, mapName);
         int tilesSkippedAuthored = 0;
 
+        Dictionary<(int TileX, int TileY), List<(Vector3 Min, Vector3 Max)>>? authenticWmoBoundsByTile = null;
+        if (!options.IncludeAuthoredTiles)
+        {
+            authenticWmoBoundsByTile = MapObjectTransferService.LoadAuthenticWmoBoundsByTouchedTile(fullGuideDir, mapName, logErr);
+            if (authenticWmoBoundsByTile.Count > 0)
+            {
+                logOut.WriteLine(
+                    $"[pm4-match] Indexed authentic Tier 1 WMO 3D AABBs touching {authenticWmoBoundsByTile.Count} tile(s) for cross-tile hull exclusion.");
+            }
+        }
+
         List<Pm4TileWorkItem> activeTiles = new(tiles.Count);
         foreach (Pm4TileWorkItem tile in tiles)
         {
@@ -220,6 +232,7 @@ public static class Pm4ModelMatcherCommand
         int tilesProcessed = 0;
         int totalHullsExtracted = 0;
         int totalHullsMatched = 0;
+        int totalHullsSkippedTier1Overlap = 0;
 
         Parallel.For(
             0,
@@ -243,6 +256,37 @@ public static class Pm4ModelMatcherCommand
                 }
 
                 Interlocked.Add(ref totalHullsExtracted, hulls.Count);
+
+                if (!options.IncludeAuthoredTiles &&
+                    tile.Obj0Path is null &&
+                    hulls.Count > 0 &&
+                    authenticWmoBoundsByTile is not null &&
+                    authenticWmoBoundsByTile.TryGetValue((tile.TileX, tile.TileY), out List<(Vector3 Min, Vector3 Max)>? protectedBounds) &&
+                    protectedBounds.Count > 0)
+                {
+                    List<Pm4HullCandidate> filtered = new(hulls.Count);
+                    int skippedOnTile = 0;
+                    for (int h = 0; h < hulls.Count; h++)
+                    {
+                        Pm4HullCandidate hull = hulls[h];
+                        Vector3 hMin = new(hull.Signature.BoundsMinX, hull.Signature.BoundsMinY, hull.Signature.BoundsMinZ);
+                        Vector3 hMax = new(hull.Signature.BoundsMaxX, hull.Signature.BoundsMaxY, hull.Signature.BoundsMaxZ);
+                        Vector3 hCentroid = 0.5f * (hMin + hMax);
+                        if (MapObjectTransferService.ConflictsWithProtectedWmo(hCentroid, hMin, hMax, protectedBounds))
+                        {
+                            skippedOnTile++;
+                            continue;
+                        }
+
+                        filtered.Add(hull);
+                    }
+
+                    if (skippedOnTile > 0)
+                    {
+                        Interlocked.Add(ref totalHullsSkippedTier1Overlap, skippedOnTile);
+                        hulls = filtered;
+                    }
+                }
 
                 IReadOnlyList<Pm4HullMatchResult> results = hulls.Count > 0 && preparedLibrary.Length > 0
                     ? MatchPrepared(hulls, preparedLibrary, options.MinScore, options.TopK)
@@ -297,6 +341,12 @@ public static class Pm4ModelMatcherCommand
             TotalEntries: orderedEntries.Length,
             Entries: orderedEntries);
 
+        if (!options.IncludeAuthoredTiles)
+        {
+            logOut.WriteLine(
+                $"[pm4-match] Skipped {totalHullsSkippedTier1Overlap} clipped/overlapping PM4 hull(s) covered by neighboring authentic Tier 1 WMO AABBs.");
+        }
+
         if (!string.IsNullOrWhiteSpace(options.OutputManifestPath))
         {
             string fullOutPath = Path.GetFullPath(options.OutputManifestPath.Trim());
@@ -322,7 +372,8 @@ public static class Pm4ModelMatcherCommand
             TilesSkippedAuthored: tilesSkippedAuthored,
             HullsExtracted: totalHullsExtracted,
             HullsMatched: totalHullsMatched,
-            Verification: verification);
+            Verification: verification,
+            HullsSkippedTier1Overlap: totalHullsSkippedTier1Overlap);
     }
 
     /// <summary>

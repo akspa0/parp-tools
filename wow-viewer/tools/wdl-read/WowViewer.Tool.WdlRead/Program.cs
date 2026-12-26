@@ -53,8 +53,8 @@ static class Program
             WowViewer.Tool.WdlRead - Spec 094 WDL shim (wraps WowViewer.Core.IO; core is not modified)
 
             Usage:
-              WowViewer.Tool.WdlRead read --client-root <staged-root> --map <name> [--tile-x N --tile-y N] --output <npz>
-              WowViewer.Tool.WdlRead read --wdl <loose .wdl path> [--tile-x N --tile-y N] --output <npz>
+              WowViewer.Tool.WdlRead read --client-root <staged-root> --map <name> [--tile-x N --tile-y N] --output <npz> [--write-wdl <path.wdl>]
+              WowViewer.Tool.WdlRead read --wdl <loose .wdl path> [--tile-x N --tile-y N] --output <npz> [--write-wdl <path.wdl>]
               WowViewer.Tool.WdlRead synth --height <npz> [--liquid <npz>] --output <npz>
               WowViewer.Tool.WdlRead --help | --version
 
@@ -86,6 +86,7 @@ static class Program
         string? map = GetOption(args, "--map");
         string? loosePath = GetOption(args, "--wdl");
         string? output = GetOption(args, "--output");
+        string? writeWdlPath = GetOption(args, "--write-wdl");
         int? tileX = GetIntOption(args, "--tile-x");
         int? tileY = GetIntOption(args, "--tile-y");
 
@@ -95,10 +96,12 @@ static class Program
             return Fail("--tile-x and --tile-y must be given together.");
 
         WdlSummary summary;
+        byte[]? rawWdlBytes = null;
         if (!string.IsNullOrWhiteSpace(loosePath))
         {
             if (!File.Exists(loosePath))
                 return Fail($"WDL file not found: {loosePath}");
+            rawWdlBytes = File.ReadAllBytes(loosePath);
             summary = WdlSummaryReader.Read(loosePath);
         }
         else
@@ -108,16 +111,24 @@ static class Program
             if (!Directory.Exists(clientRoot))
                 return Fail($"Client root not found: {clientRoot}");
 
-            byte[]? bytes = ReadWdlBytesFromClient(ResolveGameClientRoot(clientRoot), map, out string? resolvedPath);
-            if (bytes is null || bytes.Length == 0)
+            rawWdlBytes = ReadWdlBytesFromClient(ResolveGameClientRoot(clientRoot), map, out string? resolvedPath);
+            if (rawWdlBytes is null || rawWdlBytes.Length == 0)
             {
                 Console.Error.WriteLine($"No WDL found for map '{map}' under '{clientRoot}'.");
                 return 2;
             }
 
-            Console.Error.WriteLine($"  Resolved WDL: {resolvedPath} ({bytes.Length} bytes)");
-            using MemoryStream stream = new(bytes);
+            Console.Error.WriteLine($"  Resolved WDL: {resolvedPath} ({rawWdlBytes.Length} bytes)");
+            using MemoryStream stream = new(rawWdlBytes);
             summary = WdlSummaryReader.Read(stream, resolvedPath ?? map);
+        }
+
+        if (!string.IsNullOrWhiteSpace(writeWdlPath) && rawWdlBytes is not null)
+        {
+            string? dir = Path.GetDirectoryName(Path.GetFullPath(writeWdlPath));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllBytes(writeWdlPath, rawWdlBytes);
+            Console.WriteLine($"read: wrote raw WDL ({rawWdlBytes.Length} bytes) to {writeWdlPath}");
         }
 
         List<WdlTileSummary> tiles = summary.Tiles.ToList();

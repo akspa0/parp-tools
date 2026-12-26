@@ -42,7 +42,11 @@ public sealed record MapBuilderOptions(
     string? Pm4PlacementsPath = null,
     float WdlTrust = 1.0f,
     bool TransferSurfaces = true,
-    float DonorSurfaceMinScore = 0.82f);
+    float DonorSurfaceMinScore = 0.82f,
+    string? DonorLockManifestPath = null,
+    bool TransferTextures = true,
+    float Alpha053WholeTileMinScore = WholeTileDonorCopyPolicy.Alpha053WholeTileMinScore,
+    bool DetectMinimapHoles = false);
 
 public sealed record MapBuilderResult(
     string MapDirectory,
@@ -58,7 +62,8 @@ public sealed record MapBuilderResult(
     int CopiedPm4Overlays = 0,
     int CopiedWlOverlays = 0,
     MapObjectTransferReport? ObjectTransfer = null,
-    MapSurfaceTransferReport? SurfaceTransfer = null);
+    MapSurfaceTransferReport? SurfaceTransfer = null,
+    DonorLockApplicationReport? LockTransfer = null);
 
 /// <summary>
 /// Builds a playable/viewable LK v18 WoW loose map directory (<c>World/Maps/&lt;map&gt;</c>)
@@ -108,6 +113,8 @@ public static class MapBuilderCommand
             throw new ArgumentOutOfRangeException(nameof(options), $"DonorObjectMinScore must be in [0, 1], got {options.DonorObjectMinScore}.");
         if (!float.IsFinite(options.DonorSurfaceMinScore) || options.DonorSurfaceMinScore < 0f || options.DonorSurfaceMinScore > 1f)
             throw new ArgumentOutOfRangeException(nameof(options), $"DonorSurfaceMinScore must be in [0, 1], got {options.DonorSurfaceMinScore}.");
+        if (!float.IsFinite(options.Alpha053WholeTileMinScore) || options.Alpha053WholeTileMinScore < 0f || options.Alpha053WholeTileMinScore > 1f)
+            throw new ArgumentOutOfRangeException(nameof(options), $"Alpha053WholeTileMinScore must be in [0, 1], got {options.Alpha053WholeTileMinScore}.");
         if (!float.IsFinite(options.WdlTrust) || options.WdlTrust < 0f)
             throw new ArgumentOutOfRangeException(nameof(options), $"WdlTrust must be finite and >= 0, got {options.WdlTrust}.");
 
@@ -337,7 +344,8 @@ public static class MapBuilderCommand
         IReadOnlyList<string> textureNames,
         IReadOnlyList<LkMclyEntry> chunkLayers,
         TileObjectPlacements? objectPlacements = null,
-        TileSurfaceData? tileSurface = null)
+        TileSurfaceData? tileSurface = null,
+        ushort[]? minimapHoleMasks = null)
     {
         List<int>[]? doodadRefsByChunk = null;
         List<int>[]? wmoRefsByChunk = null;
@@ -425,7 +433,7 @@ public static class MapBuilderCommand
                     Flags = hasSurfTex ? (cs?.Flags ?? 0) : ((cs?.Flags ?? 0) & ~0x01),
                     AreaId = cs?.AreaId ?? 0,
                     NLayers = layers.Count,
-                    HoleMask = cs?.HoleMask ?? 0,
+                    HoleMask = (ushort)((cs?.HoleMask ?? 0) | (minimapHoleMasks?[chunkIdx] ?? 0)),
                     BaseHeight = baseHeight,
                     Heights = relHeights,
                     Normals = normals,
@@ -518,12 +526,15 @@ public static class MapBuilderCommand
             SteepBoost: options.SteepBoost,
             WdlTrust: options.WdlTrust);
 
+        WdlSummary? targetWdl = !string.IsNullOrWhiteSpace(options.GuideMapDir)
+            ? TryLoadTargetWdlSummary(options.GuideMapDir!, mapName, logErr)
+            : null;
+
         Dictionary<(int TileX, int TileY), GuidedDonorTile>? donorTiles = null;
         int donorDetailPatchesLoaded = 0;
         int rejectedVoidSpikePatches = 0;
         if (!string.IsNullOrWhiteSpace(options.DonorManifestPath))
         {
-            WdlSummary? targetWdl = TryLoadTargetWdlSummary(options.GuideMapDir!, mapName, logErr);
             donorTiles = LoadDonorTilesFromManifest(
                 options.DonorManifestPath,
                 options.DonorMinScore,
@@ -533,9 +544,9 @@ public static class MapBuilderCommand
                 logErr,
                 out donorDetailPatchesLoaded,
                 out rejectedVoidSpikePatches,
-                targetWdl);
+                targetWdl,
+                options.Alpha053WholeTileMinScore);
         }
-
         GuidedFusionResult fusion = GuidedTerrainFusionService.Fuse(
             predictedHeights,
             fusionOptions,
@@ -544,6 +555,22 @@ public static class MapBuilderCommand
             predictedNormals,
             donorTiles,
             predictedObjectMasks.Count > 0 ? predictedObjectMasks : null);
+
+        float maxPostStitchSeamError = fusion.MaxPostStitchSeamError;
+        if (!string.IsNullOrWhiteSpace(options.DonorManifestPath))
+        {
+            Dictionary<(int TileX, int TileY), GuidedTileHeight> verbatimTiles = new(fusion.Tiles);
+            int replaced = WholeTileDonorCopyService.ApplyVerbatimHeights(
+                verbatimTiles,
+                WholeTileDonorCopyService.ResolveAcceptedCopies(options.DonorManifestPath, options.Alpha053WholeTileMinScore),
+                logOut, logErr, targetWdl);
+            if (replaced > 0)
+            {
+                maxPostStitchSeamError = WholeTileDonorCopyService.HarmonizeCrossTileHeights(verbatimTiles);
+                logOut.WriteLine($"Post-verbatim cross-tile height stitch: maxPostStitchSeamError={maxPostStitchSeamError:F5} yd.");
+            }
+            fusion = fusion with { Tiles = verbatimTiles, MaxPostStitchSeamError = maxPostStitchSeamError };
+        }
 
         if (fusion.Tiles.Count == 0)
         {
@@ -556,14 +583,32 @@ public static class MapBuilderCommand
         if (options.TransferObjects)
             (placementsByTile, objectTransferReport) = MapObjectTransferService.TransferAll(
                 mapName, options.GuideMapDir, fusion.Tiles, options.DonorManifestPath,
-                options.DonorObjectMinScore, options.Pm4PlacementsPath, options.PreserveRealAdts, logOut, logErr);
-
+                options.DonorObjectMinScore, options.Pm4PlacementsPath, options.PreserveRealAdts, logOut, logErr, options.Alpha053WholeTileMinScore);
         Dictionary<(int TileX, int TileY), TileSurfaceData>? surfacesByTile = null;
         MapSurfaceTransferReport? surfaceTransferReport = null;
         if (options.TransferSurfaces)
             (surfacesByTile, surfaceTransferReport) = MapSurfaceTransferService.TransferAll(
-                mapName, options.GuideMapDir, fusion.Tiles, options.DonorManifestPath, options.DonorSurfaceMinScore, logOut, logErr);
+                mapName, options.GuideMapDir, fusion.Tiles, options.DonorManifestPath, options.DonorSurfaceMinScore, logOut, logErr, options.TransferTextures, options.Alpha053WholeTileMinScore);
+        DonorLockApplicationReport? lockTransferReport = null;
+        if (!string.IsNullOrWhiteSpace(options.DonorLockManifestPath))
+        {
+            DonorLockManifest donorLockManifest = DonorLockManifest.Load(options.DonorLockManifestPath);
+            if (!string.Equals(donorLockManifest.MapName, mapName, StringComparison.OrdinalIgnoreCase))
+                logErr.WriteLine($"Warning: donor lock manifest map_name '{donorLockManifest.MapName}' differs from target map '{mapName}'; resolving entries by tile coordinate.");
 
+            lockTransferReport = DonorLockApplicationService.Apply(
+                donorLockManifest, fusion.Tiles, ref surfacesByTile, ref placementsByTile,
+                options.DonorManifestPath, options.GuideMapDir, logOut, logErr);
+
+            if (surfaceTransferReport is not null)
+                surfaceTransferReport = surfaceTransferReport with
+                {
+                    RejectedFloatingLiquidChunks = surfaceTransferReport.RejectedFloatingLiquidChunks + lockTransferReport.RejectedFloatingLiquidChunks,
+                    TextureMccvDropouts = lockTransferReport.TextureMccvDropouts,
+                };
+        }
+        if (placementsByTile is not null)
+            MapObjectTransferService.RenumberMapWideUniqueIds(placementsByTile);
         List<GuidedTileHeight> orderedFused = fusion.Tiles.Values
             .OrderBy(static t => t.TileY)
             .ThenBy(static t => t.TileX)
@@ -582,6 +627,16 @@ public static class MapBuilderCommand
             options.MccvSharpen,
             logErr);
         float maxMccvSeamDiff = HarmonizeCrossTileMccv(mccvByTile, options.MccvGain, MccvSeamBlendWidth);
+
+        // Burgundy minimap pixels mark caves/holes; opt-in only (default OFF) because the low-res
+        // ek composite misclassifies mountain colors and punches giant holes through terrain.
+        Dictionary<(int TileX, int TileY), ushort[]> holesByTile = new();
+        if (options.DetectMinimapHoles)
+        {
+            foreach (((int tx, int ty), ushort[] dense) in mccvByTile)
+                holesByTile[(tx, ty)] = MinimapHoleDetector.DetectTileHoleMasks(dense);
+        }
+        int minimapHoleChunks = 0;
 
         HashSet<(int tileX, int tileY)> existingTiles = [];
         List<WdlHeightTile> wdlTiles = options.BuildWdl ? new(orderedFused.Count) : [];
@@ -625,12 +680,15 @@ public static class MapBuilderCommand
                 bottomRightTile?.Height257);
 
             mccvByTile.Remove((tile.TileX, tile.TileY), out ushort[]? mccvDense257);
+            holesByTile.Remove((tile.TileX, tile.TileY), out ushort[]? tileHoles);
+            if (tileHoles is not null)
+                foreach (ushort m in tileHoles) if (m != 0) minimapHoleChunks++;
             TileObjectPlacements? tileObjects = placementsByTile is not null && placementsByTile.TryGetValue((tile.TileX, tile.TileY), out TileObjectPlacements? obj) ? obj : null;
             TileSurfaceData? tileSurface = surfacesByTile is not null && surfacesByTile.TryGetValue((tile.TileX, tile.TileY), out TileSurfaceData? surf) ? surf : null;
 
             LkAdtData adt = BuildLkAdt(
                 mapName, tile.TileX, tile.TileY, h, normals257, mccvDense257,
-                options.MccvGain, textureNames, chunkLayers, tileObjects, tileSurface);
+                options.MccvGain, textureNames, chunkLayers, tileObjects, tileSurface, tileHoles);
 
             string adtPath = Path.Combine(mapDir, $"{mapName}_{tile.TileX}_{tile.TileY}.adt");
             LkAdtWriter.Write(adtPath, adt, MapConversionTargetFormat.LkAdtV18);
@@ -677,14 +735,14 @@ public static class MapBuilderCommand
             $"Guided fusion: Tier 1 (Real ADT)={fusion.RealAdtCount}, Tier 1.5 (Donor ADT)={fusion.DonorAdtCount}, Tier 2 (WDL+Minimap)={fusion.WdlPlusMinimapCount}, Tier 2b (Guide-Only)={fusion.GuideOnlyCount}, Tier 3 (PM4+Minimap)={fusion.Pm4PlusMinimapCount}, Tier 4 (Minimap-Only)={fusion.MinimapOnlyCount} | wlFiles={fusion.WlFileCount} wlTiles={fusion.WlTileCount} wlGrounded={fusion.WlGroundedTileCount} | scale={fusion.AppliedHeightScale:F4} (n={fusion.CalibrationSampleCount}) | anchoredComp={fusion.AnchoredComponentTiles} isolated={fusion.IsolatedComponentTiles} | maxSeamErr={fusion.MaxPostStitchSeamError:F5} yd | seamKink={fusion.MedianTileSeamKink:F3} chunkCrease={fusion.MedianChunkCreaseRatio:F3} innerDev={fusion.MedianInnerDevRatio:F3} mccvSeam={maxMccvSeamDiff:F3} | wdlErr(n={fusion.WdlEvaluatedTileCount}): mae={fusion.WdlMeanAbsErrorYards:F2} p95={fusion.WdlP95AbsErrorYards:F2} max={fusion.WdlMaxAbsErrorYards:F2} yd");
 
         if (objectTransferReport is not null)
-            logOut.WriteLine($"Object transfer: tier1={objectTransferReport.Tier1AuthoredTiles}, tier2={objectTransferReport.Tier2DonorTiles}, tier3={objectTransferReport.Tier3Pm4Tiles}, mddf={objectTransferReport.TotalMddf}, modf={objectTransferReport.TotalModf}, skippedMirrored={objectTransferReport.SkippedMirroredDonors}");
+            logOut.WriteLine($"Object transfer: tier1={objectTransferReport.Tier1AuthoredTiles}, tier1Propagated={objectTransferReport.Tier1PropagatedWmos}, tier2={objectTransferReport.Tier2DonorTiles}, tier3={objectTransferReport.Tier3Pm4Tiles}, mddf={objectTransferReport.TotalMddf}, modf={objectTransferReport.TotalModf}, skippedMirrored={objectTransferReport.SkippedMirroredDonors}, suppressedTier1Conflict={objectTransferReport.SuppressedTier1ConflictWmos}, suppressedLockedArea={lockTransferReport?.SuppressedLockedAreaObjects ?? 0}");
         if (surfaceTransferReport is not null)
-            logOut.WriteLine($"Surface transfer: tier1Tex={surfaceTransferReport.Tier1TexturedTiles}, tier1Liq={surfaceTransferReport.Tier1LiquidTiles}, tier2Whole={surfaceTransferReport.Tier2WholeTiles}, tier2Patch={surfaceTransferReport.Tier2PatchTiles}, texChunks={surfaceTransferReport.TotalTexturedChunks}, liqChunks={surfaceTransferReport.TotalLiquidChunks}, skippedZeroTex={surfaceTransferReport.SkippedZeroTextureDonors}");
+            logOut.WriteLine($"Surface transfer: tier1Tex={surfaceTransferReport.Tier1TexturedTiles}, tier1Liq={surfaceTransferReport.Tier1LiquidTiles}, tier2Whole={surfaceTransferReport.Tier2WholeTiles}, tier2Patch={surfaceTransferReport.Tier2PatchTiles}, texChunks={surfaceTransferReport.TotalTexturedChunks}, liqChunks={surfaceTransferReport.TotalLiquidChunks}, skippedZeroTex={surfaceTransferReport.SkippedZeroTextureDonors}, liqRejected={surfaceTransferReport.RejectedFloatingLiquidChunks}, dropouts={surfaceTransferReport.TextureMccvDropouts}");
 
         string skippedSuffix = skipped > 0 ? $", skipped={skipped}" : string.Empty;
         string wdlDisplay = wdlPath ?? "none";
         logOut.WriteLine(
-            $"Map built: tiles={tilesWritten}, mccv={mccvTilesWritten}{skippedSuffix}, maxMccvSeamDiff={maxMccvSeamDiff:F3}, height=[{globalMinHeight:F2}, {globalMaxHeight:F2}], wdt={wdtPath}, wdl={wdlDisplay}");
+            $"Map built: tiles={tilesWritten}, mccv={mccvTilesWritten}, minimapHoleChunks={minimapHoleChunks}{skippedSuffix}, maxMccvSeamDiff={maxMccvSeamDiff:F3}, height=[{globalMinHeight:F2}, {globalMaxHeight:F2}], wdt={wdtPath}, wdl={wdlDisplay}");
 
         if (!string.IsNullOrWhiteSpace(options.GuideReportPath))
         {
@@ -703,6 +761,7 @@ public static class MapBuilderCommand
                 wdl_path = wdlPath,
                 tiles_written = tilesWritten,
                 mccv_tiles_written = mccvTilesWritten,
+                minimap_hole_chunks = minimapHoleChunks,
                 skipped_count = skipped,
                 min_height = globalMinHeight,
                 max_height = globalMaxHeight,
@@ -723,9 +782,11 @@ public static class MapBuilderCommand
                 copied_wl_overlays = copiedWlOverlays,
                 object_transfer = objectTransferReport is null ? null : new
                 {
-                    tier1_authored_tiles = objectTransferReport.Tier1AuthoredTiles, tier2_donor_tiles = objectTransferReport.Tier2DonorTiles,
-                    tier3_pm4_tiles = objectTransferReport.Tier3Pm4Tiles, total_mddf = objectTransferReport.TotalMddf,
-                    total_modf = objectTransferReport.TotalModf, skipped_mirrored_donors = objectTransferReport.SkippedMirroredDonors,
+                    tier1_authored_tiles = objectTransferReport.Tier1AuthoredTiles, tier1_propagated_wmos = objectTransferReport.Tier1PropagatedWmos,
+                    tier2_donor_tiles = objectTransferReport.Tier2DonorTiles, tier3_pm4_tiles = objectTransferReport.Tier3Pm4Tiles,
+                    total_mddf = objectTransferReport.TotalMddf, total_modf = objectTransferReport.TotalModf,
+                    skipped_mirrored_donors = objectTransferReport.SkippedMirroredDonors, suppressed_tier1_conflict_wmos = objectTransferReport.SuppressedTier1ConflictWmos,
+                    suppressed_locked_area_objects = lockTransferReport?.SuppressedLockedAreaObjects ?? 0,
                 },
                 surface_transfer = surfaceTransferReport is null ? null : new
                 {
@@ -733,6 +794,18 @@ public static class MapBuilderCommand
                     tier2_whole_tiles = surfaceTransferReport.Tier2WholeTiles, tier2_patch_tiles = surfaceTransferReport.Tier2PatchTiles,
                     total_textured_chunks = surfaceTransferReport.TotalTexturedChunks, total_liquid_chunks = surfaceTransferReport.TotalLiquidChunks,
                     skipped_zero_texture_donors = surfaceTransferReport.SkippedZeroTextureDonors,
+                    rejected_floating_liquid_chunks = surfaceTransferReport.RejectedFloatingLiquidChunks,
+                    texture_mccv_dropouts = surfaceTransferReport.TextureMccvDropouts,
+                },
+                lock_transfer = lockTransferReport is null ? null : new
+                {
+                    applied_locks = lockTransferReport.AppliedLocks,
+                    conflicted_locks = lockTransferReport.ConflictedLocks,
+                    unfulfilled_locks = lockTransferReport.UnfulfilledLocks,
+                    suppressed_locked_area_objects = lockTransferReport.SuppressedLockedAreaObjects,
+                    rejected_floating_liquid_chunks = lockTransferReport.RejectedFloatingLiquidChunks,
+                    texture_mccv_dropouts = lockTransferReport.TextureMccvDropouts,
+                    diagnostics = lockTransferReport.Diagnostics.Select(static d => new { code = d.Code, entry_index = d.EntryIndex, message = d.Message }).ToArray(),
                 },
                 anchored_component_tiles = fusion.AnchoredComponentTiles,
                 isolated_component_tiles = fusion.IsolatedComponentTiles,
@@ -762,7 +835,10 @@ public static class MapBuilderCommand
                     donor_object_min_score = options.DonorObjectMinScore,
                     pm4_placements_path = options.Pm4PlacementsPath,
                     transfer_surfaces = options.TransferSurfaces,
+                    transfer_textures = options.TransferTextures,
                     donor_surface_min_score = options.DonorSurfaceMinScore,
+                    donor_lock_manifest_path = options.DonorLockManifestPath,
+                    detect_minimap_holes = options.DetectMinimapHoles,
                 },
             };
 
@@ -777,7 +853,8 @@ public static class MapBuilderCommand
             TilesWritten: tilesWritten, MccvTilesWritten: mccvTilesWritten, SkippedCount: skipped,
             MinHeight: globalMinHeight, MaxHeight: globalMaxHeight, GuidedFusion: fusion,
             MaxMccvSeamDiff: maxMccvSeamDiff, CopiedPm4Overlays: copiedPm4Overlays, CopiedWlOverlays: copiedWlOverlays,
-            ObjectTransfer: objectTransferReport, SurfaceTransfer: surfaceTransferReport);
+            ObjectTransfer: objectTransferReport, SurfaceTransfer: surfaceTransferReport,
+            LockTransfer: lockTransferReport);
     }
 
     private static (
@@ -960,22 +1037,11 @@ public static class MapBuilderCommand
         TextWriter logErr,
         out int detailPatchesLoaded,
         out int rejectedVoidSpikePatches,
-        WdlSummary? targetWdl = null)
+        WdlSummary? targetWdl = null,
+        float alpha053MinScore = WholeTileDonorCopyPolicy.Alpha053WholeTileMinScore)
     {
         detailPatchesLoaded = 0;
         rejectedVoidSpikePatches = 0;
-
-        Dictionary<(int TileX, int TileY), float[,]?> targetWdl257Cache = new();
-        float[,]? GetTargetWdl257((int TileX, int TileY) coord)
-        {
-            if (targetWdl is null) return null;
-            if (targetWdl257Cache.TryGetValue(coord, out float[,]? cached)) return cached;
-            float[,]? expanded = targetWdl.TryGetTile(coord.TileX, coord.TileY, out WdlTileSummary? tileSummary) && tileSummary is not null
-                ? GuidedTerrainFusionService.ExpandWdlSummary(tileSummary)
-                : null;
-            targetWdl257Cache[coord] = expanded;
-            return expanded;
-        }
 
         string fullPath = Path.GetFullPath(manifestPath);
         if (!File.Exists(fullPath))
@@ -986,293 +1052,9 @@ public static class MapBuilderCommand
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
             ?? throw new InvalidDataException($"Failed to parse donor manifest '{fullPath}'.");
 
-        bool enableDetailGrafting = detailStrength > 0f && detailMinScore < minScore;
-        float detailBandSpan = MathF.Max(0.05f, minScore - detailMinScore);
-
-        List<TargetDonorMatchRow> wholeAccepted = manifest.Tiles
-            .Where(row => row.Best is not null && row.Best.CombinedScore >= minScore)
-            .ToList();
-
-        HashSet<(int TileX, int TileY)> wholeTileSet = wholeAccepted
-            .Select(static r => (r.TileX, r.TileY))
-            .ToHashSet();
-
-        List<(TargetDonorMatchRow Row, TargetChunkPatchMatchRow Patch)> patchAccepted = [];
-        List<TargetDonorMatchRow> wholeDetailAccepted = [];
-        List<(TargetDonorMatchRow Row, TargetChunkPatchMatchRow Patch)> patchDetailAccepted = [];
-
-        foreach (TargetDonorMatchRow row in manifest.Tiles)
-        {
-            if (wholeTileSet.Contains((row.TileX, row.TileY)))
-                continue;
-
-            if (enableDetailGrafting &&
-                row.Best is not null &&
-                row.Best.CombinedScore >= detailMinScore &&
-                row.Best.CombinedScore < minScore)
-            {
-                wholeDetailAccepted.Add(row);
-            }
-
-            if (row.ChunkPatches is not { Count: > 0 })
-                continue;
-
-            foreach (TargetChunkPatchMatchRow patch in row.ChunkPatches)
-            {
-                if (patch.Best is null)
-                    continue;
-
-                if (patch.Best.CombinedScore >= minScore)
-                    patchAccepted.Add((row, patch));
-                else if (enableDetailGrafting && patch.Best.CombinedScore >= detailMinScore)
-                    patchDetailAccepted.Add((row, patch));
-            }
-        }
-
-        Dictionary<(int TileX, int TileY), GuidedDonorTile> result = new(
-            wholeAccepted.Count + patchAccepted.Count + wholeDetailAccepted.Count + patchDetailAccepted.Count);
-        if (wholeAccepted.Count == 0 && patchAccepted.Count == 0 &&
-            wholeDetailAccepted.Count == 0 && patchDetailAccepted.Count == 0)
-        {
-            logOut.WriteLine(
-                $"Donor manifest '{fullPath}': 0 verbatim tile(s)/patch(es) (>= {minScore:F2}) and 0 micro-relief patch(es) ([{detailMinScore:F2}, {minScore:F2})).");
-            return result;
-        }
-
-        // Open each unique donor client root once across verbatim and micro-relief detail loads.
-        HashSet<string> clientRoots = new(StringComparer.OrdinalIgnoreCase);
-        foreach (TargetDonorMatchRow r in wholeAccepted) clientRoots.Add(r.Best!.ClientRoot);
-        foreach ((_, TargetChunkPatchMatchRow p) in patchAccepted) clientRoots.Add(p.Best!.ClientRoot);
-        foreach (TargetDonorMatchRow r in wholeDetailAccepted) clientRoots.Add(r.Best!.ClientRoot);
-        foreach ((_, TargetChunkPatchMatchRow p) in patchDetailAccepted) clientRoots.Add(p.Best!.ClientRoot);
-
-        Dictionary<(int TileX, int TileY), GuidedDonorTileAccumulator> accumulators = new();
-        HashSet<(int TileX, int TileY)> partialTileKeys = [];
-        HashSet<(int TileX, int TileY)> detailTileKeys = [];
-        GuidedDonorTileAccumulator GetOrCreateAccumulator((int TileX, int TileY) key)
-        {
-            if (!accumulators.TryGetValue(key, out GuidedDonorTileAccumulator? acc))
-            {
-                acc = new GuidedDonorTileAccumulator();
-                accumulators[key] = acc;
-            }
-            return acc;
-        }
-
-        int wholeLoaded = 0, patchLoaded = 0, wholeDetailLoaded = 0, patchDetailLoaded = 0, failed = 0;
-        int totalDonorItems = wholeAccepted.Count + patchAccepted.Count + wholeDetailAccepted.Count + patchDetailAccepted.Count;
-        int processedDonorItems = 0;
-        var donorWatch = System.Diagnostics.Stopwatch.StartNew();
-        logOut.WriteLine($"Loading {totalDonorItems} donor item(s) across {clientRoots.Count} client root(s) (whole={wholeAccepted.Count}, patch={patchAccepted.Count}, wholeDetail={wholeDetailAccepted.Count}, patchDetail={patchDetailAccepted.Count})...");
-
-        foreach (string clientRoot in clientRoots.OrderBy(static c => c, StringComparer.OrdinalIgnoreCase))
-        {
-            var clientWhole = wholeAccepted.Where(r => string.Equals(r.Best!.ClientRoot, clientRoot, StringComparison.OrdinalIgnoreCase)).ToList();
-            var clientPatches = patchAccepted.Where(x => string.Equals(x.Patch.Best!.ClientRoot, clientRoot, StringComparison.OrdinalIgnoreCase)).ToList();
-            var clientWholeDetail = wholeDetailAccepted.Where(r => string.Equals(r.Best!.ClientRoot, clientRoot, StringComparison.OrdinalIgnoreCase)).ToList();
-            var clientPatchDetail = patchDetailAccepted.Where(x => string.Equals(x.Patch.Best!.ClientRoot, clientRoot, StringComparison.OrdinalIgnoreCase)).ToList();
-            logOut.WriteLine($"  Donor client '{Path.GetFileName(clientRoot.TrimEnd('\\', '/'))}': {clientWhole.Count + clientPatches.Count + clientWholeDetail.Count + clientPatchDetail.Count} item(s)...");
-
-            if (string.IsNullOrWhiteSpace(clientRoot) || !Directory.Exists(clientRoot))
-            {
-                int skipCount = clientWhole.Count + clientPatches.Count + clientWholeDetail.Count + clientPatchDetail.Count;
-                logErr.WriteLine($"Warning: donor client root '{clientRoot}' does not exist; skipping {skipCount} donor item(s).");
-                failed += skipCount;
-                continue;
-            }
-
-            using ViewerClientSession session = new(clientRoot);
-
-            foreach (TargetDonorMatchRow row in clientWhole)
-            {
-                DonorCandidateMatch best = row.Best!;
-                if (!DonorHeight257Sampler.TryParseTransform(best.Transform, out DonorDihedralTransform transform))
-                    transform = DonorDihedralTransform.Identity;
-
-                float[,]? h257 = DonorClientIndex.LoadDonorHeight257(
-                    session,
-                    best.DonorMap,
-                    best.DonorFormat,
-                    best.DonorTileX,
-                    best.DonorTileY,
-                    transform);
-
-                if (h257 is null)
-                {
-                    failed++;
-                    logErr.WriteLine(
-                        $"Warning: failed to load donor mesh {best.DonorMap}_{best.DonorTileX}_{best.DonorTileY} from '{clientRoot}' for target {row.TileX}_{row.TileY}.");
-                    continue;
-                }
-
-                float zScale = row.HasTargetWdl && float.IsFinite(best.ZScale) && best.ZScale is >= 0.5f and <= 2.0f ? best.ZScale : 1.0f;
-                float patchWeight = float.IsFinite(best.CombinedScore) && best.CombinedScore > 0f ? best.CombinedScore : 1.0f;
-                (int TileX, int TileY) wholeKey = (row.TileX, row.TileY);
-                if (GetOrCreateAccumulator(wholeKey).AddVerbatimPatch(
-                    h257, dstChunkX: 0, dstChunkY: 0, sizeChunks: ChunksPerAxis, zScale: zScale, weight: patchWeight, targetWdl257: GetTargetWdl257(wholeKey)))
-                {
-                    wholeLoaded++;
-                }
-                else
-                {
-                    rejectedVoidSpikePatches++;
-                }
-                if (++processedDonorItems % 500 == 0)
-                    logOut.WriteLine($"    donor load {processedDonorItems}/{totalDonorItems} ({donorWatch.Elapsed.TotalSeconds:F1}s)...");
-            }
-
-            foreach ((TargetDonorMatchRow row, TargetChunkPatchMatchRow patch) in clientPatches)
-            {
-                DonorChunkCandidateMatch best = patch.Best!;
-                if (!DonorHeight257Sampler.TryParseTransform(best.Transform, out DonorDihedralTransform transform))
-                    transform = DonorDihedralTransform.Identity;
-
-                float[,]? sub = DonorClientIndex.LoadDonorChunkPatch(
-                    session,
-                    best.DonorMap,
-                    best.DonorFormat,
-                    best.DonorTileX,
-                    best.DonorTileY,
-                    best.DonorChunkX,
-                    best.DonorChunkY,
-                    best.SizeChunks,
-                    transform);
-
-                if (sub is null)
-                {
-                    failed++;
-                    logErr.WriteLine(
-                        $"Warning: failed to load donor chunk patch {best.DonorMap}_{best.DonorTileX}_{best.DonorTileY}[{best.DonorChunkX},{best.DonorChunkY}] from '{clientRoot}' for target {row.TileX}_{row.TileY}.");
-                    continue;
-                }
-
-                int subDim = (patch.SizeChunks * 16) + 1;
-                if (sub.GetLength(0) != subDim || sub.GetLength(1) != subDim)
-                {
-                    failed++;
-                    continue;
-                }
-
-                float zScale = patch.HasTargetWdl && float.IsFinite(best.ZScale) && best.ZScale is >= 0.5f and <= 2.0f ? best.ZScale : 1.0f;
-                float patchWeight = float.IsFinite(best.CombinedScore) && best.CombinedScore > 0f ? best.CombinedScore : 1.0f;
-                (int TileX, int TileY) key = (row.TileX, row.TileY);
-                if (GetOrCreateAccumulator(key).AddVerbatimPatch(
-                    sub, patch.TargetChunkX, patch.TargetChunkY, patch.SizeChunks, zScale: zScale, weight: patchWeight, targetWdl257: GetTargetWdl257(key)))
-                {
-                    partialTileKeys.Add(key);
-                    patchLoaded++;
-                }
-                else
-                {
-                    rejectedVoidSpikePatches++;
-                }
-                if (++processedDonorItems % 500 == 0)
-                    logOut.WriteLine($"    donor load {processedDonorItems}/{totalDonorItems} ({donorWatch.Elapsed.TotalSeconds:F1}s)...");
-            }
-
-            foreach (TargetDonorMatchRow row in clientWholeDetail)
-            {
-                DonorCandidateMatch best = row.Best!;
-                if (!DonorHeight257Sampler.TryParseTransform(best.Transform, out DonorDihedralTransform transform))
-                    transform = DonorDihedralTransform.Identity;
-
-                float[,]? h257 = DonorClientIndex.LoadDonorHeight257(
-                    session,
-                    best.DonorMap,
-                    best.DonorFormat,
-                    best.DonorTileX,
-                    best.DonorTileY,
-                    transform);
-
-                if (h257 is null)
-                {
-                    failed++;
-                    logErr.WriteLine(
-                        $"Warning: failed to load donor detail tile {best.DonorMap}_{best.DonorTileX}_{best.DonorTileY} from '{clientRoot}' for target {row.TileX}_{row.TileY}.");
-                    continue;
-                }
-
-                float zScale = row.HasTargetWdl && float.IsFinite(best.ZScale) && best.ZScale is >= 0.5f and <= 2.0f ? best.ZScale : 1.0f;
-                float confidenceWeight = GuidedDonorGeometryBuilder.ComputeDonorDetailConfidenceWeight(
-                    best.CombinedScore, detailMinScore, detailBandSpan, detailStrength);
-                (int TileX, int TileY) key = (row.TileX, row.TileY);
-                if (GetOrCreateAccumulator(key).AddDetailPatch(
-                    h257, dstX0: 0, dstY0: 0, zScale: zScale, confidenceWeight: confidenceWeight, targetWdl257: GetTargetWdl257(key)))
-                {
-                    detailTileKeys.Add(key);
-                    wholeDetailLoaded++;
-                }
-                else
-                {
-                    rejectedVoidSpikePatches++;
-                }
-                if (++processedDonorItems % 500 == 0)
-                    logOut.WriteLine($"    donor load {processedDonorItems}/{totalDonorItems} ({donorWatch.Elapsed.TotalSeconds:F1}s)...");
-            }
-
-            foreach ((TargetDonorMatchRow row, TargetChunkPatchMatchRow patch) in clientPatchDetail)
-            {
-                DonorChunkCandidateMatch best = patch.Best!;
-                if (!DonorHeight257Sampler.TryParseTransform(best.Transform, out DonorDihedralTransform transform))
-                    transform = DonorDihedralTransform.Identity;
-
-                float[,]? sub = DonorClientIndex.LoadDonorChunkPatch(
-                    session,
-                    best.DonorMap,
-                    best.DonorFormat,
-                    best.DonorTileX,
-                    best.DonorTileY,
-                    best.DonorChunkX,
-                    best.DonorChunkY,
-                    best.SizeChunks,
-                    transform);
-
-                if (sub is null)
-                {
-                    failed++;
-                    logErr.WriteLine(
-                        $"Warning: failed to load donor detail patch {best.DonorMap}_{best.DonorTileX}_{best.DonorTileY}[{best.DonorChunkX},{best.DonorChunkY}] from '{clientRoot}' for target {row.TileX}_{row.TileY}.");
-                    continue;
-                }
-
-                int subDim = (patch.SizeChunks * 16) + 1;
-                if (sub.GetLength(0) != subDim || sub.GetLength(1) != subDim)
-                {
-                    failed++;
-                    continue;
-                }
-
-                float zScale = patch.HasTargetWdl && float.IsFinite(best.ZScale) && best.ZScale is >= 0.5f and <= 2.0f ? best.ZScale : 1.0f;
-                float confidenceWeight = GuidedDonorGeometryBuilder.ComputeDonorDetailConfidenceWeight(
-                    best.CombinedScore, detailMinScore, detailBandSpan, detailStrength);
-                (int TileX, int TileY) key = (row.TileX, row.TileY);
-                if (GetOrCreateAccumulator(key).AddDetailPatch(
-                    sub, patch.TargetChunkX * 16, patch.TargetChunkY * 16, zScale: zScale, confidenceWeight: confidenceWeight, targetWdl257: GetTargetWdl257(key)))
-                {
-                    detailTileKeys.Add(key);
-                    patchDetailLoaded++;
-                }
-                else
-                {
-                    rejectedVoidSpikePatches++;
-                }
-                if (++processedDonorItems % 500 == 0)
-                    logOut.WriteLine($"    donor load {processedDonorItems}/{totalDonorItems} ({donorWatch.Elapsed.TotalSeconds:F1}s)...");
-            }
-        }
-
-        // All manifest-loaded donor tiles are Z-floating (HasTargetWdlAnchor = false, AnchoredMask257 = null)
-        // so target-map Real ADTs, WDL, WL*, MPRL, and continent-wide neighbor seams govern absolute elevation.
-        foreach (((int TileX, int TileY) key, GuidedDonorTileAccumulator acc) in accumulators)
-        {
-            if (acc.HasAnyData)
-                result[key] = acc.Build();
-        }
-
-        detailPatchesLoaded = wholeDetailLoaded + patchDetailLoaded;
-        logOut.WriteLine(
-            $"Donor manifest '{fullPath}': verbatim={wholeLoaded}/{wholeAccepted.Count} whole + {patchLoaded}/{patchAccepted.Count} chunk patch(es) ({partialTileKeys.Count} partial tile(s), >= {minScore:F2}) | micro-relief={wholeDetailLoaded}/{wholeDetailAccepted.Count} whole + {patchDetailLoaded}/{patchDetailAccepted.Count} chunk patch(es) ({detailTileKeys.Count} tile(s), [{detailMinScore:F2}, {minScore:F2}), strength={detailStrength:F2}) | rejectedVoidSpikePatches={rejectedVoidSpikePatches} | failed={failed}.");
-        return result;
+        return DonorPatchGraftingService.LoadDonorTiles(
+            manifest, fullPath, minScore, detailMinScore, detailStrength,
+            logOut, logErr, targetWdl, alpha053MinScore);
     }
 
     internal static float[,,] ComputeCentralDifferenceNormals(
