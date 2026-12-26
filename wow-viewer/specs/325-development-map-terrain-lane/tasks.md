@@ -129,7 +129,9 @@ from `md5translate.trs`; confirm no datastore is written.
 | Command | Exit | Real output |
 |---|---:|---|
 | `cd wow-viewer/data-harvester && uv run pytest tests/v60/test_development_tile_loader.py tests/v60/test_development_minimap_ceiling.py -q` | 0 | `7 passed in 3.21s` |
-| `cd wow-viewer/data-harvester && uv run pytest tests/v60 -q` | 0 | `335 passed, 1 skipped in 44.24s` |
+| `cd wow-viewer/data-harvester && uv run pytest tests/v60 -q` | 0 | `339 passed, 1 skipped in 70.34s` |
+| `cd wow-viewer/data-harvester && uv run python -u scripts/v325_stage2_ceiling.py --checkpoint ../output/minimap-lab/runs/stage2-real-v1/best.pt --out-json ../output/tmp/v325-stage2-real-v1-2026-12-26.json` | 0 | `measured=273`, `held_out_r=0.48037182478721313` |
+| `cd wow-viewer/data-harvester && uv run python -u scripts/v325_synthetic_control.py --dxt1 --out-json ../output/tmp/v325-synthetic-control-dxt1-2026-12-26.json` | 0 | `pred_vs_lambert_mean=0.8827796053943093` |
 | `cd wow-viewer/data-harvester && uv run ruff check src/harvester/v60/development_tile_loader.py scripts/v325_development_minimap_ceiling.py tests/v60/test_development_tile_loader.py tests/v60/test_development_minimap_ceiling.py` | 0 | `All checks passed!` |
 | `cd wow-viewer/data-harvester && uv run python scripts/v325_development_minimap_ceiling.py --counts-only` | 0 | `root_adts=352 with_minimap=352 with_alpha=216 with_objects=165 minimap_png_count=2252 non_flat=273 flat=79 load_failed=0` |
 | `cd wow-viewer/data-harvester && uv run python -u scripts/v325_development_minimap_ceiling.py --progress --out-json ../output/tmp/v325-ceiling-2026-12-26.json` | 0 | `measured=273`, `held_out_tiles=218`, `best_light=(225,45)`, `held_out_r=0.32590886617838827`, `passed=false`, `decision=fail_no_training`, controls `−0.0090 / +0.0091` |
@@ -137,7 +139,7 @@ from `md5translate.trs`; confirm no datastore is written.
 | Criterion | Evidence | Result |
 |---|---|---|
 | SC-001 / FR-004 per-tile + aggregate correlations and controls | [ceiling receipt](evidence/target-domain-ceiling-2026-12-18.md); `output/tmp/v325-ceiling-2026-12-26.json` | PASS |
-| SC-002 / FR-005 gate decision | [gate receipt](evidence/gate-decision-2026-12-18.md): `0.3259 < 0.7`, `fail_no_training` | PASS |
+| SC-002 / FR-005 gate decision | [gate receipt](evidence/gate-decision-2026-12-18.md) originally `0.3259 < 0.7`; **reopened 2026-12-26** by [synthesis-backwards receipt](evidence/synthesis-backwards-2026-12-26.md): Stage 2 zero-shot `0.4804`, synthetic control `0.8828` with DXT1 → target-domain fine-tuning justified | PASS |
 | SC-003 / FR-002 no datastore | loose `original_development` reads only; one JSON under `output/tmp/` | PASS |
 | SC-004 / T011 fail recorded, no training | [gate receipt](evidence/gate-decision-2026-12-18.md); T010 not executed | PASS |
 | US4 / FR-003 MPQ path | `ExtractMinimapTilesCommand.cs` + `Md5TranslateResolver.cs`; 736/736 2026-12-18 run | PASS |

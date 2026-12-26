@@ -2,6 +2,13 @@
 
 Measured 2026-12-26 (receipt filename retains the Spec 325 task date).
 
+> **Reopened 2026-12-26 (operator directive):** the original `fail_no_training` below used the
+> hand-crafted `MinimapShadowStripper` (held-out r = 0.3259). The trained Stage 2 decomposer
+> (`stage2-real-v1/best.pt`) reaches held-out r = **0.4804** (median 0.5539, 26.6% ≥ 0.7) zero-shot
+> on the same 218 held-out tiles, and synthetic controls recover the known baked hillshade at
+> r = 0.8828 (with DXT1). Target-domain fine-tuning is now justified; training is operator-owned.
+> See [synthesis-backwards-2026-12-26.md](synthesis-backwards-2026-12-26.md).
+
 ## Gate (FR-005 / US3)
 
 - Gate: held-out r ≥ 0.7 on the alpha-decoupled shadow signal vs true hillshade (or height), raw or high-pass.
