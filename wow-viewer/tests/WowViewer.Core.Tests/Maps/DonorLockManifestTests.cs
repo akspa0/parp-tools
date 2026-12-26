@@ -188,6 +188,24 @@ public sealed class DonorLockManifestTests
         Assert.Equal(3, issues[3].EntryIndex);
     }
 
+    [Theory]
+    [InlineData(1024)]
+    [InlineData(-1)]
+    [InlineData(int.MinValue)]
+    public void Validation_RejectsChannelsOutsideTenBitMask(int channels)
+    {
+        var manifest = new DonorLockManifest
+        {
+            MapName = "development",
+            Locks = [new DonorLockEntry { Channels = channels }],
+        };
+
+        IReadOnlyList<DonorLockValidationIssue> issues = manifest.Validate();
+        DonorLockValidationIssue issue = Assert.Single(issues);
+        Assert.Equal(DonorLockValidationCodes.InvalidChannels, issue.Code);
+        Assert.Equal(0, issue.EntryIndex);
+    }
+
     [Fact]
     public void FromJson_MalformedJson_ReportsInvalidJson()
     {

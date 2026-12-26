@@ -33,13 +33,13 @@ public sealed class DonorLockResolverTests
         Assert.Equal(0, resolution.UnfulfilledLocks);
         Assert.Equal([0, 1, 2], resolution.AppliedEntryIndices);
         Assert.Equal([0, 1], resolution.ConflictedEntryIndices);
-        Assert.Contains(resolution.Diagnostics, d => d.Code == DonorLockDiagnosticCodes.SupersededByIndex && d.EntryIndex == 0 && d.Message.Contains("entry 1", StringComparison.Ordinal));
-        Assert.Contains(resolution.Diagnostics, d => d.Code == DonorLockDiagnosticCodes.SupersededByIndex && d.EntryIndex == 1 && d.Message.Contains("entry 2", StringComparison.Ordinal));
+        Assert.Contains(resolution.Diagnostics, d => d.Code == DonorLockValidationCodes.SupersededByIndex && d.EntryIndex == 0 && d.Message.Contains("entry 1", StringComparison.Ordinal));
+        Assert.Contains(resolution.Diagnostics, d => d.Code == DonorLockValidationCodes.SupersededByIndex && d.EntryIndex == 1 && d.Message.Contains("entry 2", StringComparison.Ordinal));
 
         Assert.True(resolution.TryGetDecision(10, 10, 0, out ResolvedLockDecision chunk0));
         Assert.Equal(PhaseDataChannel.Heightmap | PhaseDataChannel.TextureLayers, chunk0.ChannelWinner);
         Assert.Equal(2, chunk0.WinningEntryIndex);
-        Assert.Equal(DonorLockDiagnosticCodes.SupersededByIndex, chunk0.Diagnostic);
+        Assert.Equal(DonorLockValidationCodes.SupersededByIndex, chunk0.Diagnostic);
         Assert.True(resolution.TryGetWinningEntry(10, 10, 0, PhaseDataChannel.Heightmap, out int heightOwner));
         Assert.Equal(0, heightOwner);
         Assert.True(resolution.TryGetWinningEntry(10, 10, 0, PhaseDataChannel.TextureLayers, out int textureOwner));
@@ -77,8 +77,8 @@ public sealed class DonorLockResolverTests
         Assert.Equal(4, resolution.UnfulfilledLocks);
         Assert.Equal([0, 1, 2, 3], resolution.UnfulfilledEntryIndices);
         Assert.Equal(
-            [DonorLockDiagnosticCodes.InvalidCoordinate, DonorLockDiagnosticCodes.EmptyChunkMask,
-             DonorLockDiagnosticCodes.InvalidChunkMaskHex, DonorLockDiagnosticCodes.NoOpLock],
+            [DonorLockValidationCodes.InvalidCoordinate, DonorLockValidationCodes.EmptyChunkMask,
+             DonorLockValidationCodes.InvalidChunkMaskHex, DonorLockValidationCodes.NoOpLock],
             resolution.Diagnostics.Select(static d => d.Code).ToArray());
 
         Assert.True(resolution.IsChannelLocked(12, 14, 42, PhaseDataChannel.Liquid));
@@ -107,10 +107,34 @@ public sealed class DonorLockResolverTests
         Assert.Equal(0, resolution.ConflictedLocks);
         Assert.Equal(1, resolution.UnfulfilledLocks);
         Assert.Equal([0], resolution.UnfulfilledEntryIndices);
-        Assert.Contains(resolution.Diagnostics, d => d.Code == DonorLockDiagnosticCodes.UnresolvedDonor && d.EntryIndex == 0);
+        Assert.Contains(resolution.Diagnostics, d => d.Code == DonorLockValidationCodes.UnresolvedDonor && d.EntryIndex == 0);
         Assert.True(resolution.IsChannelLocked(20, 20, 7, PhaseDataChannel.TextureLayers));
         Assert.True(resolution.IsChannelLocked(20, 20, 7, PhaseDataChannel.Liquid));
         Assert.False(resolution.HasAnyLock(20, 20, 8));
+    }
+
+    [Fact]
+    public void Resolve_InvalidChannels_ReportsNamedDiagnosticAndContinues()
+    {
+        DonorLockManifest manifest = new()
+        {
+            SchemaVersion = 1,
+            MapName = "development",
+            Locks =
+            [
+                MakeLock(0, "Azeroth", 1, 2, 30, 30, (PhaseDataChannel)1024),
+                MakeLock(1, "Northrend", 3, 4, 30, 30, PhaseDataChannel.Liquid, ChunkMaskFor(9)),
+            ],
+        };
+
+        DonorLockResolution resolution = DonorLockResolver.Resolve(manifest);
+
+        Assert.Equal(1, resolution.AppliedLocks);
+        Assert.Equal(1, resolution.UnfulfilledLocks);
+        Assert.Equal([0], resolution.UnfulfilledEntryIndices);
+        Assert.Contains(resolution.Diagnostics, d => d.Code == DonorLockValidationCodes.InvalidChannels && d.EntryIndex == 0);
+        Assert.True(resolution.IsChannelLocked(30, 30, 9, PhaseDataChannel.Liquid));
+        Assert.False(resolution.HasAnyLock(30, 30, 8));
     }
 
     [Fact]

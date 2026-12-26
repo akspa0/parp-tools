@@ -2,17 +2,6 @@ using WowViewer.Core.Maps;
 
 namespace WowViewer.Tool.MinimapLab;
 
-/// <summary>Named diagnostic reason codes emitted by <see cref="DonorLockResolver"/>.</summary>
-public static class DonorLockDiagnosticCodes
-{
-    public const string InvalidCoordinate = "invalid_coordinate";
-    public const string InvalidChunkMaskHex = "invalid_chunk_mask_hex";
-    public const string EmptyChunkMask = "empty_chunk_mask";
-    public const string NoOpLock = "no_op_lock";
-    public const string SupersededByIndex = "superseded_by_index";
-    public const string UnresolvedDonor = "unresolved_donor";
-}
-
 /// <summary>One named lock diagnostic tied to an index in <see cref="DonorLockManifest.Locks"/>.</summary>
 public sealed record DonorLockDiagnostic(string Code, int EntryIndex, string Message);
 
@@ -147,6 +136,12 @@ public static class DonorLockResolver
                 decisionsByTile, channelOwners, lastWriterByChunk, diagnostics, applied, conflicted, unfulfilled);
         }
 
+        // Spec 328 Amendment A1: one entry-validation rule table in Core; the resolver adds only
+        // unresolved_donor and superseded_by_index.
+        Dictionary<int, string> rejectionByIndex = new();
+        foreach (DonorLockValidationIssue issue in manifest.Validate())
+            rejectionByIndex.TryAdd(issue.EntryIndex, issue.Code);
+
         List<(int EntryIndex, DonorLockEntry Entry)> ordered = [];
         for (int i = 0; i < manifest.Locks.Count; i++)
         {
@@ -154,10 +149,18 @@ public static class DonorLockResolver
             if (entry is null || !entry.Locked || !entry.Included)
                 continue;
 
-            string? rejection = ValidateEntry(entry, isDonorAvailable);
-            if (rejection is not null)
+            if (rejectionByIndex.TryGetValue(i, out string? rejection))
             {
                 diagnostics.Add(new DonorLockDiagnostic(rejection, i, DescribeRejection(rejection, i, entry)));
+                unfulfilled.Add(i);
+                continue;
+            }
+
+            if (isDonorAvailable is not null && !isDonorAvailable(entry))
+            {
+                diagnostics.Add(new DonorLockDiagnostic(
+                    DonorLockValidationCodes.UnresolvedDonor, i,
+                    DescribeRejection(DonorLockValidationCodes.UnresolvedDonor, i, entry)));
                 unfulfilled.Add(i);
                 continue;
             }
@@ -210,7 +213,7 @@ public static class DonorLockResolver
                      .ThenBy(static kv => kv.Value))
         {
             diagnostics.Add(new DonorLockDiagnostic(
-                DonorLockDiagnosticCodes.SupersededByIndex,
+                DonorLockValidationCodes.SupersededByIndex,
                 entryIndex,
                 $"Entry {entryIndex} was superseded by entry {winnerIndex} on overlapping target/channel/chunk."));
         }
@@ -228,7 +231,7 @@ public static class DonorLockResolver
             PhaseDataChannel winnerChannels = decisions[chunkIndex]?.ChannelWinner ?? PhaseDataChannel.None;
             winnerChannels |= channel;
             string? diagnostic = chunkHadConflict.ContainsKey((tx, ty, chunkIndex))
-                ? DonorLockDiagnosticCodes.SupersededByIndex
+                ? DonorLockValidationCodes.SupersededByIndex
                 : null;
             decisions[chunkIndex] = new ResolvedLockDecision(
                 (tx, ty), chunkIndex, winnerChannels, lastWriterByChunk[(tx, ty, chunkIndex)], diagnostic);
@@ -246,32 +249,19 @@ public static class DonorLockResolver
             decisionsByTile, channelOwners, lastWriterByChunk, diagnostics, applied, conflicted, unfulfilled);
     }
 
-    private static string? ValidateEntry(DonorLockEntry entry, Func<DonorLockEntry, bool>? isDonorAvailable)
-    {
-        if (!entry.HasValidCoordinates)
-            return DonorLockDiagnosticCodes.InvalidCoordinate;
-        if (entry.ChunkMaskHex is not null && !DonorLockEntry.IsValidChunkMaskHex(entry.ChunkMaskHex))
-            return DonorLockDiagnosticCodes.InvalidChunkMaskHex;
-        if (entry.ParsedChunkMask == PhaseChunkMask.None)
-            return DonorLockDiagnosticCodes.EmptyChunkMask;
-        if (entry.ChannelFlags == PhaseDataChannel.None)
-            return DonorLockDiagnosticCodes.NoOpLock;
-        if (isDonorAvailable is not null && !isDonorAvailable(entry))
-            return DonorLockDiagnosticCodes.UnresolvedDonor;
-        return null;
-    }
-
     private static string DescribeRejection(string code, int index, DonorLockEntry entry) => code switch
     {
-        DonorLockDiagnosticCodes.InvalidCoordinate =>
+        DonorLockValidationCodes.InvalidCoordinate =>
             $"Entry {index} has a donor or target coordinate outside [0, 63].",
-        DonorLockDiagnosticCodes.InvalidChunkMaskHex =>
+        DonorLockValidationCodes.InvalidChunkMaskHex =>
             $"Entry {index} has a chunk_mask_hex that is not 64 hexadecimal characters.",
-        DonorLockDiagnosticCodes.EmptyChunkMask =>
+        DonorLockValidationCodes.EmptyChunkMask =>
             $"Entry {index} has an empty chunk mask (PhaseChunkMask.None).",
-        DonorLockDiagnosticCodes.NoOpLock =>
+        DonorLockValidationCodes.NoOpLock =>
             $"Entry {index} selects no channels (channels == 0) and is a no-op.",
-        DonorLockDiagnosticCodes.UnresolvedDonor =>
+        DonorLockValidationCodes.InvalidChannels =>
+            $"Entry {index} has channels outside the 10-bit PhaseDataChannel mask [0, {(int)PhaseDataChannel.All}].",
+        DonorLockValidationCodes.UnresolvedDonor =>
             $"Entry {index} names an unreadable or missing donor '{entry.LayerName}' tile ({entry.DonorTileX}, {entry.DonorTileY}).",
         _ => $"Entry {index} rejected with '{code}'.",
     };

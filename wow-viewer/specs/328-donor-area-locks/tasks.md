@@ -68,3 +68,29 @@
 ## Implementation Strategy
 
 MVP = Phase 2 + Phase 3 + Phase 6 (T002, T004, T005, T011, T012, T013): a working UI→manifest→build-map lock bridge. Phase 4 and Phase 5 fix the liquid and texture/MCCV defects that make locked areas reliable; all P1 stories are required for visual acceptance.
+
+## Amendment A1 (2026-12-26) — contract and validation seam
+
+Approved in the 2026-12-26 `grill-with-docs` session; see [AMENDMENT-2026-12-26.md](AMENDMENT-2026-12-26.md) and [ADR 0001](../../docs/adr/0001-donor-lock-resolution.md).
+
+- [x] T017 Pin `channels` to the 10-bit `PhaseDataChannel` mask (`All = 1023`), add `invalid_channels` to `DonorLockValidationCodes`, and enforce it in `DonorLockManifest.Validate()`; correct the contract example `255` → `1023`
+- [x] T018 Make `DonorLockManifest.Validate()` the single entry-rule table; `DonorLockResolver` delegates to it and appends only `unresolved_donor` / `superseded_by_index`; remove duplicate `DonorLockDiagnosticCodes`
+- [x] T019 Correct contract precedence wording to `(layer_index, list order)` ascending and document non-fatal named diagnostics
+- [x] T020 Add focused tests for `invalid_channels` in `DonorLockManifestTests.cs` and `DonorLockResolverTests.cs`; create `wow-viewer/GLOSSARY.md`
+
+### §9.2 Receipt (2026-12-26)
+
+| Command | Exit | Real output |
+|---|---:|---|
+| `dotnet build I:/parp/parp-tools/wow-viewer/WowViewer.slnx -c Debug` | 0 | `0 Error(s)`, `607 Warning(s)` (pre-existing) |
+| `dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug --no-build --filter "FullyQualifiedName~DonorLock"` | 0 | `Passed! - Failed: 0, Passed: 16, Skipped: 0, Total: 16, Duration: 117 ms` |
+| `dotnet test I:/parp/parp-tools/wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/WowViewer.Tool.MinimapLab.Tests.csproj -c Debug --no-build` | 0 | `Passed! - Failed: 0, Passed: 199, Skipped: 0, Total: 199, Duration: 19 s` |
+
+| Criterion | Evidence | Result |
+|---|---|---|
+| 10-bit `channels` + `invalid_channels` | `DonorLockManifest.cs` `Validate()`; `DonorLockManifestTests.Validation_RejectsChannelsOutsideTenBitMask` (1024, -1, int.MinValue); `DonorLockResolverTests.Resolve_InvalidChannels_ReportsNamedDiagnosticAndContinues` | PASS |
+| Single rule table + one vocabulary | `DonorLockResolver.Resolve` calls `manifest.Validate()`; `DonorLockDiagnosticCodes` removed (0 references repo-wide) | PASS |
+| Precedence wording + export order | `contracts/donor-lock-manifest.md` Guarantee 2–3; `CartographyDonorLockExportService.BuildManifest` iterates `layerIndex` ascending then `TilePlacements` | PASS |
+| Domain model | `wow-viewer/GLOSSARY.md` (7 canonical terms), `docs/adr/0001-donor-lock-resolution.md` | PASS |
+
+Proof boundary: build + focused tests only. Live viewer click-through, bounded real-corpus `build-map`, and two-run tile SHA-256 remain operator-owned (§9.2).

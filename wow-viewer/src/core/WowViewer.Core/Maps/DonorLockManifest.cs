@@ -82,12 +82,14 @@ public sealed class DonorLockManifest
     }
 
     /// <summary>
-    /// Applies the named validation rules from <c>data-model.md</c> to every entry. Schema version
-    /// is checked separately by <see cref="ValidateSchemaVersion"/> (and on load by <see cref="FromJson"/>).
+    /// The single entry-validation rule table shared by viewer pre-export checks and
+    /// <c>DonorLockResolver</c> (Spec 328 Amendment A1). Schema version is checked separately by
+    /// <see cref="ValidateSchemaVersion"/> (and on load by <see cref="FromJson"/>).
     /// </summary>
     public IReadOnlyList<DonorLockValidationIssue> Validate()
     {
         var issues = new List<DonorLockValidationIssue>();
+        const int allowedChannelBits = (int)PhaseDataChannel.All;
         for (int index = 0; index < Locks.Count; index++)
         {
             DonorLockEntry entry = Locks[index];
@@ -119,6 +121,12 @@ public sealed class DonorLockManifest
                 issues.Add(new DonorLockValidationIssue(
                     DonorLockValidationCodes.NoOpLock, index,
                     $"Entry {index} selects no channels (channels == 0) and is a no-op."));
+            }
+            else if ((entry.Channels & ~allowedChannelBits) != 0)
+            {
+                issues.Add(new DonorLockValidationIssue(
+                    DonorLockValidationCodes.InvalidChannels, index,
+                    $"Entry {index} has channels outside the 10-bit PhaseDataChannel mask [0, {allowedChannelBits}]."));
             }
         }
 
@@ -230,6 +238,9 @@ public static class DonorLockValidationCodes
     public const string InvalidChunkMaskHex = "invalid_chunk_mask_hex";
     public const string EmptyChunkMask = "empty_chunk_mask";
     public const string NoOpLock = "no_op_lock";
+    public const string InvalidChannels = "invalid_channels";
+    public const string SupersededByIndex = "superseded_by_index";
+    public const string UnresolvedDonor = "unresolved_donor";
 }
 
 public sealed record DonorLockValidationIssue(string Code, int EntryIndex, string Message);
