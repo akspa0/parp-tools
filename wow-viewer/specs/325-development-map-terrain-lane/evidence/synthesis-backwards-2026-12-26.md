@@ -11,7 +11,9 @@ Operator directive: generate synthetic controls and find the literal smoking gun
 | MCNR authored normals (`int8[3]` X,Z(up),Y; 127=1.0) | `diag_325_mcnr.py`, 24 tiles | global best `0.3661` at (75°,40°), per-tile best `0.5125` — no better than MCVT-derived normals |
 | MCCV authored vertex albedo (BGRA, `ofsMCCV` 0x74) | `diag_325_mccv.py` + `v318.albedo.divide_albedo`, 24 tiles | `0.3650` vs raw luma `0.3555` global; `0.5247` vs `0.5117` per-tile — marginal |
 | MCSH baked static shadows (`_tex0.adt`, 64×64 bits/chunk) | `diag_325_mcsh.py` | 0 tiles with MCSH in the sampled `_tex0` set; `TerrainMinimapCompositor.cs:130` already records authored minimaps do not contain MCSH |
-| Sea level Z=0 / whole-map luminosity | `diag_325_sealevel.py`, 352 tiles | tile-level `luma_mean vs z_mean r=+0.0105`, pooled pixel `r=+0.2185`; weak on inland `development` (ocean anchor matters more on Expansion01) |
+| Sea level Z=0 / whole-map luminosity | `diag_325_sealevel.py`, 352 tiles | tile-level `luma_mean vs z_mean r=+0.0105`, pooled pixel `r=+0.2185`; weak on inland `development` |
+
+**Operator correction (2026-12-26, recorded same session):** Expansion01 is mostly a black void, not an ocean; the Z=0 rule applies wherever **MCNK ocean flags** are set (on any map), not to raw luminosity. Below-ocean terrain is often partially or fully obscured by the WoWEdit "god view" shader used during minimap baking (per *The WoW Diary*), and bakes were manual, hours-long sessions run only when a level designer checked in new work. This explains both why raw luminosity is a weak Z proxy on `development` and why the authored minimap is a **stale, shader-obscured composite** rather than a clean physical render of the current ADT height — the real reason the zero-shot Stage 2 correlation is 0.48 instead of 0.89. Use MCNK ocean flags as the Z=0 anchor; do not infer Z from raw luminosity alone.
 
 ## 2. Fitted baking law (differentiable, 24 real tiles)
 
