@@ -147,3 +147,29 @@ test `test_iou_threshold_calibration_recovers_sub_half_probabilities` added; 11/
 No post-hoc change to `suppress_spikes(6.0, 0.6)` was made. Re-run the exact 60-epoch CUDA command
 above; if roughness still exceeds 1.2, the gate fails closed and the landed 6-channel T6 baseline
 remains authoritative.
+
+## Final calibrated gate result (2026-12-27) — FAIL on roughness, fail closed
+
+Operator re-run of the exact 60-epoch CUDA command (`output/tmp/mprr-steep-ablation-gate-2026-12-27.json`):
+`gate_passed: false`, `gate_failures: ["refiner_roughness"]` — **7 of 8 criteria pass**.
+
+| Criterion | Measured | Threshold | Result |
+|---|---:|---:|---|
+| Classifier IoU mean | **0.1840** (median 0.1345) | ≥ 0.12 | PASS |
+| Classifier IoU lift over controls | **+0.1231** (controls 0.0605 / 0.0608) | ≥ +0.05 | PASS |
+| Classifier AUC mean | **0.7796** (median 0.7977) | ≥ 0.60 | PASS |
+| Classifier AUC lift over controls | **+0.2566** (controls 0.4923 / 0.5231) | ≥ +0.08 | PASS |
+| Calibrated IoU threshold / predicted positive fraction | 0.3691 / 0.1426 (true 0.1424) | — | — |
+| Refiner MAE mean | **4.1089 yd** (median 3.5444) | < 4.1395 yd | PASS (−0.0306 yd) |
+| Refiner r mean | 0.9391 (median 0.9714) | — | — |
+| Refiner roughness ratio mean | **1.9387** | ≤ 1.2 | **FAIL** |
+| Model-added spike tiles | 0 | 0 | PASS |
+| WDL anchor MAE | 0.0 | 0.0 | PASS |
+
+`_roughness_ratio(p, g)` divides predicted roughness by **ground-truth `h_mcvt`** roughness, so
+1.9387 means the 7-channel output is ~94% rougher than real terrain, versus 1.135 for the landed
+6-channel T6 baseline — a real roughness regression, not a denominator artifact. **Decision applied:
+fail closed — keep the landed 6-channel T6 baseline; no post-hoc change to `suppress_spikes(6.0, 0.6)`
+and no gate relaxation.** The classifier result stands as a measured finding: minimap→MPRR-steep
+is learnable (IoU 0.184 vs 0.061 controls, AUC 0.780 vs 0.50), confirming the discrete-target lead,
+but the 7th channel does not ship under the approved gate.
