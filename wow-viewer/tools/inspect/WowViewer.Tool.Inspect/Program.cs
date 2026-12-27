@@ -2428,6 +2428,9 @@ case "export-adt-terrain":
 	case "match":
 		RunPm4Match(tail);
 		break;
+	case "z-anchors":
+		Pm4ZAnchorCommand.Run(tail);
+		break;
 	case "match-report":
 		RunPm4MatchReport(tail);
 		break;

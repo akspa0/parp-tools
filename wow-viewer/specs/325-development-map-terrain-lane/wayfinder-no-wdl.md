@@ -50,9 +50,11 @@ A validated, operator-approved decision on how to produce usable terrain for the
 **Question:** Extract raw mip-0 DXT1 blocks via `Dxt1TileCodec.ExtractRawDxt1Blocks` for the 1,241 paired `original_development` tiles; build the 64×64 endpoint-pair field (c0, c1 RGB565, endpoint contrast, index entropy) and measure correlation with the 17×17 WDL lattice against the grayscale luma17 baseline (|r| = 0.3866). Does endpoint contrast improve |r| or resolve the sign inversion?
 **Blocks:** T4.
 
-### T2 — How many absolute-Z anchors do PM4 MSCN polygons + MPRL/WMO Z provide for no-WDL tiles? (`wayfinder:research`, AFK, unblocked)
+### T2 — How many absolute-Z anchors do PM4 MSCN polygons + MPRL/WMO Z provide for no-WDL tiles? (`wayfinder:research`, **RESOLVED 2026-12-27**)
 
 **Question:** Using Titi's 2026-12-27 bit-exact placement and MSCN polygon rules, extract walkable-surface Z and WMO `BoundsMinZ` for the 590 no-WDL tiles. How many tiles get ≥1, ≥3, ≥10 anchors, and what is the anchor-to-terrain-Z residual distribution on the 25+ paired calibration tiles?
+
+**Answer:** [Findings](evidence/t2-pm4-z-anchors-2026-12-27.md). MPRL is a high-precision absolute-Z anchor (**4,918 XY-sampled residuals, MAE 1.816 yd**, median +0.179 yd, P10 −2.571 / P90 +2.062); walkable MSUR surfaces sit above terrain (median +7.12 WMO / +5.01 M2 yd, MAE ~16.3 yd). But combined anchors cover only **19/590 (3.2%)** of the zero-neighbor no-WDL tiles (17 with ≥10). PM4 is a calibration tier for anchor-rich tiles, not a primary route for the 590-tile hole. Implemented `inspect pm4 z-anchors` + `Pm4ZAnchorProbe` (16/16 focused tests).
 **Blocks:** T4.
 
 ### T3 — Can donor real ADT heights from the minimap-similarity ledger serve as a trestle library? (`wayfinder:research`, AFK, unblocked)
