@@ -86,6 +86,19 @@ public sealed record Pm4MsurEntry(
     /// </summary>
     public float PlacementZ => BitConverter.UInt32BitsToSingle(PackedParams);
 
+    /// <summary>Titi's authoritative name for <see cref="GroupKey"/> (MSUR+0x00 class byte).</summary>
+    public byte SurfaceClass => GroupKey;
+
+    /// <summary>Titi's authoritative name for <see cref="AttributeMask"/> (MSUR+0x02 = MSLK window length).</summary>
+    public byte MslkIndexCount => AttributeMask;
+
+    /// <summary>Titi's authoritative name for <see cref="_0x18"/> (MSUR+0x18 = first MSLK index).</summary>
+    public uint MslkFirstIndex => _0x18;
+
+    public bool IsWmoSurface => (GroupKey & 0x10) != 0;
+    public bool IsUnderLiquidSurface => (GroupKey & 0x04) != 0;
+    public bool IsM2Surface => GroupKey == 0x03;
+
     public uint Ck24 => (PackedParams >> 8) & 0x00FF_FFFF;
 
     public byte Ck24Type => (byte)((PackedParams >> 24) & 0xFF);

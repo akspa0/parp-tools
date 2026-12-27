@@ -16,3 +16,6 @@ and are the authority for wiring `Pm4TitiPlacementMath` into M2 matching.
 
 **Recheck at start of Wayfinder T2 (2026-12-27):** upstream SHA-256 unchanged
 (`620D8E178C14C6BD7F1820A2AF31859245B6A2D110447DD0CB1455FF430D4C65`, 165,397 bytes) — no delta.
+
+**Recheck at start of viewer PM4 label/alias cleanup (2026-12-27):** upstream SHA-256 unchanged
+(`620D8E178C14C6BD7F1820A2AF31859245B6A2D110447DD0CB1455FF430D4C65`, 165,397 bytes) — no delta.

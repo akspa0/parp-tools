@@ -17,22 +17,22 @@ internal static class Pm4SemanticLabels
     public static string DescribeSurfaceClass(byte groupKey) => groupKey switch
     {
         0x03 => "M2 Doodad Floor (key 0; 0x1C = 0)",
-        0x10 => "WMO Surface (0x10)",
-        0x11 => "WMO Surface + 0x01 (0x10 + 0x01)",
-        0x12 => "WMO Outdoor Surface (0x10 + 0x02)",
-        0x13 => "WMO Outdoor Surface + 0x01 (0x10 + 0x02 + 0x01)",
-        0x14 => "WMO Floor Under Liquid (0x10 + 0x04)",
-        0x15 => "WMO Floor Under Liquid + 0x01 (0x10 + 0x04 + 0x01)",
+        0x10 => "WMO Interior Surface (0x10)",
+        0x11 => "WMO Interior Surface + MOGP 0x8000 (0x10 + 0x01)",
+        0x12 => "WMO Exterior Surface (0x10 + 0x02)",
+        0x13 => "WMO Exterior Surface + MOGP 0x8000 (0x10 + 0x02 + 0x01)",
+        0x14 => "WMO Floor Under Liquid (0x10 + 0x04; 0x1C = liquid surface)",
+        0x15 => "WMO Floor Under Liquid + MOGP 0x8000 (0x10 + 0x04 + 0x01)",
         _ => DecodeSurfaceClassFlags(groupKey),
     };
 
     public static string DescribeSurfaceClassShort(byte groupKey) => groupKey switch
     {
         0x03 => "M2 Doodad",
-        0x10 => "WMO Surface",
-        0x11 => "WMO Surface (+0x01)",
-        0x12 => "WMO Outdoor",
-        0x13 => "WMO Outdoor (+0x01)",
+        0x10 => "WMO Interior",
+        0x11 => "WMO Interior (+0x01)",
+        0x12 => "WMO Exterior",
+        0x13 => "WMO Exterior (+0x01)",
         0x14 => "WMO Under-Liquid",
         0x15 => "WMO Under-Liquid (+0x01)",
         _ => $"Class 0x{groupKey:X2}",
@@ -44,9 +44,9 @@ internal static class Pm4SemanticLabels
         if ((groupKey & 0x10) != 0) parts.Add("WMO 0x10");
         if ((groupKey & 0x04) != 0) parts.Add("Under-Liquid 0x04");
         if ((groupKey & 0x02) != 0) parts.Add("Outdoor 0x02");
-        if ((groupKey & 0x01) != 0) parts.Add("Working 0x01");
-        byte unknown = (byte)(groupKey & ~0x17);
-        if (unknown != 0) parts.Add($"Unk 0x{unknown:X2}");
+        if ((groupKey & 0x01) != 0) parts.Add("MOGP 0x8000 0x01");
+        byte unclassified = (byte)(groupKey & ~0x17);
+        if (unclassified != 0) parts.Add($"Unclassified 0x{unclassified:X2}");
         return parts.Count == 0 ? "Unflagged (0x00)" : string.Join(" + ", parts);
     }
 
@@ -136,13 +136,13 @@ internal static class Pm4SemanticLabels
             return "none";
 
         var sb = new StringBuilder();
-        if ((flags & 0x01) != 0) Append(sb, "0x01 Fully Shared Edge");
-        if ((flags & 0x02) != 0) Append(sb, "0x02 Partly Shared (Portal Quad)");
-        if ((flags & 0x04) != 0) Append(sb, "0x04 Non-Collinear (Gap)");
-        if ((flags & 0x08) != 0) Append(sb, "0x08 Target Higher (>0.5 yd)");
-        if ((flags & 0x10) != 0) Append(sb, "0x10 WMO-Only (Open)");
+        if ((flags & 0x01) != 0) Append(sb, "0x01 Full Edge (shared, no portal)");
+        if ((flags & 0x02) != 0) Append(sb, "0x02 Portal Quad (partly shared, collinear)");
+        if ((flags & 0x04) != 0) Append(sb, "0x04 Non-Collinear Gap (0.3-1.3 yd)");
+        if ((flags & 0x08) != 0) Append(sb, "0x08 Height Step (>2/3 yd at portal)");
+        if ((flags & 0x10) != 0) Append(sb, "0x10 Destructible Building (MDSF)");
         byte extra = (byte)(flags & ~0x1F);
-        if (extra != 0) Append(sb, $"0x{extra:X2}");
+        if (extra != 0) Append(sb, $"0x{extra:X2} Unclassified");
         return sb.ToString();
 
         static void Append(StringBuilder builder, string label)

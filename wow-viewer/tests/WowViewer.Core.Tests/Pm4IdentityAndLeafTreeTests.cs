@@ -20,12 +20,12 @@ public sealed class Pm4IdentityAndLeafTreeTests
         Assert.Contains("0x01", Pm4SemanticLabels.DescribeSurfaceClass(0x11));
         Assert.Contains("WMO Exterior", Pm4SemanticLabels.DescribeSurfaceClass(0x12));
         Assert.Contains("0x01", Pm4SemanticLabels.DescribeSurfaceClass(0x13));
-        Assert.Contains("Steep", Pm4SemanticLabels.DescribeSurfaceClass(0x14));
-        Assert.Contains("Steep", Pm4SemanticLabels.DescribeSurfaceClass(0x15));
+        Assert.Contains("Under Liquid", Pm4SemanticLabels.DescribeSurfaceClass(0x14));
+        Assert.Contains("Under Liquid", Pm4SemanticLabels.DescribeSurfaceClass(0x15));
 
         string custom = Pm4SemanticLabels.DescribeSurfaceClass(0x16);
         Assert.Contains("WMO 0x10", custom);
-        Assert.Contains("Steep 0x04", custom);
+        Assert.Contains("Under-Liquid 0x04", custom);
         Assert.Contains("Outdoor 0x02", custom);
     }
 
@@ -36,7 +36,7 @@ public sealed class Pm4IdentityAndLeafTreeTests
         string combined = Pm4SemanticLabels.DescribeMslkFlags(0x01 | 0x02 | 0x10);
         Assert.Contains("0x01 Full Edge", combined);
         Assert.Contains("0x02 Portal Quad", combined);
-        Assert.Contains("0x10 Local WMO", combined);
+        Assert.Contains("0x10 Destructible Building", combined);
     }
 
     [Fact]
@@ -195,6 +195,6 @@ public sealed class Pm4IdentityAndLeafTreeTests
         Assert.Equal((uint)2, snap.FirstDestructionState);
         Assert.Equal("world\\wmo\\destructible_gate.wmo", snap.DestructibleModelName);
         Assert.False(snap.IsMshdEmptyStubRegion);
-        Assert.Contains("Region 7", snap.MshdSummary);
+        Assert.Contains("Group 7", snap.MshdSummary);
     }
 }

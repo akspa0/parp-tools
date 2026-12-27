@@ -10,7 +10,8 @@ namespace WoWViewer.Terrain.Pm4.UI;
 
 /// <summary>
 /// Interactive GPU Z-band amplifier controls and live tile band telemetry for the
-/// PM4 Terrain Overlay (experiment UI for the ±2.778 / 5.333 / 5.4 floor-band hypothesis).
+/// PM4 Terrain Overlay. Band presets are visualization windows around a chosen Z datum
+/// (MPRL ground contacts, MPRR liquid median, tile min Z, or manual Z), not decoded PM4 constants.
 /// </summary>
 internal static class Pm4TerrainWeakSignalPanel
 {
@@ -71,7 +72,7 @@ internal static class Pm4TerrainWeakSignalPanel
             settings.AmplifyMprlMarkers = ampMprl;
 
         ImGui.PushTextWrapPos(0f);
-        ImGui.TextDisabled("Experiment apparatus for +/-2.778 / 5.333 / 5.4 floor-band hypothesis (unproven).");
+        ImGui.TextDisabled("Visualization windows around a Z datum (MPRL ground contacts / MPRR liquid / tile min Z); presets are display gains, not decoded PM4 constants.");
         ImGui.PopTextWrapPos();
         ImGui.Spacing();
 

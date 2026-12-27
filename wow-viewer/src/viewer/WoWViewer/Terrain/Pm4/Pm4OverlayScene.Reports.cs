@@ -8,6 +8,7 @@ using WoWViewer.Logging;
 using WoWViewer.Population;
 using WoWViewer.Rendering;
 using WoWViewer.Audio;
+using WoWViewer.Terrain.Pm4;
 using WowViewer.Core.Audio;
 using WowViewer.Core.Maps;
 using Silk.NET.OpenGL;
@@ -1855,15 +1856,7 @@ public sealed partial class Pm4OverlayScene
         return mode switch
         {
             Pm4OverlayColorMode.InstanceCluster => $"instance #{value} (spatial hash)",
-            Pm4OverlayColorMode.SemanticCategory => ((byte)value) switch
-            {
-                0x03 => "0x03 — doodad mesh",
-                0x10 => "0x10 — lowest floor",
-                0x11 => "0x11 — standard floor",
-                0x13 => "0x13 — upper floor",
-                0x14 => "0x14 — angled/roof",
-                _ => $"0x{value:X2} — surface",
-            },
+            Pm4OverlayColorMode.SemanticCategory => $"placement-Z exponent band 0x{(byte)value:X2} (not a semantic class; see MSUR._0x00)",
             Pm4OverlayColorMode.ElevationRamp => $"elevation Z {BitConverter.UInt32BitsToSingle(value):F1} yd",
             Pm4OverlayColorMode.MatchStatus => value switch
             {
@@ -1877,14 +1870,8 @@ public sealed partial class Pm4OverlayScene
             Pm4OverlayColorMode.Population     => value == 0 ? "doodad collision (no placement height)" : "placed object (has placement height)",
             Pm4OverlayColorMode.MshdRegionId   => $"MSHD group {value}",
             Pm4OverlayColorMode.SurfaceCount   => $"{value} surfaces",
-            Pm4OverlayColorMode.GroupKey       => $"MSUR._0x00 = 0x{value:X2} (unmeasured; 9 values corpus-wide)",
-            Pm4OverlayColorMode.TypeFlags      => ((byte)value) switch
-            {
-                0x03 => "TypeFlags 0x03 — M2 top surfaces",
-                0x10 => "TypeFlags 0x10 — interior WMO floors",
-                0x12 => "TypeFlags 0x12 — exterior WMO solids",
-                _ => $"TypeFlags 0x{value:X2} — unknown",
-            },
+            Pm4OverlayColorMode.GroupKey       => $"MSUR._0x00 = 0x{value:X2} — {Pm4SemanticLabels.DescribeSurfaceClass((byte)value)}",
+            Pm4OverlayColorMode.TypeFlags      => $"placement-Z exponent band 0x{(byte)value:X2} (legacy TypeFlags; not a semantic class)",
             _ => value.ToString(CultureInfo.InvariantCulture)
         };
     }

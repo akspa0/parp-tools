@@ -82,7 +82,20 @@ public sealed record Pm4ObjectSegmentSurface(
     uint Ck24,
     byte Ck24Type,
     ushort Ck24ObjectId,
-    Vector3 Normal);
+    Vector3 Normal)
+{
+    /// <summary>Titi's authoritative name for <see cref="GroupKey"/> (MSUR+0x00 class byte).</summary>
+    public byte SurfaceClass => GroupKey;
+
+    /// <summary>Titi's authoritative name for <see cref="AttributeMask"/> (MSUR+0x02 = MSLK window length).</summary>
+    public byte MslkIndexCount => AttributeMask;
+
+    /// <summary>Titi's authoritative name for <see cref="MscnRefIndex"/> (MSUR+0x18 = first MSLK index).</summary>
+    public uint MslkFirstIndex => MscnRefIndex;
+
+    /// <summary>Titi's <c>0x1C</c>: WMO MODF height, 0 for M2s, liquid surface on 0x04 floors.</summary>
+    public float PlacementZ => BitConverter.UInt32BitsToSingle(PackedParams);
+}
 
 public sealed record Pm4BuiltObjectSegment(
     Pm4ObjectSegment Segment,
