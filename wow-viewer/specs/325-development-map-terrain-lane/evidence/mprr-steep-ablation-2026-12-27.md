@@ -98,3 +98,22 @@ the landed 6-channel T6 baseline and do not relax the gate post hoc.
 
 **Proof boundary:** read-only corpus verification, focused tests, and a bounded CPU smoke. No GPU
 training, MPQ harvest, viewer acceptance, or real-client proof is claimed.
+
+## NaN fix (2026-12-27, after first operator CUDA run)
+
+The first operator CUDA run reported `classifier train=nan` from epoch 1 (`iou=0.0000`, `auc=0.5033`),
+which also poisoned the 7th channel and made the refiner NaN. Root cause: under bf16 autocast
+(`torch.cuda.is_bf16_supported() == True`), `1.0 - 1e-6` rounds to `1.0`, so a saturated sigmoid
+probability of exactly `1.0` survived `steep_loss`'s clamp and produced `log(1 - p) = -inf` → NaN
+on the first step (`pred_max=1.0`, `pos_weight=8.0`, seed 325).
+
+**Fix:** `steep_loss` now casts `pred` and `target` to float32 before clamping and computing BCE +
+soft Dice, so the clamp and logs are always in fp32 regardless of autocast dtype. Regression test
+`test_steep_loss_is_finite_under_bf16_autocast` asserts finite loss and gradients for `bf16` `pred=1.0`,
+`target=0`, `pos_weight=8.0` under `torch.autocast('cuda', dtype=torch.bfloat16)`.
+
+Verified (exit 0): `10 passed` focused tests; `ruff` clean; the exact CUDA repro
+(`--device cuda --epochs 1 --batch-size 8 --lr 3e-4 --amp --ema-decay 0.995 --limit 8`) now gives
+`classifier train=1.5734`, `refiner train=60.9537 val=27.1262` — finite, no NaN
+([`output/tmp/mprr-steep-nan-fixed-2026-12-27.json`](../../../output/tmp/mprr-steep-nan-fixed-2026-12-27.json)).
+Re-run the exact 60-epoch CUDA command above; the gate criteria are unchanged.

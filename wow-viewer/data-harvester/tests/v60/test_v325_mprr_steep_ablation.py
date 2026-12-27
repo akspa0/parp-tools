@@ -32,6 +32,7 @@ from harvester.v60.mprr_steep_prior import (  # noqa: E402
     load_steep_samples,
     minimap_features,
     split_samples_by_blocks,
+    steep_loss,
     steep_target_from_mcnr,
     steep_target_from_mprr,
 )
@@ -225,3 +226,16 @@ def test_ablation_gate_pass_and_fail_closed() -> None:
     assert "refiner_mae_beats_baseline" in failed.failures
     assert "refiner_roughness" in failed.failures
     assert failed.fail_closed_action is not None
+
+
+def test_steep_loss_is_finite_under_bf16_autocast() -> None:
+    """Regression: bf16 clamp upper 1.0-1e-6 rounds to 1.0, so sigmoid=1.0 -> log(0) -> NaN."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required for bf16 autocast regression")
+    pred = torch.full((2, 16, 16), 1.0, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+    target = torch.zeros((2, 16, 16), device="cuda")
+    with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+        loss = steep_loss(pred, target, pos_weight=8.0)
+    assert torch.isfinite(loss), f"steep_loss produced {loss.item()} under bf16 autocast"
+    loss.backward()
+    assert pred.grad is not None and torch.isfinite(pred.grad).all()

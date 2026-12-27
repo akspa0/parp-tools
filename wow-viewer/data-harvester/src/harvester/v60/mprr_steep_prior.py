@@ -301,12 +301,17 @@ class SteepDataset(Dataset):
 
 
 def steep_loss(pred: torch.Tensor, target: torch.Tensor, pos_weight: float = 4.0) -> torch.Tensor:
-    """BCE (positive-weighted for ~11% steep fraction) + soft Dice for IoU alignment."""
-    p = pred.clamp(1e-6, 1.0 - 1e-6)
-    weight = 1.0 + (pos_weight - 1.0) * target
-    bce = -(weight * (target * torch.log(p) + (1.0 - target) * torch.log(1.0 - p))).mean()
-    intersection = (pred * target).sum(dim=(-2, -1))
-    dice = 1.0 - (2.0 * intersection + 1.0) / (pred.sum(dim=(-2, -1)) + target.sum(dim=(-2, -1)) + 1.0)
+    """BCE (positive-weighted for ~11% steep fraction) + soft Dice for IoU alignment.
+
+    Always computed in float32: under bf16 autocast ``1.0 - 1e-6`` rounds to ``1.0``, so a
+    saturated sigmoid probability of exactly 1.0 makes ``log(1 - p)`` -> -inf -> NaN loss.
+    """
+    p = pred.float().clamp(1e-6, 1.0 - 1e-6)
+    t = target.float()
+    weight = 1.0 + (pos_weight - 1.0) * t
+    bce = -(weight * (t * torch.log(p) + (1.0 - t) * torch.log(1.0 - p))).mean()
+    intersection = (p * t).sum(dim=(-2, -1))
+    dice = 1.0 - (2.0 * intersection + 1.0) / (p.sum(dim=(-2, -1)) + t.sum(dim=(-2, -1)) + 1.0)
     return bce + 0.5 * dice.mean()
 
 
