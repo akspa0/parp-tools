@@ -1,0 +1,69 @@
+# Wayfinder Map — Resolving the No-WDL Development Tiles
+
+`wayfinder:map` · local-markdown tracker · charted 2026-12-27 · **charting only, no tickets resolved in this session**
+
+## Destination
+
+A validated, operator-approved decision on how to produce usable terrain for the **590 development tiles that have a minimap but no real WDL, no usable lineage WDL, and no WDL neighbor**, without losing any of the measured findings from Specs 324–328.
+
+## Notes
+
+- Canonical corpus is `wow-viewer/test_data/original_development` only; never loose `development` files inside a client root. BLP textures from client MPQs via `MpqArchiveCatalog`.
+- Consult [`AGENTS.md`](../../../AGENTS.md), [`activeContext.md`](../../memory-bank/activeContext.md), [`no-wdl-hole-2026-12-27.md`](evidence/no-wdl-hole-2026-12-27.md), [`out-of-left-field-research-2026-12-27.md`](evidence/out-of-left-field-research-2026-12-27.md), and [`titi-upstream-delta-2026-12-27.md`](../279-decode-pm4-format/evidence/titi-upstream-delta-2026-12-27.md) at the start of every session.
+- Binding: check Titi's PM4.md upstream at the start of every hour of PM4 work and every new PM4 task; record deltas under `specs/279-decode-pm4-format/evidence/`.
+- Operator owns GPU training, MPQ harvests, and viewer proof. Agent produces decisions, implementations, and bounded read-only measurements.
+- Never resolve more than one ticket per session (research tickets excepted).
+
+## Decisions so far
+
+- [Why v7 beat Stage 2](evidence/v7-trestle-comparison-2026-12-27.md): v7 consumed the WDL trestle as input; trestle alone gives r = 0.9331 / MAE 5.23 yd on 266 authentic tiles. Stage 2 had no WDL.
+- [Trestle residual works](evidence/no-wdl-hole-2026-12-27.md): 60-epoch GPU run MAE 4.1395 / 3.5128 yd (−1.09 / −1.21 yd vs trestle), r 0.9302, 23/54 spike tiles, roughness 1.716, WDL anchor MAE 0.351 yd.
+- [No-WDL hole measured](evidence/no-wdl-hole-2026-12-27.md): 1,241 real WDL vs 1,890 minimap tiles → 649 without WDL, 590 with zero cardinal WDL neighbors; `development_synthesized_wdl.npz` is r = −0.0079 / MAE 280.97 yd (unusable); luma17↔WDL17 |r| = 0.3866 with tile-dependent sign inversion.
+- [PM4 Z anchor measured](evidence/no-wdl-hole-2026-12-27.md): MPRR is not a height signal (r = −0.024 vs mesh), but PM4 WMO `BoundsMinZ` median vs terrain mean Z is r = +0.6334 (MAE 52 yd) over 70 tiles.
+- [RDAH-Net framing confirmed](evidence/out-of-left-field-research-2026-12-27.md): 2026 remote-sensing SOTA independently converged on relative-depth prior + sparse absolute-height anchors + appearance-conditioned fusion — the same structure as our trestle residual model.
+- [Authoritative factor export](evidence/authoritative-factor-export-2026-12-27.md): 292-tile true BLP-composite pack built from `original_development` + MPQ BLPs; `--no-curate` required.
+
+## Not yet specified
+
+- Whether DXT1 endpoint contrast survives the tile-dependent sign inversion well enough to be a primary shape cue, or only a secondary feature.
+- Whether donor-tile real ADT heights (from the minimap-similarity ledger, not the broken transferred WDL) can serve as a candidate trestle library for no-WDL tiles.
+- How to combine PM4 MSCN walkable-surface Z with WMO `BoundsMinZ` into a single calibrated absolute-Z anchor per ghost tile.
+- Whether the 590 no-WDL tiles need one unified model or a confidence-tiered mixture (anchor-rich vs anchor-poor).
+
+## Out of scope
+
+- Reusing the old v7 trainer (`MultiChannelUNetV7`, 117M params, dirty targets) — operator ruled out.
+- `development_synthesized_wdl.npz` as a height prior — measured unusable (r = −0.0079, MAE 280.97 yd).
+- Client-root loose `development` files — canonical corpus rule.
+- Generative hallucination of relief on blank/stale minimaps (26 tiles) — Museum/rebuild fallback instead.
+
+## Decision tickets (frontier)
+
+### T1 — Does the raw DXT1 endpoint field carry WDL signal that decoded RGB loses? (`wayfinder:research`, AFK, unblocked)
+
+**Question:** Extract raw mip-0 DXT1 blocks via `Dxt1TileCodec.ExtractRawDxt1Blocks` for the 1,241 paired `original_development` tiles; build the 64×64 endpoint-pair field (c0, c1 RGB565, endpoint contrast, index entropy) and measure correlation with the 17×17 WDL lattice against the grayscale luma17 baseline (|r| = 0.3866). Does endpoint contrast improve |r| or resolve the sign inversion?
+**Blocks:** T4.
+
+### T2 — How many absolute-Z anchors do PM4 MSCN polygons + MPRL/WMO Z provide for no-WDL tiles? (`wayfinder:research`, AFK, unblocked)
+
+**Question:** Using Titi's 2026-12-27 bit-exact placement and MSCN polygon rules, extract walkable-surface Z and WMO `BoundsMinZ` for the 590 no-WDL tiles. How many tiles get ≥1, ≥3, ≥10 anchors, and what is the anchor-to-terrain-Z residual distribution on the 25+ paired calibration tiles?
+**Blocks:** T4.
+
+### T3 — Can donor real ADT heights from the minimap-similarity ledger serve as a trestle library? (`wayfinder:research`, AFK, unblocked)
+
+**Question:** The lineage ledger matched development minimaps to 3.0.1 Northrend tiles at similarity ≥ 0.85, but the transferred WDL was uncorrelated (r = −0.0079). Read the *matched donors' real ADT heights* from the 3.0.1 MPQs via `MpqArchiveCatalog` and measure their correlation with real `h_wdl_257` on the paired tiles. Is the match visually valid but the WDL transfer buggy, or is the match itself wrong?
+**Blocks:** T4.
+
+### T4 — Which route resolves the 590 no-WDL tiles, and at what acceptance gate? (`wayfinder:grilling`, HITL, blocked by T1, T2, T3, T5)
+
+**Question:** With T1–T3 and the shared benchmark T5 in hand, choose the primary route (minimap→WDL17 prior with 3×3 context / DXT1 endpoints / PM4 Z anchors / donor trestle library / mixture), define the held-out gate (WDL17 r, MAE, spike count), and record the decision as a dated amendment + ADR.
+
+### T5 — Build a canonical paired benchmark for all no-WDL candidates (`wayfinder:task`, AFK, unblocked)
+
+**Question:** Freeze a 4×4 spatial-block train/val split over the 1,241 real paired tiles plus a pseudo-WDL evaluation set derived from the 266 real `h_mcvt` tiles, with a manifest of PM4 Z anchors and DXT1 endpoint files, so T1–T4 compare on identical data.
+**Blocks:** T4.
+
+### T6 — Suppress spikes in the landed trestle residual model (`wayfinder:task`, AFK, unblocked)
+
+**Question:** The 60-epoch model beats the trestle by 1.09 yd MAE but leaves 23/54 spike tiles and roughness 1.716. Determine whether stronger Laplacian penalty, post-hoc spike clamp, or early stopping drives `spike_tiles → 0` and `roughness_ratio ≤ 1.2` without losing the MAE gain.
+**Blocks:** T4 (a no-WDL trestle must be spike-free before it can be trusted).
