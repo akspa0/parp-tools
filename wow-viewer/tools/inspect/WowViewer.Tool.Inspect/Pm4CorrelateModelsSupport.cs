@@ -344,8 +344,8 @@ internal static class Pm4CorrelateModelsSupport
             localMax = placement.BoundsMax;
         }
 
-        Matrix4x4 transform = BuildWmoTransform(placement.Position, placement.Rotation);
-        TransformBounds(localMin, localMax, transform, out Vector3 worldMin, out Vector3 worldMax);
+        Pm4TitiPlacementAdapter.TransformWmoBounds(
+            placement, localMin, localMax, out Vector3 worldMin, out Vector3 worldMax);
 
         return new Pm4PlacementCollisionSummary(
             placement.UniqueId, placement.ModelPath, "wmo",
@@ -398,8 +398,8 @@ internal static class Pm4CorrelateModelsSupport
             warnings.Add($"M2 read failed for '{placement.ModelPath}': {ex.Message}");
         }
 
-        Matrix4x4 transform = BuildM2Transform(placement.Position, placement.Rotation, placement.Scale);
-        TransformBounds(localMin, localMax, transform, out Vector3 worldMin, out Vector3 worldMax);
+        Pm4TitiPlacementAdapter.TransformM2Bounds(
+            placement, localMin, localMax, out Vector3 worldMin, out Vector3 worldMax, out _);
 
         return new Pm4PlacementCollisionSummary(
             placement.UniqueId, placement.ModelPath, "m2",
@@ -472,57 +472,6 @@ internal static class Pm4CorrelateModelsSupport
         float rawAdtY = tileY * TileSize + rawAdt.Y;
 
         return new Vector3(MapOrigin - rawAdtY, MapOrigin - rawAdtX, localUp);
-    }
-
-    private static Matrix4x4 BuildWmoTransform(Vector3 position, Vector3 rotationDegrees)
-    {
-        float rx = rotationDegrees.X * MathF.PI / 180f;
-        float ry = rotationDegrees.Y * MathF.PI / 180f;
-        float rz = rotationDegrees.Z * MathF.PI / 180f;
-
-        return Matrix4x4.CreateRotationZ(MathF.PI)
-            * Matrix4x4.CreateRotationX(rx)
-            * Matrix4x4.CreateRotationY(ry)
-            * Matrix4x4.CreateRotationZ(rz)
-            * Matrix4x4.CreateTranslation(position);
-    }
-
-    private static Matrix4x4 BuildM2Transform(Vector3 position, Vector3 rotationDegrees, float scale)
-    {
-        float rx = -rotationDegrees.Y * MathF.PI / 180f;
-        float ry = -rotationDegrees.X * MathF.PI / 180f;
-        float rz = rotationDegrees.Z * MathF.PI / 180f;
-
-        return Matrix4x4.CreateRotationZ(MathF.PI)
-            * Matrix4x4.CreateScale(scale)
-            * Matrix4x4.CreateRotationX(rx)
-            * Matrix4x4.CreateRotationY(ry)
-            * Matrix4x4.CreateRotationZ(rz)
-            * Matrix4x4.CreateTranslation(position);
-    }
-
-    private static void TransformBounds(Vector3 localMin, Vector3 localMax, Matrix4x4 transform, out Vector3 worldMin, out Vector3 worldMax)
-    {
-        Span<Vector3> corners = stackalloc Vector3[8]
-        {
-            new(localMin.X, localMin.Y, localMin.Z),
-            new(localMin.X, localMin.Y, localMax.Z),
-            new(localMin.X, localMax.Y, localMin.Z),
-            new(localMin.X, localMax.Y, localMax.Z),
-            new(localMax.X, localMin.Y, localMin.Z),
-            new(localMax.X, localMin.Y, localMax.Z),
-            new(localMax.X, localMax.Y, localMin.Z),
-            new(localMax.X, localMax.Y, localMax.Z),
-        };
-
-        worldMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
-        worldMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
-        for (int i = 0; i < corners.Length; i++)
-        {
-            Vector3 world = Vector3.Transform(corners[i], transform);
-            worldMin = Vector3.Min(worldMin, world);
-            worldMax = Vector3.Max(worldMax, world);
-        }
     }
 
     public static List<WmoLocalBoundsEntry> ScanWmoLocalBounds(string archiveRoot, ArchiveCatalogBootstrapOptions bootstrapOptions)

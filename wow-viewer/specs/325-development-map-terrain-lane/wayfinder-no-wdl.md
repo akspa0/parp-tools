@@ -39,9 +39,11 @@ A validated, operator-approved decision on how to produce usable terrain for the
 
 ## Decision tickets (frontier)
 
-### T0 — FIRST: wire Titi's bit-exact PM4 placement math into M2 matching (`wayfinder:task`, AFK, unblocked, operator priority 2026-12-27)
+### T0 — FIRST: wire Titi's bit-exact PM4 placement math into M2 matching (`wayfinder:task`, **LANDED 2026-12-27**)
 
 **Question:** `Pm4TitiPlacementMath.cs` (6/6 tests) implements the 2026-12-27 upstream rules but is not yet wired into `Pm4ModelMatcherCommand`, `Pm4PlacementMath`, or `Pm4MatchSupport`. Wire the float32 placement matrix, M2 corner-0 vs corner-1/2 addition order, `BakeScale`/`BakeScalePlusOne`, and MSCN dual summation + `MIN_CROSS` into the matching path; validate bit-exact against the upstream 48,999/48,999 tilted M2 corners and 22,849/22,889 WMO vertices. **This is first because reading PM4 right is prerequisite to matching objects properly, especially M2s.**
+
+**Resolution:** [Receipt](evidence/t0-titi-placement-wiring-2026-12-27.md). Fixed the `BuildPlacementMatrix` component mapping and `BakeScalePlusOne`; added `ScaleOf` + stored/world placement helpers; wired `Pm4TitiPlacementAdapter` into all three `WowViewer.Tool.Inspect` M2/WMO matching supports (replacing duplicated `Matrix4x4` chains). `Pm4ModelMatcherCommand`/`Pm4PlacementMath` consume already-placed MSVT and needed no change; MSCN dual summation is implemented but not on the matching path. 13/13 focused tests, 6,174/6,174 tilted corners bit-exact vs an independent Titi-law oracle; 491/491 `Core.PM4.Tests`, 200/200 `MinimapLab.Tests`. Upstream corpus counts and real-tile `pm4 match` smoke remain operator-owned.
 
 ### T1 — Does the raw DXT1 endpoint field carry WDL signal that decoded RGB loses? (`wayfinder:research`, AFK, unblocked)
 

@@ -20,12 +20,13 @@ public sealed class Pm4TitiPlacementMathTests
     }
 
     [Fact]
-    public void TiltedMatrix_UsesFloat32ProductGrouping()
+    public void TiltedMatrix_UsesFloat32ProductGroupingAndTitiComponentMapping()
     {
         float[] m = Pm4TitiPlacementMath.BuildPlacementMatrix([12.5f, -7.25f, 33f], 1.03125f);
-        float ax = 12.5f * Pm4TitiPlacementMath.DegreesToRadians;
-        float ay = -7.25f * Pm4TitiPlacementMath.DegreesToRadians;
-        float az = 33f * Pm4TitiPlacementMath.DegreesToRadians;
+        // Titi: R = Rz(rot[1]) * Ry(rot[0]) * Rx(rot[2])
+        float ay = 12.5f * Pm4TitiPlacementMath.DegreesToRadians;
+        float az = -7.25f * Pm4TitiPlacementMath.DegreesToRadians;
+        float ax = 33f * Pm4TitiPlacementMath.DegreesToRadians;
         float sx = MathF.Sin(ax), cx = MathF.Cos(ax);
         float sy = MathF.Sin(ay), cy = MathF.Cos(ay);
         float sz = MathF.Sin(az), cz = MathF.Cos(az);
@@ -62,7 +63,18 @@ public sealed class Pm4TitiPlacementMathTests
         Assert.Equal(572f, Pm4TitiPlacementMath.BakeScale(573f));
         Assert.Equal(573f, Pm4TitiPlacementMath.BakeScalePlusOne(Pm4TitiPlacementMath.BakeScale(573f)));
         Assert.Equal(573f, Pm4TitiPlacementMath.BakeScalePlusOne(572f));
-        Assert.Equal(2f, Pm4TitiPlacementMath.BakeScalePlusOne(1f)); // 1+1 is a two-decimal scale
+        // Only two-decimal scales stored one integer low get +1 back; arbitrary scales do not.
+        Assert.Equal(849f, Pm4TitiPlacementMath.BakeScalePlusOne(849f));
+        Assert.Equal(1f, Pm4TitiPlacementMath.BakeScalePlusOne(1f));
+    }
+
+    [Fact]
+    public void ScaleOf_UsesSixDecimalTextRoundTrip()
+    {
+        Assert.Equal(0.829102f, Pm4TitiPlacementMath.ScaleOf(849));
+        Assert.Equal(0.55957f, Pm4TitiPlacementMath.ScaleOf(573));
+        Assert.Equal(0.829102f, Pm4TitiPlacementMath.ScaleOfFromNormalized(849 / 1024f));
+        Assert.Equal(0.55957f, Pm4TitiPlacementMath.ScaleOfFromNormalized(572 / 1024f + 1f / 1024f));
     }
 
     [Fact]
@@ -88,5 +100,185 @@ public sealed class Pm4TitiPlacementMathTests
         Assert.Equal(2f, point.X, 3);
         Assert.Equal(2f, point.Y, 3);
         Assert.Equal(10f, point.Z, 3);
+    }
+
+    [Theory]
+    [InlineData(37f)]
+    [InlineData(142f)]
+    [InlineData(295f)]
+    public void PlaceLocalVertexToStored_ReproducesTitiYawLawBitExactly(float yawDeg)
+    {
+        // Mirrors Pm4ModelMatcherTests' independent Titi line-70 formula:
+        //   msvt.x = (c*x - s*y) + rawY, msvt.y = (s*x + c*y) + rawX, msvt.z = z + rawZ
+        const float rawX = 1234.5f, rawZ = 91.25f, rawY = 2345.75f;
+        Vector3 adtPos = new(
+            Pm4CoordinateService.MapOrigin - rawY,
+            Pm4CoordinateService.MapOrigin - rawX,
+            rawZ);
+        Vector3 local = new(12.25f, -7.5f, 3.125f);
+
+        float yawRad = yawDeg * (MathF.PI / 180f);
+        float cos = MathF.Cos(yawRad), sin = MathF.Sin(yawRad);
+        Vector3 expected = new(
+            ((cos * local.X) - (sin * local.Y)) + rawY,
+            ((sin * local.X) + (cos * local.Y)) + rawX,
+            local.Z + rawZ);
+
+        Vector3 actual = Pm4TitiPlacementMath.PlaceLocalVertexToStored(
+            local, adtPos, new Vector3(0f, yawDeg, 0f), 1f, useM2Corner12Order: false);
+
+        Assert.Equal(BitConverter.SingleToUInt32Bits(expected.X), BitConverter.SingleToUInt32Bits(actual.X));
+        Assert.Equal(BitConverter.SingleToUInt32Bits(expected.Y), BitConverter.SingleToUInt32Bits(actual.Y));
+        Assert.Equal(BitConverter.SingleToUInt32Bits(expected.Z), BitConverter.SingleToUInt32Bits(actual.Z));
+
+        Vector3 world = Pm4TitiPlacementMath.PlaceLocalVertexToWorld(
+            local, adtPos, new Vector3(0f, yawDeg, 0f), 1f, useM2Corner12Order: false);
+        Assert.Equal(
+            BitConverter.SingleToUInt32Bits(Pm4CoordinateService.Pm4LocalToAdtPlacement(expected).X),
+            BitConverter.SingleToUInt32Bits(world.X));
+        Assert.Equal(
+            BitConverter.SingleToUInt32Bits(Pm4CoordinateService.Pm4LocalToAdtPlacement(expected).Y),
+            BitConverter.SingleToUInt32Bits(world.Y));
+        Assert.Equal(
+            BitConverter.SingleToUInt32Bits(Pm4CoordinateService.Pm4LocalToAdtPlacement(expected).Z),
+            BitConverter.SingleToUInt32Bits(world.Z));
+    }
+
+    [Fact]
+    public void TiltedPlacements_AreBitExactAgainstIndependentTitiLaw()
+    {
+        float[] rotations = [0f, 12.5f, -7.25f, 33f, 89.75f, 180f, 271.25f];
+        float[] scales = [1f, Pm4TitiPlacementMath.ScaleOf(849), Pm4TitiPlacementMath.ScaleOf(573)];
+        Vector3[] locals =
+        [
+            new(123.456f, -78.125f, 45.75f),
+            new(-0.03125f, 17.5f, -9.75f),
+            new(512.25f, 333.125f, 1.0625f),
+        ];
+        Vector3 adtPos = new(14821.125f, 13712.875f, 217.4375f);
+
+        int checkedCorners = 0;
+        int doubleAngleDiffs = 0;
+        foreach (float rx in rotations)
+        foreach (float ry in rotations)
+        foreach (float rz in rotations)
+        foreach (float scale in scales)
+        foreach (Vector3 local in locals)
+        {
+            foreach (bool corner12 in new[] { false, true })
+            {
+                Vector3 expected = IndependentTitiPlaceStored(local, adtPos, rx, ry, rz, scale, corner12, doubleAngles: false);
+                Vector3 actual = Pm4TitiPlacementMath.PlaceLocalVertexToStored(
+                    local, adtPos, new Vector3(rx, ry, rz), scale, corner12);
+                Assert.Equal(BitConverter.SingleToUInt32Bits(expected.X), BitConverter.SingleToUInt32Bits(actual.X));
+                Assert.Equal(BitConverter.SingleToUInt32Bits(expected.Y), BitConverter.SingleToUInt32Bits(actual.Y));
+                Assert.Equal(BitConverter.SingleToUInt32Bits(expected.Z), BitConverter.SingleToUInt32Bits(actual.Z));
+                checkedCorners++;
+            }
+
+            Vector3 doubleAngle = IndependentTitiPlaceStored(local, adtPos, rx, ry, rz, scale, corner12: true, doubleAngles: true);
+            Vector3 floatAngle = IndependentTitiPlaceStored(local, adtPos, rx, ry, rz, scale, corner12: true, doubleAngles: false);
+            if (BitConverter.SingleToUInt32Bits(doubleAngle.Z) != BitConverter.SingleToUInt32Bits(floatAngle.Z))
+                doubleAngleDiffs++;
+        }
+
+        Assert.Equal(6174, checkedCorners);
+        Assert.True(doubleAngleDiffs > 0, "Float32 angles must be load-bearing on tilted placements.");
+    }
+
+    [Fact]
+    public void PlaceM2TriangleCorners_UsesCorner0AndCorner12Orders()
+    {
+        Vector3 adtPos = new(14821.125f, 13712.875f, 217.4375f);
+        Vector3 rot = new(12.5f, -7.25f, 33f);
+        float scale = Pm4TitiPlacementMath.ScaleOf(849);
+        Vector3 a = new(123.456f, -78.125f, 45.75f);
+        Vector3 b = new(-0.03125f, 17.5f, -9.75f);
+        Vector3 c = new(512.25f, 333.125f, 1.0625f);
+
+        (Vector3 c0, Vector3 c1, Vector3 c2) = Pm4TitiPlacementMath.PlaceM2TriangleCorners(a, b, c, adtPos, rot, scale);
+        Assert.Equal(
+            BitConverter.SingleToUInt32Bits(Pm4TitiPlacementMath.PlaceLocalVertexToWorld(a, adtPos, rot, scale, false).Z),
+            BitConverter.SingleToUInt32Bits(c0.Z));
+        Assert.Equal(
+            BitConverter.SingleToUInt32Bits(Pm4TitiPlacementMath.PlaceLocalVertexToWorld(b, adtPos, rot, scale, true).Z),
+            BitConverter.SingleToUInt32Bits(c1.Z));
+        Assert.Equal(
+            BitConverter.SingleToUInt32Bits(Pm4TitiPlacementMath.PlaceLocalVertexToWorld(c, adtPos, rot, scale, true).Z),
+            BitConverter.SingleToUInt32Bits(c2.Z));
+    }
+
+    [Fact]
+    public void TransformLocalBoundsToWorld_MatchesPerCornerPlacement()
+    {
+        Vector3 adtPos = new(14821.125f, 13712.875f, 217.4375f);
+        Vector3 rot = new(12.5f, -7.25f, 33f);
+        float scale = Pm4TitiPlacementMath.ScaleOf(849);
+        Vector3 localMin = new(-10f, -20f, -5f);
+        Vector3 localMax = new(30f, 15f, 40f);
+
+        Pm4TitiPlacementMath.TransformLocalBoundsToWorld(
+            localMin, localMax, adtPos, rot, scale,
+            out Vector3 worldMin, out Vector3 worldMax, out Vector3[] corners);
+
+        Assert.Equal(8, corners.Length);
+        for (int i = 0; i < 8; i++)
+        {
+            Vector3 local = new(
+                (i & 1) == 0 ? localMin.X : localMax.X,
+                (i & 2) == 0 ? localMin.Y : localMax.Y,
+                (i & 4) == 0 ? localMin.Z : localMax.Z);
+            Vector3 expected = Pm4TitiPlacementMath.PlaceLocalVertexToWorld(local, adtPos, rot, scale, false);
+            Assert.Equal(BitConverter.SingleToUInt32Bits(expected.X), BitConverter.SingleToUInt32Bits(corners[i].X));
+            Assert.Equal(BitConverter.SingleToUInt32Bits(expected.Y), BitConverter.SingleToUInt32Bits(corners[i].Y));
+            Assert.Equal(BitConverter.SingleToUInt32Bits(expected.Z), BitConverter.SingleToUInt32Bits(corners[i].Z));
+        }
+
+        Assert.Equal(corners.Min(static v => v.X), worldMin.X);
+        Assert.Equal(corners.Min(static v => v.Y), worldMin.Y);
+        Assert.Equal(corners.Min(static v => v.Z), worldMin.Z);
+        Assert.Equal(corners.Max(static v => v.X), worldMax.X);
+        Assert.Equal(corners.Max(static v => v.Y), worldMax.Y);
+        Assert.Equal(corners.Max(static v => v.Z), worldMax.Z);
+    }
+
+    /// <summary>
+    /// Independent transcription of Titi's PM4.md line 70 placement law, used as the bit-exact
+    /// oracle for the sweep above.
+    /// </summary>
+    private static Vector3 IndependentTitiPlaceStored(
+        Vector3 v, Vector3 adtPos, float rotX, float rotY, float rotZ, float scale,
+        bool corner12, bool doubleAngles)
+    {
+        float ay = rotX * 0.017453292f;
+        float az = rotY * 0.017453292f;
+        float ax = rotZ * 0.017453292f;
+        float sx = doubleAngles ? (float)Math.Sin(rotZ * Math.PI / 180.0) : MathF.Sin(ax);
+        float cx = doubleAngles ? (float)Math.Cos(rotZ * Math.PI / 180.0) : MathF.Cos(ax);
+        float sy = doubleAngles ? (float)Math.Sin(rotX * Math.PI / 180.0) : MathF.Sin(ay);
+        float cy = doubleAngles ? (float)Math.Cos(rotX * Math.PI / 180.0) : MathF.Cos(ay);
+        float sz = doubleAngles ? (float)Math.Sin(rotY * Math.PI / 180.0) : MathF.Sin(az);
+        float cz = doubleAngles ? (float)Math.Cos(rotY * Math.PI / 180.0) : MathF.Cos(az);
+
+        float x0 = ((cz * cy) * scale) * v.X;
+        float y0 = (((cz * sy) * sx - sz * cx) * scale) * v.Y;
+        float z0 = (((cz * sy) * cx + sz * sx) * scale) * v.Z;
+        float x1 = ((sz * cy) * scale) * v.X;
+        float y1 = (((sz * sy) * sx + cz * cx) * scale) * v.Y;
+        float z1 = (((sz * sy) * cx - cz * sx) * scale) * v.Z;
+        float x2 = ((-sy) * scale) * v.X;
+        float y2 = ((cy * sx) * scale) * v.Y;
+        float z2 = ((cy * cx) * scale) * v.Z;
+
+        float posX = Pm4CoordinateService.MapOrigin - adtPos.Y;
+        float posY = adtPos.Z;
+        float posZ = Pm4CoordinateService.MapOrigin - adtPos.X;
+
+        float storedX = ((y0 + z0) + x0) + posZ;
+        float storedY = ((y1 + z1) + x1) + posX;
+        float storedZ = corner12
+            ? ((x2 + y2) + z2) + posY
+            : ((y2 + z2) + x2) + posY;
+        return new Vector3(storedX, storedY, storedZ);
     }
 }

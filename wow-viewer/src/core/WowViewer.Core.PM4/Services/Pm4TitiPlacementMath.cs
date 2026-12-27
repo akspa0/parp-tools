@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 
 namespace WowViewer.Core.PM4.Services;
@@ -22,6 +23,11 @@ public static class Pm4TitiPlacementMath
     /// <summary>
     /// Builds the 3x3 rotation*scale matrix for R = Rz(rot[1]) * Ry(rot[0]) * Rx(rot[2])
     /// with Titi's exact float32 product grouping: (cz*sy)*sx - sz*cx, (cz*sy)*cx + sz*sx, ...
+    /// <para>
+    /// Component mapping is load-bearing: <c>rot[0]</c> drives Ry (cy, sy), <c>rot[1]</c> drives
+    /// Rz (cz, sz), and <c>rot[2]</c> drives Rx (cx, sx). In ADT placement space
+    /// <c>rot = (Rotation.X, Rotation.Y, Rotation.Z)</c>, so <c>rot[1]</c> is the yaw.
+    /// </para>
     /// </summary>
     public static float[] BuildPlacementMatrix(float[] rotationDegrees, float scale)
     {
@@ -29,9 +35,9 @@ public static class Pm4TitiPlacementMath
         if (rotationDegrees.Length < 3)
             throw new ArgumentException("Rotation must have at least 3 components.", nameof(rotationDegrees));
 
-        float ax = rotationDegrees[0] * DegreesToRadians;
-        float ay = rotationDegrees[1] * DegreesToRadians;
-        float az = rotationDegrees[2] * DegreesToRadians;
+        float ay = rotationDegrees[0] * DegreesToRadians;
+        float az = rotationDegrees[1] * DegreesToRadians;
+        float ax = rotationDegrees[2] * DegreesToRadians;
         float sx = MathF.Sin(ax), cx = MathF.Cos(ax);
         float sy = MathF.Sin(ay), cy = MathF.Cos(ay);
         float sz = MathF.Sin(az), cz = MathF.Cos(az);
@@ -90,12 +96,131 @@ public static class Pm4TitiPlacementMath
         => MathF.Floor(MathF.Round(scale * (9f / 16f)) * (16f / 9f));
 
     /// <summary>
-    /// Titi's bake_scale: adds 1 back when stored+1 is a two-decimal scale stored that way.
+    /// Titi's <c>bake_scale</c>: adds 1 back when stored+1 is a two-decimal scale stored that way.
+    /// A two-decimal scale <c>d</c> is stored as <c>floor(d * 1024)</c>; the Cataclysm 1/576 bake
+    /// can knock that integer down by one (573 → 572). Only restore the integer when
+    /// <c>floor(round((stored + 1) / 1024, 2) * 1024) == stored + 1</c>.
     /// </summary>
     public static float BakeScalePlusOne(float storedScale)
     {
         float candidate = storedScale + 1f;
-        return MathF.Abs(candidate - MathF.Round(candidate, 2)) < 1e-4f ? candidate : storedScale;
+        float twoDecimals = MathF.Round(candidate / 1024f, 2, MidpointRounding.AwayFromZero);
+        float storedFromTwoDecimals = MathF.Floor(twoDecimals * 1024f);
+        return storedFromTwoDecimals == candidate ? candidate : storedScale;
+    }
+
+    /// <summary>
+    /// Titi's <c>models.scale_of</c>: <c>scale / 1024</c> printed with six decimals and read back
+    /// as float32 (849 → 0.829102, not the exact quotient 0.8291015625).
+    /// </summary>
+    public static float ScaleOf(int storedScale)
+        => float.Parse((storedScale / 1024f).ToString("F6", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Recovers the integer 1/1024 scale from a normalized <c>AdtModelPlacement.Scale</c> and
+    /// applies <see cref="ScaleOf"/>.
+    /// </summary>
+    public static float ScaleOfFromNormalized(float normalizedScale)
+        => ScaleOf((int)MathF.Round(normalizedScale * 1024f));
+
+    /// <summary>
+    /// Builds Titi's stored-frame placement position <c>pos = (rawX, rawZ, rawY)</c> from an ADT
+    /// placement position <c>(MapOrigin - rawY, MapOrigin - rawX, rawZ)</c>.
+    /// </summary>
+    public static Vector3 BuildStoredPosition(Vector3 adtPlacementPosition)
+        => new(
+            Pm4CoordinateService.MapOrigin - adtPlacementPosition.Y,
+            adtPlacementPosition.Z,
+            Pm4CoordinateService.MapOrigin - adtPlacementPosition.X);
+
+    /// <summary>
+    /// Places one local model vertex into Titi's stored MSVT frame using the exact float32
+    /// placement matrix and addition order. <paramref name="useM2Corner12Order"/> selects
+    /// <c>(x+y)+z</c> for M2 triangle corners 1 and 2, or <c>(y+z)+x</c> for WMO vertices and
+    /// M2 triangle corner 0.
+    /// </summary>
+    public static Vector3 PlaceLocalVertexToStored(
+        Vector3 localVertex,
+        Vector3 adtPlacementPosition,
+        Vector3 rotationDegrees,
+        float scale,
+        bool useM2Corner12Order)
+    {
+        float[] matrix = BuildPlacementMatrix(
+            [rotationDegrees.X, rotationDegrees.Y, rotationDegrees.Z], scale);
+        return PlaceVertex(matrix, localVertex, BuildStoredPosition(adtPlacementPosition), useM2Corner12Order);
+    }
+
+    /// <summary>
+    /// Places one local model vertex into ADT placement (world) space by composing
+    /// <see cref="PlaceLocalVertexToStored"/> with
+    /// <see cref="Pm4CoordinateService.Pm4LocalToAdtPlacement(Vector3)"/>.
+    /// </summary>
+    public static Vector3 PlaceLocalVertexToWorld(
+        Vector3 localVertex,
+        Vector3 adtPlacementPosition,
+        Vector3 rotationDegrees,
+        float scale,
+        bool useM2Corner12Order)
+        => Pm4CoordinateService.Pm4LocalToAdtPlacement(
+            PlaceLocalVertexToStored(localVertex, adtPlacementPosition, rotationDegrees, scale, useM2Corner12Order));
+
+    /// <summary>
+    /// Places an M2 triangle with Titi's per-corner float32 addition order: corner 0 uses
+    /// <c>(y+z)+x</c>, corners 1 and 2 use <c>(x+y)+z</c>.
+    /// </summary>
+    public static (Vector3 Corner0, Vector3 Corner1, Vector3 Corner2) PlaceM2TriangleCorners(
+        Vector3 localA,
+        Vector3 localB,
+        Vector3 localC,
+        Vector3 adtPlacementPosition,
+        Vector3 rotationDegrees,
+        float scale)
+    {
+        float[] matrix = BuildPlacementMatrix(
+            [rotationDegrees.X, rotationDegrees.Y, rotationDegrees.Z], scale);
+        Vector3 pos = BuildStoredPosition(adtPlacementPosition);
+        return (
+            Pm4CoordinateService.Pm4LocalToAdtPlacement(PlaceVertex(matrix, localA, pos, useM2Corner12Order: false)),
+            Pm4CoordinateService.Pm4LocalToAdtPlacement(PlaceVertex(matrix, localB, pos, useM2Corner12Order: true)),
+            Pm4CoordinateService.Pm4LocalToAdtPlacement(PlaceVertex(matrix, localC, pos, useM2Corner12Order: true)));
+    }
+
+    /// <summary>
+    /// Transforms the eight corners of a local AABB with Titi's bit-exact placement law and
+    /// returns their world-space bounds and corners (for footprint hull construction).
+    /// AABB corners have no triangle corner index, so they use the corner-0 / WMO order
+    /// <c>(y+z)+x</c>, matching Titi's corner pool where shared vertices take the first corner.
+    /// </summary>
+    public static void TransformLocalBoundsToWorld(
+        Vector3 localMin,
+        Vector3 localMax,
+        Vector3 adtPlacementPosition,
+        Vector3 rotationDegrees,
+        float scale,
+        out Vector3 worldMin,
+        out Vector3 worldMax,
+        out Vector3[] worldCorners)
+    {
+        float[] matrix = BuildPlacementMatrix(
+            [rotationDegrees.X, rotationDegrees.Y, rotationDegrees.Z], scale);
+        Vector3 pos = BuildStoredPosition(adtPlacementPosition);
+
+        worldCorners = new Vector3[8];
+        worldMin = new Vector3(float.PositiveInfinity);
+        worldMax = new Vector3(float.NegativeInfinity);
+        for (int i = 0; i < 8; i++)
+        {
+            Vector3 local = new(
+                (i & 1) == 0 ? localMin.X : localMax.X,
+                (i & 2) == 0 ? localMin.Y : localMax.Y,
+                (i & 4) == 0 ? localMin.Z : localMax.Z);
+            Vector3 world = Pm4CoordinateService.Pm4LocalToAdtPlacement(
+                PlaceVertex(matrix, local, pos, useM2Corner12Order: false));
+            worldCorners[i] = world;
+            worldMin = Vector3.Min(worldMin, world);
+            worldMax = Vector3.Max(worldMax, world);
+        }
     }
 
     /// <summary>

@@ -325,9 +325,9 @@ internal static class Pm4MatchSupport
             byte[] bytes = ArchiveVirtualFileReader.ReadVirtualFile(NormalizeVirtualPath(placement.ModelPath), [archiveRoot], archiveBootstrapOptions);
             using MemoryStream stream = new(bytes, writable: false);
             WmoSummary summary = WmoSummaryReader.Read(stream, placement.ModelPath);
-            Matrix4x4 transform = BuildWmoTransform(placement.Position, placement.Rotation);
-            TransformBounds(summary.BoundsMin, summary.BoundsMax, transform, out worldBoundsMin, out worldBoundsMax);
-            footprintHull = BuildTransformedAabbFootprintHull(summary.BoundsMin, summary.BoundsMax, transform);
+            Pm4TitiPlacementAdapter.TransformWmoBounds(
+                placement, summary.BoundsMin, summary.BoundsMax,
+                out worldBoundsMin, out worldBoundsMax, out footprintHull);
             footprintArea = Pm4CorrelationMath.ComputeFootprintArea(footprintHull);
             assetResolved = true;
             assetSource = placement.ModelPath;
@@ -359,9 +359,9 @@ internal static class Pm4MatchSupport
             Vector3? localBoundsMax = summary.Collision?.BoundsMax ?? summary.BoundsMax;
             if (localBoundsMin.HasValue && localBoundsMax.HasValue)
             {
-                Matrix4x4 transform = BuildM2Transform(placement.Position, placement.Rotation, placement.Scale);
-                TransformBounds(localBoundsMin.Value, localBoundsMax.Value, transform, out worldBoundsMin, out worldBoundsMax);
-                footprintHull = BuildTransformedAabbFootprintHull(localBoundsMin.Value, localBoundsMax.Value, transform);
+                Pm4TitiPlacementAdapter.TransformM2Bounds(
+                    placement, localBoundsMin.Value, localBoundsMax.Value,
+                    out worldBoundsMin, out worldBoundsMax, out footprintHull);
                 footprintArea = Pm4CorrelationMath.ComputeFootprintArea(footprintHull);
                 assetResolved = true;
                 assetSource = placement.ModelPath;
@@ -978,62 +978,6 @@ internal static class Pm4MatchSupport
         return modelPath.Replace('\\', '/').Trim().TrimStart('/').ToLowerInvariant();
     }
 
-    private static Matrix4x4 BuildM2Transform(Vector3 position, Vector3 rotationDegrees, float scale)
-    {
-        float rx = -rotationDegrees.Y * MathF.PI / 180f;
-        float ry = -rotationDegrees.X * MathF.PI / 180f;
-        float rz = rotationDegrees.Z * MathF.PI / 180f;
-
-        return Matrix4x4.CreateRotationZ(MathF.PI)
-            * Matrix4x4.CreateScale(scale)
-            * Matrix4x4.CreateRotationX(rx)
-            * Matrix4x4.CreateRotationY(ry)
-            * Matrix4x4.CreateRotationZ(rz)
-            * Matrix4x4.CreateTranslation(position);
-    }
-
-    private static Matrix4x4 BuildWmoTransform(Vector3 position, Vector3 rotationDegrees)
-    {
-        float rx = rotationDegrees.X * MathF.PI / 180f;
-        float ry = rotationDegrees.Y * MathF.PI / 180f;
-        float rz = rotationDegrees.Z * MathF.PI / 180f;
-
-        return Matrix4x4.CreateRotationZ(MathF.PI)
-            * Matrix4x4.CreateRotationX(rx)
-            * Matrix4x4.CreateRotationY(ry)
-            * Matrix4x4.CreateRotationZ(rz)
-            * Matrix4x4.CreateTranslation(position);
-    }
-
-    private static void TransformBounds(Vector3 localMin, Vector3 localMax, Matrix4x4 transform, out Vector3 worldMin, out Vector3 worldMax)
-    {
-        Span<Vector3> corners = stackalloc Vector3[8]
-        {
-            new(localMin.X, localMin.Y, localMin.Z),
-            new(localMin.X, localMin.Y, localMax.Z),
-            new(localMin.X, localMax.Y, localMin.Z),
-            new(localMin.X, localMax.Y, localMax.Z),
-            new(localMax.X, localMin.Y, localMin.Z),
-            new(localMax.X, localMin.Y, localMax.Z),
-            new(localMax.X, localMax.Y, localMin.Z),
-            new(localMax.X, localMax.Y, localMax.Z),
-        };
-
-        worldMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
-        worldMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
-        for (int index = 0; index < corners.Length; index++)
-        {
-            Vector3 world = Vector3.Transform(corners[index], transform);
-            worldMin = Vector3.Min(worldMin, world);
-            worldMax = Vector3.Max(worldMax, world);
-        }
-    }
-
-    private static Vector2[] BuildTransformedAabbFootprintHull(Vector3 localMin, Vector3 localMax, Matrix4x4 transform)
-    {
-        return Pm4CorrelationMath.BuildTransformedFootprintHull(BuildAabbCorners(localMin, localMax), transform);
-    }
-
     private static Vector2[] BuildAabbFootprintHull(Vector3 boundsMin, Vector3 boundsMax)
     {
         return
@@ -1042,21 +986,6 @@ internal static class Pm4MatchSupport
             new Vector2(boundsMax.X, boundsMin.Y),
             new Vector2(boundsMax.X, boundsMax.Y),
             new Vector2(boundsMin.X, boundsMax.Y),
-        ];
-    }
-
-    private static List<Vector3> BuildAabbCorners(Vector3 boundsMin, Vector3 boundsMax)
-    {
-        return
-        [
-            new(boundsMin.X, boundsMin.Y, boundsMin.Z),
-            new(boundsMin.X, boundsMin.Y, boundsMax.Z),
-            new(boundsMin.X, boundsMax.Y, boundsMin.Z),
-            new(boundsMin.X, boundsMax.Y, boundsMax.Z),
-            new(boundsMax.X, boundsMin.Y, boundsMin.Z),
-            new(boundsMax.X, boundsMin.Y, boundsMax.Z),
-            new(boundsMax.X, boundsMax.Y, boundsMin.Z),
-            new(boundsMax.X, boundsMax.Y, boundsMax.Z),
         ];
     }
 
