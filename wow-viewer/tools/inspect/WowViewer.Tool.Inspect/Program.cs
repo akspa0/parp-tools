@@ -203,6 +203,9 @@ switch (area)
 	case "adt":
 		RunAdt(tail);
 		break;
+	case "donor-adt-height-probe":
+		DonorAdtHeightProbe.Run(tail);
+		return;
 	case "pd4":
 		RunPd4(tail);
 		break;

@@ -1,5 +1,7 @@
 # Spec Status Router
 
+**Wayfinder T3 IMPLEMENTED 2026-12-27 — donor real-ADT height probe ready for operator 3.0.1 MPQ read.** `inspect donor-adt-height-probe` (2,035 ledger entries ≥ 0.85, `LkAdtReader` + `TerrainVertexLattice` 257×257 NPYs) + `v325_t3_donor_height_probe.py` (r, shape r, affine MAE, similarity bins, controls, explicit answer). Inspect build 0 errors, 1/1 Python test, `ruff` clean, authentic loose-ADT interop 3/3 (self-match r = 0.99985). [Receipt](325-development-map-terrain-lane/evidence/t3-donor-adt-heights-implementation-2026-12-27.md)
+
 **Wayfinder T1 RESOLVED 2026-12-27 — NO: DXT1 endpoints do not beat decoded luma.** 1,241/1,241 paired minimaps are `BLP2/DXTC/alpha0` (DXT1); 1,012 non-flat tiles measured. Contrast mean \|r\| 0.302 vs luma 0.353, fusion −0.155 \|r\|, sign inversion unresolved (35.3% flips). Index entropy mildly complementary (+0.013 fusion gain). DXT1 ruled out as primary shape route; T4 blocked only by T3. [Receipt](325-development-map-terrain-lane/evidence/t1-dxt1-endpoints-implementation-2026-12-27.md)
 
 **Wayfinder T1 IMPLEMENTED 2026-12-27 — DXT1 endpoint extraction + WDL17 probe ready for operator MPQ run.** Public `ExtractRawDxt1Blocks` + `Dxt1EndpointField`, `converter extract-dxt1-endpoints` (1,241 frozen NPZ paths), `v325_t1_dxt1_probe.py` (8 features, controls, ridge fusion). 14/14 C# Dxt1 tests, 4/4 Python tests, `ruff` clean, synthetic interop 2/2. Real-corpus answer pending operator MPQ commands. [Receipt](325-development-map-terrain-lane/evidence/t1-dxt1-endpoints-implementation-2026-12-27.md)

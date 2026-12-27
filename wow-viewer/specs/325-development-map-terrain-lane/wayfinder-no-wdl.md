@@ -59,9 +59,11 @@ A validated, operator-approved decision on how to produce usable terrain for the
 **Answer:** [Findings](evidence/t2-pm4-z-anchors-2026-12-27.md). MPRL is a high-precision absolute-Z anchor (**4,918 XY-sampled residuals, MAE 1.816 yd**, median +0.179 yd, P10 −2.571 / P90 +2.062); walkable MSUR surfaces sit above terrain (median +7.12 WMO / +5.01 M2 yd, MAE ~16.3 yd). But combined anchors cover only **19/590 (3.2%)** of the zero-neighbor no-WDL tiles (17 with ≥10). PM4 is a calibration tier for anchor-rich tiles, not a primary route for the 590-tile hole. Implemented `inspect pm4 z-anchors` + `Pm4ZAnchorProbe` (16/16 focused tests).
 **Blocks:** T4.
 
-### T3 — Can donor real ADT heights from the minimap-similarity ledger serve as a trestle library? (`wayfinder:research`, AFK, unblocked)
+### T3 — Can donor real ADT heights from the minimap-similarity ledger serve as a trestle library? (`wayfinder:research`, **IMPLEMENTED 2026-12-27, awaiting operator 3.0.1 MPQ read**)
 
 **Question:** The lineage ledger matched development minimaps to 3.0.1 Northrend tiles at similarity ≥ 0.85, but the transferred WDL was uncorrelated (r = −0.0079). Read the *matched donors' real ADT heights* from the 3.0.1 MPQs via `MpqArchiveCatalog` and measure their correlation with real `h_wdl_257` on the paired tiles. Is the match visually valid but the WDL transfer buggy, or is the match itself wrong?
+
+**Implementation:** [Receipt](evidence/t3-donor-adt-heights-implementation-2026-12-27.md). `inspect donor-adt-height-probe` (2,035 ledger entries ≥ 0.85, `LkAdtReader` + `TerrainVertexLattice` 257×257 NPYs) + `v325_t3_donor_height_probe.py` (r, shape r, affine MAE, similarity bins, shuffled/wrong-donor controls, explicit answer). Verified: Inspect build 0 errors, 1/1 Python test, `ruff` clean, authentic loose-ADT interop 3/3 (self-match r = 0.99985). **Operator-owned:** exact 3.0.1.8303 MPQ commands in the receipt.
 **Blocks:** T4.
 
 ### T4 — Which route resolves the 590 no-WDL tiles, and at what acceptance gate? (`wayfinder:grilling`, HITL, blocked by T3)
