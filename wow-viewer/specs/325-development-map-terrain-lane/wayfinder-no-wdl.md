@@ -59,14 +59,14 @@ A validated, operator-approved decision on how to produce usable terrain for the
 **Answer:** [Findings](evidence/t2-pm4-z-anchors-2026-12-27.md). MPRL is a high-precision absolute-Z anchor (**4,918 XY-sampled residuals, MAE 1.816 yd**, median +0.179 yd, P10 −2.571 / P90 +2.062); walkable MSUR surfaces sit above terrain (median +7.12 WMO / +5.01 M2 yd, MAE ~16.3 yd). But combined anchors cover only **19/590 (3.2%)** of the zero-neighbor no-WDL tiles (17 with ≥10). PM4 is a calibration tier for anchor-rich tiles, not a primary route for the 590-tile hole. Implemented `inspect pm4 z-anchors` + `Pm4ZAnchorProbe` (16/16 focused tests).
 **Blocks:** T4.
 
-### T3 — Can donor real ADT heights from the minimap-similarity ledger serve as a trestle library? (`wayfinder:research`, **IMPLEMENTED 2026-12-27, awaiting operator 3.0.1 MPQ read**)
+### T3 — Can donor real ADT heights from the minimap-similarity ledger serve as a trestle library? (`wayfinder:research`, **RESOLVED 2026-12-27 — NO, match itself wrong**)
 
 **Question:** The lineage ledger matched development minimaps to 3.0.1 Northrend tiles at similarity ≥ 0.85, but the transferred WDL was uncorrelated (r = −0.0079). Read the *matched donors' real ADT heights* from the 3.0.1 MPQs via `MpqArchiveCatalog` and measure their correlation with real `h_wdl_257` on the paired tiles. Is the match visually valid but the WDL transfer buggy, or is the match itself wrong?
 
-**Implementation:** [Receipt](evidence/t3-donor-adt-heights-implementation-2026-12-27.md). `inspect donor-adt-height-probe` (2,035 ledger entries ≥ 0.85, `LkAdtReader` + `TerrainVertexLattice` 257×257 NPYs) + `v325_t3_donor_height_probe.py` (r, shape r, affine MAE, similarity bins, shuffled/wrong-donor controls, explicit answer). Verified: Inspect build 0 errors, 1/1 Python test, `ruff` clean, authentic loose-ADT interop 3/3 (self-match r = 0.99985). **Operator-owned:** exact 3.0.1.8303 MPQ commands in the receipt.
+**Answer:** [Receipt](evidence/t3-donor-adt-heights-implementation-2026-12-27.md). **The match itself is wrong** for terrain height. 2,035/2,035 donor heights extracted from 160 unique 3.0.1.8303 Northrend ADTs; 853 paired tiles measured. Donor real ADT17 vs real WDL17: mean r = **−0.0023**, shape r = 0.0006, affine MAE 48.38 yd, raw MAE 533.39 yd, Z offset +369.81 yd; controls shuffled −0.0130 / wrong-donor −0.0116. Even the ≥0.95 similarity bin (n=385) gives mean r +0.0119. Reproduces the earlier synthesized-WDL r = −0.0079 with real donor heights, ruling out a WDL-transfer bug. Donor real ADT heights cannot serve as a trestle library.
 **Blocks:** T4.
 
-### T4 — Which route resolves the 590 no-WDL tiles, and at what acceptance gate? (`wayfinder:grilling`, HITL, blocked by T3)
+### T4 — Which route resolves the 590 no-WDL tiles, and at what acceptance gate? (`wayfinder:grilling`, HITL, unblocked)
 
 **Question:** With T1–T3 and the shared benchmark T5 in hand, choose the primary route (minimap→WDL17 prior with 3×3 context / DXT1 endpoints / PM4 Z anchors / donor trestle library / mixture), define the held-out gate (WDL17 r, MAE, spike count), and record the decision as a dated amendment + ADR.
 ### T5 — Build a canonical paired benchmark for all no-WDL candidates (`wayfinder:task`, **LANDED 2026-12-27**)
