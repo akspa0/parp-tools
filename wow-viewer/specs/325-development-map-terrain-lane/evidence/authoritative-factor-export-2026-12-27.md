@@ -56,4 +56,22 @@ uv run python -u scripts/v325_end_to_end_height.py `
   --out-json ..\output\tmp\v325-end-to-end-development-v2.json
 ```
 
-Proof boundary: build + 200 unit tests + bounded 2-tile authoritative probe. Full 292-tile export and GPU training remain operator-owned.
+## Training stall diagnosis (2026-12-27) — external VRAM contention
+
+The v2 run stalled at epoch 29/60 (`ValLoss 0.6890`, `ShR 0.539`, `AlbPSNR 35.45` flat since epoch 25; epoch time rose 7.7s → 13.3 → 35.7 → 44.3s). `nvidia-smi` showed **15,657 / 16,376 MiB VRAM used (95.6%)** at 39% GPU util, with other workloads holding VRAM (operator confirmed: "we're using up the vram elsewhere on more important things"). Not a trainer bug; no process was killed and no code change was made.
+
+`last.pt` is at epoch 29. When VRAM is free, resume without losing optimizer/scheduler/RNG state:
+
+```powershell
+cd I:\parp\parp-tools\wow-viewer\data-harvester
+uv run python scripts/minimap_lab_train.py `
+  --data-root ..\output\minimap-lab\factors-development-blp `
+  --input-mode real --sun-mode real_matched --no-curate `
+  --init-from ..\output\minimap-lab\runs\stage2-development-v1\best.pt `
+  --out ..\output\minimap-lab\runs\stage2-development-v2 `
+  --epochs 60 --val-fraction 0.2 --device cuda --resume auto
+```
+
+Add `--batch-size 4` if the GPU must share VRAM with smaller workloads.
+
+Proof boundary: build + 200 unit tests + bounded 2-tile authoritative probe + full 292-tile export. GPU training remains operator-owned.
