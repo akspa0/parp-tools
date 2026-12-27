@@ -333,12 +333,47 @@ public static class Dxt1TileCodec
     }
 
     /// <summary>
-    /// Extract the raw DXT1 block data (mip 0) from a BLP2 container. Returns null when the container
-    /// is not a BLP2/DXTC/DXT1 file or the mip data cannot be located. Public for Wayfinder T1's
+    /// Extract the raw DXT1 block data (mip 0) from a BLP2/DXTC/DXT1 container. Returns null when
+    /// the container is not DXT1 or the mip data cannot be located. Public for Wayfinder T1's
     /// endpoint-field extraction from authored minimap BLPs.
     /// </summary>
     public static byte[]? ExtractRawDxt1Blocks(byte[] blp)
     {
+        byte[]? blocks = TryReadMip0DxtcBlocks(blp, out byte alphaEncoding);
+        return alphaEncoding == 1 ? blocks : null;
+    }
+
+    /// <summary>
+    /// Extract the DXT1-compatible colour half of every mip-0 block from a BLP2/DXTC container
+    /// (alphaEncoding 1 = DXT1, 7 = DXT3, 8 = DXT5). DXT3/DXT5 blocks are 16 bytes: 8 bytes of
+    /// explicit/interpolated alpha followed by 8 bytes of DXT1 endpoints + 2-bit indices. Returns
+    /// null for unsupported encodings or malformed containers.
+    /// </summary>
+    public static byte[]? ExtractColorEndpointsBlocks(byte[] blp)
+    {
+        byte[]? blocks = TryReadMip0DxtcBlocks(blp, out byte alphaEncoding);
+        if (blocks is null)
+            return null;
+
+        if (alphaEncoding == 1)
+            return blocks;
+
+        if (alphaEncoding != 7 && alphaEncoding != 8)
+            return null;
+
+        if (blocks.Length % 16 != 0)
+            return null;
+
+        int count = blocks.Length / 16;
+        byte[] color = new byte[count * 8];
+        for (int i = 0; i < count; i++)
+            Array.Copy(blocks, (i * 16) + 8, color, i * 8, 8);
+        return color;
+    }
+
+    private static byte[]? TryReadMip0DxtcBlocks(byte[] blp, out byte alphaEncoding)
+    {
+        alphaEncoding = 0;
         if (blp.Length < 148)
             return null;
 
@@ -352,9 +387,7 @@ public static class Dxt1TileCodec
         if (blp[8] != 2)
             return null;
 
-        // alpha encoding byte at offset 10 must be 1 (DXT1)
-        if (blp[10] != 1)
-            return null;
+        alphaEncoding = blp[10];
 
         // mip 0 offset at bytes 20..23, size at bytes 84..87
         uint offset = ReadUInt32Le(blp, 20);

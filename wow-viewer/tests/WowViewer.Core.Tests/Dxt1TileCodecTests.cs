@@ -100,7 +100,10 @@ public sealed class Dxt1TileCodecTests
         blp[8] = compression;
         blp[10] = alphaEncoding;
         blp[20] = 148; // mip 0 offset
-        blp[84] = (byte)blocks.Length; // mip 0 size
+        blp[84] = (byte)(blocks.Length & 0xFF); // mip 0 size (uint32 LE)
+        blp[85] = (byte)((blocks.Length >> 8) & 0xFF);
+        blp[86] = (byte)((blocks.Length >> 16) & 0xFF);
+        blp[87] = (byte)((blocks.Length >> 24) & 0xFF);
         blocks.CopyTo(blp, 148);
         return blp;
     }
@@ -127,5 +130,43 @@ public sealed class Dxt1TileCodecTests
     {
         byte[] blp = SyntheticBlp2Dxt1(new byte[8], compression, alphaEncoding);
         Assert.Equal(expected, Dxt1TileCodec.ExtractRawDxt1Blocks(blp) is not null);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)] // DXT3
+    [InlineData(8)] // DXT5
+    public void ExtractColorEndpointsBlocks_ExtractsDxt1ColorHalf(byte alphaEncoding)
+    {
+        using Image<Rgba32> source = Gradient();
+        byte[] rgba = new byte[Size * Size * 4];
+        source.CopyPixelDataTo(rgba);
+        byte[] colorBlocks = Dxt1TileCodec.EncodeDxt1(rgba, Size, Size);
+        int blockCount = colorBlocks.Length / 8;
+
+        byte[] containerBlocks = alphaEncoding == 1
+            ? colorBlocks
+            : new byte[blockCount * 16];
+        if (alphaEncoding != 1)
+        {
+            for (int b = 0; b < blockCount; b++)
+            {
+                // 8 bytes of alpha followed by the DXT1-compatible colour half.
+                Array.Fill(containerBlocks, (byte)0xAA, b * 16, 8);
+                Buffer.BlockCopy(colorBlocks, b * 8, containerBlocks, (b * 16) + 8, 8);
+            }
+        }
+
+        byte[] blp = SyntheticBlp2Dxt1(containerBlocks, alphaEncoding: alphaEncoding);
+        byte[]? extracted = Dxt1TileCodec.ExtractColorEndpointsBlocks(blp);
+        Assert.NotNull(extracted);
+        Assert.Equal(colorBlocks, extracted);
+    }
+
+    [Fact]
+    public void ExtractColorEndpointsBlocks_RejectsUnknownAlphaEncoding()
+    {
+        byte[] blp = SyntheticBlp2Dxt1(new byte[16], alphaEncoding: 3);
+        Assert.Null(Dxt1TileCodec.ExtractColorEndpointsBlocks(blp));
     }
 }

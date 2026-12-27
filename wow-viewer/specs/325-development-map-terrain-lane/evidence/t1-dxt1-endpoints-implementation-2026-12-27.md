@@ -10,6 +10,16 @@ inversion?
 operator-owned MPQ extraction** (AGENTS.md §2 / Wayfinder map: operator owns MPQ harvests). No
 real-corpus correlation claim is made here.
 
+### Operator run 1 (2026-12-27) and fix
+
+First operator run: `DXT1 endpoints: requested=1241 written=0 skipped=1241`. `extraction.json`
+showed `not_blp2_dxt1` for all 1,241 — every BLP was resolved, but the strict `alphaEncoding == 1`
+check rejected them. 3.3.5 authored minimaps carry alpha (DXT3/DXT5), whose 16-byte blocks are
+8 bytes of alpha followed by 8 bytes of DXT1-compatible colour endpoints + indices. Added
+[`Dxt1TileCodec.ExtractColorEndpointsBlocks`](../../../src/core/WowViewer.Core.IO/Blp/Dxt1TileCodec.cs)
+(alphaEncoding 1/7/8) and encoding-distribution diagnostics in `extraction.json`; the command now
+extracts the colour half of DXT3/DXT5 blocks. Re-run command 1 below (same command, rebuilt binary).
+
 ## Implementation
 
 - [`Dxt1TileCodec.ExtractRawDxt1Blocks`](../../../src/core/WowViewer.Core.IO/Blp/Dxt1TileCodec.cs:339):
@@ -51,20 +61,20 @@ uv run python scripts/v325_t1_dxt1_probe.py --benchmark $bench `
 Pop-Location
 ```
 
-Expected step 1 output: `DXT1 endpoints: requested=1241 written=<n> skipped=<1241-n> out=.../dxt1_endpoints`.
+Expected step 1 output: `DXT1 endpoints: requested=1241 written=<n> skipped=<1241-n> encodings=... out=.../dxt1_endpoints`.
 Step 2 prints the feature/control/fusion/answer summary and writes the full per-tile JSON.
 
 ## Commands and exit status (§9.2 — agent-owned gates)
 
 | Command | Exit | Real output |
 |---|---:|---|
-| `dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug --nologo --filter "FullyQualifiedName~Dxt1"` | 0 | `Passed! - Failed: 0, Passed: 14, Skipped: 0, Total: 14` |
+| `dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug --nologo --filter "FullyQualifiedName~Dxt1"` | 0 | `Passed! - Failed: 0, Passed: 18, Skipped: 0, Total: 18` (after DXT3/DXT5 fix) |
 | `dotnet build wow-viewer/tools/converter/WowViewer.Tool.Converter/WowViewer.Tool.Converter.csproj -c Debug --nologo -v q` | 0 | `Build succeeded. 0 Error(s)` |
 | `dotnet build wow-viewer/WowViewer.slnx -c Debug --nologo -v q` | 0 | `149 Warning(s), 0 Error(s)` |
 | `cd wow-viewer/data-harvester && uv run pytest tests/v60/test_v325_dxt1_endpoint_probe.py -q` | 0 | `4 passed in 1.88s` |
 | `cd wow-viewer/data-harvester && uv run ruff check src/harvester/v60/dxt1_endpoint_probe.py scripts/v325_t1_dxt1_probe.py tests/v60/test_v325_dxt1_endpoint_probe.py` | 0 | `All checks passed!` |
 | `cd wow-viewer/data-harvester && uv run pytest tests/v60 -q` | 0 | `356 passed, 1 skipped in 34.63s` |
-| Synthetic interop: `uv run python ../output/tmp/t1_synthetic_fixture.py` → `dotnet run ... extract-dxt1-endpoints --blp-dir ... --benchmark ...` → `uv run python scripts/v325_t1_dxt1_probe.py --benchmark ... --guide-root ...` | 0 | `DXT1 endpoints: requested=2 written=2 skipped=0`; Python read both NPZs, `counts.measured=2`, controls/fusion/answer emitted |
+| Synthetic interop: `uv run python ../output/tmp/t1_synthetic_fixture.py` → `dotnet run ... extract-dxt1-endpoints --blp-dir ... --benchmark ...` → `uv run python scripts/v325_t1_dxt1_probe.py --benchmark ... --guide-root ...` | 0 | `DXT1 endpoints: requested=2 written=2 skipped=0 encodings=BLP2/DXTC/DXT3/0x0/0mip/noalpha=2`; Python read both NPZs, `counts.measured=2`, controls/fusion/answer emitted |
 
 | Criterion | Evidence | Result |
 |---|---|---|

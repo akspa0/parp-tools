@@ -69,6 +69,8 @@ internal static class ExtractDxt1EndpointsCommand
 
         int written = 0;
         var skipped = new List<object>();
+        var encodings = new Dictionary<string, int>(StringComparer.Ordinal);
+        var firstEncodings = new List<string>();
         foreach (string stem in stems)
         {
             string[] parts = stem.Split('_');
@@ -88,10 +90,15 @@ internal static class ExtractDxt1EndpointsCommand
                 continue;
             }
 
-            byte[]? blocks = Dxt1TileCodec.ExtractRawDxt1Blocks(blpBytes);
+            string encoding = MinimapEncodingSurvey.DescribeEncoding(blpBytes);
+            encodings[encoding] = encodings.GetValueOrDefault(encoding) + 1;
+            if (firstEncodings.Count < 5)
+                firstEncodings.Add($"{stem}:{encoding}");
+
+            byte[]? blocks = Dxt1TileCodec.ExtractColorEndpointsBlocks(blpBytes);
             if (blocks is null)
             {
-                skipped.Add(new { stem, reason = "not_blp2_dxt1" });
+                skipped.Add(new { stem, reason = $"unsupported_encoding_{encoding}" });
                 continue;
             }
 
@@ -114,10 +121,12 @@ internal static class ExtractDxt1EndpointsCommand
             requested = stems.Length,
             written,
             skipped_count = skipped.Count,
+            encodings,
+            first_encodings = firstEncodings,
             skipped,
         };
         File.WriteAllText(Path.Combine(outDir, "extraction.json"), JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true }) + "\n");
-        Console.WriteLine($"DXT1 endpoints: requested={stems.Length} written={written} skipped={skipped.Count} out={outDir}");
+        Console.WriteLine($"DXT1 endpoints: requested={stems.Length} written={written} skipped={skipped.Count} encodings={string.Join(",", encodings.Select(kv => $"{kv.Key}={kv.Value}"))} out={outDir}");
         catalog?.Dispose();
     }
 
