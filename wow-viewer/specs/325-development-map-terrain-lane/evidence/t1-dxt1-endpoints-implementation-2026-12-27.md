@@ -6,9 +6,10 @@ endpoint contrast, index entropy) and measure correlation with the 17×17 WDL la
 grayscale luma17 baseline (|r| = 0.3866). Does endpoint contrast improve |r| or resolve the sign
 inversion?
 
-**Status:** IMPLEMENTED + synthetic interop verified. **The real-corpus answer is pending the
-operator-owned MPQ extraction** (AGENTS.md §2 / Wayfinder map: operator owns MPQ harvests). No
-real-corpus correlation claim is made here.
+**Status:** RESOLVED 2026-12-27 — real-corpus measurement complete. **Answer: NO.** Raw DXT1
+endpoint contrast does not improve |r| over grayscale luma17 and does not resolve the tile-dependent
+sign inversion. Full per-tile output:
+[`output/tmp/t1-dxt1-endpoints-2026-12-27.json`](../../../output/tmp/t1-dxt1-endpoints-2026-12-27.json).
 
 ### Operator runs 1–2 (2026-12-27) and final fix
 
@@ -67,6 +68,46 @@ Pop-Location
 Expected step 1 output: `DXT1 endpoints: requested=1241 written=<n> skipped=<1241-n> encodings=... out=.../dxt1_endpoints`.
 Step 2 prints the feature/control/fusion/answer summary and writes the full per-tile JSON.
 
+## Real-corpus result (2026-12-27)
+
+Operator run 3: `md5translate loaded: True (80956 entries)`,
+`DXT1 endpoints: requested=1241 written=1241 skipped=0 encodings=BLP2/DXTC/alpha0/256x256/0mip/noalpha=1241`.
+All 1,241 paired tiles are DXT1 with no alpha (`alphaDepth=0`, `alphaEncoding=0`).
+
+Measurement over the frozen `no-wdl-v1` split: 1,172 non-blank paired tiles requested, **1,012
+measured**, 160 skipped (`flat_or_invalid_wdl`). Controls: shuffled WDL17 and wrong-tile WDL17.
+
+| Feature (17×17 vs WDL17) | mean r | mean \|r\| | median \|r\| | frac r < −0.5 | frac r > +0.5 | frac \|r\| > 0.5 |
+|---|---:|---:|---:|---:|---:|---:|
+| **luma (baseline)** | −0.1551 | **0.3531** | 0.2892 | 20.7% | 7.3% | **28.0%** |
+| **contrast** | −0.0661 | 0.3023 | 0.2239 | 15.6% | 4.6% | 20.3% |
+| c0_luma | −0.1359 | 0.3384 | 0.2773 | 18.5% | 7.1% | 25.6% |
+| c1_luma | +0.0313 | 0.3295 | 0.2660 | 9.7% | 14.6% | 24.3% |
+| signed_endpoint_luma | −0.0713 | 0.3005 | 0.2312 | 15.5% | 4.2% | 19.8% |
+| **index_entropy** | **+0.2199** | 0.3375 | 0.2737 | 3.0% | **23.9%** | 26.9% |
+| luma_hp (3×3) | −0.0321 | 0.1155 | 0.0589 | 2.7% | 0.9% | 3.6% |
+| contrast_hp (3×3) | −0.0214 | 0.0986 | 0.0410 | 1.3% | 1.0% | 2.3% |
+
+Controls (mean \|r\|): `luma_shuffled` 0.1880, `luma_wrong_tile` 0.1987, `contrast_shuffled`
+0.1640, `contrast_wrong_tile` 0.1725. The luma baseline reproduces the earlier 0.3866 measurement
+on a slightly different tile set (1,012 vs 1,033 tiles).
+
+Leak-free ridge fusion (810 train / 202 val, frozen 4×4 blocks):
+
+| Features | val r | Δ\|r\| vs luma-only |
+|---|---:|---:|
+| luma only | −0.1742 | — |
+| luma + contrast | −0.0196 | **−0.1546** (worse) |
+| luma + index_entropy | +0.1868 | +0.0126 (marginal) |
+
+**Answer to T1:** **No.** Endpoint contrast is weaker than decoded grayscale luma (0.302 vs 0.353
+mean \|r\|), degrades held-out fusion by 0.155 \|r\|, and does not resolve the sign inversion
+(`resolves_sign_inversion=false`; 35.3% sign flips on strong-luma tiles, `r_luma_vs_r_contrast=+0.287`).
+Index entropy is the one mildly complementary raw-block cue (mean r +0.220, anti-correlated with
+luma's per-tile r at −0.472), but at 0.337 mean \|r\| and +0.013 fusion gain it is far below the
+0.7 gate. DXT1 endpoints are ruled out as a primary shape route for T4; the 3×3 tile-context
+minimap→WDL17 prior and PM4 Z anchors remain the live candidates.
+
 ## Commands and exit status (§9.2 — agent-owned gates)
 
 | Command | Exit | Real output |
@@ -77,6 +118,7 @@ Step 2 prints the feature/control/fusion/answer summary and writes the full per-
 | `cd wow-viewer/data-harvester && uv run pytest tests/v60/test_v325_dxt1_endpoint_probe.py -q` | 0 | `4 passed in 1.88s` |
 | `cd wow-viewer/data-harvester && uv run ruff check src/harvester/v60/dxt1_endpoint_probe.py scripts/v325_t1_dxt1_probe.py tests/v60/test_v325_dxt1_endpoint_probe.py` | 0 | `All checks passed!` |
 | `cd wow-viewer/data-harvester && uv run pytest tests/v60 -q` | 0 | `356 passed, 1 skipped in 34.63s` |
+| `cd wow-viewer/data-harvester && uv run python -u scripts/v325_t1_dxt1_probe.py --out-json ../output/tmp/t1-dxt1-endpoints-2026-12-27.json` | 0 | `measured=1012`, `skipped=160`, `contrast_improves_abs_r=false`, `resolves_sign_inversion=false` |
 | Synthetic interop: `uv run python ../output/tmp/t1_synthetic_fixture.py` → `dotnet run ... extract-dxt1-endpoints --blp-dir ... --benchmark ...` → `uv run python scripts/v325_t1_dxt1_probe.py --benchmark ... --guide-root ...` | 0 | `DXT1 endpoints: requested=2 written=2 skipped=0 encodings=BLP2/DXTC/DXT3/0x0/0mip/noalpha=2`; Python read both NPZs, `counts.measured=2`, controls/fusion/answer emitted |
 
 | Criterion | Evidence | Result |
@@ -85,7 +127,7 @@ Step 2 prints the feature/control/fusion/answer summary and writes the full per-
 | Frozen benchmark path contract | `extract-dxt1-endpoints` reads `dxt1_endpoints.manifest.json` and writes `<stem>.npz` to the frozen dir | PASS |
 | C# NPZ ↔ Python loader interop | synthetic BLP2/DXT1 fixture end-to-end (2/2 written, 2/2 measured) | PASS |
 | WDL17 correlation + controls + fusion | `test_measure_endpoint_signal_synthetic_corpus` (inverted luma, positive contrast, near-zero controls, fusion gain) | PASS |
-| Real-corpus answer (T1 question) | pending operator MPQ extraction + measurement | PENDING |
+| Real-corpus answer (T1 question) | [Real-corpus result](#real-corpus-result-2026-12-27); `output/tmp/t1-dxt1-endpoints-2026-12-27.json` | PASS (answer: NO) |
 
-Proof boundary: source, focused C#/Python tests, and synthetic interop only. No client MPQ read,
-real-corpus correlation, GPU training, viewer, or real-client proof is claimed.
+Proof boundary: operator-owned bounded MPQ read (1,241 BLP2/DXT1 minimaps) + agent-owned read-only
+correlation measurement + focused C#/Python tests. No GPU training, viewer, or real-client proof is claimed.

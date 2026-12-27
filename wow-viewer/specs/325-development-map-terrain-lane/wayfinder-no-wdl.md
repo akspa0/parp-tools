@@ -45,11 +45,11 @@ A validated, operator-approved decision on how to produce usable terrain for the
 
 **Resolution:** [Receipt](evidence/t0-titi-placement-wiring-2026-12-27.md). Fixed the `BuildPlacementMatrix` component mapping and `BakeScalePlusOne`; added `ScaleOf` + stored/world placement helpers; wired `Pm4TitiPlacementAdapter` into all three `WowViewer.Tool.Inspect` M2/WMO matching supports (replacing duplicated `Matrix4x4` chains). `Pm4ModelMatcherCommand`/`Pm4PlacementMath` consume already-placed MSVT and needed no change; MSCN dual summation is implemented but not on the matching path. 13/13 focused tests, 6,174/6,174 tilted corners bit-exact vs an independent Titi-law oracle; 491/491 `Core.PM4.Tests`, 200/200 `MinimapLab.Tests`. Upstream corpus counts and real-tile `pm4 match` smoke remain operator-owned.
 
-### T1 — Does the raw DXT1 endpoint field carry WDL signal that decoded RGB loses? (`wayfinder:research`, **IMPLEMENTED 2026-12-27, awaiting operator MPQ extraction**)
+### T1 — Does the raw DXT1 endpoint field carry WDL signal that decoded RGB loses? (`wayfinder:research`, **RESOLVED 2026-12-27 — NO**)
 
 **Question:** Extract raw mip-0 DXT1 blocks via `Dxt1TileCodec.ExtractRawDxt1Blocks` for the 1,241 paired `original_development` tiles; build the 64×64 endpoint-pair field (c0, c1 RGB565, endpoint contrast, index entropy) and measure correlation with the 17×17 WDL lattice against the grayscale luma17 baseline (|r| = 0.3866). Does endpoint contrast improve |r| or resolve the sign inversion?
 
-**Implementation:** [Receipt](evidence/t1-dxt1-endpoints-implementation-2026-12-27.md). Public `ExtractRawDxt1Blocks` + `Dxt1EndpointField`, `converter extract-dxt1-endpoints` writing the 1,241 frozen `<stem>.npz` paths, and `v325_t1_dxt1_probe.py` (8 features, shuffled/wrong-tile controls, leak-free ridge fusion, explicit answer block). 14/14 C# Dxt1 tests, 4/4 Python tests, `ruff` clean, synthetic BLP2→NPZ→probe interop 2/2. **Operator-owned:** run the exact MPQ extraction + measurement commands in the receipt to answer the real-corpus question.
+**Answer:** [Receipt](evidence/t1-dxt1-endpoints-implementation-2026-12-27.md). **NO.** All 1,241 paired minimaps are `BLP2/DXTC/alpha0/256x256/0mip/noalpha` (DXT1, `alphaDepth=0`); 1,012 non-flat tiles measured. Endpoint contrast mean \|r\| = 0.302 vs luma baseline 0.353, degrades held-out ridge fusion by −0.155 \|r\|, and does not resolve the sign inversion (35.3% sign flips on strong-luma tiles). Index entropy is mildly complementary (mean r +0.220, +0.013 fusion gain) but far below the 0.7 gate. DXT1 endpoints ruled out as a primary shape route for T4.
 **Blocks:** T4.
 
 ### T2 — How many absolute-Z anchors do PM4 MSCN polygons + MPRL/WMO Z provide for no-WDL tiles? (`wayfinder:research`, **RESOLVED 2026-12-27**)
@@ -64,7 +64,7 @@ A validated, operator-approved decision on how to produce usable terrain for the
 **Question:** The lineage ledger matched development minimaps to 3.0.1 Northrend tiles at similarity ≥ 0.85, but the transferred WDL was uncorrelated (r = −0.0079). Read the *matched donors' real ADT heights* from the 3.0.1 MPQs via `MpqArchiveCatalog` and measure their correlation with real `h_wdl_257` on the paired tiles. Is the match visually valid but the WDL transfer buggy, or is the match itself wrong?
 **Blocks:** T4.
 
-### T4 — Which route resolves the 590 no-WDL tiles, and at what acceptance gate? (`wayfinder:grilling`, HITL, blocked by T1, T3)
+### T4 — Which route resolves the 590 no-WDL tiles, and at what acceptance gate? (`wayfinder:grilling`, HITL, blocked by T3)
 
 **Question:** With T1–T3 and the shared benchmark T5 in hand, choose the primary route (minimap→WDL17 prior with 3×3 context / DXT1 endpoints / PM4 Z anchors / donor trestle library / mixture), define the held-out gate (WDL17 r, MAE, spike count), and record the decision as a dated amendment + ADR.
 ### T5 — Build a canonical paired benchmark for all no-WDL candidates (`wayfinder:task`, **LANDED 2026-12-27**)

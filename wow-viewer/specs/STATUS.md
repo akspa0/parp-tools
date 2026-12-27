@@ -1,5 +1,7 @@
 # Spec Status Router
 
+**Wayfinder T1 RESOLVED 2026-12-27 — NO: DXT1 endpoints do not beat decoded luma.** 1,241/1,241 paired minimaps are `BLP2/DXTC/alpha0` (DXT1); 1,012 non-flat tiles measured. Contrast mean \|r\| 0.302 vs luma 0.353, fusion −0.155 \|r\|, sign inversion unresolved (35.3% flips). Index entropy mildly complementary (+0.013 fusion gain). DXT1 ruled out as primary shape route; T4 blocked only by T3. [Receipt](325-development-map-terrain-lane/evidence/t1-dxt1-endpoints-implementation-2026-12-27.md)
+
 **Wayfinder T1 IMPLEMENTED 2026-12-27 — DXT1 endpoint extraction + WDL17 probe ready for operator MPQ run.** Public `ExtractRawDxt1Blocks` + `Dxt1EndpointField`, `converter extract-dxt1-endpoints` (1,241 frozen NPZ paths), `v325_t1_dxt1_probe.py` (8 features, controls, ridge fusion). 14/14 C# Dxt1 tests, 4/4 Python tests, `ruff` clean, synthetic interop 2/2. Real-corpus answer pending operator MPQ commands. [Receipt](325-development-map-terrain-lane/evidence/t1-dxt1-endpoints-implementation-2026-12-27.md)
 
 **Wayfinder T5 LANDED 2026-12-27 — canonical `no-wdl-v1` benchmark frozen.** 4×4 leak-free split anchored on the 266 non-flat `h_mcvt` tiles (19 val blocks, exact 212/54 parity), extended to all 1,890 canonical tiles (1,657/233; 1,241 paired WDL, 266 pseudo-WDL eval, 611 no-WDL targets, 107 blank). Verbatim T2 `pm4_z_anchors.json` + 1,241-path `dxt1_endpoints.manifest.json` (`pending_t1`). 6/6 tests, `ruff` clean, `--check` exit 0. [Receipt](325-development-map-terrain-lane/evidence/t5-canonical-benchmark-2026-12-27.md)

@@ -213,12 +213,20 @@ def measure_endpoint_signal(benchmark_dir: Path, guide_root: Path) -> dict[str, 
             [[feat_by_stem[s]["luma"], feat_by_stem[s]["contrast"]] for s in val_stems],
             va_y,
         )
+        r_entropy = _ridge_fit_predict(
+            [[feat_by_stem[s]["luma"], feat_by_stem[s]["index_entropy"]] for s in train_stems],
+            tr_y,
+            [[feat_by_stem[s]["luma"], feat_by_stem[s]["index_entropy"]] for s in val_stems],
+            va_y,
+        )
         fusion = {
             "train_tiles": len(train_stems),
             "val_tiles": len(val_stems),
             "val_r_luma_only": r_luma,
             "val_r_luma_plus_contrast": r_both,
+            "val_r_luma_plus_entropy": r_entropy,
             "contrast_gain_abs_r": abs(r_both) - abs(r_luma),
+            "entropy_gain_abs_r": abs(r_entropy) - abs(r_luma),
         }
 
     strong = [s for s in stems if abs(per_tile[s]["luma"]) > 0.5]
