@@ -1,5 +1,7 @@
 # Spec Status Router
 
+**`pm4-pd4-draft.md` absent-tile recovery section LANDED 2026-12-27.** Documents dangling cross-tile `MSLK` links (Titi step 7: per-tile baking), `MSLK → MSPI → MSPV` portal reconstruction + `WriteGhostTile` precedence, 9 measured recovered-data examples, and the operator's PM4-generation / WoWEdit LOS hypothesis vs Titi's verified `link_floors` step 5 LOS rule. 16/16 links verified. [Doc](docs/wowdev-wiki/pm4-pd4-draft.md)
+
 **Viewer PM4 cleanup Slice 1 LANDED 2026-12-27.** Authoritative Titi aliases on core MSUR models (`SurfaceClass`, `MslkIndexCount`, `MslkFirstIndex`, `PlacementZ`, class helpers); legacy keys intact. Stale "Unk"/unproven viewer labels replaced with Titi's class/MSLK semantics; 4 stale test expectations updated (3 pre-existing failures resolved). Build 0 errors; alias tests 2/2, `Pm4IdentityAndLeafTreeTests` 5/5. [Receipt](279-decode-pm4-format/evidence/viewer-pm4-alias-cleanup-slice1-2026-12-27.md)
 
 **Wayfinder T2 RESOLVED 2026-12-27 — PM4 absolute-Z anchors measured.** `Pm4ZAnchorProbe` + `inspect pm4 z-anchors`: MPRL MAE **1.816 yd** (4,918 XY-sampled residuals on 435 paired tiles), walkable MSUR surfaces median +7.12 WMO / +5.01 M2 yd above terrain; combined anchors cover only **19/590 (3.2%)** of zero-neighbor no-WDL tiles → calibration tier, not primary route. 16/16 focused tests. [Findings](325-development-map-terrain-lane/evidence/t2-pm4-z-anchors-2026-12-27.md)

@@ -70,7 +70,7 @@ Measured:
 | `0x10` | u16 | target `MSUR` index in that tile |
 | `0x12` | u16 | `0x8000` |
 
-Each `MSUR` owns the contiguous run `MSLK[0x18 .. +0x02)`. Same-tile reciprocity 98.76%; cross-tile 91.0% (14,356/15,773); 1,114 cross-tile links target a tile with no PM4 on disk. [Receipt](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md)
+Each `MSUR` owns the contiguous run `MSLK[0x18 .. +0x02)`. Same-tile reciprocity 98.76%; cross-tile 91.0% (14,356/15,773); 1,114 cross-tile links target a tile with no PM4 on disk. [Receipt](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md) Those dangling links are the entry point for [recovering data for absent tiles](#recovering-data-for-absent-tiles).
 
 Flags: `0x01` fully shared edge (669,956/669,956 = 1.0000 on-target and collinear); `0x02` partly shared collinear (244,470/450,670 = 0.5425); `0x04` non-collinear (145/54,696 = 0.0027); `0x08` higher target (84,860/88,465 = 0.9592, mean +1.08 yd); `0x10` mixed geometry, locality untested. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2t-mslk-flag-bits-2026-12-07.md)
 
@@ -202,6 +202,42 @@ Present essentially on tile `00_00`. `MDBH` holds a building count (10); each `M
 - Liquid mismatch: 92,000 liquid leaves across 109 tiles; 79 tiles have companion MH2O, 30 have none.
 - Split-ADT corpus note: the development map is Cataclysm split-format; the root `development_X_Y.adt` carries MCVT/MCNR only; MCLY/MCAL live in `_tex0.adt` and MDDF/MODF in `_obj0.adt`.
 
+## Recovering data for absent tiles
+
+A PM4 file can reference a tile that has **no PM4 and no ADT on disk**. We call these *ghost tiles* and their incoming `MSLK` records *ghost links*. This is not a corruption or a slack-space curiosity: it is a deliberate consequence of how PM4 is baked, and it is one of the richest secondary data sources in the corpus.
+
+### Why the references exist
+
+`MSLK+0x0C` names the target tile (`0xFFFF0000 | (tileY << 8) | tileX`) and `+0x10` names the target `MSUR` index in that tile's file. Titi's `pm4gen.link_floors` step 7 states: **"A link to another tile stays without a counterpart (131 of about 2,850 recorded ones have none; within a tile never): each tile was baked on its own."** Cross-tile links are therefore allowed to dangle even in a complete corpus; when the neighbour tile's PM4 is absent from the distribution, its incoming links are the only surviving 3D evidence of that tile's boundary. In the authentic `original_development` corpus: 15,773 cross-tile links, **1,114 (7.1%) targeting a tile with no PM4 on disk**, resolving to **59 distinct absent tiles** — 44 with recoverable portal geometry (571 portal polygons), 15 with none. [Receipt](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/pm4-anomaly-sweep.md) · [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/ghost-portal-reconstruction-2026-12-08.md)
+
+### How specific data is reconstructed
+
+1. **Portal boundary geometry.** For each incoming cross-tile `MSLK`, its `MspiFirstIndex`/`MspiIndexCount` window selects `MSPI` → `MSPV` vertices in the *source* tile. Transforming those portal quads with `Pm4CoordinateService.Pm4LocalToAdtPlacement` places them on the absent tile's boundary in world space. Each portal is a vertical wall quad (4-index 587,134/587,229 = 0.9998 horizontal dominant normal; planarity within 0.1 yd 0.9998). [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2u-mspv-mspi-path-kinds-2026-12-07.md)
+2. **Ground samples and a 257×257 surface.** `MuseumPm4MapMerger.CollectGhostSamples` takes one ground sample per portal polygon (centroid XY + **minimum Z**, because the mean/max of a vertical wall are wall tops, not ground), builds a 257×257 IDW surface, and adds a second Coons field from the four authored neighbours' exact shared edges. `WriteGhostTile` resolves each vertex by precedence: **neighbour shared edge → tile's own `MH2O` (`liquidZ − 0.5`) → `WL*` body (`wlZ − 0.5`) → portal IDW**, then rebases to each MCNK's base height and byte-patches only `MCVT`/`MCNR` (MTEX/MCLY/MCAL/MCSH/MH2O/MFBO/MDDF/MODF/MCIN/MHDR stay verbatim). [Implementation](../../src/core/WowViewer.Core.IO/PM4Terrain/MuseumPm4MapMerger.cs:776) · [Receipt](../../specs/311-epic-donor-map-corpus-regeneration/evidence/ghost-lowres-terrain-source-2026-12-10.md)
+3. **Absolute-Z anchors from the surviving streams.** `MPRL` ground contacts (`MprlToAdtPlacement`, height in component Y), walkable `MSUR` surface vertices (`normal.Z ≥ cos 53°`, excluding under-liquid `0x04`), `MSUR+0x1C` placement Z, and `MPRR` liquid-leaf height `+0x04` all survive in neighbouring PM4 files and can be projected into the absent tile's frame. [Pm4ZAnchorProbe](../../src/core/WowViewer.Core.PM4/Research/Pm4ZAnchorProbe.cs:18) · [T2 receipt](../../specs/325-development-map-terrain-lane/evidence/t2-pm4-z-anchors-2026-12-27.md)
+
+### Examples of data recovered
+
+| Recovered datum | Source in surviving PM4 / neighbours | Measured result |
+|---|---|---|
+| **Low-res terrain for absent ADT tiles** | `MSLK → MSPI → MSPV` portal ground samples + neighbour shared edges | **44/59** absent tiles rebuilt as valid ADTs (269 ADTs incl. 225 neighbour anchors); `adt validate` **269/269**; edge continuity mean \|dZ\| **0.61 yd**, max **1.50 yd**; non-mesh identity 44/44; 15 geometry-less tiles reported, not fabricated. [Receipt](../../specs/311-epic-donor-map-corpus-regeneration/evidence/ghost-portal-adt-2026-12-10.md) |
+| **Ground-Z sanity check / WDL corroboration** | Portal polygon **minimum Z** | Agrees with WDL minimum within 5 yd on **13/44 (30%)** — e.g. `35_40` 0.05 yd, `50_28` 0.11, `31_20` 0.41, `47_16` 0.54. On the other 31 the portal minimum is far from WDL; it is a coarse anchor, not a height source. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/ghost-portal-wdl-2026-12-08.md) |
+| **Missing `MH2O` liquid surface** | `MPRR` liquid-leaf height `+0x04` (quarter yards) | **53,359/54,065 (98.7%)** within 0.25 yd of companion `MH2O`, median miss **0.049 yd**; fills `MH2O` on the 26 tiles with liquid leaves and no `MH2O`. [Receipt](../../specs/306-pm4-mprr-signal-completeness/evidence/museum-pm4-terrain-merge-2026-12-08.md) |
+| **Object placement Z and identity** | `MSUR+0x1C` (WMO MODF `position[1]`, 0 for M2s) | **230,280/271,603 (84.8%)** non-zero values match a placement Z in the tile or its 8 neighbours within 0.001 yd; used to fit the Arathi Basin object shift (`40_41`, `41_41`, `41_42`). [Receipt](../../specs/324-pm4-slack-window-audit/evidence/mprr-z-2026-12-17.md) |
+| **Terrain Z at ground contacts** | `MPRL` position (`MprlToAdtPlacement`) | Median error **0.202 yd**, 80.8% within 1 yd vs companion ADT; XY-sampled over 435 paired tiles: **4,918 samples, MAE 1.816 yd**, median +0.179 yd, P10 −2.571 / P90 +2.062. [Receipt](../../specs/304-pm4-wl-lit-forensic-decode-and-rendering/evidence/phase4d-mprr-adt-terrain-receipt.md) · [T2 receipt](../../specs/325-development-map-terrain-lane/evidence/t2-pm4-z-anchors-2026-12-27.md) |
+| **Walkable object-floor Z** | `MSUR` vertices with `normal.Z ≥ cos 53°` | 1,272,969 WMO + 655,808 M2 surface anchors; sit systematically above terrain (median +7.12 / +5.01 yd, MAE ~16.3 yd) — a coarse upper bound, not a terrain-Z source. [T2 receipt](../../specs/325-development-map-terrain-lane/evidence/t2-pm4-z-anchors-2026-12-27.md) |
+| **Shared multi-tile region grouping** | `MSHD.b` | Shared-rectangle fit **620/657 exact** (0.9437, MAE 10.10) vs 0.7370 shuffled; constant over named tile groups (e.g. `b=974` on `27_38…31_42`). [Receipt](../../specs/324-pm4-slack-window-audit/evidence/mshd-rectangle-2026-12-17.md) |
+| **Destructible building paths and states** | `MDBH`/`MDBI`/`MDBF` + `MDOS`/`MDSF` | 10 `MDBI` words = `MODF` uniqueIds 10/10; 16 non-empty `MDBF` payloads are WMO path strings; `MDSF` → destructible `MSUR` 2,684/2,684 and `MDOS` placement uniqueId 2,684/2,684. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2z-mdbh-payloads-2026-12-07.md) |
+| **M2/WMO world bounds for object matching** | Bit-exact float32 placement matrix + `_obj0` scale bake | 6,174/6,174 tilted corners bit-exact vs an independent transcription of Titi's law; wired into `Pm4MatchSupport` and two sibling supports. [Receipt](../../specs/325-development-map-terrain-lane/evidence/t0-titi-placement-wiring-2026-12-27.md) |
+
+### Relevance to generating new PM4 files and Line-Of-Sight
+
+**Operator hypothesis (2026-12-27, not yet proven):** these cross-tile recovery data may be what Titi uses to optimize PM4 generation, and may explain how Line-Of-Sight is pre-computed in WoWEdit — a calculation we had not previously tied to PM4.
+
+**What is actually verified in Titi's `PM4.md`:** the Line-Of-Sight connection is real, but it belongs to **link generation**, not to a separate WoWEdit mystery. `pm4gen.link_floors` step 5 ("Line of sight") requires the middle of each portal (float32 summed from last corner to first) to be in clear sight of **both** polygons' graph points **0.33 yd up**; collision faces block from both sides (WMO ray slack `0.01`, M2 `0.000001`), terrain does not; WMO faces are tested in model space through the placement's inverse matrix, and the client uses the same `NTempest::Intersect(ray, triangle, tolerance)` test. Step 7 then bakes each tile independently, which is exactly why cross-tile links can dangle. [Upstream snapshot](../../specs/279-decode-pm4-format/evidence/PM4-upstream-2026-12-27.md:218)
+
+**Practical consequence:** portal quads and `MPRL` contacts are *boundary constraints* that any newly generated PM4 tile must satisfy to agree with its already-baked neighbours, and the LOS rule determines which links are legal between walkable floors. Our recovered portal/MPRL/MSUR data can therefore be used both to **validate** generated PM4 files against surviving neighbours and to **seed** the link/contact generation for absent tiles. Whether Titi's own generator consumes recovered absent-tile data as an optimization, and whether WoWEdit's LOS pre-computation shares this exact routine, remain open — confirming either requires comparing a generated PM4 against the surviving cross-tile portals and LOS-refused pairs on the five fully documented tiles.
+
 ## Open questions
 
 | Item | Measured status | Receipt |
@@ -242,6 +278,11 @@ dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug --
 dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 mprr-z --input <dir> --adt-dir <dir> --output <json>
 dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 msur-window --input <dir> --output <json>
 dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 mprr-terrain-signal --input <dir> --adt-dir <dir> --wdl <file> --minimap-dir <dir> --output <json>
+
+# Absent-tile recovery and Z anchors
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4-investigation ghost-portal-wdl --pm4-src <dir> --wdl <file>
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4-investigation ghost-portal-adt --pm4-src <dir> --base <dir> --out <dir> [--wdl <file>] [--map development]
+dotnet run --project wow-viewer/tools/inspect/WowViewer.Tool.Inspect -c Debug -- pm4 z-anchors --pm4-dir <dir> --guide-dir <dev-guide-packs/development> [--placements-json <file>] --output <json>
 ```
 
 <!-- PM4-DOC-FACTS:BEGIN -->
