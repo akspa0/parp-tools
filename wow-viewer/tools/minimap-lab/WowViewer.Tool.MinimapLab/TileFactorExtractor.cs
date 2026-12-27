@@ -23,12 +23,24 @@ public sealed record ExtractedTileFactors(
 }
 
 /// <summary>
+/// Optional authoritative source overrides. When set, map ADT/WDT reads, minimap reads, and/or
+/// ground BLP texture reads bypass <see cref="ViewerClientSession"/>'s loose-file overlay so a
+/// caller can bind an explicit canonical corpus (e.g. <c>original_development</c>) while still
+/// resolving textures from client MPQs only.
+/// </summary>
+public sealed record TileFactorSourceOverrides(
+    Func<string, byte[]?>? MapFileReader = null,
+    Func<int, int, Image<Rgba32>?>? MinimapReader = null,
+    Func<string, byte[]?>? GroundTextureReader = null);
+
+/// <summary>
 /// Extracts a <see cref="TerrainTileTensorPack"/> and decodes all referenced ground BLP textures
 /// (with per-session caching) plus the optional authored minimap BLP for both Standard LK and Alpha 0.5.3 clients.
 /// </summary>
 public sealed class TileFactorExtractor
 {
     private readonly ViewerClientSession _session;
+    private readonly TileFactorSourceOverrides _overrides;
     private readonly object _sessionLock = new();
     private readonly ConcurrentDictionary<string, byte[,,]?> _textureCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte[]?> _wdtCache = new(StringComparer.OrdinalIgnoreCase);
@@ -36,10 +48,16 @@ public sealed class TileFactorExtractor
 
     public int CachedUniqueTextureCount => _textureCache.Count;
 
-    public TileFactorExtractor(ViewerClientSession session)
+    public TileFactorExtractor(ViewerClientSession session, TileFactorSourceOverrides? overrides = null)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
+        _overrides = overrides ?? new TileFactorSourceOverrides();
     }
+
+    private byte[]? ReadMapFile(string virtualPath)
+        => _overrides.MapFileReader is not null
+            ? _overrides.MapFileReader(virtualPath)
+            : _session.ReadFile(virtualPath);
 
     public ExtractedTileFactors? ExtractTile(
         string mapDirectory,
@@ -51,13 +69,22 @@ public sealed class TileFactorExtractor
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(mapDirectory);
 
-        byte[]? minimapBytes;
-        string? minimapSource;
-        lock (_sessionLock)
+        byte[]? minimapBytes = null;
+        string? minimapSource = null;
+        Image<Rgba32>? overrideMinimap = null;
+        if (_overrides.MinimapReader is not null)
         {
-            minimapBytes = _session.TryReadMinimapBlp(mapDirectory, tileX, tileY, out minimapSource);
+            overrideMinimap = _overrides.MinimapReader(tileX, tileY);
+            minimapSource = overrideMinimap is not null ? "authoritative-loose-minimap" : null;
         }
-        if (requireMinimap && minimapBytes is null)
+        else
+        {
+            lock (_sessionLock)
+            {
+                minimapBytes = _session.TryReadMinimapBlp(mapDirectory, tileX, tileY, out minimapSource);
+            }
+        }
+        if (requireMinimap && overrideMinimap is null && minimapBytes is null)
             return null;
 
         uint mphdFlags = format == ClientMapFormat.Alpha053 ? 0u : GetWdtMphdFlags(mapDirectory);
@@ -92,9 +119,9 @@ public sealed class TileFactorExtractor
             }
         }
 
-        Image<Rgba32>? realMinimap = minimapBytes is not null
+        Image<Rgba32>? realMinimap = overrideMinimap ?? (minimapBytes is not null
             ? DecodeBlpToImage256(minimapBytes)
-            : null;
+            : null);
 
         if (requireMinimap && realMinimap is null)
             return null;
@@ -141,11 +168,11 @@ public sealed class TileFactorExtractor
         byte[]? obj0Bytes;
         lock (_sessionLock)
         {
-            adtBytes = _session.ReadFile(adtPath);
+            adtBytes = ReadMapFile(adtPath);
             if (adtBytes is { Length: > 0 })
             {
-                tex0Bytes = _session.ReadFile(tex0Path);
-                obj0Bytes = _session.ReadFile(obj0Path);
+                tex0Bytes = ReadMapFile(tex0Path);
+                obj0Bytes = ReadMapFile(obj0Path);
             }
             else
             {
@@ -199,7 +226,7 @@ public sealed class TileFactorExtractor
             if (_wdtCache.TryGetValue(wdtPath, out wdtBytes))
                 return wdtBytes;
 
-            wdtBytes = _session.ReadFile(wdtPath);
+            wdtBytes = ReadMapFile(wdtPath);
             _wdtCache[wdtPath] = wdtBytes;
             return wdtBytes;
         }
@@ -209,7 +236,7 @@ public sealed class TileFactorExtractor
     {
         lock (_sessionLock)
         {
-            return _session.ReadFile(virtualPath);
+            return ReadMapFile(virtualPath);
         }
     }
 
@@ -249,7 +276,9 @@ public sealed class TileFactorExtractor
             if (_textureCache.TryGetValue(normalized, out cached))
                 return cached;
 
-            blpBytes = _session.ReadFile(normalized);
+            blpBytes = _overrides.GroundTextureReader is not null
+                ? _overrides.GroundTextureReader(normalized)
+                : _session.ReadFile(normalized);
         }
 
         byte[,,]? decoded = blpBytes is { Length: > 0 } ? DecodeBlpToRgbArray(blpBytes) : null;

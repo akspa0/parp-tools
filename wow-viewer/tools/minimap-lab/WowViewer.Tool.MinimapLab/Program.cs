@@ -169,6 +169,8 @@ public static class Program
         string? clientRoot = GetOption(args, "--client-root", "-c");
         string? mapName = GetOption(args, "--map", "-m");
         string? outDir = GetOption(args, "--out", "-o");
+        string? authoritativeMapDir = GetOption(args, "--map-dir");
+        string? authoritativeMinimapDir = GetOption(args, "--minimap-dir");
         string? build = GetOption(args, "--build", "-b");
         string? tilesSpec = GetOption(args, "--tiles");
         string? excludeMapsRaw = GetOption(args, "--exclude-maps");
@@ -223,6 +225,15 @@ public static class Program
             MaxFlatChunkFraction: maxFlatChunks);
 
         using ViewerClientSession session = new(clientRoot);
+
+        if (!string.IsNullOrWhiteSpace(authoritativeMapDir))
+        {
+            return RunExportAuthoritativeFactors(
+                session, authoritativeMapDir, authoritativeMinimapDir, mapName!, outDir!, build,
+                requestedTiles, limit, curate, curationOptions, detailTexels, requireMinimap,
+                sunAzimuth, sunElevation);
+        }
+
         List<DiscoveredMapInfo> targetMaps = ResolveTargetMaps(session, mapName, build);
         if (!string.IsNullOrWhiteSpace(excludeMapsRaw))
         {
@@ -381,6 +392,102 @@ public static class Program
             $"Done: exported {exported} tile(s) ({withRealMinimap} with i_real) in {totalElapsed:F1}s ({exported / totalElapsed:F1} tiles/s), existing_skipped={skippedExisting}, unreadable_skipped={skipped}, curated_out={rejectedTotal} (ocean={rejectedOcean}, whiteplate={rejectedWhiteplate}, flat={rejectedFlat}, step_cliff={rejectedStepCliff}), cached ground BLPs={extractor.CachedUniqueTextureCount}.");
 
         return (exported > 0 || skippedExisting > 0) ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Export factors from an explicit canonical loose map corpus (e.g. original_development),
+    /// resolving ground BLP textures from client MPQs only. Never reads loose map files from the client root.
+    /// </summary>
+    private static int RunExportAuthoritativeFactors(
+        ViewerClientSession session,
+        string mapsDir,
+        string? minimapsDir,
+        string mapName,
+        string outDir,
+        string? build,
+        IReadOnlyList<(int X, int Y)>? requestedTiles,
+        int? limit,
+        bool curate,
+        TileCurationOptions curationOptions,
+        bool detailTexels,
+        bool requireMinimap,
+        float? sunAzimuth,
+        float? sunElevation)
+    {
+        if (mapName.Contains(',', StringComparison.Ordinal))
+        {
+            Console.Error.WriteLine("Error: --map-dir requires a single --map name.");
+            return 2;
+        }
+
+        string fullMapsDir = Path.GetFullPath(mapsDir);
+        string fullMinimapsDir = Path.GetFullPath(
+            minimapsDir ?? Path.Combine(fullMapsDir, "..", "..", "Textures", "Minimap"));
+        if (!Directory.Exists(fullMapsDir))
+        {
+            Console.Error.WriteLine($"Error: authoritative map directory not found: {fullMapsDir}");
+            return 2;
+        }
+
+        TileFactorSourceOverrides overrides = AuthoritativeLooseMapSource.Create(
+            fullMapsDir, fullMinimapsDir, mapName, session.Catalog);
+        TileFactorExtractor extractor = new(session, overrides);
+
+        List<(int X, int Y)> tiles = requestedTiles is not null
+            ? [.. requestedTiles]
+            : Directory.EnumerateFiles(fullMapsDir, $"{mapName}_*.adt")
+                .Select(Path.GetFileNameWithoutExtension)
+                .Select(name => name?.Split('_'))
+                .Where(parts => parts is { Length: 3 } &&
+                                int.TryParse(parts[1], out _) && int.TryParse(parts[2], out _))
+                .Select(parts => (X: int.Parse(parts![1]), Y: int.Parse(parts[2])))
+                .Where(t => new FileInfo(Path.Combine(fullMapsDir, $"{mapName}_{t.X}_{t.Y}.adt")).Length > 0)
+                .OrderBy(t => t.Y).ThenBy(t => t.X)
+                .ToList();
+        if (limit.HasValue)
+            tiles = [.. tiles.Take(limit.Value)];
+
+        string mapOutRoot = Path.GetFullPath(Path.Combine(outDir, mapName));
+        Directory.CreateDirectory(mapOutRoot);
+        Console.WriteLine(
+            $"Authoritative export: map={mapName} mapsDir={fullMapsDir} minimapsDir={fullMinimapsDir} tiles={tiles.Count} (MPQ textures only)");
+
+        int exported = 0, skipped = 0, curatedOut = 0;
+        foreach ((int x, int y) in tiles)
+        {
+            string tileDir = Path.Combine(mapOutRoot, $"{x:D2}_{y:D2}");
+            using ExtractedTileFactors? extracted = extractor.ExtractTile(
+                mapName, ClientMapFormat.StandardLK, x, y, build, requireMinimap);
+            if (extracted is null)
+            {
+                skipped++;
+                continue;
+            }
+
+            FactorExportOptions exportOptions = new(
+                BuildVersion: build,
+                DetailTexels: detailTexels,
+                Format: extracted.Format,
+                DecodedTextureCount: extracted.DecodedTextureCount,
+                WdtMphdFlags: extracted.WdtMphdFlags,
+                UseWeightedAlpha: extracted.UseWeightedAlpha,
+                EnforceCuration: curate,
+                Curation: curationOptions,
+                SunAzimuthDegrees: sunAzimuth,
+                SunElevationDegrees: sunElevation);
+
+            FactorExportResult result = FactorExportWriter.WriteTile(
+                extracted.Pack, extracted.TexturesById, tileDir, exportOptions,
+                extracted.RealMinimap, extracted.RealMinimapSource);
+            if (!result.Written)
+                curatedOut++;
+            else
+                exported++;
+        }
+
+        Console.WriteLine(
+            $"Done: authoritative exported {exported} tile(s), unreadable_skipped={skipped}, curated_out={curatedOut}, cached ground BLPs={extractor.CachedUniqueTextureCount}.");
+        return exported > 0 ? 0 : 1;
     }
 
     private static int RunExportLooseFactors(string[] args)
@@ -873,12 +980,14 @@ public static class Program
         Console.WriteLine("      Inspect archives, internal listfiles, layered md5translate, WDT/ADT tiles, and maps.");
         Console.WriteLine();
         Console.WriteLine("  export-factors --client-root <dir> --map <name|list|all> --out <dir>");
+        Console.WriteLine("                 [--map-dir <loose-maps> --minimap-dir <loose-minimaps>]");
         Console.WriteLine("                 [--build <ver>] [--tiles x_y,...] [--exclude-maps <list>] [--limit N]");
         Console.WriteLine("                 [--detail-texels] [--require-minimap] [--skip-existing]");
         Console.WriteLine("                 [--real-sun] [--sun-azimuth <deg>] [--sun-elevation <deg>]");
         Console.WriteLine("                 [--curate] [--max-water 0.90] [--min-height-range 1.0]");
         Console.WriteLine("                 [--min-shade-std 0.008] [--max-untextured-chunks 0.25] [--max-flat-chunks 0.90]");
         Console.WriteLine("      Export per-tile PNG + NumPy v1.0 (.npy) factor packs and preview strips.");
+        Console.WriteLine("      With --map-dir, ADTs/minimaps come ONLY from those loose dirs and ground BLPs ONLY from client MPQs.");
         Console.WriteLine();
         Console.WriteLine("  export-loose-factors --map-dir <dir> --map <name> --out <dir>");
         Console.WriteLine("                       [--minimap-dir <dir>] [--include-non-adt | --guide-packs]");

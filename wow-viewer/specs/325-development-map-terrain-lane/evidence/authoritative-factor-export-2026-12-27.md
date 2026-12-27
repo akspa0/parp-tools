@@ -1,0 +1,55 @@
+# Authoritative Loose-Corpus Factor Export — 2026-12-27
+
+Fix for the operator correction that `export-factors --client-root <3.3.5> --map development` resolved the 6,065 loose derived files under `<client>\World\Maps\development` instead of the authentic corpus.
+
+## Code changes
+
+- [`AuthoritativeLooseMapSource.cs`](../../../tools/minimap-lab/WowViewer.Tool.MinimapLab/AuthoritativeLooseMapSource.cs) — strict source overrides: ADT/WDT reads ONLY from `--map-dir`, minimaps ONLY from `--minimap-dir`, ground BLP textures ONLY from `IArchiveCatalog` (MPQ). No fallback to client-root loose files; path traversal rejected.
+- [`TileFactorExtractor.cs`](../../../tools/minimap-lab/WowViewer.Tool.MinimapLab/TileFactorExtractor.cs) — optional `TileFactorSourceOverrides` for map files, minimap images, and ground textures; default behavior unchanged.
+- [`Program.cs`](../../../tools/minimap-lab/WowViewer.Tool.MinimapLab/Program.cs) — `export-factors --map-dir <loose-maps> [--minimap-dir <loose-minimaps>]` binds the authoritative source and enumerates tiles from `--map-dir` (non-empty root ADTs), never from client-root discovery.
+- [`AuthoritativeLooseMapSourceTests.cs`](../../../tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/AuthoritativeLooseMapSourceTests.cs) — verifies authoritative reads, rejection of missing/foreign/traversal paths, and MPQ-only texture reads.
+
+## Verification
+
+| Command | Exit | Real output |
+|---|---:|---|
+| `dotnet build wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab/WowViewer.Tool.MinimapLab.csproj -c Debug` | 0 | `0 Error(s)` |
+| `dotnet test wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/WowViewer.Tool.MinimapLab.Tests.csproj -c Debug` | 0 | `Passed! - Failed: 0, Passed: 200, Skipped: 0, Total: 200` |
+| Bounded 2-tile authoritative probe (`--map-dir .../original_development/World/Maps/development --minimap-dir .../original_development/World/Textures/Minimap --tiles 16_33,17_30`) | 0 | `Authoritative export: map=development mapsDir=...original_development... minimapsDir=...original_development... tiles=2 (MPQ textures only)` / `Done: authoritative exported 2 tile(s), unreadable_skipped=0, curated_out=0, cached ground BLPs=5.` |
+
+True BLP-composite `a_albedo.png` from the authoritative path differs from the derived `i_real / s_shade` proxy by MAE **158.66** (`16_33`) and **51.74** (`17_30`) on 0–255; `s_shade.npy` differs by **0.3023 / 0.3918**. The proxy used for `stage2-development-v1` was a major confound.
+
+## Corrected operator commands (PowerShell 7, from `I:\parp\parp-tools`)
+
+```powershell
+$client = 'H:\CLIENTS\WoW335\3.X_Retail_Windows_enUS_3.3.5.12340\World of Warcraft'
+$root   = 'I:\parp\parp-tools\wow-viewer'
+$tiles  = (Get-ChildItem -LiteralPath "$root\output\minimap-lab\factors-development\development" -Directory |
+           Sort-Object Name | ForEach-Object { $_.Name }) -join ','
+
+# 1. Authoritative factor export: ADTs/minimaps ONLY from original_development, BLPs ONLY from MPQs
+dotnet run --project "$root\tools\minimap-lab\WowViewer.Tool.MinimapLab\WowViewer.Tool.MinimapLab.csproj" -c Debug -- `
+  export-factors --client-root $client --map development `
+  --map-dir "$root\test_data\original_development\World\Maps\development" `
+  --minimap-dir "$root\test_data\original_development\World\Textures\Minimap" `
+  --tiles $tiles --out "$root\output\minimap-lab\factors-development-blp"
+
+# 2. Fine-tune from the current best checkpoint (operator-owned GPU job)
+cd "$root\data-harvester"
+uv run python scripts/minimap_lab_train.py `
+  --data-root ..\output\minimap-lab\factors-development-blp `
+  --input-mode real --sun-mode real_matched `
+  --init-from ..\output\minimap-lab\runs\stage2-development-v1\best.pt `
+  --out ..\output\minimap-lab\runs\stage2-development-v2 `
+  --epochs 60 --val-fraction 0.2 --device cuda
+
+# 3. Independent held-out shade + end-to-end height checks
+uv run python -u scripts/v325_stage2_ceiling.py `
+  --checkpoint ..\output\minimap-lab\runs\stage2-development-v2\best.pt `
+  --out-json ..\output\tmp\v325-stage2-development-v2.json
+uv run python -u scripts/v325_end_to_end_height.py `
+  --checkpoint ..\output\minimap-lab\runs\stage2-development-v2\best.pt `
+  --out-json ..\output\tmp\v325-end-to-end-development-v2.json
+```
+
+Proof boundary: build + 200 unit tests + bounded 2-tile authoritative probe. Full 292-tile export and GPU training remain operator-owned.
