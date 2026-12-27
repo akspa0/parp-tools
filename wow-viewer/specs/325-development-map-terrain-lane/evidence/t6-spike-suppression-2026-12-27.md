@@ -52,9 +52,11 @@ is controlled by `residual_scale`, not by the Laplacian clamp. Recommended confi
 - **Post-hoc clamp + residual attenuation:** works — 0 model-added spikes, roughness 1.135 ≤ 1.2,
   +0.008 yd MAE, r +0.003, exact WDL anchors.
 
-**Residual uncertainty:** CPU EMA inference reproduces the GPU run's MAE/r/spikes exactly but
-roughness 1.328 vs GPU AMP 1.716; a GPU confirmation of the recommended clamp+scale roughness is
-operator-owned and does not change the WDL-inherent spike finding.
+**Residual uncertainty (resolved 2026-12-27):** CPU EMA inference reproduced the GPU run's MAE/r/spikes exactly but roughness 1.328 vs GPU AMP 1.716. The operator's GPU sweep
+([`output/tmp/t6-spike-suppression-gpu-2026-12-27.json`](../../../output/tmp/t6-spike-suppression-gpu-2026-12-27.json))
+confirms the recommended `spike_limit=6.0, residual_scale=0.6` on CUDA: `spike_tiles=22` (0 model-added),
+`roughness_ratio_mean=1.1364 ≤ 1.2`, `mae_mean=4.1479`, `r_mean=0.9335`, `wdl_anchor_mae=0.0` —
+matching CPU EMA 1.1349 and closing the GPU roughness confirmation.
 
 ## Commands and exit status (§9.2)
 

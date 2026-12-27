@@ -16,6 +16,7 @@ A validated, operator-approved decision on how to produce usable terrain for the
 
 ## Decisions so far
 
+- [T4 — No-WDL terrain route](AMENDMENT-2026-12-27-no-wdl-route.md) · [ADR 0002](../../../docs/adr/0002-no-wdl-terrain-route.md): gated **WDL17 Prior** for 590 zero-neighbor tiles, deterministic neighbor continuation for 59, cross-cutting Blank Minimap Exclusion, PM4 Z calibration on 19 anchor-rich tiles, fail-closed Museum/rebuild fallback. **Final outcome 2026-12-27:** Tier 2 gate FAILED (r −0.0496, MAE 124.32 yd); Tier 1 passed ΔZ ≤ 2 yd (0.0 yd on 51 edges) but its 48-tile refiner apply failed the implementation-added roughness-ratio criterion (1.6597 mean, 7 near-flat-denominator tiles). **Operator scope call: stop both tiers; Museum/rebuild fallback for all 649 no-WDL tiles.** No generated trestle/height/WDL integrated. [Tier 2 result](evidence/wdl17-prior-gate-result-2026-12-27.md) · [Tier 1 apply result](evidence/tier1-refiner-apply-gate-2026-12-27.md)
 - [Why v7 beat Stage 2](evidence/v7-trestle-comparison-2026-12-27.md): v7 consumed the WDL trestle as input; trestle alone gives r = 0.9331 / MAE 5.23 yd on 266 authentic tiles. Stage 2 had no WDL.
 - [Trestle residual works](evidence/no-wdl-hole-2026-12-27.md): 60-epoch GPU run MAE 4.1395 / 3.5128 yd (−1.09 / −1.21 yd vs trestle), r 0.9302, 23/54 spike tiles, roughness 1.716, WDL anchor MAE 0.351 yd.
 - [No-WDL hole measured](evidence/no-wdl-hole-2026-12-27.md): 1,241 real WDL vs 1,890 minimap tiles → 649 without WDL, 590 with zero cardinal WDL neighbors; `development_synthesized_wdl.npz` is r = −0.0079 / MAE 280.97 yd (unusable); luma17↔WDL17 |r| = 0.3866 with tile-dependent sign inversion.
@@ -25,10 +26,7 @@ A validated, operator-approved decision on how to produce usable terrain for the
 
 ## Not yet specified
 
-- Whether DXT1 endpoint contrast survives the tile-dependent sign inversion well enough to be a primary shape cue, or only a secondary feature.
-- Whether donor-tile real ADT heights (from the minimap-similarity ledger, not the broken transferred WDL) can serve as a candidate trestle library for no-WDL tiles.
-- How to combine PM4 MSCN walkable-surface Z with WMO `BoundsMinZ` into a single calibrated absolute-Z anchor per ghost tile.
-- Whether the 590 no-WDL tiles need one unified model or a confidence-tiered mixture (anchor-rich vs anchor-poor).
+None — no open decision tickets; the map is closed under the 2026-12-27 full-fallback scope call.
 
 ## Out of scope
 
@@ -36,6 +34,7 @@ A validated, operator-approved decision on how to produce usable terrain for the
 - `development_synthesized_wdl.npz` as a height prior — measured unusable (r = −0.0079, MAE 280.97 yd).
 - Client-root loose `development` files — canonical corpus rule.
 - Generative hallucination of relief on blank/stale minimaps (26 tiles) — Museum/rebuild fallback instead.
+- Integrating Tier 1 / Tier 2 generated trestles, height NPZs, or `tier1-refiner-development.wdl` — operator scope call 2026-12-27: Museum/rebuild fallback for all 649 no-WDL tiles; those outputs are diagnostic artifacts only.
 
 ## Decision tickets (frontier)
 
@@ -66,9 +65,11 @@ A validated, operator-approved decision on how to produce usable terrain for the
 **Answer:** [Receipt](evidence/t3-donor-adt-heights-implementation-2026-12-27.md). **The match itself is wrong** for terrain height. 2,035/2,035 donor heights extracted from 160 unique 3.0.1.8303 Northrend ADTs; 853 paired tiles measured. Donor real ADT17 vs real WDL17: mean r = **−0.0023**, shape r = 0.0006, affine MAE 48.38 yd, raw MAE 533.39 yd, Z offset +369.81 yd; controls shuffled −0.0130 / wrong-donor −0.0116. Even the ≥0.95 similarity bin (n=385) gives mean r +0.0119. Reproduces the earlier synthesized-WDL r = −0.0079 with real donor heights, ruling out a WDL-transfer bug. Donor real ADT heights cannot serve as a trestle library.
 **Blocks:** T4.
 
-### T4 — Which route resolves the 590 no-WDL tiles, and at what acceptance gate? (`wayfinder:grilling`, HITL, unblocked)
+### T4 — Which route resolves the 590 no-WDL tiles, and at what acceptance gate? (`wayfinder:grilling`, HITL, **RESOLVED 2026-12-27**)
 
 **Question:** With T1–T3 and the shared benchmark T5 in hand, choose the primary route (minimap→WDL17 prior with 3×3 context / DXT1 endpoints / PM4 Z anchors / donor trestle library / mixture), define the held-out gate (WDL17 r, MAE, spike count), and record the decision as a dated amendment + ADR.
+
+**Resolution:** [Amendment A3](AMENDMENT-2026-12-27-no-wdl-route.md) · [ADR 0002](../../../docs/adr/0002-no-wdl-terrain-route.md). Three grilling rounds (Q1–Q8) confirmed: **WDL17 Prior** with 3×3 tile context + `suppress_spikes(6.0, 0.6)` for the 590 zero-neighbor tiles; deterministic neighbor continuation (ΔZ ≤ 2 yd) for 59; cross-cutting **Blank Minimap Exclusion** (`luma_std < 0.01`, 107 tiles / 38 no-WDL); PM4 Z calibration on 19 anchor-rich tiles; **fail-closed** Museum/rebuild fallback if the gate is missed. Gate on frozen `no-wdl-v1`: held-out WDL17 r ≥ 0.7 mean, MAE ≤ 25 yd, 0 model-added spikes, roughness ≤ 1.2, exact WDL anchors, shuffled/wrong-tile controls |r| ≤ 0.05. Implementation landed ([receipt](evidence/wdl17-prior-implementation-2026-12-27.md)); operator 60-epoch CUDA gate run **FAILED** ([result](evidence/wdl17-prior-gate-result-2026-12-27.md): r −0.0496, MAE 124.32 yd, 32 model-added spikes, roughness 38,096.18) → **Tier 2 stopped, Museum/rebuild fallback applied**. Tier 1 neighbor continuation is the remaining bounded route for the 59 tiles with cardinal WDL neighbors.
 ### T5 — Build a canonical paired benchmark for all no-WDL candidates (`wayfinder:task`, **LANDED 2026-12-27**)
 
 **Question:** Freeze a 4×4 spatial-block train/val split over the 1,241 real paired tiles plus a pseudo-WDL evaluation set derived from the 266 real `h_mcvt` tiles, with a manifest of PM4 Z anchors and DXT1 endpoint files, so T1–T4 compare on identical data.

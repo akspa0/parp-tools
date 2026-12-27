@@ -31,3 +31,11 @@ _Avoid_: tile mask, region mask
 **Cartography Layer Project**:
 The operator's saved, ordered stack of donor map layers with placed tiles, **Lock Flags**, and channel settings; the source of truth for exporting a **Donor Lock Manifest**.
 _Avoid_: layer stack, project file
+
+**WDL17 Prior**:
+The predicted 17×17 WDL lattice for a development tile that has a minimap but no real WDL, produced from the minimap and its 3×3 tile neighborhood context and consumed as a trestle by the **Trestle Residual** refiner.
+_Avoid_: synthesized WDL, fake WDL
+
+**Blank Minimap Exclusion**:
+The cross-cutting rule that excludes a tile whose minimap has `luma_std < 0.01` from minimap-driven terrain inference, overriding **Tier 1** and **Tier 2** assignment in favour of Museum/rebuild fallback.
+_Avoid_: blank tier, empty tile
