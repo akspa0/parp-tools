@@ -119,6 +119,8 @@ def test_discover_tiles_roles_tiers_and_neighbors(tmp_path: Path) -> None:
     assert by_stem["10_10"].role == "no_wdl_target" and by_stem["10_10"].tier == 2
     assert by_stem["10_10"].cardinal_wdl_neighbors == 0
     assert by_stem["12_12"].role == "blank_minimap" and by_stem["12_12"].tier == 3
+    assert by_stem["0_0"].is_blank_minimap is False
+    assert by_stem["12_12"].is_blank_minimap is True
     assert by_stem["0_0"].dxt1_endpoint_file == "dxt1_endpoints/0_0.npz"
     assert by_stem["4_0"].dxt1_endpoint_file is None
     assert len({tuple(t.block) for t in tiles}) == len({(t.split, tuple(t.block)) for t in tiles})
@@ -151,6 +153,20 @@ def test_build_benchmark_writes_frozen_manifest_and_splits(tmp_path: Path) -> No
     assert (out / "splits" / "no_wdl_targets.txt").read_text(encoding="utf-8").splitlines() == ["10_10"]
     assert result["counts"] == manifest["counts"]
     assert verify_benchmark(out, guide_root=guide, anchor_report=anchors) == []
+
+
+def test_pseudo_wdl_eval_includes_blank_minimap_tiles(tmp_path: Path) -> None:
+    guide = tmp_path / "guide"
+    _make_tile(guide, 0, 0, wdl=True, mcvt=True, luma=0.5)
+    _make_tile(guide, 1, 0, wdl=True, mcvt=True, luma=0.0)
+    anchors = tmp_path / "t2-anchors.json"
+    anchors.write_text(json.dumps({"Corpus": {}, "Coverage": {"ALL": {}}}), encoding="utf-8")
+    out = tmp_path / "benchmark"
+    build_benchmark(guide, anchors, out)
+    pseudo = (out / "splits" / "pseudo_wdl_eval.txt").read_text(encoding="utf-8").splitlines()
+    blank = (out / "splits" / "blank_minimap.txt").read_text(encoding="utf-8").splitlines()
+    assert pseudo == ["0_0", "1_0"]
+    assert blank == ["1_0"]
 
 
 def test_verify_benchmark_detects_split_drift(tmp_path: Path) -> None:

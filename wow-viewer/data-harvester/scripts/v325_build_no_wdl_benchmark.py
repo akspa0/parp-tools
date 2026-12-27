@@ -18,9 +18,6 @@ if str(_HARVESTER) not in sys.path:
 
 from harvester.v60.no_wdl_benchmark import (  # noqa: E402
     BENCHMARK_VERSION,
-    BLOCK_SIZE,
-    SPLIT_SEED,
-    VAL_FRACTION,
     build_benchmark,
     verify_benchmark,
 )
@@ -47,14 +44,7 @@ def main() -> int:
         print(json.dumps({"ok": True, "version": BENCHMARK_VERSION, "out_dir": str(args.out_dir)}, indent=2))
         return 0
 
-    result = build_benchmark(
-        args.guide_root,
-        args.anchor_report,
-        args.out_dir,
-        block_size=BLOCK_SIZE,
-        val_fraction=VAL_FRACTION,
-        seed=SPLIT_SEED,
-    )
+    result = build_benchmark(args.guide_root, args.anchor_report, args.out_dir)
     print(json.dumps(result, indent=2))
     return 0
 

@@ -69,7 +69,7 @@ A validated, operator-approved decision on how to produce usable terrain for the
 
 **Question:** Freeze a 4×4 spatial-block train/val split over the 1,241 real paired tiles plus a pseudo-WDL evaluation set derived from the 266 real `h_mcvt` tiles, with a manifest of PM4 Z anchors and DXT1 endpoint files, so T1–T4 compare on identical data.
 
-**Resolution:** [Receipt](evidence/t5-canonical-benchmark-2026-12-27.md). Frozen `no-wdl-v1` at `output/minimap-lab/benchmarks/no-wdl-v1/`: 1,890 canonical tiles, 19 val blocks (1,657 train / 233 val), exact 212/54 parity on the 266 non-flat `h_mcvt` split anchor, 1,241 paired WDL, 260 pseudo-WDL eval, 611 no-WDL targets (48 tier-1 / 563 tier-2), 107 blank minimaps. Includes verbatim T2 `pm4_z_anchors.json` and a 1,241-path `dxt1_endpoints.manifest.json` (`pending_t1`). 5/5 focused tests, `ruff` clean, `--check` exit 0. T1 must write its endpoint fields to the frozen paths; T4 is now unblocked by T5.
+**Resolution:** [Receipt](evidence/t5-canonical-benchmark-2026-12-27.md). Frozen `no-wdl-v1` at `output/minimap-lab/benchmarks/no-wdl-v1/`: 1,890 canonical tiles, 19 val blocks (1,657 train / 233 val), exact 212/54 parity on the 266 non-flat `h_mcvt` split anchor, 1,241 paired WDL, 266 pseudo-WDL eval, 611 no-WDL targets (48 tier-1 / 563 tier-2), 107 blank minimaps. Includes verbatim T2 `pm4_z_anchors.json` and a 1,241-path `dxt1_endpoints.manifest.json` (`pending_t1`). 6/6 focused tests, `ruff` clean, `--check` exit 0. T1 must write its endpoint fields to the frozen paths; T4 is now unblocked by T5.
 
 **Blocks:** T4.
 

@@ -39,6 +39,7 @@ SPLIT_FILES = (
     "tier1_neighbor.txt",
     "tier2_zero_neighbor.txt",
     "tier3_blank.txt",
+    "blank_minimap.txt",
 )
 
 
@@ -56,6 +57,7 @@ class BenchmarkTile:
     has_h_mcvt: bool
     h_mcvt_std: float
     luma_std: float
+    is_blank_minimap: bool
     cardinal_wdl_neighbors: int
     guide_dir: str
     dxt1_endpoint_file: str | None
@@ -70,18 +72,15 @@ def canonical_source_ok(meta: dict[str, Any]) -> bool:
 
 def freeze_split(
     samples: list[dict[str, Any]],
-    val_fraction: float = VAL_FRACTION,
-    block_size: int = BLOCK_SIZE,
-    seed: int = SPLIT_SEED,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Leak-free 4x4 spatial-block split; exact parity with ``v325_trestle_residual``."""
+    """Frozen leak-free 4x4 spatial-block split; exact parity with ``v325_trestle_residual``."""
     blocks: dict[tuple[int, int], list[dict[str, Any]]] = {}
     for s in samples:
-        blocks.setdefault((int(s["x"]) // block_size, int(s["y"]) // block_size), []).append(s)
+        blocks.setdefault((int(s["x"]) // BLOCK_SIZE, int(s["y"]) // BLOCK_SIZE), []).append(s)
     keys = sorted(blocks)
-    rng = np.random.default_rng(seed)
+    rng = np.random.default_rng(SPLIT_SEED)
     order = rng.permutation(len(keys))
-    target = max(1, int(len(samples) * val_fraction))
+    target = max(1, int(len(samples) * VAL_FRACTION))
     val_keys: set[tuple[int, int]] = set()
     count = 0
     for idx in order:
@@ -103,13 +102,7 @@ def _height_std(path: Path) -> float:
     return float(np.load(path, mmap_mode="r").astype(np.float32).std())
 
 
-def discover_tiles(
-    guide_root: Path,
-    *,
-    block_size: int = BLOCK_SIZE,
-    val_fraction: float = VAL_FRACTION,
-    seed: int = SPLIT_SEED,
-) -> list[BenchmarkTile]:
+def discover_tiles(guide_root: Path) -> list[BenchmarkTile]:
     """Enumerate canonical guide-pack tiles and assign frozen split, role, and tier."""
     candidates: list[tuple[Path, dict[str, Any], int, int]] = []
     for tile_dir in sorted(guide_root.glob("*_*")):
@@ -134,8 +127,8 @@ def discover_tiles(
         if hp.is_file() and _height_std(hp) >= FLAT_HEIGHT_STD:
             pseudo_samples.append({"x": x, "y": y, "stem": d.name})
 
-    _, val_pseudo = freeze_split(pseudo_samples, val_fraction=val_fraction, block_size=block_size, seed=seed)
-    val_blocks = {(int(s["x"]) // block_size, int(s["y"]) // block_size) for s in val_pseudo}
+    _, val_pseudo = freeze_split(pseudo_samples)
+    val_blocks = {(int(s["x"]) // BLOCK_SIZE, int(s["y"]) // BLOCK_SIZE) for s in val_pseudo}
 
     tiles: list[BenchmarkTile] = []
     for d, _, x, y in candidates:
@@ -143,12 +136,13 @@ def discover_tiles(
         has_h_mcvt = hp.is_file()
         h_std = _height_std(hp) if has_h_mcvt else 0.0
         l_std = _luma_std(d / "i_real.png")
+        is_blank = l_std < BLANK_LUMA_STD
         has_wdl = d.name in wdl_stems
         neighbors = sum(
             (x + dx, y + dy) in wdl_coords
             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
         )
-        if l_std < BLANK_LUMA_STD:
+        if is_blank:
             role, tier = "blank_minimap", 3
         elif has_h_mcvt and h_std >= FLAT_HEIGHT_STD:
             role, tier = "pseudo_wdl_eval", 1 if neighbors else 2
@@ -161,8 +155,8 @@ def discover_tiles(
                 stem=d.name,
                 x=x,
                 y=y,
-                block=[x // block_size, y // block_size],
-                split="val" if (x // block_size, y // block_size) in val_blocks else "train",
+                block=[x // BLOCK_SIZE, y // BLOCK_SIZE],
+                split="val" if (x // BLOCK_SIZE, y // BLOCK_SIZE) in val_blocks else "train",
                 role=role,
                 tier=tier,
                 has_minimap=True,
@@ -170,6 +164,7 @@ def discover_tiles(
                 has_h_mcvt=has_h_mcvt,
                 h_mcvt_std=round(h_std, 6),
                 luma_std=round(l_std, 6),
+                is_blank_minimap=is_blank,
                 cardinal_wdl_neighbors=neighbors,
                 guide_dir=d.name,
                 dxt1_endpoint_file=f"{DXT1_ENDPOINT_DIR}/{d.name}.npz" if has_wdl else None,
@@ -183,11 +178,14 @@ def _split_lists(tiles: list[BenchmarkTile]) -> dict[str, list[str]]:
         "train.txt": sorted(t.stem for t in tiles if t.split == "train"),
         "val.txt": sorted(t.stem for t in tiles if t.split == "val"),
         "paired_wdl.txt": sorted(t.stem for t in tiles if t.has_real_wdl),
-        "pseudo_wdl_eval.txt": sorted(t.stem for t in tiles if t.role == "pseudo_wdl_eval"),
+        "pseudo_wdl_eval.txt": sorted(
+            t.stem for t in tiles if t.has_h_mcvt and t.h_mcvt_std >= FLAT_HEIGHT_STD
+        ),
         "no_wdl_targets.txt": sorted(t.stem for t in tiles if t.role == "no_wdl_target"),
         "tier1_neighbor.txt": sorted(t.stem for t in tiles if t.tier == 1 and t.role == "no_wdl_target"),
         "tier2_zero_neighbor.txt": sorted(t.stem for t in tiles if t.tier == 2 and t.role == "no_wdl_target"),
         "tier3_blank.txt": sorted(t.stem for t in tiles if t.role == "blank_minimap"),
+        "blank_minimap.txt": sorted(t.stem for t in tiles if t.is_blank_minimap),
     }
 
 
@@ -203,10 +201,6 @@ def _build_payload(
     guide_root: Path,
     anchor_report: Path,
     tiles: list[BenchmarkTile],
-    *,
-    block_size: int,
-    val_fraction: float,
-    seed: int,
 ) -> tuple[dict[str, Any], dict[str, list[str]], dict[str, Any]]:
     anchors = json.loads(anchor_report.read_text(encoding="utf-8"))
     if "Corpus" not in anchors or "Coverage" not in anchors:
@@ -223,6 +217,7 @@ def _build_payload(
         "tier1_neighbor": len(splits["tier1_neighbor.txt"]),
         "tier2_zero_neighbor": len(splits["tier2_zero_neighbor.txt"]),
         "tier3_blank": len(splits["tier3_blank.txt"]),
+        "blank_minimap": len(splits["blank_minimap.txt"]),
         "val_blocks": len(val_blocks),
     }
     manifest = {
@@ -231,9 +226,9 @@ def _build_payload(
         "guide_root": _relative_to_repo(guide_root),
         "anchor_report": _relative_to_repo(anchor_report),
         "split": {
-            "block_size": block_size,
-            "val_fraction": val_fraction,
-            "seed": seed,
+            "block_size": BLOCK_SIZE,
+            "val_fraction": VAL_FRACTION,
+            "seed": SPLIT_SEED,
             "anchor_set": "non-flat h_mcvt tiles (266 on authentic corpus)",
             "val_blocks": [list(b) for b in val_blocks],
         },
@@ -270,16 +265,10 @@ def build_benchmark(
     guide_root: Path,
     anchor_report: Path,
     out_dir: Path,
-    *,
-    block_size: int = BLOCK_SIZE,
-    val_fraction: float = VAL_FRACTION,
-    seed: int = SPLIT_SEED,
 ) -> dict[str, Any]:
     """Write the frozen benchmark manifest, split lists, PM4 anchors, and DXT1 file manifest."""
-    tiles = discover_tiles(guide_root, block_size=block_size, val_fraction=val_fraction, seed=seed)
-    manifest, splits, dxt1_manifest = _build_payload(
-        guide_root, anchor_report, tiles, block_size=block_size, val_fraction=val_fraction, seed=seed
-    )
+    tiles = discover_tiles(guide_root)
+    manifest, splits, dxt1_manifest = _build_payload(guide_root, anchor_report, tiles)
     manifest["generated_utc"] = datetime.now(UTC).isoformat()
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -298,10 +287,6 @@ def verify_benchmark(
     out_dir: Path,
     guide_root: Path,
     anchor_report: Path,
-    *,
-    block_size: int = BLOCK_SIZE,
-    val_fraction: float = VAL_FRACTION,
-    seed: int = SPLIT_SEED,
 ) -> list[str]:
     """Return a list of drift errors; empty means the frozen benchmark matches the corpus."""
     errors: list[str] = []
@@ -309,10 +294,8 @@ def verify_benchmark(
     if not manifest_path.is_file():
         return [f"missing {manifest_path}"]
     stored = json.loads(manifest_path.read_text(encoding="utf-8"))
-    tiles = discover_tiles(guide_root, block_size=block_size, val_fraction=val_fraction, seed=seed)
-    expected, splits, dxt1_manifest = _build_payload(
-        guide_root, anchor_report, tiles, block_size=block_size, val_fraction=val_fraction, seed=seed
-    )
+    tiles = discover_tiles(guide_root)
+    expected, splits, dxt1_manifest = _build_payload(guide_root, anchor_report, tiles)
     stored_no_ts = {k: v for k, v in stored.items() if k != "generated_utc"}
     if stored_no_ts != expected:
         errors.append("manifest.json drifted from canonical corpus")

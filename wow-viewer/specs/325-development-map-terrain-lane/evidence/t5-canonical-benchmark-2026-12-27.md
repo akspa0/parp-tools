@@ -17,8 +17,8 @@ anchors and DXT1 endpoint files, so T1–T4 compare on identical data.
 - [`v325_build_no_wdl_benchmark.py`](../../../data-harvester/scripts/v325_build_no_wdl_benchmark.py):
   CLI with `--check` drift verification.
 - [`test_v325_no_wdl_benchmark.py`](../../../data-harvester/tests/v60/test_v325_no_wdl_benchmark.py):
-  5 focused tests (canonical guard, split parity/leak-freedom, roles/tiers/neighbors, manifest
-  write, drift detection).
+  6 focused tests (canonical guard, split parity/leak-freedom, roles/tiers/neighbors, manifest
+  write, pseudo-WDL/blank overlap, drift detection).
 
 ## Split design
 
@@ -33,16 +33,17 @@ the 1,890-tile benchmark.
 | All canonical minimap tiles | 1,890 | 1,657 / 233 |
 | Real paired WDL (`h_wdl_257.npy`) | 1,241 | 1,022 / 219 |
 | Non-flat `h_mcvt` (split anchor) | 266 | 212 / 54 |
-| Pseudo-WDL eval (`pseudo_wdl_eval`, non-blank subset of the 266) | 260 | 206 / 54 |
+| Pseudo-WDL eval (`pseudo_wdl_eval.txt`, all non-flat `h_mcvt`) | 266 | 212 / 54 |
 | No-WDL target (`no_wdl_target`, non-blank) | 611 | — |
 | Tier 1 (≥1 cardinal WDL neighbor) | 48 | — |
 | Tier 2 (zero cardinal WDL neighbors) | 563 | — |
 | Tier 3 (`blank_minimap`, `luma_std < 0.01`) | 107 | — |
 
-Six of the 266 non-flat `h_mcvt` tiles have blank minimaps and are classified `blank_minimap`
-rather than `pseudo_wdl_eval`; they remain in the 212/54 split anchor. Of the 107 blank-minimap
-tiles, 69 have real WDL and 38 do not. The 48/563 tier counts are the non-blank subsets of the
-59 neighbor-continuation and 590 zero-neighbor no-WDL tiles measured in
+Six of the 266 non-flat `h_mcvt` tiles have blank minimaps: their exclusive training `role` is
+`blank_minimap` and they appear in `blank_minimap.txt`, while `pseudo_wdl_eval.txt` still lists
+all 266 real-height tiles (their height supervision is valid even when the minimap is blank).
+Of the 107 blank-minimap tiles, 69 have real WDL and 38 do not. The 48/563 tier counts are the
+non-blank subsets of the 59 neighbor-continuation and 590 zero-neighbor no-WDL tiles measured in
 [`no-wdl-hole-2026-12-27.md`](no-wdl-hole-2026-12-27.md).
 
 ## Frozen artifacts
@@ -50,7 +51,7 @@ tiles, 69 have real WDL and 38 do not. The 48/563 tier counts are the non-blank 
 - `manifest.json` — version, canonical corpus, split parameters + `val_blocks`, counts, per-tile
   rows (`stem`, `x`, `y`, `block`, `split`, `role`, `tier`, `has_real_wdl`, `has_h_mcvt`,
   `h_mcvt_std`, `luma_std`, `cardinal_wdl_neighbors`, `dxt1_endpoint_file`).
-- `splits/{train,val,paired_wdl,pseudo_wdl_eval,no_wdl_targets,tier1_neighbor,tier2_zero_neighbor,tier3_blank}.txt`
+- `splits/{train,val,paired_wdl,pseudo_wdl_eval,no_wdl_targets,tier1_neighbor,tier2_zero_neighbor,tier3_blank,blank_minimap}.txt`
   — sorted stem lists.
 - `pm4_z_anchors.json` — verbatim copy of the T2 report
   ([`t2-pm4-z-anchors.json`](../../../output/tmp/t2-pm4-z-anchors.json)): 1,254,664 combined
@@ -64,11 +65,11 @@ tiles, 69 have real WDL and 38 do not. The 48/563 tier counts are the non-blank 
 
 | Command | Exit | Real output |
 |---|---:|---|
-| `cd wow-viewer/data-harvester && uv run pytest tests/v60/test_v325_no_wdl_benchmark.py -q` | 0 | `5 passed in 2.62s` |
+| `cd wow-viewer/data-harvester && uv run pytest tests/v60/test_v325_no_wdl_benchmark.py -q` | 0 | `6 passed in 2.86s` |
 | `cd wow-viewer/data-harvester && uv run ruff check src/harvester/v60/no_wdl_benchmark.py scripts/v325_build_no_wdl_benchmark.py tests/v60/test_v325_no_wdl_benchmark.py` | 0 | `All checks passed!` |
-| `cd wow-viewer/data-harvester && uv run python -u scripts/v325_build_no_wdl_benchmark.py` | 0 | `{"tiles": 1890, "train": 1657, "val": 233, "paired_wdl": 1241, "pseudo_wdl_eval": 260, "no_wdl_target": 611, "tier1_neighbor": 48, "tier2_zero_neighbor": 563, "tier3_blank": 107, "val_blocks": 19, "version": "no-wdl-v1"}` |
+| `cd wow-viewer/data-harvester && uv run python -u scripts/v325_build_no_wdl_benchmark.py` | 0 | `{"tiles": 1890, "train": 1657, "val": 233, "paired_wdl": 1241, "pseudo_wdl_eval": 266, "no_wdl_target": 611, "tier1_neighbor": 48, "tier2_zero_neighbor": 563, "tier3_blank": 107, "blank_minimap": 107, "val_blocks": 19, "version": "no-wdl-v1"}` |
 | `cd wow-viewer/data-harvester && uv run python -u scripts/v325_build_no_wdl_benchmark.py --check` | 0 | `{"ok": true, "version": "no-wdl-v1", ...}` |
-| `cd wow-viewer/data-harvester && uv run pytest tests/v60 -q` | 0 | `351 passed, 1 skipped in 29.53s` |
+| `cd wow-viewer/data-harvester && uv run pytest tests/v60 -q` | 0 | `352 passed, 1 skipped in 29.32s` |
 
 Whole-tree `uv run pytest -q` has pre-existing collection errors from duplicate test basenames
 (`tests/v317/test_curation.py`, `test_prior.py`, `tests/v318/test_evaluate.py`) and whole-tree
