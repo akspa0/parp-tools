@@ -77,7 +77,9 @@ A validated, operator-approved decision on how to produce usable terrain for the
 
 **Blocks:** T4.
 
-### T6 — Suppress spikes in the landed trestle residual model (`wayfinder:task`, AFK, unblocked)
+### T6 — Suppress spikes in the landed trestle residual model (`wayfinder:task`, **RESOLVED 2026-12-27**)
 
 **Question:** The 60-epoch model beats the trestle by 1.09 yd MAE but leaves 23/54 spike tiles and roughness 1.716. Determine whether stronger Laplacian penalty, post-hoc spike clamp, or early stopping drives `spike_tiles → 0` and `roughness_ratio ≤ 1.2` without losing the MAE gain.
+
+**Resolution:** [Receipt](evidence/t6-spike-suppression-2026-12-27.md). **Premise mismeasured:** 22/23 flagged spike tiles are WDL-trestle-inherent (`laplacian_max_abs(wdl) > 25` on 22/54, max 131.6 yd) and 45/54 GT tiles exceed the same limit; the model adds only **1** spike tile. Early stopping (22–24 spikes, roughness 1.63–1.73 across epochs 10–60) and stronger Laplacian penalty are ruled out. `suppress_spikes(pred, wdl, spike_limit=6.0, residual_scale=0.6)` removes the 1 model-added spike, gives roughness **1.135 ≤ 1.2**, MAE 4.1478 (+0.008 yd), r 0.9334, exact WDL anchors. CPU EMA inference; GPU roughness confirmation operator-owned.
 **Blocks:** T4 (a no-WDL trestle must be spike-free before it can be trusted).
