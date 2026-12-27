@@ -45,9 +45,11 @@ A validated, operator-approved decision on how to produce usable terrain for the
 
 **Resolution:** [Receipt](evidence/t0-titi-placement-wiring-2026-12-27.md). Fixed the `BuildPlacementMatrix` component mapping and `BakeScalePlusOne`; added `ScaleOf` + stored/world placement helpers; wired `Pm4TitiPlacementAdapter` into all three `WowViewer.Tool.Inspect` M2/WMO matching supports (replacing duplicated `Matrix4x4` chains). `Pm4ModelMatcherCommand`/`Pm4PlacementMath` consume already-placed MSVT and needed no change; MSCN dual summation is implemented but not on the matching path. 13/13 focused tests, 6,174/6,174 tilted corners bit-exact vs an independent Titi-law oracle; 491/491 `Core.PM4.Tests`, 200/200 `MinimapLab.Tests`. Upstream corpus counts and real-tile `pm4 match` smoke remain operator-owned.
 
-### T1 — Does the raw DXT1 endpoint field carry WDL signal that decoded RGB loses? (`wayfinder:research`, AFK, unblocked)
+### T1 — Does the raw DXT1 endpoint field carry WDL signal that decoded RGB loses? (`wayfinder:research`, **IMPLEMENTED 2026-12-27, awaiting operator MPQ extraction**)
 
 **Question:** Extract raw mip-0 DXT1 blocks via `Dxt1TileCodec.ExtractRawDxt1Blocks` for the 1,241 paired `original_development` tiles; build the 64×64 endpoint-pair field (c0, c1 RGB565, endpoint contrast, index entropy) and measure correlation with the 17×17 WDL lattice against the grayscale luma17 baseline (|r| = 0.3866). Does endpoint contrast improve |r| or resolve the sign inversion?
+
+**Implementation:** [Receipt](evidence/t1-dxt1-endpoints-implementation-2026-12-27.md). Public `ExtractRawDxt1Blocks` + `Dxt1EndpointField`, `converter extract-dxt1-endpoints` writing the 1,241 frozen `<stem>.npz` paths, and `v325_t1_dxt1_probe.py` (8 features, shuffled/wrong-tile controls, leak-free ridge fusion, explicit answer block). 14/14 C# Dxt1 tests, 4/4 Python tests, `ruff` clean, synthetic BLP2→NPZ→probe interop 2/2. **Operator-owned:** run the exact MPQ extraction + measurement commands in the receipt to answer the real-corpus question.
 **Blocks:** T4.
 
 ### T2 — How many absolute-Z anchors do PM4 MSCN polygons + MPRL/WMO Z provide for no-WDL tiles? (`wayfinder:research`, **RESOLVED 2026-12-27**)

@@ -89,4 +89,43 @@ public sealed class Dxt1TileCodecTests
         byte[] notBlp = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
         Assert.Equal(0f, Dxt1TileCodec.RoundTripAgreement(notBlp));
     }
+
+    private static byte[] SyntheticBlp2Dxt1(byte[] blocks, byte compression = 2, byte alphaEncoding = 1)
+    {
+        byte[] blp = new byte[148 + blocks.Length];
+        blp[0] = (byte)'B';
+        blp[1] = (byte)'L';
+        blp[2] = (byte)'P';
+        blp[3] = (byte)'2';
+        blp[8] = compression;
+        blp[10] = alphaEncoding;
+        blp[20] = 148; // mip 0 offset
+        blp[84] = (byte)blocks.Length; // mip 0 size
+        blocks.CopyTo(blp, 148);
+        return blp;
+    }
+
+    [Fact]
+    public void ExtractRawDxt1Blocks_ReturnsExactMip0Blocks()
+    {
+        using Image<Rgba32> source = Gradient();
+        byte[] rgba = new byte[Size * Size * 4];
+        source.CopyPixelDataTo(rgba);
+        byte[] blocks = Dxt1TileCodec.EncodeDxt1(rgba, Size, Size);
+        byte[] blp = SyntheticBlp2Dxt1(blocks);
+
+        byte[]? extracted = Dxt1TileCodec.ExtractRawDxt1Blocks(blp);
+        Assert.NotNull(extracted);
+        Assert.Equal(blocks, extracted);
+    }
+
+    [Theory]
+    [InlineData(2, 1, true)]
+    [InlineData(1, 1, false)] // not DXTC
+    [InlineData(2, 0, false)] // not DXT1 alpha encoding
+    public void ExtractRawDxt1Blocks_RejectsUnsupportedContainers(byte compression, byte alphaEncoding, bool expected)
+    {
+        byte[] blp = SyntheticBlp2Dxt1(new byte[8], compression, alphaEncoding);
+        Assert.Equal(expected, Dxt1TileCodec.ExtractRawDxt1Blocks(blp) is not null);
+    }
 }

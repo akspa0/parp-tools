@@ -1,0 +1,78 @@
+# Wayfinder T1 — DXT1 Endpoint Field: Implementation & Operator Commands (2026-12-27)
+
+**Question:** Extract raw mip-0 DXT1 blocks via `Dxt1TileCodec.ExtractRawDxt1Blocks` for the
+1,241 paired `original_development` tiles; build the 64×64 endpoint-pair field (c0, c1 RGB565,
+endpoint contrast, index entropy) and measure correlation with the 17×17 WDL lattice against the
+grayscale luma17 baseline (|r| = 0.3866). Does endpoint contrast improve |r| or resolve the sign
+inversion?
+
+**Status:** IMPLEMENTED + synthetic interop verified. **The real-corpus answer is pending the
+operator-owned MPQ extraction** (AGENTS.md §2 / Wayfinder map: operator owns MPQ harvests). No
+real-corpus correlation claim is made here.
+
+## Implementation
+
+- [`Dxt1TileCodec.ExtractRawDxt1Blocks`](../../../src/core/WowViewer.Core.IO/Blp/Dxt1TileCodec.cs:339):
+  promoted from private `TryExtractDxt1Blocks` to public; returns raw mip-0 DXT1 block bytes for
+  BLP2/DXTC/DXT1 containers, null otherwise.
+- [`Dxt1EndpointField.cs`](../../../src/core/WowViewer.Core.IO/Blp/Dxt1EndpointField.cs): pure
+  64×64 field from 32,768 raw block bytes — `c0`/`c1` RGB565 (`<u2`), `contrast` = mean absolute
+  RGB565-expanded channel difference / 255 (`<f4`, 0..1), `index_entropy` = Shannon entropy of
+  the 16 2-bit indices / 2 bits (`<f4`, 0..1).
+- [`ExtractDxt1EndpointsCommand.cs`](../../../tools/converter/WowViewer.Tool.Converter/ExtractDxt1EndpointsCommand.cs):
+  `converter extract-dxt1-endpoints` reads the frozen `dxt1_endpoints.manifest.json` (1,241 stems),
+  resolves authored BLP2 bytes from client MPQs via `MpqArchiveCatalog` + `Md5TranslateResolver`
+  (same primary candidate list as `extract-minimap-tiles`, no swapped-order fallback), and writes
+  deterministic `<stem>.npz` files (`c0`, `c1`, `contrast`, `index_entropy`, each `(64, 64)`) plus
+  `extraction.json`. `--blp-dir` allows synthetic verification without MPQs.
+- [`dxt1_endpoint_probe.py`](../../../data-harvester/src/harvester/v60/dxt1_endpoint_probe.py) +
+  [`v325_t1_dxt1_probe.py`](../../../data-harvester/scripts/v325_t1_dxt1_probe.py): align-corners
+  64→17 and 256→17 sampling, per-tile Pearson r for 8 features (`luma`, `contrast`, `c0_luma`,
+  `c1_luma`, `signed_endpoint_luma`, `index_entropy`, `luma_hp`, `contrast_hp`), shuffled and
+  wrong-tile controls, leak-free train/val ridge fusion (`luma` vs `luma + contrast`), and an
+  explicit `answer` block (`contrast_improves_abs_r`, `resolves_sign_inversion`,
+  `sign_flip_frac_on_strong_luma_tiles`, `r_luma_vs_r_contrast`).
+
+## Exact operator commands (PowerShell 7)
+
+Set `$clientRoot` to an approved local client library (e.g. `H:\CLIENTS\...`); never hardcode it
+into source. Step 1 is the operator-owned bounded MPQ read; step 2 is read-only measurement.
+
+```powershell
+$clientRoot = '<approved-client-root>'
+$bench = 'I:/parp/parp-tools/wow-viewer/output/minimap-lab/benchmarks/no-wdl-v1'
+
+dotnet run --project I:/parp/parp-tools/wow-viewer/tools/converter/WowViewer.Tool.Converter/WowViewer.Tool.Converter.csproj -c Debug -- `
+  extract-dxt1-endpoints --client-root $clientRoot --benchmark "$bench/manifest.json"
+
+Push-Location I:/parp/parp-tools/wow-viewer/data-harvester
+uv run python scripts/v325_t1_dxt1_probe.py --benchmark $bench `
+  --out-json ../output/tmp/t1-dxt1-endpoints-2026-12-27.json
+Pop-Location
+```
+
+Expected step 1 output: `DXT1 endpoints: requested=1241 written=<n> skipped=<1241-n> out=.../dxt1_endpoints`.
+Step 2 prints the feature/control/fusion/answer summary and writes the full per-tile JSON.
+
+## Commands and exit status (§9.2 — agent-owned gates)
+
+| Command | Exit | Real output |
+|---|---:|---|
+| `dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug --nologo --filter "FullyQualifiedName~Dxt1"` | 0 | `Passed! - Failed: 0, Passed: 14, Skipped: 0, Total: 14` |
+| `dotnet build wow-viewer/tools/converter/WowViewer.Tool.Converter/WowViewer.Tool.Converter.csproj -c Debug --nologo -v q` | 0 | `Build succeeded. 0 Error(s)` |
+| `dotnet build wow-viewer/WowViewer.slnx -c Debug --nologo -v q` | 0 | `149 Warning(s), 0 Error(s)` |
+| `cd wow-viewer/data-harvester && uv run pytest tests/v60/test_v325_dxt1_endpoint_probe.py -q` | 0 | `4 passed in 1.88s` |
+| `cd wow-viewer/data-harvester && uv run ruff check src/harvester/v60/dxt1_endpoint_probe.py scripts/v325_t1_dxt1_probe.py tests/v60/test_v325_dxt1_endpoint_probe.py` | 0 | `All checks passed!` |
+| `cd wow-viewer/data-harvester && uv run pytest tests/v60 -q` | 0 | `356 passed, 1 skipped in 34.63s` |
+| Synthetic interop: `uv run python ../output/tmp/t1_synthetic_fixture.py` → `dotnet run ... extract-dxt1-endpoints --blp-dir ... --benchmark ...` → `uv run python scripts/v325_t1_dxt1_probe.py --benchmark ... --guide-root ...` | 0 | `DXT1 endpoints: requested=2 written=2 skipped=0`; Python read both NPZs, `counts.measured=2`, controls/fusion/answer emitted |
+
+| Criterion | Evidence | Result |
+|---|---|---|
+| Public `ExtractRawDxt1Blocks` + 64×64 endpoint-pair field | `Dxt1TileCodecTests` + `Dxt1EndpointFieldTests` (14/14) | PASS |
+| Frozen benchmark path contract | `extract-dxt1-endpoints` reads `dxt1_endpoints.manifest.json` and writes `<stem>.npz` to the frozen dir | PASS |
+| C# NPZ ↔ Python loader interop | synthetic BLP2/DXT1 fixture end-to-end (2/2 written, 2/2 measured) | PASS |
+| WDL17 correlation + controls + fusion | `test_measure_endpoint_signal_synthetic_corpus` (inverted luma, positive contrast, near-zero controls, fusion gain) | PASS |
+| Real-corpus answer (T1 question) | pending operator MPQ extraction + measurement | PENDING |
+
+Proof boundary: source, focused C#/Python tests, and synthetic interop only. No client MPQ read,
+real-corpus correlation, GPU training, viewer, or real-client proof is claimed.

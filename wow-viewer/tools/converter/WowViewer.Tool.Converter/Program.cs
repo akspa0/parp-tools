@@ -145,6 +145,9 @@ string[] tail = args.Skip(1).ToArray();
 	case "extract-minimap-tiles":
 		ExtractMinimapTilesCommand.Run(tail);
 		break;
+	case "extract-dxt1-endpoints":
+		ExtractDxt1EndpointsCommand.Run(tail);
+		break;
 	case "convert-wmo-v17-to-v14":
 		WmoV17ToV14Command.Run(tail);
 		break;

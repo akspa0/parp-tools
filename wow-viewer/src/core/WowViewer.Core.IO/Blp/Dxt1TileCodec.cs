@@ -80,7 +80,7 @@ public static class Dxt1TileCodec
     {
         ArgumentNullException.ThrowIfNull(authoredBlp);
 
-        byte[]? authoredBlocks = TryExtractDxt1Blocks(authoredBlp);
+        byte[]? authoredBlocks = ExtractRawDxt1Blocks(authoredBlp);
         if (authoredBlocks is null)
             return 0f;
 
@@ -334,9 +334,10 @@ public static class Dxt1TileCodec
 
     /// <summary>
     /// Extract the raw DXT1 block data (mip 0) from a BLP2 container. Returns null when the container
-    /// is not a BLP2/DXTC/DXT1 file or the mip data cannot be located.
+    /// is not a BLP2/DXTC/DXT1 file or the mip data cannot be located. Public for Wayfinder T1's
+    /// endpoint-field extraction from authored minimap BLPs.
     /// </summary>
-    private static byte[]? TryExtractDxt1Blocks(byte[] blp)
+    public static byte[]? ExtractRawDxt1Blocks(byte[] blp)
     {
         if (blp.Length < 148)
             return null;

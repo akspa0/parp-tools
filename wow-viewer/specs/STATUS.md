@@ -1,5 +1,7 @@
 # Spec Status Router
 
+**Wayfinder T1 IMPLEMENTED 2026-12-27 — DXT1 endpoint extraction + WDL17 probe ready for operator MPQ run.** Public `ExtractRawDxt1Blocks` + `Dxt1EndpointField`, `converter extract-dxt1-endpoints` (1,241 frozen NPZ paths), `v325_t1_dxt1_probe.py` (8 features, controls, ridge fusion). 14/14 C# Dxt1 tests, 4/4 Python tests, `ruff` clean, synthetic interop 2/2. Real-corpus answer pending operator MPQ commands. [Receipt](325-development-map-terrain-lane/evidence/t1-dxt1-endpoints-implementation-2026-12-27.md)
+
 **Wayfinder T5 LANDED 2026-12-27 — canonical `no-wdl-v1` benchmark frozen.** 4×4 leak-free split anchored on the 266 non-flat `h_mcvt` tiles (19 val blocks, exact 212/54 parity), extended to all 1,890 canonical tiles (1,657/233; 1,241 paired WDL, 266 pseudo-WDL eval, 611 no-WDL targets, 107 blank). Verbatim T2 `pm4_z_anchors.json` + 1,241-path `dxt1_endpoints.manifest.json` (`pending_t1`). 6/6 tests, `ruff` clean, `--check` exit 0. [Receipt](325-development-map-terrain-lane/evidence/t5-canonical-benchmark-2026-12-27.md)
 
 **`pm4-pd4-draft.md` absent-tile recovery section LANDED 2026-12-27.** Documents dangling cross-tile `MSLK` links (Titi step 7: per-tile baking), `MSLK → MSPI → MSPV` portal reconstruction + `WriteGhostTile` precedence, 9 measured recovered-data examples, and the operator's PM4-generation / WoWEdit LOS hypothesis vs Titi's verified `link_floors` step 5 LOS rule. 16/16 links verified. [Doc](docs/wowdev-wiki/pm4-pd4-draft.md)
