@@ -10,15 +10,18 @@ inversion?
 operator-owned MPQ extraction** (AGENTS.md §2 / Wayfinder map: operator owns MPQ harvests). No
 real-corpus correlation claim is made here.
 
-### Operator run 1 (2026-12-27) and fix
+### Operator runs 1–2 (2026-12-27) and final fix
 
-First operator run: `DXT1 endpoints: requested=1241 written=0 skipped=1241`. `extraction.json`
-showed `not_blp2_dxt1` for all 1,241 — every BLP was resolved, but the strict `alphaEncoding == 1`
-check rejected them. 3.3.5 authored minimaps carry alpha (DXT3/DXT5), whose 16-byte blocks are
-8 bytes of alpha followed by 8 bytes of DXT1-compatible colour endpoints + indices. Added
-[`Dxt1TileCodec.ExtractColorEndpointsBlocks`](../../../src/core/WowViewer.Core.IO/Blp/Dxt1TileCodec.cs)
-(alphaEncoding 1/7/8) and encoding-distribution diagnostics in `extraction.json`; the command now
-extracts the colour half of DXT3/DXT5 blocks. Re-run command 1 below (same command, rebuilt binary).
+- Run 1: `requested=1241 written=0 skipped=1241`, `not_blp2_dxt1` for all 1,241 — every BLP was
+  resolved, but the strict `alphaEncoding == 1` check rejected them. Added
+  [`Dxt1TileCodec.ExtractColorEndpointsBlocks`](../../../src/core/WowViewer.Core.IO/Blp/Dxt1TileCodec.cs)
+  for DXT3/DXT5 colour halves plus encoding diagnostics.
+- Run 2: `encodings=BLP2/DXTC/alpha0/256x256/0mip/noalpha=1241`, still `written=0`. The real
+  encoding is `alphaEncoding=0`, `alphaDepth=0` — DXT1 with no alpha. SereniaBLPLib's decoder
+  (`BlpFile.cs:308`) selects DXT1 whenever `alphaDepth <= 1`, regardless of `alphaEncoding`.
+  Final fix: `ExtractRawDxt1Blocks` and `ExtractColorEndpointsBlocks` now follow that exact rule
+  (`alphaDepth <= 1` → 8-byte DXT1 blocks; `alphaDepth > 1` → last 8 bytes of each 16-byte
+  DXT3/DXT5 block). 20/20 C# Dxt1 tests pass, Converter build 0 errors. Re-run command 1 below.
 
 ## Implementation
 
@@ -68,7 +71,7 @@ Step 2 prints the feature/control/fusion/answer summary and writes the full per-
 
 | Command | Exit | Real output |
 |---|---:|---|
-| `dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug --nologo --filter "FullyQualifiedName~Dxt1"` | 0 | `Passed! - Failed: 0, Passed: 18, Skipped: 0, Total: 18` (after DXT3/DXT5 fix) |
+| `dotnet test wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug --nologo --filter "FullyQualifiedName~Dxt1"` | 0 | `Passed! - Failed: 0, Passed: 20, Skipped: 0, Total: 20` (after alphaDepth rule fix) |
 | `dotnet build wow-viewer/tools/converter/WowViewer.Tool.Converter/WowViewer.Tool.Converter.csproj -c Debug --nologo -v q` | 0 | `Build succeeded. 0 Error(s)` |
 | `dotnet build wow-viewer/WowViewer.slnx -c Debug --nologo -v q` | 0 | `149 Warning(s), 0 Error(s)` |
 | `cd wow-viewer/data-harvester && uv run pytest tests/v60/test_v325_dxt1_endpoint_probe.py -q` | 0 | `4 passed in 1.88s` |

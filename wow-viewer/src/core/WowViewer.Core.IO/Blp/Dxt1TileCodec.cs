@@ -339,27 +339,25 @@ public static class Dxt1TileCodec
     /// </summary>
     public static byte[]? ExtractRawDxt1Blocks(byte[] blp)
     {
-        byte[]? blocks = TryReadMip0DxtcBlocks(blp, out byte alphaEncoding);
-        return alphaEncoding == 1 ? blocks : null;
+        byte[]? blocks = TryReadMip0DxtcBlocks(blp, out byte alphaDepth, out _);
+        return alphaDepth <= 1 ? blocks : null;
     }
 
     /// <summary>
-    /// Extract the DXT1-compatible colour half of every mip-0 block from a BLP2/DXTC container
-    /// (alphaEncoding 1 = DXT1, 7 = DXT3, 8 = DXT5). DXT3/DXT5 blocks are 16 bytes: 8 bytes of
-    /// explicit/interpolated alpha followed by 8 bytes of DXT1 endpoints + 2-bit indices. Returns
-    /// null for unsupported encodings or malformed containers.
+    /// Extract the DXT1-compatible colour half of every mip-0 block from a BLP2/DXTC container.
+    /// Matches SereniaBLPLib's decoder rule: alphaDepth <= 1 selects DXT1 (8 bytes/block,
+    /// alphaEncoding 0 or 1); alphaDepth > 1 selects DXT3/DXT5 (16 bytes/block: 8 bytes of
+    /// explicit/interpolated alpha followed by 8 bytes of DXT1 endpoints + 2-bit indices).
+    /// Returns null for unsupported encodings or malformed containers.
     /// </summary>
     public static byte[]? ExtractColorEndpointsBlocks(byte[] blp)
     {
-        byte[]? blocks = TryReadMip0DxtcBlocks(blp, out byte alphaEncoding);
+        byte[]? blocks = TryReadMip0DxtcBlocks(blp, out byte alphaDepth, out _);
         if (blocks is null)
             return null;
 
-        if (alphaEncoding == 1)
+        if (alphaDepth <= 1)
             return blocks;
-
-        if (alphaEncoding != 7 && alphaEncoding != 8)
-            return null;
 
         if (blocks.Length % 16 != 0)
             return null;
@@ -371,8 +369,9 @@ public static class Dxt1TileCodec
         return color;
     }
 
-    private static byte[]? TryReadMip0DxtcBlocks(byte[] blp, out byte alphaEncoding)
+    private static byte[]? TryReadMip0DxtcBlocks(byte[] blp, out byte alphaDepth, out byte alphaEncoding)
     {
+        alphaDepth = 0;
         alphaEncoding = 0;
         if (blp.Length < 148)
             return null;
@@ -387,6 +386,7 @@ public static class Dxt1TileCodec
         if (blp[8] != 2)
             return null;
 
+        alphaDepth = blp[9];
         alphaEncoding = blp[10];
 
         // mip 0 offset at bytes 20..23, size at bytes 84..87
