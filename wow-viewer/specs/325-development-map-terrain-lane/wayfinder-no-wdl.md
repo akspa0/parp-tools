@@ -39,6 +39,10 @@ A validated, operator-approved decision on how to produce usable terrain for the
 
 ## Decision tickets (frontier)
 
+### T0 — FIRST: wire Titi's bit-exact PM4 placement math into M2 matching (`wayfinder:task`, AFK, unblocked, operator priority 2026-12-27)
+
+**Question:** `Pm4TitiPlacementMath.cs` (6/6 tests) implements the 2026-12-27 upstream rules but is not yet wired into `Pm4ModelMatcherCommand`, `Pm4PlacementMath`, or `Pm4MatchSupport`. Wire the float32 placement matrix, M2 corner-0 vs corner-1/2 addition order, `BakeScale`/`BakeScalePlusOne`, and MSCN dual summation + `MIN_CROSS` into the matching path; validate bit-exact against the upstream 48,999/48,999 tilted M2 corners and 22,849/22,889 WMO vertices. **This is first because reading PM4 right is prerequisite to matching objects properly, especially M2s.**
+
 ### T1 — Does the raw DXT1 endpoint field carry WDL signal that decoded RGB loses? (`wayfinder:research`, AFK, unblocked)
 
 **Question:** Extract raw mip-0 DXT1 blocks via `Dxt1TileCodec.ExtractRawDxt1Blocks` for the 1,241 paired `original_development` tiles; build the 64×64 endpoint-pair field (c0, c1 RGB565, endpoint contrast, index entropy) and measure correlation with the 17×17 WDL lattice against the grayscale luma17 baseline (|r| = 0.3866). Does endpoint contrast improve |r| or resolve the sign inversion?
