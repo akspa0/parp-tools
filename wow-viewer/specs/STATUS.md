@@ -1,5 +1,7 @@
 # Spec Status Router
 
+**Wayfinder T5 LANDED 2026-12-27 — canonical `no-wdl-v1` benchmark frozen.** 4×4 leak-free split anchored on the 266 non-flat `h_mcvt` tiles (19 val blocks, exact 212/54 parity), extended to all 1,890 canonical tiles (1,657/233; 1,241 paired WDL, 260 pseudo-WDL eval, 611 no-WDL targets, 107 blank). Verbatim T2 `pm4_z_anchors.json` + 1,241-path `dxt1_endpoints.manifest.json` (`pending_t1`). 5/5 tests, `ruff` clean, `--check` exit 0. [Receipt](325-development-map-terrain-lane/evidence/t5-canonical-benchmark-2026-12-27.md)
+
 **`pm4-pd4-draft.md` absent-tile recovery section LANDED 2026-12-27.** Documents dangling cross-tile `MSLK` links (Titi step 7: per-tile baking), `MSLK → MSPI → MSPV` portal reconstruction + `WriteGhostTile` precedence, 9 measured recovered-data examples, and the operator's PM4-generation / WoWEdit LOS hypothesis vs Titi's verified `link_floors` step 5 LOS rule. 16/16 links verified. [Doc](docs/wowdev-wiki/pm4-pd4-draft.md)
 
 **Viewer PM4 cleanup Slice 1 LANDED 2026-12-27.** Authoritative Titi aliases on core MSUR models (`SurfaceClass`, `MslkIndexCount`, `MslkFirstIndex`, `PlacementZ`, class helpers); legacy keys intact. Stale "Unk"/unproven viewer labels replaced with Titi's class/MSLK semantics; 4 stale test expectations updated (3 pre-existing failures resolved). Build 0 errors; alias tests 2/2, `Pm4IdentityAndLeafTreeTests` 5/5. [Receipt](279-decode-pm4-format/evidence/viewer-pm4-alias-cleanup-slice1-2026-12-27.md)

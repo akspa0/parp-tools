@@ -62,13 +62,15 @@ A validated, operator-approved decision on how to produce usable terrain for the
 **Question:** The lineage ledger matched development minimaps to 3.0.1 Northrend tiles at similarity ≥ 0.85, but the transferred WDL was uncorrelated (r = −0.0079). Read the *matched donors' real ADT heights* from the 3.0.1 MPQs via `MpqArchiveCatalog` and measure their correlation with real `h_wdl_257` on the paired tiles. Is the match visually valid but the WDL transfer buggy, or is the match itself wrong?
 **Blocks:** T4.
 
-### T4 — Which route resolves the 590 no-WDL tiles, and at what acceptance gate? (`wayfinder:grilling`, HITL, blocked by T1, T2, T3, T5)
+### T4 — Which route resolves the 590 no-WDL tiles, and at what acceptance gate? (`wayfinder:grilling`, HITL, blocked by T1, T3)
 
 **Question:** With T1–T3 and the shared benchmark T5 in hand, choose the primary route (minimap→WDL17 prior with 3×3 context / DXT1 endpoints / PM4 Z anchors / donor trestle library / mixture), define the held-out gate (WDL17 r, MAE, spike count), and record the decision as a dated amendment + ADR.
-
-### T5 — Build a canonical paired benchmark for all no-WDL candidates (`wayfinder:task`, AFK, unblocked)
+### T5 — Build a canonical paired benchmark for all no-WDL candidates (`wayfinder:task`, **LANDED 2026-12-27**)
 
 **Question:** Freeze a 4×4 spatial-block train/val split over the 1,241 real paired tiles plus a pseudo-WDL evaluation set derived from the 266 real `h_mcvt` tiles, with a manifest of PM4 Z anchors and DXT1 endpoint files, so T1–T4 compare on identical data.
+
+**Resolution:** [Receipt](evidence/t5-canonical-benchmark-2026-12-27.md). Frozen `no-wdl-v1` at `output/minimap-lab/benchmarks/no-wdl-v1/`: 1,890 canonical tiles, 19 val blocks (1,657 train / 233 val), exact 212/54 parity on the 266 non-flat `h_mcvt` split anchor, 1,241 paired WDL, 260 pseudo-WDL eval, 611 no-WDL targets (48 tier-1 / 563 tier-2), 107 blank minimaps. Includes verbatim T2 `pm4_z_anchors.json` and a 1,241-path `dxt1_endpoints.manifest.json` (`pending_t1`). 5/5 focused tests, `ruff` clean, `--check` exit 0. T1 must write its endpoint fields to the frozen paths; T4 is now unblocked by T5.
+
 **Blocks:** T4.
 
 ### T6 — Suppress spikes in the landed trestle residual model (`wayfinder:task`, AFK, unblocked)
