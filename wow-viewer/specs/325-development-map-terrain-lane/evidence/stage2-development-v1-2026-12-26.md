@@ -39,40 +39,11 @@ Controls: shuffled `−0.0044`, wrong-tile `+0.0101`. High-pass `stage2_vs_shade
 - **Operator note (2026-12-26):** different parts of a minimap were rendered at different times under different lights — zone lights from DBCs or LIT lights — so there is no single global sun/lighting law across a map. Northrend 3.0.1 minimaps visibly show leftover test lights in the void around the continent (3.0.1 is the alpha/beta of 3.0.2). This spatially varying, time-varying bake patchwork is a hard ceiling on any single-forward-model inversion and explains why a learned per-tile decomposer beats the fitted global law (0.6284 vs 0.4070) yet still cannot reach 0.89 synthetic recovery.
 - Next bounded lever (operator-owned MPQ read + GPU): regenerate `a_albedo.png` / `s_shade.npy` through the C# `FactorExportWriter` with the real client BLP textures, then fine-tune again from `stage2-development-v1/best.pt`. Alternatively accept `0.6284` mean / `0.7259` median as the practical ceiling and use the predicted shade as a soft guide rather than a hard 0.7 gate.
 
-## Next bounded lever — true BLP-composite albedo (operator-owned MPQ read + GPU)
+## Operator correction (2026-12-27) — RETRACTED BLP factor-export path
 
-Bounded 2-tile probe confirmed `MinimapLab export-factors` on the 3.3.5a client root discovers `development` (2364 tiles, 2108 minimaps) and writes true BLP-composite `a_albedo.png` + `s_shade.npy` at ~0.8 tiles/s. On `00_00` / `01_00`, true `a_albedo.png` differs from our derived proxy by MAE **61.70 / 50.73** (0–255) and true `s_shade.npy` by **0.3653 / 0.3776** — the proxy was a major confound.
+The previously recorded `export-factors --client-root <3.3.5> --map development` probe and commands are **VOID and retracted**. 3.3.5 does not contain a real `development` map; `ViewerClientSession` resolved the **6,065 loose files** under `<client>\World\Maps\development` (a derived overlay, not the authentic corpus), so the 2-tile probe and the MAE numbers derived from it were computed on the wrong tree. The probe output `wow-viewer/output/tmp/v325-factor-probe` was deleted.
 
-PowerShell 7 from `I:\parp\parp-tools` (client root is runtime config, never hardcoded in source):
-
-```powershell
-$client = 'H:\CLIENTS\WoW335\3.X_Retail_Windows_enUS_3.3.5.12340\World of Warcraft'
-$root   = 'I:\parp\parp-tools\wow-viewer'
-$tiles  = (Get-ChildItem -LiteralPath "$root\output\minimap-lab\factors-development\development" -Directory |
-           Sort-Object Name | ForEach-Object { $_.Name }) -join ','
-
-# 1. True BLP-composite factor export for the 292 paired tiles (~6 min, operator-owned MPQ read)
-dotnet run --project "$root\tools\minimap-lab\WowViewer.Tool.MinimapLab\WowViewer.Tool.MinimapLab.csproj" -c Debug -- `
-  export-factors --client-root $client --map development `
-  --tiles $tiles --out "$root\output\minimap-lab\factors-development-blp"
-
-# 2. Fine-tune from the current best checkpoint (operator-owned GPU job)
-cd "$root\data-harvester"
-uv run python scripts/minimap_lab_train.py `
-  --data-root ..\output\minimap-lab\factors-development-blp `
-  --input-mode real --sun-mode real_matched `
-  --init-from ..\output\minimap-lab\runs\stage2-development-v1\best.pt `
-  --out ..\output\minimap-lab\runs\stage2-development-v2 `
-  --epochs 60 --val-fraction 0.2 --device cuda
-
-# 3. Independent held-out shade + end-to-end height checks
-uv run python -u scripts/v325_stage2_ceiling.py `
-  --checkpoint ..\output\minimap-lab\runs\stage2-development-v2\best.pt `
-  --out-json ..\output\tmp\v325-stage2-development-v2.json
-uv run python -u scripts/v325_end_to_end_height.py `
-  --checkpoint ..\output\minimap-lab\runs\stage2-development-v2\best.pt `
-  --out-json ..\output\tmp\v325-end-to-end-development-v2.json
-```
+Binding rule (root `AGENTS.md` §5): the authentic development corpus is **`wow-viewer/test_data/original_development/World/Maps/development`** (466 root ADTs, 333 `_tex0.adt`, 426 `_obj0.adt`) with minimaps at `.../World/Textures/Minimap`. Any future factor export MUST read those loose ADTs and resolve BLP textures from client MPQs via `MpqArchiveCatalog` — never loose `development` files inside a client root. No corrected command is issued until that path is implemented and verified against `original_development`.
 
 ## Criterion → evidence
 
