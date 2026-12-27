@@ -17,7 +17,9 @@ Fix for the operator correction that `export-factors --client-root <3.3.5> --map
 | `dotnet test wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/WowViewer.Tool.MinimapLab.Tests.csproj -c Debug` | 0 | `Passed! - Failed: 0, Passed: 200, Skipped: 0, Total: 200` |
 | Bounded 2-tile authoritative probe (`--map-dir .../original_development/World/Maps/development --minimap-dir .../original_development/World/Textures/Minimap --tiles 16_33,17_30`) | 0 | `Authoritative export: map=development mapsDir=...original_development... minimapsDir=...original_development... tiles=2 (MPQ textures only)` / `Done: authoritative exported 2 tile(s), unreadable_skipped=0, curated_out=0, cached ground BLPs=5.` |
 
-True BLP-composite `a_albedo.png` from the authoritative path differs from the derived `i_real / s_shade` proxy by MAE **158.66** (`16_33`) and **51.74** (`17_30`) on 0–255; `s_shade.npy` differs by **0.3023 / 0.3918**. The proxy used for `stage2-development-v1` was a major confound.
+Full 292-tile authoritative export completed: `authoritative exported 292 tile(s), unreadable_skipped=0, curated_out=0, cached ground BLPs=90`. `discover_tiles(..., 'real')` finds 292/292; true BLP-composite `a_albedo.png` differs from the derived `i_real / s_shade` proxy by **MAE 81.03 mean / 63.80 median** (0–255) across all 292 tiles (`16_33`: 158.66, `17_30`: 51.74); `s_shade.npy` differs by 0.3023 / 0.3918 on those two tiles. The proxy used for `stage2-development-v1` was a major confound.
+
+Curation note: C# `TileCurationEvaluator`'s default `max_untextured_chunk_fraction = 0.25` rejects 238 real `original_development` tiles as `whiteplate` (e.g. `16_33` has 90 textured chunks and `albedo_white_fraction = 0`), so the trainer must use `--no-curate` to keep all 292 tiles.
 
 ## Corrected operator commands (PowerShell 7, from `I:\parp\parp-tools`)
 
@@ -35,10 +37,12 @@ dotnet run --project "$root\tools\minimap-lab\WowViewer.Tool.MinimapLab\WowViewe
   --tiles $tiles --out "$root\output\minimap-lab\factors-development-blp"
 
 # 2. Fine-tune from the current best checkpoint (operator-owned GPU job)
+#    --no-curate: C# TileCurationEvaluator's 0.25 untextured-chunk threshold rejects 238 real
+#    original_development tiles as "whiteplate" (e.g. 16_33 has 90 textured chunks, albedo_white_fraction=0).
 cd "$root\data-harvester"
 uv run python scripts/minimap_lab_train.py `
   --data-root ..\output\minimap-lab\factors-development-blp `
-  --input-mode real --sun-mode real_matched `
+  --input-mode real --sun-mode real_matched --no-curate `
   --init-from ..\output\minimap-lab\runs\stage2-development-v1\best.pt `
   --out ..\output\minimap-lab\runs\stage2-development-v2 `
   --epochs 60 --val-fraction 0.2 --device cuda
