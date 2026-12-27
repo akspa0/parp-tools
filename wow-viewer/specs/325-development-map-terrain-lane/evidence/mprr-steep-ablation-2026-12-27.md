@@ -117,3 +117,33 @@ Verified (exit 0): `10 passed` focused tests; `ruff` clean; the exact CUDA repro
 `classifier train=1.5734`, `refiner train=60.9537 val=27.1262` — finite, no NaN
 ([`output/tmp/mprr-steep-nan-fixed-2026-12-27.json`](../../../output/tmp/mprr-steep-nan-fixed-2026-12-27.json)).
 Re-run the exact 60-epoch CUDA command above; the gate criteria are unchanged.
+
+## First full 60-epoch CUDA gate result + IoU threshold calibration (2026-12-27)
+
+Operator run (`output/tmp/mprr-steep-ablation-gate-2026-12-27.json`): `gate_passed: false`,
+`gate_failures: ["classifier_iou_mean", "classifier_controls", "refiner_roughness"]`.
+
+| Criterion | Measured | Threshold | Result |
+|---|---:|---:|---|
+| Classifier AUC mean | **0.7796** (median 0.7977) | ≥ 0.60 | PASS |
+| Classifier AUC lift over controls | **+0.2566** (controls 0.4923 / 0.5231) | ≥ +0.08 | PASS |
+| Classifier IoU mean | 0.0000 | ≥ 0.12 | FAIL (metric bug) |
+| Refiner MAE mean | **4.1200 yd** (median 3.5424) | < 4.1395 yd | PASS (−0.0195 yd) |
+| Refiner r mean | 0.9386 (median 0.9709) | — | — |
+| Refiner roughness ratio mean | **1.8834** | ≤ 1.2 | **FAIL (real)** |
+| Model-added spike tiles | 0 | 0 | PASS |
+| WDL anchor MAE | 0.0 | 0.0 | PASS |
+
+**IoU calibration fix:** `_iou` hardcoded `pred >= 0.5`; with `pos_weight ≈ 7.26` and a ~14.2%
+positive rate, all predicted probabilities sat below 0.5 after epoch 1, so the hard mask was empty
+and IoU was 0.0000 despite AUC 0.7796. Added `calibrate_iou_threshold`: one deterministic
+prior-matching threshold on the held-out val predictions (predicted positive fraction = true steep
+fraction), applied identically to shuffled/wrong-tile controls; `iou_threshold` and
+`predicted_positive_fraction` are now recorded in metrics. Gate thresholds are unchanged. Regression
+test `test_iou_threshold_calibration_recovers_sub_half_probabilities` added; 11/11 focused tests and
+`ruff` pass.
+
+**Residual failure:** `refiner_roughness = 1.8834 > 1.2` is a real failure, not a metric artifact.
+No post-hoc change to `suppress_spikes(6.0, 0.6)` was made. Re-run the exact 60-epoch CUDA command
+above; if roughness still exceeds 1.2, the gate fails closed and the landed 6-channel T6 baseline
+remains authoritative.

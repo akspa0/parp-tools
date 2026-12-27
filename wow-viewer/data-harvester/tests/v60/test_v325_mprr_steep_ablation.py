@@ -23,6 +23,7 @@ from harvester.v60.mprr_steep_prior import (  # noqa: E402
     GRID,
     HEIGHT_GRID,
     SteepPriorNet,
+    _iou,
     build_features_7ch,
     canonical_tile_ok,
     evaluate_ablation_gate,
@@ -239,3 +240,19 @@ def test_steep_loss_is_finite_under_bf16_autocast() -> None:
     assert torch.isfinite(loss), f"steep_loss produced {loss.item()} under bf16 autocast"
     loss.backward()
     assert pred.grad is not None and torch.isfinite(pred.grad).all()
+
+
+def test_iou_threshold_calibration_recovers_sub_half_probabilities() -> None:
+    """Regression: pos_weight can push all probabilities below 0.5, making fixed-threshold IoU 0."""
+    samples, probs = _distinct_classifier_fixture()
+    scaled = {stem: (p * 0.35 + 0.05).astype(np.float32) for stem, p in probs.items()}
+    assert max(float(p.max()) for p in scaled.values()) < 0.5
+    assert _iou(next(iter(scaled.values())), samples[0]["steep"]) == 0.0
+
+    gate = evaluate_classifier(scaled, samples)
+    assert gate.metrics["iou_threshold"] < 0.5
+    assert gate.metrics["iou_mean"] > 0.9
+    assert gate.metrics["auc_mean"] > 0.99
+    assert gate.controls["shuffled_iou"] < 0.2
+    assert gate.controls["wrong_tile_iou"] < 0.2
+    assert gate.passed

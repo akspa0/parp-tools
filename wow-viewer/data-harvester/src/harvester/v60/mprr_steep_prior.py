@@ -373,28 +373,48 @@ def _derangement(rng: np.random.Generator, n: int) -> np.ndarray:
     return (identity + 1) % n
 
 
+def calibrate_iou_threshold(
+    probs: dict[str, np.ndarray],
+    samples: list[dict[str, Any]],
+) -> float:
+    """One held-out threshold matching predicted positive fraction to the true steep fraction.
+
+    With pos_weight ~7 and a ~12-14% positive rate, sigmoid probabilities can sit entirely below
+    0.5 even when ranking (AUC) is strong; a fixed 0.5 cut then yields an empty mask and IoU 0.
+    Prior-matching on the held-out set is deterministic, uses no per-tile tuning, and is applied
+    identically to the shuffled/wrong-tile controls.
+    """
+    all_p = np.concatenate([np.asarray(probs[s["stem"]], dtype=np.float32).ravel() for s in samples])
+    all_t = np.concatenate([(np.asarray(s["steep"], dtype=np.float32).ravel() >= 0.5) for s in samples])
+    q = float(np.mean(all_t))
+    if q <= 0.0 or q >= 1.0 or all_p.size == 0:
+        return 0.5
+    return float(np.clip(np.quantile(all_p, 1.0 - q), 0.0, 1.0))
+
+
 def evaluate_classifier(
     probs: dict[str, np.ndarray],
     samples: list[dict[str, Any]],
     *,
     seed: int = SPLIT_SEED,
 ) -> ClassifierGate:
-    """Evaluate held-out IoU/AUC plus shuffled and wrong-tile controls."""
+    """Evaluate held-out IoU/AUC plus shuffled and wrong-tile controls at one calibrated threshold."""
     if not samples:
         raise ValueError("cannot evaluate classifier on empty sample set")
     stems = [s["stem"] for s in samples]
     if any(stem not in probs for stem in stems):
         raise ValueError("missing steep predictions for classifier gate samples")
-    ious = [_iou(probs[s["stem"]], s["steep"]) for s in samples]
+    threshold = calibrate_iou_threshold(probs, samples)
+    ious = [_iou(probs[s["stem"]], s["steep"], threshold=threshold) for s in samples]
     aucs = [_auc(probs[s["stem"]], s["steep"]) for s in samples]
 
     rng = np.random.default_rng(seed)
     shuffled_order = _derangement(rng, len(stems))
     shift = max(1, len(stems) // 2)
     wrong_order = [(i + shift) % len(stems) for i in range(len(stems))]
-    shuffled_ious = [_iou(probs[stems[j]], samples[i]["steep"]) for i, j in enumerate(shuffled_order)]
+    shuffled_ious = [_iou(probs[stems[j]], samples[i]["steep"], threshold=threshold) for i, j in enumerate(shuffled_order)]
     shuffled_aucs = [_auc(probs[stems[j]], samples[i]["steep"]) for i, j in enumerate(shuffled_order)]
-    wrong_ious = [_iou(probs[stems[j]], samples[i]["steep"]) for i, j in enumerate(wrong_order)]
+    wrong_ious = [_iou(probs[stems[j]], samples[i]["steep"], threshold=threshold) for i, j in enumerate(wrong_order)]
     wrong_aucs = [_auc(probs[stems[j]], samples[i]["steep"]) for i, j in enumerate(wrong_order)]
 
     controls = {
@@ -416,6 +436,10 @@ def evaluate_classifier(
         "iou_lift_over_controls": iou_lift,
         "auc_lift_over_controls": auc_lift,
         "steep_fraction_mean": float(np.mean([s["steep"].mean() for s in samples])),
+        "iou_threshold": threshold,
+        "predicted_positive_fraction": float(
+            np.mean([np.mean(np.asarray(probs[s["stem"]], dtype=np.float32) >= threshold) for s in samples])
+        ),
     }
     checks = {
         "iou_mean": (metrics["iou_mean"] >= GATE_CLASSIFIER_IOU_MIN, f">= {GATE_CLASSIFIER_IOU_MIN}"),
