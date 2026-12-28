@@ -220,6 +220,73 @@ public sealed class MacroMinimapMatcherTests
     }
 
     [Fact]
+    public void FindCandidates_RecoversSyntheticShiftedAndMirroredPatch()
+    {
+        // Aperiodic texture with a unique dark landmark; development samples Pattern(x, y).
+        static byte Pattern(int x, int y)
+        {
+            int v = 128 + (int)(55 * MathF.Sin(x * 0.012f) * MathF.Cos(y * 0.010f))
+                + (((x / 64) + (y / 64)) % 2 == 0 ? 22 : -22);
+            if (x is >= 96 and < 160 && y is >= 128 and < 192)
+                v -= 65;
+            return (byte)Math.Clamp(v, 0, 255);
+        }
+
+        MacroMosaic dev = MacroMinimapMatcher.BuildMosaicFromReader((tx, ty) =>
+        {
+            if (tx is < 8 or > 27 || ty is < 8 or > 27)
+                return null;
+            return MakeTilePng((lx, ly) =>
+            {
+                byte c = Pattern((tx * 8) + lx, (ty * 8) + ly);
+                return (c, c, c);
+            }, 8);
+        });
+
+        // Each case builds a donor containing a reflected copy of the development landmark;
+        // donor window (176, 168), W=4 tiles, maps to dev patch (124, 136) => offset (6.5, 4.0).
+        (MirrorMode Mirror, Func<int, int, (int X, int Y)> DonorToDev, double OffsetX, double OffsetY)[] cases =
+        [
+            (MirrorMode.FlipX, (x, y) => (331 - x, y - 32), 6.5, 4.0),
+            (MirrorMode.FlipY, (x, y) => (x - 52, 335 - y), 6.5, 4.0),
+            (MirrorMode.Rotate180, (x, y) => (331 - x, 335 - y), 6.5, 4.0),
+        ];
+
+        foreach ((MirrorMode mirror, Func<int, int, (int X, int Y)> donorToDev, double offsetX, double offsetY) in cases)
+        {
+            MacroMosaic donor = MacroMinimapMatcher.BuildMosaicFromReader((tx, ty) =>
+            {
+                if (tx is < 12 or > 29 || ty is < 12 or > 29)
+                    return null;
+                return MakeTilePng((lx, ly) =>
+                {
+                    (int sx, int sy) = donorToDev((tx * 8) + lx, (ty * 8) + ly);
+                    byte c = Pattern(sx, sy);
+                    return (c, c, c);
+                }, 8);
+            });
+
+            MacroMatchOptions mirrored = new(MinR: 0.90f, WindowTiles: [4], MaxRegions: 4,
+                MirrorModes: [mirror]);
+            IReadOnlyList<MacroMatchCandidate> candidates =
+                MacroMinimapMatcher.FindCandidates(dev, donor, "SyntheticDonor", "301", "synthetic-301", mirrored);
+
+            Assert.NotEmpty(candidates);
+            // The synthetic field is periodic, so several donor windows align exactly; at least
+            // one candidate must recover the shifted+reflected patch at the expected offset.
+            bool recovered = candidates.Any(c => c.Mirror == mirror &&
+                Math.Abs(c.OffsetXTiles - offsetX) < 0.01 &&
+                Math.Abs(c.OffsetYTiles - offsetY) < 0.01 &&
+                c.Correlation > 0.95f);
+            Assert.True(recovered,
+                $"Expected near-perfect {mirror} match at offset ({offsetX},{offsetY}). Top: " +
+                string.Join(" | ", candidates.Take(8).Select(c =>
+                    $"r={c.Correlation:F3} off=({c.OffsetXTiles},{c.OffsetYTiles}) donor=({c.DonorPixelX},{c.DonorPixelY})")));
+            Assert.All(candidates, c => Assert.Equal(mirror, c.Mirror));
+        }
+    }
+
+    [Fact]
     public void SelectNonOverlappingRegions_KeepsHighestCorrelationAndRejectsOverlaps()
     {
         MacroMatchCandidate a = new("Northrend", "301", "minimaps-all-301", 8, 0.72f, 2.5, 3.0, 80, 96, 100, 120, 500);
@@ -313,6 +380,16 @@ public sealed class MacroMinimapMatcherTests
     }
 
     [Fact]
+    public void ParseMirrorModes_DefaultsToAllFourAndAcceptsExplicitList()
+    {
+        Assert.Equal([MirrorMode.None, MirrorMode.FlipX, MirrorMode.FlipY, MirrorMode.Rotate180],
+            MacroRestoreCommand.ParseMirrorModes(null));
+        Assert.Equal([MirrorMode.FlipX, MirrorMode.Rotate180],
+            MacroRestoreCommand.ParseMirrorModes("flipx,rot180"));
+        Assert.Throws<ArgumentException>(() => MacroRestoreCommand.ParseMirrorModes("flipz"));
+    }
+
+    [Fact]
     public void WriteManifestAndOverlay_EmitsExpectedFieldsAndPng()
     {
         string dir = Path.Combine(Path.GetTempPath(), "macro-restore-manifest-" + Guid.NewGuid().ToString("N"));
@@ -321,7 +398,7 @@ public sealed class MacroMinimapMatcherTests
             Directory.CreateDirectory(dir);
             MacroRegion region = new(
                 "Northrend", "301", "minimaps-all-301", 12, 0.540123f, 2.375, 16.0,
-                19, 128, 38, 256, 2, 13, 16, 27, 4, 15, 32, 43, 2682);
+                19, 128, 38, 256, 2, 13, 16, 27, 4, 15, 32, 43, 2682, MirrorMode.FlipX);
             MacroMatchOptions options = new(0.50f, [4, 6, 8, 12], 24);
             string manifestPath = Path.Combine(dir, "macro-matches.json");
             string overlayPath = Path.Combine(dir, "macro-matches-overlay.png");
@@ -337,9 +414,12 @@ public sealed class MacroMinimapMatcherTests
             Assert.Equal(1, root.GetProperty("region_count").GetInt32());
             Assert.Equal(0.5f, root.GetProperty("min_r").GetSingle());
             Assert.Equal(4, root.GetProperty("window_tiles").GetArrayLength());
+            Assert.Equal(["none", "flipx", "flipy", "rot180"],
+                root.GetProperty("mirror_modes").EnumerateArray().Select(e => e.GetString()!).ToArray());
             JsonElement row = root.GetProperty("regions")[0];
             Assert.Equal("Northrend", row.GetProperty("donor_map").GetString());
             Assert.Equal("301", row.GetProperty("donor_era").GetString());
+            Assert.Equal("flipx", row.GetProperty("mirror_mode").GetString());
             Assert.Equal(12, row.GetProperty("window_tiles").GetInt32());
             Assert.Equal(2.375, row.GetProperty("offset_tiles")[0].GetDouble(), 3);
             Assert.Equal(16.0, row.GetProperty("offset_tiles")[1].GetDouble(), 3);
@@ -412,6 +492,120 @@ public sealed class MacroMinimapMatcherTests
         finally
         {
             Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void WritePairSheetPng_LabelsAndReflectsMirroredDonorPatch()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "macro-restore-pairs-mirror-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string devDir = Path.Combine(dir, "dev");
+            string donorRoot = Path.Combine(dir, "donor-301");
+            string donorDir = Path.Combine(donorRoot, "Northrend");
+            Directory.CreateDirectory(devDir);
+            Directory.CreateDirectory(donorDir);
+
+            byte[] blue = MakeTilePng((_, _) => (40, 40, 210), 256);
+            byte[] split = MakeTilePng((x, _) => x < 128 ? ((byte)210, (byte)40, (byte)40) : ((byte)40, (byte)210, (byte)40), 256);
+            File.WriteAllBytes(Path.Combine(devDir, "development_0_0.png"), blue);
+            File.WriteAllBytes(Path.Combine(donorDir, "Northrend_0_0.png"), split);
+
+            MacroRegion region = new("Northrend", "301", donorRoot, 1, 0.77f, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 256, MirrorMode.FlipX);
+            string pairsPath = Path.Combine(dir, "macro-match-pairs.png");
+            MacroRestoreCommand.WritePairSheetPng(pairsPath, devDir, [donorRoot], [region]);
+
+            using Image<Rgba32> sheet = Image.Load<Rgba32>(pairsPath);
+            int donorX = 360 + 256 + 8;
+            Rgba32 left = sheet[donorX + 64, 28 + 128];
+            Rgba32 right = sheet[donorX + 192, 28 + 128];
+            Assert.True(left.G > 180 && left.R < 80, $"Expected FlipX to move green to the left, got {left}.");
+            Assert.True(right.R > 180 && right.G < 80, $"Expected FlipX to move red to the right, got {right}.");
+            bool hasMirrorLabel = false;
+            for (int y = 28 + 128; y < 28 + 144 && !hasMirrorLabel; y++)
+            {
+                for (int x = 8; x < 350; x++)
+                {
+                    Rgba32 p = sheet[x, y];
+                    if (p.R > 200 && p.G > 180 && p.B < 140)
+                    {
+                        hasMirrorLabel = true;
+                        break;
+                    }
+                }
+            }
+            Assert.True(hasMirrorLabel, "Expected MIRROR=FLIPX label in the pair sheet.");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MirrorHelpers_ReflectTileCoordinatesAndRgbPixels()
+    {
+        MacroRegion region = new("Northrend", "301", "minimaps-all-301", 4, 0.8f, 0, 0,
+            80, 80, 160, 160, 10, 13, 10, 13, 20, 23, 20, 23, 256, MirrorMode.FlipX);
+        MacroRestoreCommand.TransformDonorTileCoordinate(region, 10, 11, out int x, out int y);
+        Assert.Equal(23, x);
+        Assert.Equal(21, y);
+
+        // 2x2 RGB tile: TL=red, TR=green, BL=blue, BR=white.
+        byte[] rgb =
+        [
+            210, 40, 40, 40, 210, 40,
+            40, 40, 210, 220, 220, 220,
+        ];
+        Assert.Equal([40, 210, 40, 210, 40, 40, 220, 220, 220, 40, 40, 210],
+            MacroRestoreCommand.ApplyMirrorToRgb(rgb, 2, 2, MirrorMode.FlipX));
+        Assert.Equal([40, 40, 210, 220, 220, 220, 210, 40, 40, 40, 210, 40],
+            MacroRestoreCommand.ApplyMirrorToRgb(rgb, 2, 2, MirrorMode.FlipY));
+        Assert.Equal([220, 220, 220, 40, 40, 210, 40, 210, 40, 210, 40, 40],
+            MacroRestoreCommand.ApplyMirrorToRgb(rgb, 2, 2, MirrorMode.Rotate180));
+    }
+
+    [Fact]
+    public void ApplyCongealedRegions_MirroredRegionWritesReflectedMinimapAndSkipsDonorAdt()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "macro-restore-apply-mirror-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string devMinimaps = Path.Combine(root, "World", "Textures", "Minimap");
+            string devMaps = Path.Combine(root, "World", "Maps", "development");
+            string donorRoot = Path.Combine(root, "donor-301");
+            string donorDir = Path.Combine(donorRoot, "Northrend");
+            string outDir = Path.Combine(root, "out");
+            Directory.CreateDirectory(devMinimaps);
+            Directory.CreateDirectory(devMaps);
+            Directory.CreateDirectory(donorDir);
+
+            // Window 2 tiles wide starting at donor tile (20,18); dev (12,12) is local (0,0)
+            // so FlipX maps it to donor tile (21,18).
+            byte[] split = MakeTilePng((x, _) => x < 128 ? ((byte)210, (byte)40, (byte)40) : ((byte)40, (byte)210, (byte)40), 256);
+            File.WriteAllBytes(Path.Combine(donorDir, "Northrend_21_18.png"), split);
+            File.WriteAllBytes(Path.Combine(donorDir, "Northrend_21_18.adt"),
+                LkAdtWriter.Build(new LkAdtData { MapName = "Northrend", TileX = 21, TileY = 18, Chunks = [] }));
+
+            MacroRegion region = new("Northrend", "301", donorRoot, 2, 0.8f, 8, 0,
+                96, 96, 160, 144, 12, 13, 12, 13, 20, 21, 18, 19, 256, MirrorMode.FlipX);
+            MacroRestoreCommand.ApplyResult result = MacroRestoreCommand.ApplyCongealedRegions(
+                devMinimaps, [donorRoot], [donorRoot], outDir, [region]);
+
+            Assert.Equal(0, result.DonorTilesWritten);
+            Assert.Equal(4, result.SkippedMirroredDonorAdts);
+            Assert.False(File.Exists(Path.Combine(outDir, "World", "Maps", "development", "development_12_12.adt")));
+            string outPng = Path.Combine(outDir, "World", "Textures", "Minimap", "development_12_12.png");
+            Assert.True(File.Exists(outPng));
+            using Image<Rgba32> image = Image.Load<Rgba32>(outPng);
+            Assert.True(image[64, 128].G > 180 && image[64, 128].R < 80);
+            Assert.True(image[192, 128].R > 180 && image[192, 128].G < 80);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
         }
     }
 

@@ -40,6 +40,7 @@ public static partial class MacroRestoreCommand
         string? minRText = GetOption(args, "--min-r");
         string? windowTilesText = GetOption(args, "--window-tiles");
         string? maxRegionsText = GetOption(args, "--max-regions");
+        string? mirrorModesText = GetOption(args, "--mirror-modes");
         (IReadOnlyList<string> donorAdtRoots, IReadOnlyList<string> clientRoots) = ParseAdtSourceOptions(args);
         bool apply = HasFlag(args, "--apply");
 
@@ -75,6 +76,8 @@ public static partial class MacroRestoreCommand
             (!int.TryParse(maxRegionsText, NumberStyles.Integer, CultureInfo.InvariantCulture, out maxRegions) || maxRegions <= 0))
             throw new ArgumentException($"Invalid --max-regions '{maxRegionsText}'. Expected a positive integer.");
 
+        IReadOnlyList<MirrorMode> mirrorModes = ParseMirrorModes(mirrorModesText);
+
         foreach (string root in donorRoots)
             EnsureCanonicalDonorRoot(root);
 
@@ -83,7 +86,7 @@ public static partial class MacroRestoreCommand
         if (!Directory.Exists(fullDevMinimaps))
             throw new DirectoryNotFoundException($"Development minimap directory does not exist: '{fullDevMinimaps}'.");
 
-        MacroMatchOptions options = new(minR, windowTiles, maxRegions);
+        MacroMatchOptions options = new(minR, windowTiles, maxRegions, MirrorModes: mirrorModes);
         IReadOnlyList<MacroRegion> allRegions = MacroMinimapMatcher.MatchAll(fullDevMinimaps, donorRoots, options, Console.Out);
         IReadOnlyList<MacroRegion> regions = FilterSelectedRegions(allRegions, GetOptions(args, "--only-region"));
 
@@ -120,9 +123,40 @@ public static partial class MacroRestoreCommand
         Console.WriteLine(
             $"Applied congealed output: realAdtsCopied={result.RealAdtsCopied}, " +
             $"donorTilesWritten={result.DonorTilesWritten}, mccvPaintedTiles={result.MccvPaintedTiles}, " +
-            $"skippedRealTiles={result.SkippedRealTiles}, skippedMissingDonorAdts={result.SkippedMissingDonorAdts}");
+            $"skippedRealTiles={result.SkippedRealTiles}, skippedMissingDonorAdts={result.SkippedMissingDonorAdts}, " +
+            $"skippedMirroredDonorAdts={result.SkippedMirroredDonorAdts}");
         return 0;
     }
+
+    /// <summary>
+    /// Parses the comma-separated <c>--mirror-modes</c> option (default: all four transforms).
+    /// </summary>
+    internal static IReadOnlyList<MirrorMode> ParseMirrorModes(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return [MirrorMode.None, MirrorMode.FlipX, MirrorMode.FlipY, MirrorMode.Rotate180];
+
+        List<MirrorMode> modes = [];
+        foreach (string token in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            MirrorMode mode = token.ToLowerInvariant() switch
+            {
+                "none" => MirrorMode.None,
+                "flipx" => MirrorMode.FlipX,
+                "flipy" => MirrorMode.FlipY,
+                "rot180" or "rotate180" => MirrorMode.Rotate180,
+                _ => throw new ArgumentException(
+                    $"Invalid --mirror-modes entry '{token}'. Expected none,flipx,flipy,rot180."),
+            };
+            if (!modes.Contains(mode))
+                modes.Add(mode);
+        }
+        if (modes.Count == 0)
+            throw new ArgumentException("--mirror-modes contains no valid modes.");
+        return modes;
+    }
+
+    internal static string FormatMirrorMode(MirrorMode mode) => MacroMatchOptions.FormatMirrorMode(mode);
 
     /// <summary>
     /// Parses and provenance-checks the repeatable donor ADT source options. Loose
@@ -188,6 +222,7 @@ public static partial class MacroRestoreCommand
             donor_minimaps_roots = donorRoots.Select(Path.GetFullPath).ToArray(),
             min_r = options.MinR,
             window_tiles = options.EffectiveWindowTiles,
+            mirror_modes = options.EffectiveMirrorModes.Select(FormatMirrorMode).ToArray(),
             max_regions = options.MaxRegions,
             applied,
             region_count = regions.Count,
@@ -196,6 +231,7 @@ public static partial class MacroRestoreCommand
                 donor_map = r.DonorMap,
                 donor_era = r.DonorEra,
                 donor_minimaps_root = r.DonorMinimapRoot,
+                mirror_mode = FormatMirrorMode(r.Mirror),
                 window_tiles = r.WindowTiles,
                 correlation = MathF.Round(r.Correlation, 6),
                 offset_tiles = new[] { Math.Round(r.OffsetXTiles, 4), Math.Round(r.OffsetYTiles, 4) },
@@ -311,12 +347,13 @@ public static partial class MacroRestoreCommand
             DrawText(sheet, 8, rowY + 88,
                 $"DON=[{r.DonorTileMinX}..{r.DonorTileMaxX},{r.DonorTileMinY}..{r.DonorTileMaxY}]", textColor, 2);
             DrawText(sheet, 8, rowY + 108, $"VALID={r.ValidPixels}", textColor, 2);
+            DrawText(sheet, 8, rowY + 128, $"MIRROR={FormatMirrorMode(r.Mirror)}", textColor, 2);
 
             RenderPatch(sheet, devX, rowY, patchPx, developmentMinimaps, "development",
-                r.DevPixelX, r.DevPixelY, r.WindowTiles, tileCache);
+                r.DevPixelX, r.DevPixelY, r.WindowTiles, MirrorMode.None, tileCache);
             string donorDir = ResolveDonorMapDir(donorMinimapRoots, r.DonorMinimapRoot, r.DonorMap);
             RenderPatch(sheet, donorX, rowY, patchPx, donorDir, r.DonorMap,
-                r.DonorPixelX, r.DonorPixelY, r.WindowTiles, tileCache);
+                r.DonorPixelX, r.DonorPixelY, r.WindowTiles, r.Mirror, tileCache);
             DrawRect(sheet, devX, rowY, devX + patchPx - 1, rowY + patchPx - 1, borderColor, 1);
             DrawRect(sheet, donorX, rowY, donorX + patchPx - 1, rowY + patchPx - 1, borderColor, 1);
         }
@@ -350,7 +387,7 @@ public static partial class MacroRestoreCommand
     private static void RenderPatch(
         Image<Rgba32> target, int dstX, int dstY, int patchPx,
         string minimapsDir, string mapName, int mosaicPixelX, int mosaicPixelY,
-        int windowTiles, Dictionary<string, Rgba32[]> tileCache)
+        int windowTiles, MirrorMode mirror, Dictionary<string, Rgba32[]> tileCache)
     {
         const int sourceTilePixels = 256;
         int scale = sourceTilePixels / MacroMinimapMatcher.PixelsPerTile;
@@ -361,14 +398,15 @@ public static partial class MacroRestoreCommand
 
         for (int dy = 0; dy < patchPx; dy++)
         {
-            int sy = (int)(srcY0 + ((dy * srcSize) / patchPx));
-            int ty = sy / sourceTilePixels;
-            int ly = sy % sourceTilePixels;
             for (int dx = 0; dx < patchPx; dx++)
             {
-                int sx = (int)(srcX0 + ((dx * srcSize) / patchPx));
+                MacroMinimapMatcher.MirrorCoordinate(dx, dy, patchPx, mirror, out int sampleDx, out int sampleY);
+                int sx = (int)(srcX0 + ((sampleDx * srcSize) / patchPx));
+                int sy = (int)(srcY0 + ((sampleY * srcSize) / patchPx));
                 int tx = sx / sourceTilePixels;
+                int ty = sy / sourceTilePixels;
                 int lx = sx % sourceTilePixels;
+                int ly = sy % sourceTilePixels;
                 string tilePath = Path.Combine(minimapsDir, $"{mapName}_{tx}_{ty}.png");
                 Rgba32[]? tile = LoadTileRgba(tilePath, tileCache);
                 target[dstX + dx, dstY + dy] = tile is not null
@@ -407,7 +445,8 @@ public static partial class MacroRestoreCommand
         int DonorTilesWritten,
         int MccvPaintedTiles,
         int SkippedRealTiles,
-        int SkippedMissingDonorAdts);
+        int SkippedMissingDonorAdts,
+        int SkippedMirroredDonorAdts = 0);
 
     /// <summary>
     /// Copies canonical <c>original_development</c> ADTs verbatim, then writes each selected
@@ -462,6 +501,7 @@ public static partial class MacroRestoreCommand
             }
 
             int donorTilesWritten = 0, mccvPaintedTiles = 0, skippedReal = 0, skippedMissing = 0;
+            int skippedMirroredDonorAdts = 0;
             HashSet<(int X, int Y)> written = [];
 
             foreach (MacroRegion region in regions)
@@ -478,8 +518,26 @@ public static partial class MacroRestoreCommand
                             continue;
                         }
 
-                        int dtx = region.DonorTileMinX + (tx - region.DevTileMinX);
-                        int dty = region.DonorTileMinY + (ty - region.DevTileMinY);
+                        TransformDonorTileCoordinate(region, tx, ty, out int dtx, out int dty);
+                        byte[]? minimapRgb = TryLoadDonorMinimapRgb(donorMinimapRoots, region.DonorMap, dtx, dty);
+                        byte[]? orientedRgb = minimapRgb is null
+                            ? null
+                            : ApplyMirrorToRgb(minimapRgb, MinimapTilePixels, MinimapTilePixels, region.Mirror);
+
+                        // A reflected donor ADT would require reflecting MCSE doodad placements,
+                        // WMO transforms, vertex normals and liquid/alpha layers together; that
+                        // transform is not implemented here. Skip the ADT copy for mirrored
+                        // regions rather than emitting a wrong-orientation ADT, while still
+                        // writing the reflected donor minimap PNG.
+                        if (region.Mirror != MirrorMode.None)
+                        {
+                            if (orientedRgb is not null)
+                                WriteRgbMinimapPng(Path.Combine(outMinimapsDir, $"development_{tx}_{ty}.png"), orientedRgb);
+                            skippedMirroredDonorAdts++;
+                            written.Add((tx, ty));
+                            continue;
+                        }
+
                         if (!TryResolveDonorAdtFamily(donorAdtRoots, clientSessions, region.DonorMap, dtx, dty,
                             out byte[]? rootBytes, out byte[]? tex0Bytes, out byte[]? obj0Bytes))
                         {
@@ -488,7 +546,6 @@ public static partial class MacroRestoreCommand
                         }
 
                         LkAdtData donor = LkAdtReader.Read(rootBytes!, tex0Bytes, obj0Bytes, tx, ty);
-                        byte[]? minimapRgb = TryLoadDonorMinimapRgb(donorMinimapRoots, region.DonorMap, dtx, dty);
                         bool painted = false;
 
                         List<LkMcnkData> chunks = new(donor.Chunks.Count);
@@ -499,9 +556,9 @@ public static partial class MacroRestoreCommand
                             byte[]? mccv = chunk.MccvColors;
                             if ((chunk.Layers.Count == 0 || chunk.NLayers == 0) &&
                                 (mccv is null || mccv.Length < MccvByteCount) &&
-                                minimapRgb is not null)
+                                orientedRgb is not null)
                             {
-                                mccv = PaintMccvFromMinimap(minimapRgb, chunk.IndexX, chunk.IndexY);
+                                mccv = PaintMccvFromMinimap(orientedRgb, chunk.IndexX, chunk.IndexY);
                                 painted = true;
                             }
 
@@ -552,23 +609,90 @@ public static partial class MacroRestoreCommand
                         if (painted)
                             mccvPaintedTiles++;
 
-                        if (minimapRgb is not null)
+                        if (minimapRgb is not null && orientedRgb is not null)
                         {
                             string? donorMinimapPath = TryResolveDonorMinimapPath(donorMinimapRoots, region.DonorMap, dtx, dty);
-                            if (donorMinimapPath is not null)
+                            if (donorMinimapPath is not null && region.Mirror == MirrorMode.None)
                                 File.Copy(donorMinimapPath, Path.Combine(outMinimapsDir, $"development_{tx}_{ty}.png"), overwrite: true);
+                            else
+                                WriteRgbMinimapPng(Path.Combine(outMinimapsDir, $"development_{tx}_{ty}.png"), orientedRgb);
                         }
                     }
                 }
             }
 
-            return new ApplyResult(realAdtsCopied, donorTilesWritten, mccvPaintedTiles, skippedReal, skippedMissing);
+            return new ApplyResult(
+                realAdtsCopied, donorTilesWritten, mccvPaintedTiles, skippedReal, skippedMissing,
+                skippedMirroredDonorAdts);
         }
         finally
         {
             foreach (ViewerClientSession session in clientSessions)
                 session.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Maps a development tile inside a matched region to the corresponding donor tile after
+    /// applying the region's mirror transform to its square donor window.
+    /// </summary>
+    internal static void TransformDonorTileCoordinate(
+        MacroRegion region, int devTileX, int devTileY, out int donorTileX, out int donorTileY)
+    {
+        ArgumentNullException.ThrowIfNull(region);
+        int size = Math.Max(1, region.WindowTiles);
+        MacroMinimapMatcher.MirrorCoordinate(
+            devTileX - region.DevTileMinX, devTileY - region.DevTileMinY, size, region.Mirror,
+            out int localX, out int localY);
+        donorTileX = region.DonorTileMinX + localX;
+        donorTileY = region.DonorTileMinY + localY;
+    }
+
+    /// <summary>
+    /// Applies a reflection to a packed RGB minimap tile (used for MCCV painting and mirrored
+    /// minimap output), consistent with the feature/validity reflection used by the matcher.
+    /// </summary>
+    internal static byte[] ApplyMirrorToRgb(byte[] rgb, int width, int height, MirrorMode mirror)
+    {
+        ArgumentNullException.ThrowIfNull(rgb);
+        if (width <= 0 || height <= 0 || rgb.Length < width * height * 3)
+            throw new ArgumentException("Invalid RGB minimap dimensions.", nameof(rgb));
+        if (mirror == MirrorMode.None)
+            return rgb;
+
+        byte[] result = new byte[width * height * 3];
+        for (int y = 0; y < height; y++)
+        {
+            int srcY = mirror is MirrorMode.FlipY or MirrorMode.Rotate180 ? (height - 1) - y : y;
+            for (int x = 0; x < width; x++)
+            {
+                int srcX = mirror is MirrorMode.FlipX or MirrorMode.Rotate180 ? (width - 1) - x : x;
+                int src = ((srcY * width) + srcX) * 3;
+                int dst = ((y * width) + x) * 3;
+                result[dst + 0] = rgb[src + 0];
+                result[dst + 1] = rgb[src + 1];
+                result[dst + 2] = rgb[src + 2];
+            }
+        }
+        return result;
+    }
+
+    private static void WriteRgbMinimapPng(string path, byte[] rgb)
+    {
+        using Image<Rgba32> image = new(MinimapTilePixels, MinimapTilePixels);
+        image.ProcessPixelRows(accessor =>
+        {
+            for (int y = 0; y < MinimapTilePixels; y++)
+            {
+                Span<Rgba32> row = accessor.GetRowSpan(y);
+                int src = y * MinimapTilePixels * 3;
+                for (int x = 0; x < MinimapTilePixels; x++)
+                {
+                    row[x] = new Rgba32(rgb[src + (x * 3)], rgb[src + (x * 3) + 1], rgb[src + (x * 3) + 2], 255);
+                }
+            }
+        });
+        image.SaveAsPng(path);
     }
 
     internal static bool TryParseDevelopmentAdtTile(string fileName, out int x, out int y)

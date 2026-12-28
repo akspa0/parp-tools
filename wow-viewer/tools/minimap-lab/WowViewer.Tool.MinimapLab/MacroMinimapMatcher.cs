@@ -27,6 +27,19 @@ public sealed record MacroMosaic(
     public int SidePixels => GridTiles * PixelsPerTile;
 }
 
+/// <summary>
+/// Reflection applied to a donor window before structural matching.
+/// <see cref="FlipX"/> mirrors left/right, <see cref="FlipY"/> mirrors top/bottom,
+/// and <see cref="Rotate180"/> applies both reflections.
+/// </summary>
+public enum MirrorMode
+{
+    None = 0,
+    FlipX = 1,
+    FlipY = 2,
+    Rotate180 = 3,
+}
+
 public sealed record MacroMatchCandidate(
     string DonorMap,
     string DonorEra,
@@ -39,7 +52,8 @@ public sealed record MacroMatchCandidate(
     int DevPixelY,
     int DonorPixelX,
     int DonorPixelY,
-    int ValidPixels);
+    int ValidPixels,
+    MirrorMode Mirror = MirrorMode.None);
 
 public sealed record MacroRegion(
     string DonorMap,
@@ -61,7 +75,8 @@ public sealed record MacroRegion(
     int DonorTileMaxX,
     int DonorTileMinY,
     int DonorTileMaxY,
-    int ValidPixels)
+    int ValidPixels,
+    MirrorMode Mirror = MirrorMode.None)
 {
     public int TileCount => (DevTileMaxX - DevTileMinX + 1) * (DevTileMaxY - DevTileMinY + 1);
 }
@@ -73,9 +88,23 @@ public sealed record MacroMatchOptions(
     int CoarseStridePx = 2,
     int RefineRadiusPx = 4,
     float MinTemplateValidFraction = 0.40f,
-    float MinJointValidFraction = 0.40f)
+    float MinJointValidFraction = 0.40f,
+    IReadOnlyList<MirrorMode>? MirrorModes = null)
 {
     public IReadOnlyList<int> EffectiveWindowTiles => WindowTiles is { Count: > 0 } ? WindowTiles : [8, 12];
+    public IReadOnlyList<MirrorMode> EffectiveMirrorModes =>
+        MirrorModes is { Count: > 0 }
+            ? MirrorModes
+            : [MirrorMode.None, MirrorMode.FlipX, MirrorMode.FlipY, MirrorMode.Rotate180];
+
+    public static string FormatMirrorMode(MirrorMode mode) => mode switch
+    {
+        MirrorMode.None => "none",
+        MirrorMode.FlipX => "flipx",
+        MirrorMode.FlipY => "flipy",
+        MirrorMode.Rotate180 => "rot180",
+        _ => throw new ArgumentOutOfRangeException(nameof(mode)),
+    };
 }
 
 /// <summary>
@@ -298,106 +327,111 @@ public static class MacroMinimapMatcher
         float coarseMinR = MathF.Max(0f, options.MinR - CoarseThresholdSlack);
 
         List<MacroMatchCandidate> candidates = [];
-        foreach (int windowTiles in options.EffectiveWindowTiles.Distinct().OrderBy(static w => w))
+        foreach (MirrorMode mirror in options.EffectiveMirrorModes.Distinct())
         {
-            if (windowTiles <= 0 || windowTiles > GridTiles)
-                continue;
-
-            int wCoarse = windowTiles * coarsePpt;
-            int wFull = windowTiles * fullPpt;
-            if (wCoarse > coarseSide || wFull > fullSide)
-                continue;
-
-            int maxCoarseOffset = coarseSide - wCoarse;
-            int donorX0 = Math.Clamp(donor.MinTileX * coarsePpt, 0, maxCoarseOffset);
-            int donorX1 = Math.Clamp(((donor.MaxTileX + 1) * coarsePpt) - wCoarse, 0, maxCoarseOffset);
-            int donorY0 = Math.Clamp(donor.MinTileY * coarsePpt, 0, maxCoarseOffset);
-            int donorY1 = Math.Clamp(((donor.MaxTileY + 1) * coarsePpt) - wCoarse, 0, maxCoarseOffset);
-            if (donorX1 < donorX0 || donorY1 < donorY0)
-                continue;
-
-            // Slide donor windows at every tile boundary (matching the read-only prototype's
-            // exhaustive window search) so non-tile-aligned macro peaks are never skipped.
-            int windowStridePx = coarsePpt;
-
-            for (int dy = donorY0; dy <= donorY1; dy += windowStridePx)
+            foreach (int windowTiles in options.EffectiveWindowTiles.Distinct().OrderBy(static w => w))
             {
-                for (int dx = donorX0; dx <= donorX1; dx += windowStridePx)
+                if (windowTiles <= 0 || windowTiles > GridTiles)
+                    continue;
+
+                int wCoarse = windowTiles * coarsePpt;
+                int wFull = windowTiles * fullPpt;
+                if (wCoarse > coarseSide || wFull > fullSide)
+                    continue;
+
+                int maxCoarseOffset = coarseSide - wCoarse;
+                int donorX0 = Math.Clamp(donor.MinTileX * coarsePpt, 0, maxCoarseOffset);
+                int donorX1 = Math.Clamp(((donor.MaxTileX + 1) * coarsePpt) - wCoarse, 0, maxCoarseOffset);
+                int donorY0 = Math.Clamp(donor.MinTileY * coarsePpt, 0, maxCoarseOffset);
+                int donorY1 = Math.Clamp(((donor.MaxTileY + 1) * coarsePpt) - wCoarse, 0, maxCoarseOffset);
+                if (donorX1 < donorX0 || donorY1 < donorY0)
+                    continue;
+
+                // Slide donor windows at every tile boundary (matching the read-only prototype's
+                // exhaustive window search) so non-tile-aligned macro peaks are never skipped.
+                int windowStridePx = coarsePpt;
+
+                for (int dy = donorY0; dy <= donorY1; dy += windowStridePx)
                 {
-                    ExtractTemplate(coarseDonor, dx, dy, wCoarse, out float[] coarseTemplate, out byte[] coarseValid, out int coarseValidSum);
-                    if (coarseValidSum < options.MinTemplateValidFraction * wCoarse * wCoarse)
-                        continue;
-
-                    List<(float R, int X, int Y)> coarsePeaks = [];
-                    for (int oy = 0; oy <= maxCoarseOffset; oy += coarseStride)
+                    for (int dx = donorX0; dx <= donorX1; dx += windowStridePx)
                     {
-                        for (int ox = 0; ox <= maxCoarseOffset; ox += coarseStride)
+                        ExtractTemplate(coarseDonor, dx, dy, wCoarse, mirror,
+                            out float[] coarseTemplate, out byte[] coarseValid, out int coarseValidSum);
+                        if (coarseValidSum < options.MinTemplateValidFraction * wCoarse * wCoarse)
+                            continue;
+
+                        List<(float R, int X, int Y)> coarsePeaks = [];
+                        for (int oy = 0; oy <= maxCoarseOffset; oy += coarseStride)
                         {
-                            float r = MaskedNcc(
-                                coarseDev, coarseTemplate, coarseValid, wCoarse,
-                                ox, oy, options.MinJointValidFraction, coarseValidSum, out _);
-                            if (r < coarseMinR)
-                                continue;
-
-                            if (coarsePeaks.Count < TopCoarsePeaksPerWindow)
-                            {
-                                coarsePeaks.Add((r, ox, oy));
-                                coarsePeaks.Sort(static (p, q) => q.R.CompareTo(p.R));
-                            }
-                            else if (r > coarsePeaks[^1].R)
-                            {
-                                coarsePeaks[^1] = (r, ox, oy);
-                                coarsePeaks.Sort(static (p, q) => q.R.CompareTo(p.R));
-                            }
-                        }
-                    }
-
-                    if (coarsePeaks.Count == 0)
-                        continue;
-
-                    int fullDonorX = dx * CoarseFactor;
-                    int fullDonorY = dy * CoarseFactor;
-                    ExtractTemplate(donor, fullDonorX, fullDonorY, wFull, out float[] fullTemplate, out byte[] fullValid, out int fullValidSum);
-                    if (fullValidSum < options.MinTemplateValidFraction * wFull * wFull)
-                        continue;
-
-                    int maxFullOffset = fullSide - wFull;
-                    foreach ((_, int coarseX, int coarseY) in coarsePeaks)
-                    {
-                        int centerX = coarseX * CoarseFactor;
-                        int centerY = coarseY * CoarseFactor;
-                        int y0 = Math.Clamp(centerY - refineRadius, 0, maxFullOffset);
-                        int y1 = Math.Clamp(centerY + refineRadius, 0, maxFullOffset);
-                        int x0 = Math.Clamp(centerX - refineRadius, 0, maxFullOffset);
-                        int x1 = Math.Clamp(centerX + refineRadius, 0, maxFullOffset);
-
-                        float bestR = -1f;
-                        int bestX = 0, bestY = 0, bestValid = 0;
-                        for (int oy = y0; oy <= y1; oy++)
-                        {
-                            for (int ox = x0; ox <= x1; ox++)
+                            for (int ox = 0; ox <= maxCoarseOffset; ox += coarseStride)
                             {
                                 float r = MaskedNcc(
-                                    dev, fullTemplate, fullValid, wFull,
-                                    ox, oy, options.MinJointValidFraction, fullValidSum, out int validPx);
-                                if (r > bestR)
+                                    coarseDev, coarseTemplate, coarseValid, wCoarse,
+                                    ox, oy, options.MinJointValidFraction, coarseValidSum, out _);
+                                if (r < coarseMinR)
+                                    continue;
+
+                                if (coarsePeaks.Count < TopCoarsePeaksPerWindow)
                                 {
-                                    bestR = r;
-                                    bestX = ox;
-                                    bestY = oy;
-                                    bestValid = validPx;
+                                    coarsePeaks.Add((r, ox, oy));
+                                    coarsePeaks.Sort(static (p, q) => q.R.CompareTo(p.R));
+                                }
+                                else if (r > coarsePeaks[^1].R)
+                                {
+                                    coarsePeaks[^1] = (r, ox, oy);
+                                    coarsePeaks.Sort(static (p, q) => q.R.CompareTo(p.R));
                                 }
                             }
                         }
 
-                        if (bestR < options.MinR)
+                        if (coarsePeaks.Count == 0)
                             continue;
 
-                        candidates.Add(new MacroMatchCandidate(
-                            donorMap, donorEra, donorMinimapRoot, windowTiles, bestR,
-                            (fullDonorX - bestX) / (double)fullPpt,
-                            (fullDonorY - bestY) / (double)fullPpt,
-                            bestX, bestY, fullDonorX, fullDonorY, bestValid));
+                        int fullDonorX = dx * CoarseFactor;
+                        int fullDonorY = dy * CoarseFactor;
+                        ExtractTemplate(donor, fullDonorX, fullDonorY, wFull, mirror,
+                            out float[] fullTemplate, out byte[] fullValid, out int fullValidSum);
+                        if (fullValidSum < options.MinTemplateValidFraction * wFull * wFull)
+                            continue;
+
+                        int maxFullOffset = fullSide - wFull;
+                        foreach ((_, int coarseX, int coarseY) in coarsePeaks)
+                        {
+                            int centerX = coarseX * CoarseFactor;
+                            int centerY = coarseY * CoarseFactor;
+                            int y0 = Math.Clamp(centerY - refineRadius, 0, maxFullOffset);
+                            int y1 = Math.Clamp(centerY + refineRadius, 0, maxFullOffset);
+                            int x0 = Math.Clamp(centerX - refineRadius, 0, maxFullOffset);
+                            int x1 = Math.Clamp(centerX + refineRadius, 0, maxFullOffset);
+
+                            float bestR = -1f;
+                            int bestX = 0, bestY = 0, bestValid = 0;
+                            for (int oy = y0; oy <= y1; oy++)
+                            {
+                                for (int ox = x0; ox <= x1; ox++)
+                                {
+                                    float r = MaskedNcc(
+                                        dev, fullTemplate, fullValid, wFull,
+                                        ox, oy, options.MinJointValidFraction, fullValidSum, out int validPx);
+                                    if (r > bestR)
+                                    {
+                                        bestR = r;
+                                        bestX = ox;
+                                        bestY = oy;
+                                        bestValid = validPx;
+                                    }
+                                }
+                            }
+
+                            if (bestR < options.MinR)
+                                continue;
+
+                            candidates.Add(new MacroMatchCandidate(
+                                donorMap, donorEra, donorMinimapRoot, windowTiles, bestR,
+                                (fullDonorX - bestX) / (double)fullPpt,
+                                (fullDonorY - bestY) / (double)fullPpt,
+                                bestX, bestY, fullDonorX, fullDonorY, bestValid, mirror));
+                        }
                     }
                 }
             }
@@ -455,7 +489,7 @@ public static class MacroMinimapMatcher
                 c.DonorMap, c.DonorEra, c.DonorMinimapRoot, c.WindowTiles, c.Correlation,
                 c.OffsetXTiles, c.OffsetYTiles, c.DevPixelX, c.DevPixelY, c.DonorPixelX, c.DonorPixelY,
                 devMinX, devMaxX, devMinY, devMaxY,
-                donorMinX, donorMaxX, donorMinY, donorMaxY, c.ValidPixels));
+                donorMinX, donorMaxX, donorMinY, donorMaxY, c.ValidPixels, c.Mirror));
 
             if (selected.Count >= maxRegions)
                 break;
@@ -481,6 +515,7 @@ public static class MacroMinimapMatcher
 
         MacroMosaic dev = BuildMosaic(developmentMinimapsDir, "development");
         log.WriteLine($"Development mosaic: validTiles={dev.ValidTileCount}, validPixels={dev.Validity.Count(static v => v != 0)}");
+        log.WriteLine($"Mirror modes: {string.Join(",", options.EffectiveMirrorModes.Select(MacroMatchOptions.FormatMirrorMode))}");
 
         List<(string Map, string Era, string Root, string Dir)> donorMaps = DiscoverDonorMaps(donorMinimapRoots);
         log.WriteLine($"Donor maps discovered: {donorMaps.Count} across {donorMinimapRoots.Count} root(s)");
@@ -588,8 +623,20 @@ public static class MacroMinimapMatcher
             x >= 0 && x < GridTiles && y >= 0 && y < GridTiles;
     }
 
+    /// <summary>
+    /// Maps a destination coordinate inside a square window of <paramref name="size"/> back to
+    /// the corresponding source donor coordinate for <paramref name="mirror"/>.
+    /// </summary>
+    public static void MirrorCoordinate(int x, int y, int size, MirrorMode mirror, out int srcX, out int srcY)
+    {
+        if (size <= 0)
+            throw new ArgumentOutOfRangeException(nameof(size));
+        srcX = mirror is MirrorMode.FlipX or MirrorMode.Rotate180 ? (size - 1) - x : x;
+        srcY = mirror is MirrorMode.FlipY or MirrorMode.Rotate180 ? (size - 1) - y : y;
+    }
+
     private static void ExtractTemplate(
-        MacroMosaic mosaic, int x, int y, int size,
+        MacroMosaic mosaic, int x, int y, int size, MirrorMode mirror,
         out float[] template, out byte[] valid, out int validSum)
     {
         template = new float[size * size];
@@ -598,12 +645,13 @@ public static class MacroMinimapMatcher
         int side = mosaic.SidePixels;
         for (int row = 0; row < size; row++)
         {
-            int src = ((y + row) * side) + x;
             int dst = row * size;
             for (int col = 0; col < size; col++)
             {
-                template[dst + col] = mosaic.Feature[src + col];
-                byte v = mosaic.Validity[src + col];
+                MirrorCoordinate(col, row, size, mirror, out int srcCol, out int srcRow);
+                int src = ((y + srcRow) * side) + x + srcCol;
+                template[dst + col] = mosaic.Feature[src];
+                byte v = mosaic.Validity[src];
                 valid[dst + col] = v;
                 validSum += v;
             }
@@ -612,11 +660,11 @@ public static class MacroMinimapMatcher
 
     private static IReadOnlyList<MacroMatchCandidate> DeduplicateCandidates(IReadOnlyList<MacroMatchCandidate> candidates)
     {
-        Dictionary<(string Map, int Window, int OffsetX, int OffsetY), MacroMatchCandidate> best = [];
+        Dictionary<(string Map, int Window, int OffsetX, int OffsetY, MirrorMode Mirror), MacroMatchCandidate> best = [];
         foreach (MacroMatchCandidate c in candidates)
         {
             var key = (c.DonorMap, c.WindowTiles,
-                (int)Math.Round(c.OffsetXTiles), (int)Math.Round(c.OffsetYTiles));
+                (int)Math.Round(c.OffsetXTiles), (int)Math.Round(c.OffsetYTiles), c.Mirror);
             if (!best.TryGetValue(key, out MacroMatchCandidate? existing) || c.Correlation > existing.Correlation)
                 best[key] = c;
         }
