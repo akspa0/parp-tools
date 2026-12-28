@@ -119,3 +119,69 @@ dotnet run --project I:/parp/parp-tools/wow-viewer/tools/minimap-lab/WowViewer.T
 ## Proof boundary
 
 Compilation, unit tests, and read-only match-only runs are proven above. No donor ADT paste, model output, runtime/visual/FPS/audio check, or real-client proof was performed on the canonical corpus. Exact donor-matching criteria and the regeneration procedure remain unsettled per Amendment A4.
+
+---
+
+## Addendum 2026-12-28 — `--client-root` MPQ donor ADT source for `--apply`
+
+### Result
+
+Added repeatable `--client-root <dir>` to `macro-restore` as an additional donor ADT source for `--apply`, so the approved 3.0.1 / 0.5.3 client roots work directly without loose donor ADT folders. Loose `--donor-adt-root` remains supported and both source kinds may be combined. No matching criteria, region selection, or Amendment A4 rule was changed. No client paths are hardcoded in source; no `--apply` was run on the real corpus.
+
+Client MPQ resolution uses `ViewerClientSession` (`MpqArchiveCatalog` + `LayeredMd5TranslateLoader` / `LayeredMd5TranslateIndex`, the MinimapLab layered equivalent of `Md5TranslateResolver`) via `MacroRestoreCommand.TryReadClientAdtFamily`:
+
+- Standard LK (3.0.1): reads `World\Maps\<map>\<map>_<x>_<y>.adt` plus optional `_tex0.adt` / `_obj0.adt`, with layered `md5translate` hash-path fallback.
+- Alpha 0.5.3: tile payloads live inside `World\Maps\<map>\<map>.wdt`; `AlphaWdtReader.TryReadTile` + `AlphaToLkConverter.ConvertTile` produce the LK ADT payload consumed by the unchanged `LkAdtReader.Read` / MCCV / writer path.
+- `EnsureCanonicalDonorRoot` is applied to every `--client-root` as well as every `--donor-adt-root`, rejecting `335`, `3_3_5`, and `3.3.5`.
+
+### Files changed in this addendum
+
+| File | Role |
+|---|---|
+| [`MacroRestoreCommand.cs`](../../../tools/minimap-lab/WowViewer.Tool.MinimapLab/MacroRestoreCommand.cs) | `--client-root` parsing + provenance guard, `ParseAdtSourceOptions`, `ApplyCongealedRegions` optional `clientRoots`, `TryReadClientAdtFamily` / `ReadClientMapFile` |
+| [`MacroMinimapMatcherTests.cs`](../../../tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/MacroMinimapMatcherTests.cs) | `ParseAdtSourceOptions_RepeatableClientRootAndLooseRoot_EnforcesProvenanceGuard` |
+| This file | Addendum + exact operator `--apply` command |
+
+### Exact PowerShell 7 `--apply` command (operator-owned)
+
+```powershell
+dotnet run --project I:/parp/parp-tools/wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab/WowViewer.Tool.MinimapLab.csproj -c Debug -- `
+  macro-restore `
+  --development-minimaps I:/parp/parp-tools/wow-viewer/test_data/original_development/World/Textures/Minimap `
+  --donor-minimaps-root I:/parp/parp-tools/wow-viewer/output/tmp/minimaps-all-301 `
+  --donor-minimaps-root I:/parp/parp-tools/wow-viewer/output/tmp/minimaps-all-053 `
+  --client-root 'H:\CLIENTS\Wrath\3.X_Pre-Release_Windows_enUS_3.0.1.8303\World of Warcraft' `
+  --client-root 'H:\CLIENTS\Vanilla\0.x\0_5_3_3368\World of Warcraft' `
+  --out <congealed-output-dir> `
+  --min-r 0.50 --window-tiles 4,6,8,12 --apply
+```
+
+`--donor-adt-root <loose-root>` may be added alongside `--client-root`; loose roots are checked first, then client sessions in option order. `--apply` now requires at least one of `--donor-adt-root` or `--client-root`.
+
+### Exact commands and exit status (addendum)
+
+| # | Command | Exit |
+|---|---|---:|
+| 6 | `dotnet build I:/parp/parp-tools/wow-viewer/WowViewer.slnx -c Debug` | 0 (0 errors, 608 pre-existing warnings) |
+| 7 | `dotnet test I:/parp/parp-tools/wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/WowViewer.Tool.MinimapLab.Tests.csproj -c Debug --no-build` | 0 (207 passed, 0 failed, 0 skipped) |
+| 8 | `pwsh -NoProfile -File I:/parp/parp-tools/wow-viewer/output/tmp/macro-restore-client-probe-2026-12-28.ps1` | 0 (bounded read-only probe, no ADTs written) |
+
+Command #8 real stdout:
+
+```text
+H:\CLIENTS\Wrath\3.X_Pre-Release_Windows_enUS_3.0.1.8303\World of Warcraft Northrend_32_23: ok=True root=1590306 tex0=0 obj0=0 parsedChunks=256
+H:\CLIENTS\Vanilla\0.x\0_5_3_3368\World of Warcraft Azeroth_29_52: ok=True root=4036166 tex0=0 obj0=0 parsedChunks=256
+```
+
+### Criterion → evidence (addendum)
+
+| Criterion | Evidence |
+|---|---|
+| Repeatable `--client-root` + loose `--donor-adt-root` coexistence | `ParseAdtSourceOptions` returns both lists in order; test `ParseAdtSourceOptions_RepeatableClientRootAndLooseRoot_EnforcesProvenanceGuard` passes (207/207 total). |
+| 3.3.5 provenance guard on `--client-root` | Same test asserts `ArgumentException` containing `3.3.5` for `3.3.5a`, `WoW_3_3_5`, and `WoW335`, plus `DirectoryNotFoundException` for a missing client root. |
+| Real client MPQ donor ADT resolution | Command #8: 3.0.1 `Northrend_32_23` root ADT 1,590,306 bytes → 256 MCNK chunks; 0.5.3 `Azeroth_29_52` alpha WDT tile → 4,036,166-byte LK ADT → 256 MCNK chunks. Read-only; no output ADTs written. |
+| Amendment A4 unchanged | Matching, region selection, MCCV painting, and congealed write rules in `MacroRestoreCommand` / `MacroMinimapMatcher` are untouched; only the donor ADT byte source gained a client-session path. |
+
+### Proof boundary (addendum)
+
+Build, unit tests, and the bounded read-only client MPQ probe are proven above. No `--apply` was executed on the canonical corpus; congealed donor pastes remain operator-owned.

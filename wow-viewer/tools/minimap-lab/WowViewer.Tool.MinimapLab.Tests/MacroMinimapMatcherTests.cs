@@ -181,6 +181,47 @@ public sealed class MacroMinimapMatcherTests
     }
 
     [Fact]
+    public void ParseAdtSourceOptions_RepeatableClientRootAndLooseRoot_EnforcesProvenanceGuard()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "macro-restore-client-root-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string client301 = Path.Combine(root, "3.0.1.8303", "World of Warcraft");
+            string client053 = Path.Combine(root, "0_5_3_3368", "World of Warcraft");
+            string loose301 = Path.Combine(root, "loose-301");
+            string forbidden335 = Path.Combine(root, "3.3.5a", "World of Warcraft");
+            string forbiddenUnderscore = Path.Combine(root, "WoW_3_3_5", "client");
+            string forbiddenDotted = Path.Combine(root, "WoW335", "client");
+            foreach (string d in new[] { client301, client053, loose301, forbidden335, forbiddenUnderscore, forbiddenDotted })
+                Directory.CreateDirectory(d);
+
+            (IReadOnlyList<string> donorAdtRoots, IReadOnlyList<string> clientRoots) =
+                MacroRestoreCommand.ParseAdtSourceOptions([
+                    "--donor-adt-root", loose301,
+                    "--client-root", client301,
+                    "--client-root", client053,
+                    "--apply",
+                ]);
+            Assert.Equal([loose301], donorAdtRoots);
+            Assert.Equal([client301, client053], clientRoots);
+
+            foreach (string forbidden in new[] { forbidden335, forbiddenUnderscore, forbiddenDotted })
+            {
+                ArgumentException ex = Assert.Throws<ArgumentException>(() =>
+                    MacroRestoreCommand.ParseAdtSourceOptions(["--client-root", forbidden]));
+                Assert.Contains("3.3.5", ex.Message);
+            }
+
+            Assert.Throws<DirectoryNotFoundException>(() =>
+                MacroRestoreCommand.ParseAdtSourceOptions(["--client-root", Path.Combine(root, "missing-client")]));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void WriteManifestAndOverlay_EmitsExpectedFieldsAndPng()
     {
         string dir = Path.Combine(Path.GetTempPath(), "macro-restore-manifest-" + Guid.NewGuid().ToString("N"));

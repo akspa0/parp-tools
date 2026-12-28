@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
+using WowViewer.Core.IO.Files;
 using WowViewer.Core.IO.Maps;
 using WowViewer.Core.Maps;
 using WowViewer.Core.Terrain;
@@ -39,7 +40,7 @@ public static partial class MacroRestoreCommand
         string? minRText = GetOption(args, "--min-r");
         string? windowTilesText = GetOption(args, "--window-tiles");
         string? maxRegionsText = GetOption(args, "--max-regions");
-        IReadOnlyList<string> donorAdtRoots = GetOptions(args, "--donor-adt-root");
+        (IReadOnlyList<string> donorAdtRoots, IReadOnlyList<string> clientRoots) = ParseAdtSourceOptions(args);
         bool apply = HasFlag(args, "--apply");
 
         if (string.IsNullOrWhiteSpace(devMinimaps) || donorRoots.Count == 0 || string.IsNullOrWhiteSpace(outDir))
@@ -76,8 +77,6 @@ public static partial class MacroRestoreCommand
 
         foreach (string root in donorRoots)
             EnsureCanonicalDonorRoot(root);
-        foreach (string root in donorAdtRoots)
-            EnsureCanonicalDonorRoot(root);
 
         string fullDevMinimaps = Path.GetFullPath(devMinimaps);
         string fullOut = Path.GetFullPath(outDir);
@@ -104,19 +103,36 @@ public static partial class MacroRestoreCommand
             return 0;
         }
 
-        if (donorAdtRoots.Count == 0)
+        if (donorAdtRoots.Count == 0 && clientRoots.Count == 0)
         {
-            Console.Error.WriteLine("Error: --apply requires at least one --donor-adt-root <dir>.");
+            Console.Error.WriteLine(
+                "Error: --apply requires at least one --donor-adt-root <dir> or --client-root <dir>.");
             return 2;
         }
 
         ApplyResult result = ApplyCongealedRegions(
-            fullDevMinimaps, donorRoots, donorAdtRoots, fullOut, regions);
+            fullDevMinimaps, donorRoots, donorAdtRoots, fullOut, regions, clientRoots);
         Console.WriteLine(
             $"Applied congealed output: realAdtsCopied={result.RealAdtsCopied}, " +
             $"donorTilesWritten={result.DonorTilesWritten}, mccvPaintedTiles={result.MccvPaintedTiles}, " +
             $"skippedRealTiles={result.SkippedRealTiles}, skippedMissingDonorAdts={result.SkippedMissingDonorAdts}");
         return 0;
+    }
+
+    /// <summary>
+    /// Parses and provenance-checks the repeatable donor ADT source options. Loose
+    /// <c>--donor-adt-root</c> and client MPQ <c>--client-root</c> may be combined freely.
+    /// </summary>
+    internal static (IReadOnlyList<string> DonorAdtRoots, IReadOnlyList<string> ClientRoots)
+        ParseAdtSourceOptions(string[] args)
+    {
+        IReadOnlyList<string> donorAdtRoots = GetOptions(args, "--donor-adt-root");
+        IReadOnlyList<string> clientRoots = GetOptions(args, "--client-root");
+        foreach (string root in donorAdtRoots)
+            EnsureCanonicalDonorRoot(root);
+        foreach (string root in clientRoots)
+            EnsureCanonicalDonorRoot(root);
+        return (donorAdtRoots, clientRoots);
     }
 
     /// <summary>
@@ -241,7 +257,8 @@ public static partial class MacroRestoreCommand
         IReadOnlyList<string> donorMinimapRoots,
         IReadOnlyList<string> donorAdtRoots,
         string outDir,
-        IReadOnlyList<MacroRegion> regions)
+        IReadOnlyList<MacroRegion> regions,
+        IReadOnlyList<string>? clientRoots = null)
     {
         string devMapsDir = Path.GetFullPath(
             Path.Combine(developmentMinimapsDir, "..", "..", "Maps", "development"));
@@ -254,123 +271,141 @@ public static partial class MacroRestoreCommand
         Directory.CreateDirectory(outMapsDir);
         Directory.CreateDirectory(outMinimapsDir);
 
-        int realAdtsCopied = 0;
-        HashSet<(int X, int Y)> realTiles = [];
-        foreach (string file in Directory.EnumerateFiles(devMapsDir)
-            .Where(static f => f.EndsWith(".adt", StringComparison.OrdinalIgnoreCase) ||
-                               f.EndsWith(".wdl", StringComparison.OrdinalIgnoreCase) ||
-                               f.EndsWith(".wdt", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(static f => f, StringComparer.OrdinalIgnoreCase))
+        List<ViewerClientSession> clientSessions = [];
+        try
         {
-            string name = Path.GetFileName(file);
-            File.Copy(file, Path.Combine(outMapsDir, name), overwrite: true);
-            realAdtsCopied++;
-            if (TryParseDevelopmentAdtTile(name, out int x, out int y))
-                realTiles.Add((x, y));
-        }
-
-        int donorTilesWritten = 0, mccvPaintedTiles = 0, skippedReal = 0, skippedMissing = 0;
-        HashSet<(int X, int Y)> written = [];
-
-        foreach (MacroRegion region in regions)
-        {
-            for (int ty = region.DevTileMinY; ty <= region.DevTileMaxY; ty++)
+            if (clientRoots is not null)
             {
-                for (int tx = region.DevTileMinX; tx <= region.DevTileMaxX; tx++)
+                foreach (string rawRoot in clientRoots)
                 {
-                    if (tx < 0 || tx >= 64 || ty < 0 || ty >= 64)
-                        continue;
-                    if (realTiles.Contains((tx, ty)) || written.Contains((tx, ty)))
-                    {
-                        skippedReal++;
-                        continue;
-                    }
+                    EnsureCanonicalDonorRoot(rawRoot);
+                    clientSessions.Add(new ViewerClientSession(rawRoot));
+                }
+            }
 
-                    int dtx = region.DonorTileMinX + (tx - region.DevTileMinX);
-                    int dty = region.DonorTileMinY + (ty - region.DevTileMinY);
-                    if (!TryResolveDonorAdtFamily(donorAdtRoots, region.DonorMap, dtx, dty,
-                        out byte[]? rootBytes, out byte[]? tex0Bytes, out byte[]? obj0Bytes))
-                    {
-                        skippedMissing++;
-                        continue;
-                    }
+            int realAdtsCopied = 0;
+            HashSet<(int X, int Y)> realTiles = [];
+            foreach (string file in Directory.EnumerateFiles(devMapsDir)
+                .Where(static f => f.EndsWith(".adt", StringComparison.OrdinalIgnoreCase) ||
+                                   f.EndsWith(".wdl", StringComparison.OrdinalIgnoreCase) ||
+                                   f.EndsWith(".wdt", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(static f => f, StringComparer.OrdinalIgnoreCase))
+            {
+                string name = Path.GetFileName(file);
+                File.Copy(file, Path.Combine(outMapsDir, name), overwrite: true);
+                realAdtsCopied++;
+                if (TryParseDevelopmentAdtTile(name, out int x, out int y))
+                    realTiles.Add((x, y));
+            }
 
-                    LkAdtData donor = LkAdtReader.Read(rootBytes!, tex0Bytes, obj0Bytes, tx, ty);
-                    byte[]? minimapRgb = TryLoadDonorMinimapRgb(donorMinimapRoots, region.DonorMap, dtx, dty);
-                    bool painted = false;
+            int donorTilesWritten = 0, mccvPaintedTiles = 0, skippedReal = 0, skippedMissing = 0;
+            HashSet<(int X, int Y)> written = [];
 
-                    List<LkMcnkData> chunks = new(donor.Chunks.Count);
-                    foreach (LkMcnkData chunk in donor.Chunks)
+            foreach (MacroRegion region in regions)
+            {
+                for (int ty = region.DevTileMinY; ty <= region.DevTileMaxY; ty++)
+                {
+                    for (int tx = region.DevTileMinX; tx <= region.DevTileMaxX; tx++)
                     {
-                        float posX = MapOrigin - (ty * TileSize) - (chunk.IndexY * ChunkSize);
-                        float posY = MapOrigin - (tx * TileSize) - (chunk.IndexX * ChunkSize);
-                        byte[]? mccv = chunk.MccvColors;
-                        if ((chunk.Layers.Count == 0 || chunk.NLayers == 0) &&
-                            (mccv is null || mccv.Length < MccvByteCount) &&
-                            minimapRgb is not null)
+                        if (tx < 0 || tx >= 64 || ty < 0 || ty >= 64)
+                            continue;
+                        if (realTiles.Contains((tx, ty)) || written.Contains((tx, ty)))
                         {
-                            mccv = PaintMccvFromMinimap(minimapRgb, chunk.IndexX, chunk.IndexY);
-                            painted = true;
+                            skippedReal++;
+                            continue;
                         }
 
-                        chunks.Add(new LkMcnkData
+                        int dtx = region.DonorTileMinX + (tx - region.DevTileMinX);
+                        int dty = region.DonorTileMinY + (ty - region.DevTileMinY);
+                        if (!TryResolveDonorAdtFamily(donorAdtRoots, clientSessions, region.DonorMap, dtx, dty,
+                            out byte[]? rootBytes, out byte[]? tex0Bytes, out byte[]? obj0Bytes))
                         {
-                            IndexX = chunk.IndexX,
-                            IndexY = chunk.IndexY,
-                            Flags = mccv is { Length: >= MccvByteCount } ? chunk.Flags | MccvFlag : chunk.Flags,
-                            AreaId = chunk.AreaId,
-                            NLayers = chunk.NLayers,
-                            HoleMask = chunk.HoleMask,
-                            BaseHeight = chunk.BaseHeight,
-                            Heights = chunk.Heights,
-                            Normals = chunk.Normals,
-                            ShadowMap = chunk.ShadowMap,
-                            AlphaMapData = chunk.AlphaMapData,
-                            AlphaMapSize = chunk.AlphaMapSize,
-                            Layers = chunk.Layers,
-                            DoodadRefs = chunk.DoodadRefs,
-                            WorldModelRefs = chunk.WorldModelRefs,
-                            LiquidData = chunk.LiquidData,
-                            MccvColors = mccv,
-                            MclvLighting = chunk.MclvLighting,
-                            McseData = chunk.McseData,
-                            PosX = posX,
-                            PosY = posY,
-                        });
-                    }
+                            skippedMissing++;
+                            continue;
+                        }
 
-                    LkAdtData relocated = new()
-                    {
-                        MapName = "development",
-                        TileX = tx,
-                        TileY = ty,
-                        TextureNames = donor.TextureNames,
-                        ModelNames = donor.ModelNames,
-                        WorldModelNames = donor.WorldModelNames,
-                        ModelPlacements = donor.ModelPlacements,
-                        WorldModelPlacements = donor.WorldModelPlacements,
-                        Chunks = chunks,
-                        MhdrFlags = donor.MhdrFlags,
-                        MfboFlightBounds = donor.MfboFlightBounds,
-                    };
+                        LkAdtData donor = LkAdtReader.Read(rootBytes!, tex0Bytes, obj0Bytes, tx, ty);
+                        byte[]? minimapRgb = TryLoadDonorMinimapRgb(donorMinimapRoots, region.DonorMap, dtx, dty);
+                        bool painted = false;
 
-                    LkAdtWriter.Write(Path.Combine(outMapsDir, $"development_{tx}_{ty}.adt"), relocated);
-                    written.Add((tx, ty));
-                    donorTilesWritten++;
-                    if (painted)
-                        mccvPaintedTiles++;
+                        List<LkMcnkData> chunks = new(donor.Chunks.Count);
+                        foreach (LkMcnkData chunk in donor.Chunks)
+                        {
+                            float posX = MapOrigin - (ty * TileSize) - (chunk.IndexY * ChunkSize);
+                            float posY = MapOrigin - (tx * TileSize) - (chunk.IndexX * ChunkSize);
+                            byte[]? mccv = chunk.MccvColors;
+                            if ((chunk.Layers.Count == 0 || chunk.NLayers == 0) &&
+                                (mccv is null || mccv.Length < MccvByteCount) &&
+                                minimapRgb is not null)
+                            {
+                                mccv = PaintMccvFromMinimap(minimapRgb, chunk.IndexX, chunk.IndexY);
+                                painted = true;
+                            }
 
-                    if (minimapRgb is not null)
-                    {
-                        string? donorMinimapPath = TryResolveDonorMinimapPath(donorMinimapRoots, region.DonorMap, dtx, dty);
-                        if (donorMinimapPath is not null)
-                            File.Copy(donorMinimapPath, Path.Combine(outMinimapsDir, $"development_{tx}_{ty}.png"), overwrite: true);
+                            chunks.Add(new LkMcnkData
+                            {
+                                IndexX = chunk.IndexX,
+                                IndexY = chunk.IndexY,
+                                Flags = mccv is { Length: >= MccvByteCount } ? chunk.Flags | MccvFlag : chunk.Flags,
+                                AreaId = chunk.AreaId,
+                                NLayers = chunk.NLayers,
+                                HoleMask = chunk.HoleMask,
+                                BaseHeight = chunk.BaseHeight,
+                                Heights = chunk.Heights,
+                                Normals = chunk.Normals,
+                                ShadowMap = chunk.ShadowMap,
+                                AlphaMapData = chunk.AlphaMapData,
+                                AlphaMapSize = chunk.AlphaMapSize,
+                                Layers = chunk.Layers,
+                                DoodadRefs = chunk.DoodadRefs,
+                                WorldModelRefs = chunk.WorldModelRefs,
+                                LiquidData = chunk.LiquidData,
+                                MccvColors = mccv,
+                                MclvLighting = chunk.MclvLighting,
+                                McseData = chunk.McseData,
+                                PosX = posX,
+                                PosY = posY,
+                            });
+                        }
+
+                        LkAdtData relocated = new()
+                        {
+                            MapName = "development",
+                            TileX = tx,
+                            TileY = ty,
+                            TextureNames = donor.TextureNames,
+                            ModelNames = donor.ModelNames,
+                            WorldModelNames = donor.WorldModelNames,
+                            ModelPlacements = donor.ModelPlacements,
+                            WorldModelPlacements = donor.WorldModelPlacements,
+                            Chunks = chunks,
+                            MhdrFlags = donor.MhdrFlags,
+                            MfboFlightBounds = donor.MfboFlightBounds,
+                        };
+
+                        LkAdtWriter.Write(Path.Combine(outMapsDir, $"development_{tx}_{ty}.adt"), relocated);
+                        written.Add((tx, ty));
+                        donorTilesWritten++;
+                        if (painted)
+                            mccvPaintedTiles++;
+
+                        if (minimapRgb is not null)
+                        {
+                            string? donorMinimapPath = TryResolveDonorMinimapPath(donorMinimapRoots, region.DonorMap, dtx, dty);
+                            if (donorMinimapPath is not null)
+                                File.Copy(donorMinimapPath, Path.Combine(outMinimapsDir, $"development_{tx}_{ty}.png"), overwrite: true);
+                        }
                     }
                 }
             }
-        }
 
-        return new ApplyResult(realAdtsCopied, donorTilesWritten, mccvPaintedTiles, skippedReal, skippedMissing);
+            return new ApplyResult(realAdtsCopied, donorTilesWritten, mccvPaintedTiles, skippedReal, skippedMissing);
+        }
+        finally
+        {
+            foreach (ViewerClientSession session in clientSessions)
+                session.Dispose();
+        }
     }
 
     internal static bool TryParseDevelopmentAdtTile(string fileName, out int x, out int y)
@@ -388,7 +423,9 @@ public static partial class MacroRestoreCommand
     }
 
     private static bool TryResolveDonorAdtFamily(
-        IReadOnlyList<string> roots, string map, int x, int y,
+        IReadOnlyList<string> roots,
+        IReadOnlyList<ViewerClientSession> clientSessions,
+        string map, int x, int y,
         out byte[]? rootBytes, out byte[]? tex0Bytes, out byte[]? obj0Bytes)
     {
         rootBytes = tex0Bytes = obj0Bytes = null;
@@ -410,7 +447,71 @@ public static partial class MacroRestoreCommand
                 return true;
             }
         }
+
+        foreach (ViewerClientSession session in clientSessions)
+        {
+            if (TryReadClientAdtFamily(session, map, x, y, out rootBytes, out tex0Bytes, out obj0Bytes))
+                return true;
+        }
         return false;
+    }
+
+    /// <summary>
+    /// Reads one donor ADT family from a client root via <see cref="ViewerClientSession"/>
+    /// (<see cref="MpqArchiveCatalog"/> + <see cref="LayeredMd5TranslateIndex"/>). Standard LK
+    /// clients expose root/<c>_tex0</c>/<c>_obj0</c> ADTs; Alpha 0.5.3 clients store tile payloads
+    /// inside the map WDT, which are converted to an LK ADT byte payload on read.
+    /// </summary>
+    public static bool TryReadClientAdtFamily(
+        ViewerClientSession session, string map, int x, int y,
+        out byte[]? rootBytes, out byte[]? tex0Bytes, out byte[]? obj0Bytes)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        rootBytes = tex0Bytes = obj0Bytes = null;
+        string mapDir = $@"World\Maps\{map}";
+        string stem = $@"{mapDir}\{map}_{x}_{y}";
+
+        byte[]? root = ReadClientMapFile(session, mapDir, stem + ".adt");
+        if (root is not null)
+        {
+            rootBytes = root;
+            tex0Bytes = ReadClientMapFile(session, mapDir, stem + "_tex0.adt");
+            obj0Bytes = ReadClientMapFile(session, mapDir, stem + "_obj0.adt");
+            return true;
+        }
+
+        string wdtVirtual = $@"{mapDir}\{map}.wdt";
+        byte[]? wdtBytes = session.ReadFile(wdtVirtual);
+        if (wdtBytes is { Length: > 0 } && AlphaWdtReader.IsAlphaWdt(wdtBytes) &&
+            AlphaWdtReader.TryReadTile(wdtBytes, x, y, wdtVirtual, out AlphaTileData? alphaTile) &&
+            alphaTile is not null)
+        {
+            rootBytes = LkAdtWriter.Build(AlphaToLkConverter.ConvertTile(alphaTile, x, y));
+            return true;
+        }
+
+        return false;
+    }
+
+    private static byte[]? ReadClientMapFile(ViewerClientSession session, string mapDir, string virtualPath)
+    {
+        byte[]? direct = session.ReadFile(virtualPath);
+        if (direct is { Length: > 0 })
+            return direct;
+
+        // Hashed ADT paths from layered md5translate.txt / .trs (same pattern as
+        // DonorAdtHeightProbe.ResolveAdt, backed by ViewerClientSession's layered index).
+        string plain = virtualPath.Replace('\\', '/');
+        foreach (string hash in session.LayeredMd5Index.GetHashCandidates(plain))
+        {
+            foreach (string candidate in new[] { hash, $@"{mapDir}\{hash}", $"{hash}.adt" })
+            {
+                byte[]? bytes = session.ReadFile(candidate);
+                if (bytes is { Length: > 0 })
+                    return bytes;
+            }
+        }
+        return null;
     }
 
     private static string? TryResolveDonorMinimapPath(IReadOnlyList<string> roots, string map, int x, int y)
