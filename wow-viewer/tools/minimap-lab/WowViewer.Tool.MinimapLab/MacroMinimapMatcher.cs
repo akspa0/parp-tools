@@ -70,8 +70,8 @@ public sealed record MacroMatchOptions(
     int MaxRegions = 24,
     int CoarseStridePx = 2,
     int RefineRadiusPx = 4,
-    float MinTemplateValidFraction = 0.40f,
-    float MinJointValidFraction = 0.35f)
+    float MinTemplateValidFraction = 0.75f,
+    float MinJointValidFraction = 0.75f)
 {
     public IReadOnlyList<int> EffectiveWindowTiles => WindowTiles is { Count: > 0 } ? WindowTiles : [4, 6, 8, 12];
 }
