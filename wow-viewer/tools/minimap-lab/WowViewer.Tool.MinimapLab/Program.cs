@@ -39,6 +39,7 @@ public static class Program
                 "build-wdl" => RunBuildWdl(subArgs),
                 "build-map" => RunBuildMap(subArgs),
                 "match-donors" => RunMatchDonors(subArgs),
+                "macro-restore" => MacroRestoreCommand.Run(subArgs),
                 "match-pm4-objects" => RunMatchPm4Objects(subArgs),
                 "curate-coreset" => RunCurateCoreSet(subArgs),
                 _ => UnknownCommand(command),
@@ -1024,6 +1025,12 @@ public static class Program
         Console.WriteLine("               [--granularity tile|chunk4|chunk2|both|multi] [--chunk-stride 2|4]");
         Console.WriteLine("               [--top-k 3] [--min-score 0.72] [--no-d4] [--include-real-adts] [--include-flat-donors]");
         Console.WriteLine("      Match target map tiles, 4x4/8x2/2x2-chunk patches (all-or-nothing agreement) against ALL maps in real WoW client MPQs (0.5.3/3.0.1/3.3.5, zero zarr store).");
+        Console.WriteLine();
+        Console.WriteLine("  macro-restore --development-minimaps <dir> --donor-minimaps-root <dir> --out <dir>");
+        Console.WriteLine("               [--min-r <float>] [--window-tiles <list>] [--max-regions <n>] [--apply]");
+        Console.WriteLine("               [--donor-adt-root <dir> ...]");
+        Console.WriteLine("      Match 3.0.1/0.5.3 donor minimaps at macro sub-tile offsets and select non-overlapping congealed regions.");
+        Console.WriteLine("      Match-only by default (macro-matches.json + overlay PNG); --apply writes congealed ADT/minimap output.");
         Console.WriteLine();
         Console.WriteLine("  match-pm4-objects --map <name> --guide-map-dir <dir> --out <manifest.json>");
         Console.WriteLine("                    [--client-root <dir> ...] [--load-wmo-index <idx.json>] [--save-wmo-index <idx.json>]");
