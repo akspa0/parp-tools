@@ -30,11 +30,100 @@ public sealed class MacroMinimapMatcherTests
     private static byte[] TexturedTile(int seed, int size = 256) =>
         MakeTilePng((x, y) =>
         {
-            int v = 128 + (int)(70 * MathF.Sin((x + seed) * 0.35f) * MathF.Cos((y + seed * 3) * 0.27f))
-                + (((x / 8) + (y / 8) + seed) % 2 == 0 ? 28 : -28);
+            int v = 128 + (int)(70 * MathF.Sin((x + (seed * 64)) * 0.012f) * MathF.Cos((y + (seed * 192)) * 0.010f))
+                + (((x / 64) + (y / 64) + seed) % 2 == 0 ? 28 : -28);
             byte c = (byte)Math.Clamp(v, 0, 255);
             return (c, c, c);
         }, size);
+
+    [Fact]
+    public void EffectiveWindowTiles_DefaultsToLargeWindows_AllowsExplicitOverride()
+    {
+        MacroMatchOptions defaults = new();
+        Assert.Equal([8, 12], defaults.EffectiveWindowTiles);
+
+        MacroMatchOptions overridden = new(WindowTiles: [4, 6]);
+        Assert.Equal([4, 6], overridden.EffectiveWindowTiles);
+    }
+
+    [Fact]
+    public void StructuralFeature_RejectsColorMatchWithMisalignedEdges()
+    {
+        const int side = 64;
+        float[] devLum = new float[side * side];
+        float[] donorLum = new float[side * side];
+        for (int y = 0; y < side; y++)
+        {
+            for (int x = 0; x < side; x++)
+            {
+                float ramp = 100f + (x * 1.5f);
+                // Identical luminance trend and identical dark feature, placed at different
+                // locations: raw luminance correlates strongly, edge geometry does not.
+                bool devBlob = x is >= 12 and < 20 && y is >= 12 and < 20;
+                bool donorBlob = x is >= 44 and < 52 && y is >= 44 and < 52;
+                devLum[(y * side) + x] = ramp - (devBlob ? 60f : 0f);
+                donorLum[(y * side) + x] = ramp - (donorBlob ? 60f : 0f);
+            }
+        }
+
+        byte[] valid = new byte[side * side];
+        Array.Fill(valid, (byte)1);
+        MacroMosaic dev = new(8, 8, devLum, MacroMinimapMatcher.ComputeStructuralFeature(devLum, side),
+            valid, new bool[64], 64, 0, 7, 0, 7);
+        MacroMosaic donor = new(8, 8, donorLum, MacroMinimapMatcher.ComputeStructuralFeature(donorLum, side),
+            valid, new bool[64], 64, 0, 7, 0, 7);
+
+        float rawR = MacroMinimapMatcher.MaskedNcc(
+            new MacroMosaic(8, 8, devLum, devLum, valid, new bool[64], 64, 0, 7, 0, 7),
+            donorLum, valid, side, 0, 0, 0.75f, side * side, out _);
+        float structuralR = MacroMinimapMatcher.MaskedNcc(
+            dev, donor.Feature, valid, side, 0, 0, 0.75f, side * side, out _);
+
+        Assert.True(rawR > 0.80f, $"Expected raw luminance to correlate, got {rawR:F4}.");
+        Assert.True(structuralR < 0.30f, $"Expected structural correlation to stay low, got {structuralR:F4}.");
+    }
+
+    [Fact]
+    public void BuildMosaicFromReader_RejectsTextUiAndDarkUniformTiles_KeepsTexturedSnow()
+    {
+        byte[] snow = MakeTilePng((x, y) =>
+        {
+            int v = 220 + (int)(10 * MathF.Sin(x * 0.08f) * MathF.Cos(y * 0.07f));
+            byte c = (byte)Math.Clamp(v, 0, 255);
+            return (c, c, c);
+        });
+        // Near-white background with bold dark text strokes (high local edge density).
+        byte[] textUi = MakeTilePng((x, y) =>
+        {
+            bool stroke = (x / 24) % 2 == 0 && (y / 48) % 2 == 0 && (x % 24) < 14;
+            byte c = stroke ? (byte)40 : (byte)250;
+            return (c, c, c);
+        });
+        byte[] darkUniform = FlatTile(30);
+
+        MacroMosaic mosaic = MacroMinimapMatcher.BuildMosaicFromReader((x, y) => (x, y) switch
+        {
+            (10, 10) => snow,
+            (20, 20) => textUi,
+            (30, 30) => darkUniform,
+            _ => null,
+        });
+
+        int CountValid(int tx, int ty)
+        {
+            int count = 0;
+            for (int py = 0; py < 8; py++)
+            {
+                for (int px = 0; px < 8; px++)
+                    count += mosaic.Validity[(((ty * 8) + py) * 512) + ((tx * 8) + px)];
+            }
+            return count;
+        }
+
+        Assert.True(CountValid(10, 10) >= 30, $"Textured snow should stay valid, got {CountValid(10, 10)}/36 interior px.");
+        Assert.Equal(0, CountValid(20, 20));
+        Assert.Equal(0, CountValid(30, 30));
+    }
 
     [Fact]
     public void BuildMosaicFromReader_ExcludesBlackAndFlatTiles_KeepsTexturedSnow()
@@ -57,26 +146,25 @@ public sealed class MacroMinimapMatcherTests
         Assert.True(mosaic.TilePresent[(10 * 64) + 10]);
         Assert.True(mosaic.TilePresent[(20 * 64) + 20]);
         Assert.True(mosaic.TilePresent[(30 * 64) + 30]);
-        // The 2-px local-deviation blur marks the outer border of any isolated tile against
-        // black background; flat/blank rejection is asserted on tile interiors.
-        int snowValid = 0, flatInteriorValid = 0, blackValid = 0;
+        // Validity is restricted to tile interiors (6x6 at 8 px/tile) so tile-boundary
+        // discontinuities never masquerade as terrain edges; flat/blank tiles are fully rejected.
+        int snowValid = 0, flatValid = 0, blackValid = 0;
         for (int py = 0; py < 8; py++)
         {
             for (int px = 0; px < 8; px++)
             {
                 snowValid += mosaic.Validity[((10 * 8 + py) * 512) + (10 * 8 + px)];
-                if (px is >= 2 and <= 5 && py is >= 2 and <= 5)
-                    flatInteriorValid += mosaic.Validity[((20 * 8 + py) * 512) + (20 * 8 + px)];
+                flatValid += mosaic.Validity[((20 * 8 + py) * 512) + (20 * 8 + px)];
                 blackValid += mosaic.Validity[((30 * 8 + py) * 512) + (30 * 8 + px)];
             }
         }
-        Assert.True(snowValid >= 48, $"Expected textured snow to remain valid, got {snowValid}/64.");
-        Assert.Equal(0, flatInteriorValid);
+        Assert.True(snowValid >= 30, $"Expected textured snow to remain valid, got {snowValid}/36 interior px.");
+        Assert.Equal(0, flatValid);
         Assert.Equal(0, blackValid);
         Assert.Equal(10, mosaic.MinTileX);
-        Assert.Equal(20, mosaic.MaxTileX);
+        Assert.Equal(10, mosaic.MaxTileX);
         Assert.Equal(10, mosaic.MinTileY);
-        Assert.Equal(20, mosaic.MaxTileY);
+        Assert.Equal(10, mosaic.MaxTileY);
     }
 
     [Fact]
@@ -88,8 +176,11 @@ public sealed class MacroMinimapMatcherTests
         const int shiftX = 19, shiftY = -13;
         static byte Pattern(int x, int y)
         {
-            int v = 128 + (int)(70 * MathF.Sin(x * 0.35f) * MathF.Cos(y * 0.27f))
-                + (((x / 8) + (y / 8)) % 2 == 0 ? 28 : -28);
+            int v = 128 + (int)(55 * MathF.Sin(x * 0.012f) * MathF.Cos(y * 0.010f))
+                + (((x / 64) + (y / 64)) % 2 == 0 ? 22 : -22);
+            // Unique aperiodic landmark breaks the periodic texture's offset ambiguity.
+            if (x is >= 96 and < 160 && y is >= 128 and < 192)
+                v -= 65;
             return (byte)Math.Clamp(v, 0, 255);
         }
 
@@ -257,6 +348,66 @@ public sealed class MacroMinimapMatcherTests
             using Image<Rgba32> overlay = Image.Load<Rgba32>(overlayPath);
             Assert.Equal(512, overlay.Width);
             Assert.Equal(512, overlay.Height);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void WritePairSheetPng_EmitsSideBySideDevAndDonorPatchesFromActualPngs()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "macro-restore-pairs-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string devDir = Path.Combine(dir, "dev");
+            string donorDir = Path.Combine(dir, "donor-301", "Northrend");
+            Directory.CreateDirectory(devDir);
+            Directory.CreateDirectory(donorDir);
+
+            byte[] red = MakeTilePng((_, _) => (210, 40, 40), 256);
+            byte[] green = MakeTilePng((_, _) => (40, 210, 40), 256);
+            for (int ty = 0; ty < 8; ty++)
+            {
+                for (int tx = 0; tx < 8; tx++)
+                    File.WriteAllBytes(Path.Combine(devDir, $"development_{tx}_{ty}.png"), red);
+            }
+            // Donor patch starts at (19, 128) mosaic px = (608, 4096) source px, spanning
+            // tiles x=2..10, y=16..23.
+            for (int ty = 16; ty < 24; ty++)
+            {
+                for (int tx = 2; tx <= 10; tx++)
+                    File.WriteAllBytes(Path.Combine(donorDir, $"Northrend_{tx}_{ty}.png"), green);
+            }
+
+            MacroRegion region = new("Northrend", "301", Path.Combine(dir, "donor-301"), 8, 0.612f,
+                2.375, 16.0, 0, 0, 19, 128, 0, 7, 0, 7, 2, 9, 16, 23, 4096);
+            string pairsPath = Path.Combine(dir, "macro-match-pairs.png");
+            MacroRestoreCommand.WritePairSheetPng(pairsPath, devDir, [Path.Combine(dir, "donor-301")], [region]);
+
+            using Image<Rgba32> sheet = Image.Load<Rgba32>(pairsPath);
+            Assert.Equal(360 + (256 * 2) + (8 * 3), sheet.Width);
+            Assert.Equal(28 + 256 + 8 + 8, sheet.Height);
+            Rgba32 devPixel = sheet[360 + 128, 28 + 128];
+            Rgba32 donorPixel = sheet[360 + 256 + 8 + 128, 28 + 128];
+            Assert.True(devPixel.R > 180 && devPixel.G < 80, $"Expected dev red patch, got {devPixel}.");
+            Assert.True(donorPixel.G > 180 && donorPixel.R < 80, $"Expected donor green patch, got {donorPixel}.");
+            // Label column contains yellow glyph pixels.
+            bool hasLabel = false;
+            for (int y = 28; y < 28 + 120 && !hasLabel; y++)
+            {
+                for (int x = 8; x < 350; x++)
+                {
+                    Rgba32 p = sheet[x, y];
+                    if (p.R > 200 && p.G > 180 && p.B < 140)
+                    {
+                        hasLabel = true;
+                        break;
+                    }
+                }
+            }
+            Assert.True(hasLabel, "Expected map/era/r/offset labels in the pair sheet.");
         }
         finally
         {

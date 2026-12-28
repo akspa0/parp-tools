@@ -6,14 +6,16 @@ using SixLabors.ImageSharp.Processing;
 namespace WowViewer.Tool.MinimapLab;
 
 /// <summary>
-/// A 64x64 tile minimap mosaic reduced to luminance plus a per-pixel validity mask.
-/// Validity excludes black and flat/blank tiles while retaining textured snow, matching the
-/// read-only macro FFT prototype (<c>output/tmp/macro_fft_match.py</c>).
+/// A 64x64 tile minimap mosaic reduced to luminance (for display and validity statistics),
+/// a Sobel gradient/edge <see cref="Feature"/> channel (the sole matching signal), and a
+/// per-pixel validity mask. Validity excludes black, flat/blank, dark uniform, and
+/// near-white-with-dark-text tiles while retaining textured snow.
 /// </summary>
 public sealed record MacroMosaic(
     int GridTiles,
     int PixelsPerTile,
     float[] Luminance,
+    float[] Feature,
     byte[] Validity,
     bool[] TilePresent,
     int ValidTileCount,
@@ -70,18 +72,19 @@ public sealed record MacroMatchOptions(
     int MaxRegions = 24,
     int CoarseStridePx = 2,
     int RefineRadiusPx = 4,
-    float MinTemplateValidFraction = 0.75f,
-    float MinJointValidFraction = 0.75f)
+    float MinTemplateValidFraction = 0.40f,
+    float MinJointValidFraction = 0.40f)
 {
-    public IReadOnlyList<int> EffectiveWindowTiles => WindowTiles is { Count: > 0 } ? WindowTiles : [4, 6, 8, 12];
+    public IReadOnlyList<int> EffectiveWindowTiles => WindowTiles is { Count: > 0 } ? WindowTiles : [8, 12];
 }
 
 /// <summary>
 /// Macro-scale minimap image matching and congealed-region selection.
-/// Builds 64x64 tile mosaics at 8 px/tile, computes exact masked normalized cross-correlation
-/// over arbitrary sub-tile offsets via a fast coarse-to-fine direct search, and selects
-/// non-overlapping macro regions so each matched prefab stays coherent instead of becoming a
-/// per-tile quilt. No ADT, WDL, or donor data is modified by this service.
+/// Builds 64x64 tile mosaics at 8 px/tile, extracts a Sobel gradient/edge structural feature
+/// channel, computes exact masked normalized cross-correlation over arbitrary sub-tile offsets
+/// via a fast coarse-to-fine direct search, and selects non-overlapping macro regions so each
+/// matched prefab stays coherent instead of becoming a per-tile quilt. No ADT, WDL, or donor
+/// data is modified by this service.
 /// </summary>
 public static class MacroMinimapMatcher
 {
@@ -89,6 +92,12 @@ public static class MacroMinimapMatcher
     public const int PixelsPerTile = 8;
     public const float LuminanceFloor = 20f;
     public const float LocalDeviationFloor = 3.0f;
+    public const float FeatureFloor = 2.0f;
+    public const float TextMeanThreshold = 205f;
+    public const float TextEdgeThreshold = 90f;
+    public const float TextEdgeDensityThreshold = 0.12f;
+    public const float DarkUniformMeanThreshold = 45f;
+    public const float DarkUniformFeatureThreshold = 4.0f;
     private const int CoarseFactor = 2;
     private const int TopCoarsePeaksPerWindow = 3;
     private const float CoarseThresholdSlack = 0.12f;
@@ -152,8 +161,9 @@ public static class MacroMinimapMatcher
             }
         }
 
-        byte[] valid = ComputeValidity(lum, side, Math.Max(1, pixelsPerTile / 4));
-        return Summarize(lum, valid, present, GridTiles, pixelsPerTile);
+        float[] feature = ComputeStructuralFeature(lum, side);
+        byte[] valid = ComputeValidity(lum, feature, side, Math.Max(1, pixelsPerTile / 4), GridTiles, pixelsPerTile);
+        return Summarize(lum, feature, valid, present, GridTiles, pixelsPerTile);
     }
 
     public static MacroMosaic Downsample(MacroMosaic source, int factor = CoarseFactor)
@@ -183,8 +193,9 @@ public static class MacroMinimapMatcher
             }
         }
 
-        byte[] valid = ComputeValidity(lum, side, Math.Max(1, ppt / 4));
-        return Summarize(lum, valid, source.TilePresent, source.GridTiles, ppt);
+        float[] feature = ComputeStructuralFeature(lum, side);
+        byte[] valid = ComputeValidity(lum, feature, side, Math.Max(1, ppt / 4), source.GridTiles, ppt);
+        return Summarize(lum, feature, valid, source.TilePresent, source.GridTiles, ppt);
     }
 
     /// <summary>
@@ -216,7 +227,7 @@ public static class MacroMinimapMatcher
             return -1f;
 
         float required = minJointValidFraction * templateValidSum;
-        float[] a = dev.Luminance;
+        float[] a = dev.Feature;
         byte[] av = dev.Validity;
 
         float n = 0f, sA = 0f, sA2 = 0f, sB = 0f, sB2 = 0f, sAB = 0f;
@@ -591,7 +602,7 @@ public static class MacroMinimapMatcher
             int dst = row * size;
             for (int col = 0; col < size; col++)
             {
-                template[dst + col] = mosaic.Luminance[src + col];
+                template[dst + col] = mosaic.Feature[src + col];
                 byte v = mosaic.Validity[src + col];
                 valid[dst + col] = v;
                 validSum += v;
@@ -612,7 +623,36 @@ public static class MacroMinimapMatcher
         return best.Values.OrderByDescending(static c => c.Correlation).ToArray();
     }
 
-    private static byte[] ComputeValidity(float[] lum, int side, int radius)
+    /// <summary>
+    /// Sobel gradient magnitude <c>|gx| + |gy|</c> on the mosaic luminance. Correlation of this
+    /// channel rewards aligned terrain boundaries, ridges, and coastlines instead of matching
+    /// color/luminance histograms.
+    /// </summary>
+    public static float[] ComputeStructuralFeature(float[] lum, int side)
+    {
+        float[] feature = new float[side * side];
+        for (int y = 0; y < side; y++)
+        {
+            int y0 = Math.Max(0, y - 1) * side;
+            int y1 = y * side;
+            int y2 = Math.Min(side - 1, y + 1) * side;
+            for (int x = 0; x < side; x++)
+            {
+                int x0 = Math.Max(0, x - 1);
+                int x2 = Math.Min(side - 1, x + 1);
+                float tl = lum[y0 + x0], tc = lum[y0 + x], tr = lum[y0 + x2];
+                float ml = lum[y1 + x0], mr = lum[y1 + x2];
+                float bl = lum[y2 + x0], bc = lum[y2 + x], br = lum[y2 + x2];
+                float gx = (tr - tl) + (2f * (mr - ml)) + (br - bl);
+                float gy = (bl - tl) + (2f * (bc - tc)) + (br - tr);
+                feature[y1 + x] = MathF.Abs(gx) + MathF.Abs(gy);
+            }
+        }
+        return feature;
+    }
+
+    private static byte[] ComputeValidity(
+        float[] lum, float[] feature, int side, int radius, int gridTiles, int pixelsPerTile)
     {
         // Separable box blur approximates the prototype's GaussianBlur(2) local deviation test.
         float[] temp = new float[side * side];
@@ -649,14 +689,70 @@ public static class MacroMinimapMatcher
             }
         }
 
+        // Gradient magnitude scales with sampling spacing; normalize thresholds to 8 px/tile.
+        float scale = PixelsPerTile / (float)pixelsPerTile;
+        float featureFloor = FeatureFloor * scale;
+        float edgeThreshold = TextEdgeThreshold * scale;
+        // Tile statistics and validity use the interior so tile-boundary discontinuities
+        // between adjacent minimap tiles never masquerade as terrain edges.
+        int margin = pixelsPerTile >= 8 ? 1 : 0;
+        int interiorSide = pixelsPerTile - (2 * margin);
+        int interiorPixels = interiorSide * interiorSide;
+        bool[] tileRejected = new bool[gridTiles * gridTiles];
+
+        for (int ty = 0; ty < gridTiles; ty++)
+        {
+            for (int tx = 0; tx < gridTiles; tx++)
+            {
+                float sumLum = 0f, sumFeature = 0f;
+                int strongEdges = 0;
+                for (int py = margin; py < pixelsPerTile - margin; py++)
+                {
+                    int row = ((ty * pixelsPerTile + py) * side) + (tx * pixelsPerTile);
+                    for (int px = margin; px < pixelsPerTile - margin; px++)
+                    {
+                        int i = row + px;
+                        sumLum += lum[i];
+                        sumFeature += feature[i];
+                        if (feature[i] > edgeThreshold)
+                            strongEdges++;
+                    }
+                }
+                float meanLum = sumLum / interiorPixels;
+                float meanFeature = sumFeature / interiorPixels;
+                float edgeDensity = strongEdges / (float)interiorPixels;
+                tileRejected[(ty * gridTiles) + tx] =
+                    meanFeature < featureFloor ||
+                    (meanLum > TextMeanThreshold && edgeDensity > TextEdgeDensityThreshold) ||
+                    (meanLum < DarkUniformMeanThreshold && meanFeature < DarkUniformFeatureThreshold);
+            }
+        }
+
         byte[] valid = new byte[side * side];
-        for (int i = 0; i < valid.Length; i++)
-            valid[i] = (lum[i] > LuminanceFloor && MathF.Abs(lum[i] - blur[i]) > LocalDeviationFloor) ? (byte)1 : (byte)0;
+        for (int ty = 0; ty < gridTiles; ty++)
+        {
+            for (int tx = 0; tx < gridTiles; tx++)
+            {
+                if (tileRejected[(ty * gridTiles) + tx])
+                    continue;
+                for (int py = margin; py < pixelsPerTile - margin; py++)
+                {
+                    int row = ((ty * pixelsPerTile + py) * side) + (tx * pixelsPerTile);
+                    for (int px = margin; px < pixelsPerTile - margin; px++)
+                    {
+                        int i = row + px;
+                        valid[i] = (lum[i] > LuminanceFloor &&
+                            (feature[i] > featureFloor || MathF.Abs(lum[i] - blur[i]) > LocalDeviationFloor))
+                            ? (byte)1 : (byte)0;
+                    }
+                }
+            }
+        }
         return valid;
     }
 
     private static MacroMosaic Summarize(
-        float[] lum, byte[] valid, bool[] present, int gridTiles, int pixelsPerTile)
+        float[] lum, float[] feature, byte[] valid, bool[] present, int gridTiles, int pixelsPerTile)
     {
         int validTiles = 0, minX = gridTiles, maxX = -1, minY = gridTiles, maxY = -1;
         int side = gridTiles * pixelsPerTile;
@@ -687,7 +783,7 @@ public static class MacroMinimapMatcher
             }
         }
         return new MacroMosaic(
-            gridTiles, pixelsPerTile, lum, valid, present, validTiles, minX, maxX, minY, maxY);
+            gridTiles, pixelsPerTile, lum, feature, valid, present, validTiles, minX, maxX, minY, maxY);
     }
 
     private static int DivideRoundUp(int value, int divisor) => (value + divisor - 1) / divisor;

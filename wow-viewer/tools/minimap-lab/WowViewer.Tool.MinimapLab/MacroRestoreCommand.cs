@@ -56,7 +56,7 @@ public static partial class MacroRestoreCommand
              !float.IsFinite(minR) || minR is < -1f or > 1f))
             throw new ArgumentException($"Invalid --min-r '{minRText}'. Expected a finite value in [-1, 1].");
 
-        int[] windowTiles = [4, 6, 8, 12];
+        int[] windowTiles = [8, 12];
         if (windowTilesText is not null)
         {
             string[] tokens = windowTilesText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -84,11 +84,13 @@ public static partial class MacroRestoreCommand
             throw new DirectoryNotFoundException($"Development minimap directory does not exist: '{fullDevMinimaps}'.");
 
         MacroMatchOptions options = new(minR, windowTiles, maxRegions);
-        IReadOnlyList<MacroRegion> regions = MacroMinimapMatcher.MatchAll(fullDevMinimaps, donorRoots, options, Console.Out);
+        IReadOnlyList<MacroRegion> allRegions = MacroMinimapMatcher.MatchAll(fullDevMinimaps, donorRoots, options, Console.Out);
+        IReadOnlyList<MacroRegion> regions = FilterSelectedRegions(allRegions, GetOptions(args, "--only-region"));
 
         Directory.CreateDirectory(fullOut);
         string manifestPath = Path.Combine(fullOut, "macro-matches.json");
         string overlayPath = Path.Combine(fullOut, "macro-matches-overlay.png");
+        string pairsPath = Path.Combine(fullOut, "macro-match-pairs.png");
 
         WriteManifest(manifestPath, fullDevMinimaps, donorRoots, regions, options, apply);
         Console.WriteLine($"Wrote manifest: {manifestPath}");
@@ -96,6 +98,9 @@ public static partial class MacroRestoreCommand
         MacroMosaic devMosaic = MacroMinimapMatcher.BuildMosaic(fullDevMinimaps, "development");
         WriteOverlayPng(overlayPath, devMosaic, regions);
         Console.WriteLine($"Wrote overlay:  {overlayPath}");
+
+        WritePairSheetPng(pairsPath, fullDevMinimaps, donorRoots, regions);
+        Console.WriteLine($"Wrote pairs:    {pairsPath}");
 
         if (!apply)
         {
@@ -148,6 +153,24 @@ public static partial class MacroRestoreCommand
                 $"3.3.5 donor data is forbidden by the restoration contract (3.0.1 and 0.5.3 only): '{full}'.");
         if (!Directory.Exists(full))
             throw new DirectoryNotFoundException($"Donor root does not exist: '{full}'.");
+    }
+
+    private static IReadOnlyList<MacroRegion> FilterSelectedRegions(
+        IReadOnlyList<MacroRegion> all,
+        IReadOnlyList<string> selections)
+    {
+        if (selections.Count == 0) return all;
+        HashSet<int> indices = [];
+        foreach (string raw in selections)
+        {
+            foreach (string part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (!int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx) || idx < 1 || idx > all.Count)
+                    throw new ArgumentException($"Invalid --only-region '{part}'. Expected 1..{all.Count}.");
+                indices.Add(idx);
+            }
+        }
+        return all.Where((_, i) => indices.Contains(i + 1)).ToList();
     }
 
     public static void WriteManifest(
@@ -237,6 +260,146 @@ public static partial class MacroRestoreCommand
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
         image.SaveAsPng(path);
+    }
+
+    /// <summary>
+    /// Renders side-by-side dev (left) and donor (right) patches for the top selected regions
+    /// directly from the actual minimap PNGs, with map/era/r/offset labels so matches can be
+    /// visually verified before <c>--apply</c>.
+    /// </summary>
+    public static void WritePairSheetPng(
+        string path,
+        string developmentMinimaps,
+        IReadOnlyList<string> donorMinimapRoots,
+        IReadOnlyList<MacroRegion> regions,
+        int maxPairs = 8)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentException.ThrowIfNullOrWhiteSpace(developmentMinimaps);
+        ArgumentNullException.ThrowIfNull(donorMinimapRoots);
+        ArgumentNullException.ThrowIfNull(regions);
+
+        const int patchPx = 256;
+        const int labelWidth = 360;
+        const int gap = 8;
+        const int headerHeight = 28;
+        int count = Math.Clamp(maxPairs, 0, regions.Count);
+        int rowHeight = patchPx + gap;
+        int width = labelWidth + (patchPx * 2) + (gap * 3);
+        int height = headerHeight + (count * rowHeight) + gap;
+
+        Rgba32 background = new(18, 18, 22, 255);
+        Rgba32 textColor = new(245, 225, 90, 255);
+        Rgba32 borderColor = new(90, 90, 100, 255);
+        using Image<Rgba32> sheet = new(width, height, background);
+        DrawText(sheet, 8, 7, "DEV (LEFT)  |  DONOR (RIGHT)  |  STRUCTURAL MATCH PAIRS", textColor, 2);
+
+        Dictionary<string, Rgba32[]> tileCache = new(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < count; i++)
+        {
+            MacroRegion r = regions[i];
+            int rowY = headerHeight + (i * rowHeight);
+            int devX = labelWidth;
+            int donorX = devX + patchPx + gap;
+
+            DrawText(sheet, 8, rowY + 8, $"#{i + 1} {r.DonorMap.ToUpperInvariant()} ({r.DonorEra})", textColor, 2);
+            DrawText(sheet, 8, rowY + 28, $"R={r.Correlation:F3} W={r.WindowTiles}", textColor, 2);
+            DrawText(sheet, 8, rowY + 48,
+                $"OFF=({FormatOffset(r.OffsetXTiles)},{FormatOffset(r.OffsetYTiles)})", textColor, 2);
+            DrawText(sheet, 8, rowY + 68,
+                $"DEV=[{r.DevTileMinX}..{r.DevTileMaxX},{r.DevTileMinY}..{r.DevTileMaxY}]", textColor, 2);
+            DrawText(sheet, 8, rowY + 88,
+                $"DON=[{r.DonorTileMinX}..{r.DonorTileMaxX},{r.DonorTileMinY}..{r.DonorTileMaxY}]", textColor, 2);
+            DrawText(sheet, 8, rowY + 108, $"VALID={r.ValidPixels}", textColor, 2);
+
+            RenderPatch(sheet, devX, rowY, patchPx, developmentMinimaps, "development",
+                r.DevPixelX, r.DevPixelY, r.WindowTiles, tileCache);
+            string donorDir = ResolveDonorMapDir(donorMinimapRoots, r.DonorMinimapRoot, r.DonorMap);
+            RenderPatch(sheet, donorX, rowY, patchPx, donorDir, r.DonorMap,
+                r.DonorPixelX, r.DonorPixelY, r.WindowTiles, tileCache);
+            DrawRect(sheet, devX, rowY, devX + patchPx - 1, rowY + patchPx - 1, borderColor, 1);
+            DrawRect(sheet, donorX, rowY, donorX + patchPx - 1, rowY + patchPx - 1, borderColor, 1);
+        }
+
+        string? dir = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+        sheet.SaveAsPng(path);
+    }
+
+    private static string FormatOffset(double value) =>
+        value.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture);
+
+    private static string ResolveDonorMapDir(
+        IReadOnlyList<string> donorMinimapRoots, string preferredRoot, string map)
+    {
+        foreach (string rawRoot in new[] { preferredRoot }.Concat(donorMinimapRoots))
+        {
+            if (string.IsNullOrWhiteSpace(rawRoot))
+                continue;
+            string root = Path.GetFullPath(rawRoot);
+            string mapDir = Path.Combine(root, map);
+            if (Directory.Exists(mapDir))
+                return mapDir;
+            if (Path.GetFileName(root).Equals(map, StringComparison.OrdinalIgnoreCase))
+                return root;
+        }
+        return Path.Combine(Path.GetFullPath(preferredRoot), map);
+    }
+
+    private static void RenderPatch(
+        Image<Rgba32> target, int dstX, int dstY, int patchPx,
+        string minimapsDir, string mapName, int mosaicPixelX, int mosaicPixelY,
+        int windowTiles, Dictionary<string, Rgba32[]> tileCache)
+    {
+        const int sourceTilePixels = 256;
+        int scale = sourceTilePixels / MacroMinimapMatcher.PixelsPerTile;
+        long srcX0 = (long)mosaicPixelX * scale;
+        long srcY0 = (long)mosaicPixelY * scale;
+        long srcSize = (long)windowTiles * sourceTilePixels;
+        Rgba32 missing = new(16, 16, 16, 255);
+
+        for (int dy = 0; dy < patchPx; dy++)
+        {
+            int sy = (int)(srcY0 + ((dy * srcSize) / patchPx));
+            int ty = sy / sourceTilePixels;
+            int ly = sy % sourceTilePixels;
+            for (int dx = 0; dx < patchPx; dx++)
+            {
+                int sx = (int)(srcX0 + ((dx * srcSize) / patchPx));
+                int tx = sx / sourceTilePixels;
+                int lx = sx % sourceTilePixels;
+                string tilePath = Path.Combine(minimapsDir, $"{mapName}_{tx}_{ty}.png");
+                Rgba32[]? tile = LoadTileRgba(tilePath, tileCache);
+                target[dstX + dx, dstY + dy] = tile is not null
+                    ? tile[(ly * sourceTilePixels) + lx]
+                    : missing;
+            }
+        }
+    }
+
+    private static Rgba32[]? LoadTileRgba(string path, Dictionary<string, Rgba32[]> cache)
+    {
+        if (cache.TryGetValue(path, out Rgba32[]? cached))
+            return cached;
+        if (!File.Exists(path))
+        {
+            cache[path] = null!;
+            return null;
+        }
+
+        using Image<Rgba32> image = Image.Load<Rgba32>(path);
+        if (image.Width != 256 || image.Height != 256)
+            image.Mutate(ctx => ctx.Resize(256, 256, KnownResamplers.Bicubic));
+
+        Rgba32[] pixels = new Rgba32[256 * 256];
+        image.ProcessPixelRows(accessor =>
+        {
+            for (int y = 0; y < 256; y++)
+                accessor.GetRowSpan(y).CopyTo(pixels.AsSpan(y * 256, 256));
+        });
+        cache[path] = pixels;
+        return pixels;
     }
 
     public sealed record ApplyResult(
@@ -660,6 +823,84 @@ public static partial class MacroRestoreCommand
                 }
             }
             x += 4;
+        }
+    }
+
+    private static readonly Dictionary<char, string[]> Font5x7 = new()
+    {
+        ['A'] = [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+        ['B'] = ["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."],
+        ['C'] = [".####", "#....", "#....", "#....", "#....", "#....", ".####"],
+        ['D'] = ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
+        ['E'] = ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+        ['F'] = ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
+        ['G'] = [".####", "#....", "#....", "#.###", "#...#", "#...#", ".###."],
+        ['H'] = ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+        ['I'] = ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"],
+        ['J'] = ["..###", "...#.", "...#.", "...#.", "#..#.", "#..#.", ".##.."],
+        ['K'] = ["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"],
+        ['L'] = ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+        ['M'] = ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+        ['N'] = ["#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"],
+        ['O'] = [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+        ['P'] = ["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."],
+        ['Q'] = [".###.", "#...#", "#...#", "#...#", "#.#.#", "#..#.", ".##.#"],
+        ['R'] = ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+        ['S'] = [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
+        ['T'] = ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+        ['U'] = ["#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+        ['V'] = ["#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."],
+        ['W'] = ["#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"],
+        ['X'] = ["#...#", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#"],
+        ['Y'] = ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
+        ['Z'] = ["#####", "....#", "...#.", "..#..", ".#...", "#....", "#####"],
+        ['0'] = [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
+        ['1'] = ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
+        ['2'] = [".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"],
+        ['3'] = ["####.", "....#", "....#", ".###.", "....#", "....#", "####."],
+        ['4'] = ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
+        ['5'] = ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
+        ['6'] = [".###.", "#....", "####.", "#...#", "#...#", "#...#", ".###."],
+        ['7'] = ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."],
+        ['8'] = [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
+        ['9'] = [".###.", "#...#", "#...#", ".####", "....#", "....#", ".###."],
+        [' '] = [".....", ".....", ".....", ".....", ".....", ".....", "....."],
+        ['.'] = [".....", ".....", ".....", ".....", ".....", ".##..", ".##.."],
+        [','] = [".....", ".....", ".....", ".....", ".##..", ".##..", ".#..."],
+        ['-'] = [".....", ".....", ".....", "#####", ".....", ".....", "....."],
+        ['+'] = [".....", "..#..", "..#..", "#####", "..#..", "..#..", "....."],
+        ['='] = [".....", ".....", "#####", ".....", "#####", ".....", "....."],
+        ['('] = ["...#.", "..#..", ".#...", ".#...", ".#...", "..#..", "...#."],
+        [')'] = [".#...", "..#..", "...#.", "...#.", "...#.", "..#..", ".#..."],
+        ['['] = [".###.", ".#...", ".#...", ".#...", ".#...", ".#...", ".###."],
+        [']'] = [".###.", "...#.", "...#.", "...#.", "...#.", "...#.", ".###."],
+        ['#'] = [".#.#.", "#####", ".#.#.", ".#.#.", "#####", ".#.#.", "....."],
+        ['|'] = ["..#..", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+        ['/'] = ["....#", "...#.", "...#.", "..#..", ".#...", ".#...", "#...."],
+        [':'] = [".....", ".##..", ".##..", ".....", ".##..", ".##..", "....."],
+    };
+
+    private static void DrawText(Image<Rgba32> image, int x, int y, string text, Rgba32 color, int scale)
+    {
+        foreach (char raw in text)
+        {
+            char ch = char.ToUpperInvariant(raw);
+            if (!Font5x7.TryGetValue(ch, out string[]? glyph))
+                glyph = Font5x7[' '];
+            for (int row = 0; row < 7; row++)
+            {
+                for (int col = 0; col < 5; col++)
+                {
+                    if (glyph[row][col] != '#')
+                        continue;
+                    for (int sy = 0; sy < scale; sy++)
+                    {
+                        for (int sx = 0; sx < scale; sx++)
+                            SetPixel(image, x + (col * scale) + sx, y + (row * scale) + sy, color);
+                    }
+                }
+            }
+            x += 6 * scale;
         }
     }
 
