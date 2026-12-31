@@ -688,6 +688,9 @@ public static class Program
         bool includeAuthored = HasFlag(args, "--include-authored");
         bool verifyAgainstObj0 = HasFlag(args, "--verify-against-obj0");
         bool includeM2 = HasFlag(args, "--include-m2");
+        bool usePd4 = HasFlag(args, "--use-pd4");
+        string? savePd4Dir = GetOption(args, "--save-pd4-dir");
+        string? loadPd4Dir = GetOption(args, "--load-pd4-dir");
 
         if (string.IsNullOrWhiteSpace(mapName) ||
             string.IsNullOrWhiteSpace(guideMapDir) ||
@@ -697,9 +700,9 @@ public static class Program
             return 2;
         }
 
-        if (clientRoots.Count == 0 && string.IsNullOrWhiteSpace(loadWmoIndex))
+        if (clientRoots.Count == 0 && string.IsNullOrWhiteSpace(loadWmoIndex) && string.IsNullOrWhiteSpace(loadPd4Dir))
         {
-            Console.Error.WriteLine("Error: 'match-pm4-objects' requires at least one --client-root <dir> or --load-wmo-index <index.json>.");
+            Console.Error.WriteLine("Error: 'match-pm4-objects' requires at least one --client-root <dir>, --load-wmo-index <index.json>, or --load-pd4-dir <dir>.");
             return 2;
         }
 
@@ -714,7 +717,10 @@ public static class Program
             TopK: topK,
             IncludeAuthoredTiles: includeAuthored,
             VerifyAgainstObj0: verifyAgainstObj0,
-            IncludeM2: includeM2);
+            IncludeM2: includeM2,
+            UsePd4: usePd4,
+            SavePd4Dir: savePd4Dir,
+            LoadPd4Dir: loadPd4Dir);
 
         Pm4ModelMatcherCommand.Run(options);
         return 0;
@@ -1047,22 +1053,24 @@ public static class Program
         Console.WriteLine();
         Console.WriteLine("  match-pm4-objects --map <name> --guide-map-dir <dir> --out <manifest.json>");
         Console.WriteLine("                    [--client-root <dir> ...] [--load-wmo-index <idx.json>] [--save-wmo-index <idx.json>]");
+        Console.WriteLine("                    [--use-pd4] [--save-pd4-dir <dir>] [--load-pd4-dir <dir>]");
         Console.WriteLine("                    [--min-score 0.58] [--top-k 5] [--include-authored] [--verify-against-obj0] [--include-m2]");
-        Console.WriteLine("      Index real 3D WMO (and optional M2) collision geometry from client MPQs and match PM4 MSUR/MSVT hulls via 3D Chamfer + yaw/ICP solver.");
+        Console.WriteLine("      Index real 3D WMO (or Stage-1 PD4) and optional M2 collision geometry from client MPQs and match PM4 MSUR/MSVT hulls via 3D Chamfer + yaw/ICP solver.");
         Console.WriteLine();
         Console.WriteLine("  master-pm4 (--map-dir <dir> --map <name> | --root-adt <file> | --client-root <dir> (--map <name> | --all-maps)) --out <dir>");
         Console.WriteLine("             [--client-root <dir>] [--tiles x_y,...] [--mprr-only] [--pd4] [--resume] [--jobs <n>]");
         Console.WriteLine("             [--no-m2] [--write-provenance] [--release-1x]");
         Console.WriteLine("      Master Titi-faithful .pm4 (and optional per-WMO .pd4) files from loose ADT terrain or MPQ archives.");
         Console.WriteLine();
-        Console.WriteLine("  match-mprr-donors --target-pm4-dir <dir> (--donor-pm4-dir <[name=]dir> | --donor-root <dir>) [...] --out <dir>");
-        Console.WriteLine("                    [--macro-block-size 3] [--fine-res 64] [--top-k 5] [--min-score 0.15]");
-        Console.WriteLine("                    [--no-reflections] [--allow-any-era]");
+        Console.WriteLine("  match-mprr-donors --target-pm4-dir <dir> [--donor-pm4-dir <[name=]dir> | --donor-root <dir>] [...] --out <dir>");
+        Console.WriteLine("                    [--include-self-authored] [--donor-require-adt] [--macro-block-size 3] [--fine-res 64]");
+        Console.WriteLine("                    [--top-k 5] [--min-score 0.15] [--no-reflections] [--allow-any-era]");
         Console.WriteLine("      Match 4-channel MPRR footprints (Steep/Liquid/ObjectCover/Walkable) with D4 alignment; writes JSON + contact sheet PNG.");
+        Console.WriteLine("      --include-self-authored includes authentic ADT-backed tiles from --target-pm4-dir (excluding exact self-matches).");
         Console.WriteLine("      Enforces Amendment A4 era guard (rejects 3.3.5 donor roots unless --allow-any-era is passed).");
         Console.WriteLine();
-        Console.WriteLine("  decode-pm4-objects --target-pm4-dir <dir> (--donor-map-dir <dir> | --donor-pm4-dir <dir> | --client-root <dir>) --out <manifest.json>");
-        Console.WriteLine("                     [--donor-matches <mprr-donor-matches.json>] [--donor-root <donor-mprr-dir>] [--donor-map <name>] [--target-map development]");
+        Console.WriteLine("  decode-pm4-objects --target-pm4-dir <dir> (--donor-map-dir <dir> | --donor-pm4-dir <dir> | --donor-root <dir> [...] | --client-root <dir> [...]) --out <manifest.json>");
+        Console.WriteLine("                     [--donor-matches <mprr-donor-matches.json>] [--donor-root <complete-pm4-dir> [...]] [--donor-map <name>] [--target-map development]");
         Console.WriteLine("                     [--top-k <n>] [--min-donor-score <f>] [--jobs <n>] [--no-refine-7dof] [--allow-wmo-scale]");
         Console.WriteLine("                     [--patch-adt-dir <dir> --patch-out-dir <dir> [--guide-map-dir <dir>] [--placements-json <manifest.json>]]");
         Console.WriteLine("                     [--apply-to-map-dir <dir>] [--no-wmos] [--no-m2s] [--min-score 0.25] [--max-chamfer 12.0]");
@@ -1073,7 +1081,7 @@ public static class Program
         Console.WriteLine();
         Console.WriteLine("  restore-development --original-dev-dir <dir> --out <dir>");
         Console.WriteLine("                      [--minimap-dir <dir>] [--wdl <file>] [--client-root <dir>] [...]");
-        Console.WriteLine("                      [--mprr-matches <json>] [--donor-mprr-root <dir>] [--macro-matches <json>]");
+        Console.WriteLine("                      [--mprr-matches <json>] [--donor-mprr-root <dir>] [...] [--macro-matches <json>]");
         Console.WriteLine("                      [--pm4-placements <json>] [...] [--min-mprr-score 0.45] [--min-minimap-corr 0.55]");
         Console.WriteLine("                      [--min-macro-r 0.60] [--skip-wdl-only] [--allow-any-era]");
         Console.WriteLine("      100% deterministic Amendment A4 restoration (zero ML): authentic split ADTs -> joint");

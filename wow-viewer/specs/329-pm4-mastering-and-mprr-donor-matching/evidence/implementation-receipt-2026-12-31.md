@@ -216,3 +216,21 @@ dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.Tests/WowViewer.C
 - Full `WowViewer.slnx` Debug build hit `MSB3027`/`MSB3021` file lock on `WoWViewer.csproj` output only because `ParpToolsWoWViewer.exe` (PID 30464) was open during the build; all core/PM4/IO/MinimapLab/test projects built with 0 errors.
 
 > **Proof boundary (`AGENTS.md` §9.2):** Real-corpus `match-pm4-objects --include-m2`, `restore-development`, and live `WoWViewer` visual inspection remain operator-owned.
+
+---
+
+## Follow-up 2 — PD4 Stage-1 Object Library, Self-Matching `original_development`, & Cataclysm 4.0.1 Split-ADT Donors (2026-12-31)
+
+### Files Created / Edited
+- **In-memory Cataclysm split-ADT conversion:** `CataclysmSplitToLkConverter.cs` (added `Convert(byte[] rootBytes, byte[]? tex0Bytes, byte[]? obj0Bytes, int tileX, int tileY, string? virtualStem = null)`; disk overload delegates to it).
+- **Self-tile exclusion & `--include-self-authored`:** `Pm4MprrDonorMatcher.cs` (skips exact self-tile and overlapping self-blocks on the same map while allowing shifted copies on the same map), `MprrDonorMatchCommand.cs` (`--include-self-authored`, `--donor-require-adt`, companion root ADT check so PM4-only missing tiles are never donors).
+- **PD4 Stage-1 WMO object library:** `Pm4Pd4LibraryBuilder.cs` (NEW — runs `Pm4NavmeshMasterBuilder.BuildStage1Wmo`, optionally saves `.pd4` binaries + `pd4-manifest.json`, loads `.pd4` files back with exact `(raw.Y, raw.X, raw.Z)` axis restoration matching `Pm4BinaryWriter.WritePd4Msvt`, keeps non-liquid `(GroupKey & 0x04) == 0` surfaces), wired via `--use-pd4`, `--save-pd4-dir`, `--load-pd4-dir` in `Pm4ModelLibraryIndex.cs`, `Pm4ModelMatcherCommand.cs`, and `Program.cs` (library version `3` when PD4 is used).
+- **Self-donors, multi-root complete PM4 provenance & 4.0.1 split donors:** `DevelopmentDeterministicRestoreCommand.cs` (repeatable `--donor-mprr-root`, `development` self-donor routing through `tier1Families`/`CataclysmSplitToLkConverter`, archive split-ADT conversion), `Pm4MapMasteringService.cs` (`ExtractDonorTemplatesFromDirectory`), `Pm4ProvenanceMatchCommand.cs` (repeatable `--donor-root`, prefers complete pre-mastered PM4 + `.provenance.json`, then self-authored ADTs in `targetPm4Dir`, then client MPQ archive extraction across 3.0.1/4.0.1/0.5.3).
+- **Tests:** `Pm4MprrDonorMatcherTests.cs` (`MatchTilesFine_AndMacroRegions_ExcludeSelfTileAndOverlappingSelfBlock_ButMatchShiftedCopyOnSameMap`), `DevelopmentDeterministicRestoreTests.cs` (`RestoreDevelopment_SelfMatchesAuthenticDevelopmentTileAsTier2Donor`, `CataclysmSplitToLkConverter_InMemoryBytesOverload_ProducesIdenticalAdt`, `Pm4Pd4LibraryBuilder_BakesStage1Pd4_SavesAndReloadsAndMatchesPm4Hull`).
+
+### Verification Receipt (exit 0, `BypassSandbox: true`)
+- `dotnet build I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.PM4.Tests/WowViewer.Core.PM4.Tests.csproj -c Debug` — Exit 0 (`0 Error(s)`, 20 pre-existing warnings).
+- `dotnet test ...WowViewer.Core.PM4.Tests.csproj --no-build --filter "FullyQualifiedName~Pm4Mastering|FullyQualifiedName~Pm4Provenance|FullyQualifiedName~Pm4ExactPlacement|FullyQualifiedName~Pm4MprrDonor"` — Exit 0 (**57/57 passed**, 1 s).
+- `dotnet test ...WowViewer.Tool.MinimapLab.Tests.csproj --filter "FullyQualifiedName~DevelopmentDeterministicRestore|FullyQualifiedName~Pm4"` — Exit 0 (**42/42 passed**, 915 ms).
+
+> **Proof boundary (`AGENTS.md` §9.2):** Real-corpus complete PM4 mastering for 3.0.1/4.0.1, PD4 library generation, `match-mprr-donors --include-self-authored`, `decode-pm4-objects`, `restore-development`, and live `WoWViewer` visual inspection remain operator-owned.

@@ -46,7 +46,7 @@ public static partial class Pm4ProvenanceMatchCommand
         string? donorMatchesPath = GetOption(args, "--donor-matches");
         string? donorMapDir = GetOption(args, "--donor-map-dir");
         string? donorPm4Dir = GetOption(args, "--donor-pm4-dir");
-        string? donorRoot = GetOption(args, "--donor-root");
+        IReadOnlyList<string> donorRoots = GetOptions(args, "--donor-root");
         string? donorMapName = GetOption(args, "--donor-map");
         IReadOnlyList<string> clientRoots = GetOptions(args, "--client-root", "-c");
         string? clientRoot = clientRoots.Count > 0 ? clientRoots[0] : null;
@@ -111,10 +111,11 @@ public static partial class Pm4ProvenanceMatchCommand
             return 2;
         }
 
-        if (string.IsNullOrWhiteSpace(donorMapDir) && string.IsNullOrWhiteSpace(donorPm4Dir) && string.IsNullOrWhiteSpace(clientRoot))
+        if (string.IsNullOrWhiteSpace(donorMapDir) && string.IsNullOrWhiteSpace(donorPm4Dir)
+            && string.IsNullOrWhiteSpace(clientRoot) && donorRoots.Count == 0)
         {
             Console.Error.WriteLine(
-                "Error: 'decode-pm4-objects' requires --donor-map-dir <dir>, --donor-pm4-dir <dir>, or --client-root <dir> (with --donor-map <name> or --donor-matches <json>).");
+                "Error: 'decode-pm4-objects' requires --donor-map-dir <dir>, --donor-pm4-dir <dir>, --donor-root <dir>, or --client-root <dir> (with --donor-map <name> or --donor-matches <json>).");
             return 2;
         }
 
@@ -122,7 +123,7 @@ public static partial class Pm4ProvenanceMatchCommand
             && string.IsNullOrWhiteSpace(donorMapName) && string.IsNullOrWhiteSpace(donorMatchesPath))
         {
             Console.Error.WriteLine(
-                "Error: archive donor mode requires either --donor-map <name> or --donor-matches <json>.");
+                "Error: archive/donor-root mode requires either --donor-map <name> or --donor-matches <json>.");
             return 2;
         }
 
@@ -130,7 +131,7 @@ public static partial class Pm4ProvenanceMatchCommand
         {
             if (RejectIfForbiddenEra(donorMapDir, "--donor-map-dir") ||
                 RejectIfForbiddenEra(donorPm4Dir, "--donor-pm4-dir") ||
-                RejectIfForbiddenEra(donorRoot, "--donor-root") ||
+                donorRoots.Any(r => RejectIfForbiddenEra(r, "--donor-root")) ||
                 clientRoots.Any(r => RejectIfForbiddenEra(r, "--client-root")))
             {
                 return 2;
@@ -200,7 +201,9 @@ public static partial class Pm4ProvenanceMatchCommand
             donorTiles = LoadDonorTemplatesDirectFromArchive(
                 clientRoots,
                 donorMapName,
-                donorRoot,
+                donorRoots,
+                fullTargetDir,
+                targetMap,
                 alignmentsByTarget,
                 includeWmos,
                 includeM2s);
@@ -601,13 +604,18 @@ public static partial class Pm4ProvenanceMatchCommand
     private static Dictionary<(string MapName, int X, int Y), LoadedDonorTile> LoadDonorTemplatesDirectFromArchive(
         IReadOnlyList<string> clientRoots,
         string? explicitDonorMap,
-        string? donorRoot,
+        IReadOnlyList<string> donorRoots,
+        string targetPm4Dir,
+        string targetMap,
         Dictionary<(int X, int Y), List<DonorAlignment>> alignmentsByTarget,
         bool includeWmos,
         bool includeM2s)
     {
         Dictionary<(string MapName, int X, int Y), LoadedDonorTile> combined = new(DonorTileKeyComparer.Instance);
-        string? fullDonorRoot = !string.IsNullOrWhiteSpace(donorRoot) ? Path.GetFullPath(donorRoot) : null;
+        List<string> fullDonorRoots = donorRoots
+            .Where(static r => !string.IsNullOrWhiteSpace(r))
+            .Select(Path.GetFullPath)
+            .ToList();
 
         List<(string MapName, HashSet<(int X, int Y)>? Coords)> work = [];
         if (!string.IsNullOrWhiteSpace(explicitDonorMap))
@@ -640,43 +648,135 @@ public static partial class Pm4ProvenanceMatchCommand
                     continue;
 
                 Stopwatch sw = Stopwatch.StartNew();
-                string? mapMprrDir = fullDonorRoot is not null ? Path.Combine(fullDonorRoot, mapName) : null;
-                Func<int, int, Pm4MprrTileFeatures?>? mprrProvider = mapMprrDir is not null && Directory.Exists(mapMprrDir)
-                    ? (tx, ty) =>
-                    {
-                        string pm4Path = Path.Combine(mapMprrDir, $"{mapName}_{tx:D2}_{ty:D2}.pm4");
-                        if (!File.Exists(pm4Path))
-                            return null;
-                        Pm4ResearchDocument doc = Pm4ResearchReader.ReadFile(pm4Path);
-                        return ExtractMprrFeatures(doc, mapName, tx, ty);
-                    }
-                    : null;
+                HashSet<(int X, int Y)> missingCoords = new(neededCoords);
+                int preMasteredLoaded = 0;
+                int preMasteredTemplates = 0;
 
-                Dictionary<(int TileX, int TileY), IReadOnlyList<Pm4ProvenanceTemplate>> mapTemplates = [];
-                foreach (ViewerClientSession session in sessions)
+                // 1. Prefer complete pre-mastered PM4 + .provenance.json from any --donor-root.
+                foreach ((int tx, int ty) in neededCoords.OrderBy(static c => c.Y).ThenBy(static c => c.X))
                 {
-                    mapTemplates = Pm4MapMasteringService.ExtractDonorTemplatesFromArchive(
-                        session.Catalog,
-                        mapName,
-                        neededCoords,
-                        includeWmos,
-                        includeM2s,
-                        mprrProvider,
-                        Pm4TitiPlacementMath.WalkableNormalZ);
-                    if (mapTemplates.Count > 0)
-                        break;
+                    foreach (string root in fullDonorRoots)
+                    {
+                        string pm4Path = Path.Combine(root, mapName, $"{mapName}_{tx:D2}_{ty:D2}.pm4");
+                        string provPath = pm4Path + ".provenance.json";
+                        if (!File.Exists(pm4Path) || !File.Exists(provPath))
+                            continue;
+
+                        try
+                        {
+                            List<Pm4SurfaceProvenance>? provenance =
+                                JsonSerializer.Deserialize<List<Pm4SurfaceProvenance>>(File.ReadAllText(provPath), ReadJsonOptions);
+                            if (provenance is not { Count: > 0 })
+                                continue;
+
+                            Pm4ResearchDocument doc = Pm4ResearchReader.ReadFile(pm4Path);
+                            Pm4MprrTileFeatures? mprr = ExtractMprrFeatures(doc, mapName, tx, ty);
+                            Pm4MasteredTile mastered = WrapResearchDocWithProvenance(doc, tx, ty, provenance);
+                            IReadOnlyList<Pm4ProvenanceTemplate> templates = Pm4ProvenanceObjectMatcher.ExtractTemplates(mastered, mprr);
+                            if (templates.Count > 0)
+                            {
+                                combined[(mapName, tx, ty)] = new LoadedDonorTile(mapName, tx, ty, templates);
+                                missingCoords.Remove((tx, ty));
+                                preMasteredLoaded++;
+                                preMasteredTemplates += templates.Count;
+                                break;
+                            }
+                        }
+                        catch
+                        {
+                            // Fall through to next donor root or archive extraction.
+                        }
+                    }
                 }
 
-                int templateCount = 0;
-                foreach ((var coord, IReadOnlyList<Pm4ProvenanceTemplate> templates) in mapTemplates)
+                Func<int, int, Pm4MprrTileFeatures?>? mprrProvider = (tx, ty) =>
                 {
-                    combined[(mapName, coord.TileX, coord.TileY)] = new LoadedDonorTile(mapName, coord.TileX, coord.TileY, templates);
-                    templateCount += templates.Count;
+                    if (string.Equals(mapName, targetMap, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string selfPm4 = Path.Combine(targetPm4Dir, $"{mapName}_{tx:D2}_{ty:D2}.pm4");
+                        if (File.Exists(selfPm4))
+                            return ExtractMprrFeatures(Pm4ResearchReader.ReadFile(selfPm4), mapName, tx, ty);
+                    }
+
+                    foreach (string root in fullDonorRoots)
+                    {
+                        string pm4Path = Path.Combine(root, mapName, $"{mapName}_{tx:D2}_{ty:D2}.pm4");
+                        if (File.Exists(pm4Path))
+                            return ExtractMprrFeatures(Pm4ResearchReader.ReadFile(pm4Path), mapName, tx, ty);
+                    }
+                    return null;
+                };
+
+                // 2. For self-map authentic tiles missing provenance, extract directly from targetPm4Dir ADTs.
+                int selfExtracted = 0;
+                int selfTemplates = 0;
+                if (missingCoords.Count > 0 && sessions.Count > 0 &&
+                    string.Equals(mapName, targetMap, StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (ViewerClientSession session in sessions)
+                    {
+                        Dictionary<(int TileX, int TileY), IReadOnlyList<Pm4ProvenanceTemplate>> dirTemplates =
+                            Pm4MapMasteringService.ExtractDonorTemplatesFromDirectory(
+                                targetPm4Dir,
+                                mapName,
+                                session.Catalog,
+                                missingCoords,
+                                includeWmos,
+                                includeM2s,
+                                mprrProvider,
+                                Pm4TitiPlacementMath.WalkableNormalZ);
+
+                        foreach ((var coord, IReadOnlyList<Pm4ProvenanceTemplate> templates) in dirTemplates)
+                        {
+                            if (missingCoords.Remove((coord.TileX, coord.TileY)))
+                            {
+                                combined[(mapName, coord.TileX, coord.TileY)] = new LoadedDonorTile(mapName, coord.TileX, coord.TileY, templates);
+                                selfExtracted++;
+                                selfTemplates += templates.Count;
+                            }
+                        }
+                        if (missingCoords.Count == 0)
+                            break;
+                    }
+                }
+
+                // 3. Extract any remaining donor coords directly from client MPQ archives (3.0.1 / 4.0.1 / 0.5.3).
+                int archiveExtracted = 0;
+                int archiveTemplates = 0;
+                if (missingCoords.Count > 0 && sessions.Count > 0)
+                {
+                    foreach (ViewerClientSession session in sessions)
+                    {
+                        Dictionary<(int TileX, int TileY), IReadOnlyList<Pm4ProvenanceTemplate>> mapTemplates =
+                            Pm4MapMasteringService.ExtractDonorTemplatesFromArchive(
+                                session.Catalog,
+                                mapName,
+                                missingCoords,
+                                includeWmos,
+                                includeM2s,
+                                mprrProvider,
+                                Pm4TitiPlacementMath.WalkableNormalZ);
+
+                        foreach ((var coord, IReadOnlyList<Pm4ProvenanceTemplate> templates) in mapTemplates)
+                        {
+                            if (missingCoords.Remove((coord.TileX, coord.TileY)))
+                            {
+                                combined[(mapName, coord.TileX, coord.TileY)] = new LoadedDonorTile(mapName, coord.TileX, coord.TileY, templates);
+                                archiveExtracted++;
+                                archiveTemplates += templates.Count;
+                            }
+                        }
+                        if (missingCoords.Count == 0)
+                            break;
+                    }
                 }
 
                 sw.Stop();
                 Console.WriteLine(
-                    $"[donor-templates] {mapName}: {neededCoords.Count} tile(s) -> {mapTemplates.Count} tile(s) ({templateCount} templates) in {sw.ElapsedMilliseconds}ms");
+                    $"[donor-templates] {mapName}: requested={neededCoords.Count}, " +
+                    $"pm4+prov={preMasteredLoaded} ({preMasteredTemplates} tpl), " +
+                    $"selfAdt={selfExtracted} ({selfTemplates} tpl), " +
+                    $"archive={archiveExtracted} ({archiveTemplates} tpl) in {sw.ElapsedMilliseconds}ms");
                 Console.Out.Flush();
             }
         }

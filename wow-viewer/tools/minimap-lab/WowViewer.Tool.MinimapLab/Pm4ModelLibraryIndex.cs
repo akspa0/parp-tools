@@ -89,7 +89,10 @@ public static partial class Pm4ModelLibraryIndex
         string? saveIndexPath,
         TextWriter? output = null,
         TextWriter? error = null,
-        bool includeM2 = false)
+        bool includeM2 = false,
+        bool usePd4 = false,
+        string? savePd4Dir = null,
+        string? loadPd4Dir = null)
     {
         ArgumentNullException.ThrowIfNull(clientRoots);
 
@@ -115,7 +118,46 @@ public static partial class Pm4ModelLibraryIndex
             logErr.WriteLine($"Warning: requested WMO index not found at '{fullLoadPath}'; rebuilding from client roots.");
         }
 
-        Pm4ModelLibraryFile built = BuildFromClients(clientRoots, logOut, logErr, includeM2);
+        Pm4ModelLibraryFile built;
+        if (!string.IsNullOrWhiteSpace(loadPd4Dir))
+        {
+            List<WmoGeometrySignature> pd4Wmos = Pm4Pd4LibraryBuilder.LoadFromPd4Directory(loadPd4Dir, logOut, logErr);
+            List<WmoGeometrySignature> allAssets = [.. pd4Wmos];
+            List<string> normalizedRoots = [Path.GetFullPath(loadPd4Dir.Trim())];
+
+            if (includeM2 && clientRoots.Count > 0)
+            {
+                HashSet<string> seenM2Keys = new(StringComparer.OrdinalIgnoreCase);
+                foreach (string rawRoot in clientRoots)
+                {
+                    if (string.IsNullOrWhiteSpace(rawRoot))
+                        continue;
+                    string fullRoot = Path.GetFullPath(rawRoot.Trim());
+                    if (!Directory.Exists(fullRoot))
+                        continue;
+                    normalizedRoots.Add(fullRoot);
+                    using ViewerClientSession session = new(fullRoot);
+                    string clientTag = DeriveClientTag(fullRoot);
+                    allAssets.AddRange(Pm4M2LibraryMatcher.IndexM2Assets(session, fullRoot, clientTag, seenM2Keys, logOut, logErr));
+                }
+            }
+
+            built = new Pm4ModelLibraryFile(
+                Version: 3,
+                BuiltUtc: DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+                ClientRoots: normalizedRoots,
+                Assets: allAssets.OrderBy(static a => a.ModelPath, StringComparer.OrdinalIgnoreCase).ToArray());
+        }
+        else
+        {
+            built = BuildFromClients(
+                clientRoots,
+                logOut,
+                logErr,
+                includeM2,
+                usePd4: usePd4 || !string.IsNullOrWhiteSpace(savePd4Dir),
+                savePd4Dir: savePd4Dir);
+        }
 
         if (!string.IsNullOrWhiteSpace(saveIndexPath))
         {
@@ -134,7 +176,9 @@ public static partial class Pm4ModelLibraryIndex
         IReadOnlyList<string> clientRoots,
         TextWriter? output = null,
         TextWriter? error = null,
-        bool includeM2 = false)
+        bool includeM2 = false,
+        bool usePd4 = false,
+        string? savePd4Dir = null)
     {
         ArgumentNullException.ThrowIfNull(clientRoots);
 
@@ -173,58 +217,70 @@ public static partial class Pm4ModelLibraryIndex
 
             using (session)
             {
-                List<(string NormalizedKey, string VirtualPath)> rootWmos = DiscoverRootWmos(session, fullRoot, seenModelKeys);
-                if (rootWmos.Count == 0)
+                bool buildPd4 = usePd4 || !string.IsNullOrWhiteSpace(savePd4Dir);
+                if (buildPd4)
                 {
-                    logOut.WriteLine($"[wmo-index] {clientTag}: 0 new root WMOs discovered.");
-                    continue;
+                    List<WmoGeometrySignature> pd4Wmos = Pm4Pd4LibraryBuilder.BuildPd4WmoSignatures(
+                        session, fullRoot, clientTag, seenModelKeys, savePd4Dir, logOut, logErr);
+                    foreach (WmoGeometrySignature wmo in pd4Wmos)
+                        collected.Add(wmo);
                 }
-
-                logOut.WriteLine($"[wmo-index] {clientTag}: indexing {rootWmos.Count} root WMOs from '{fullRoot}'...");
-
-                object readLock = new();
-                Stopwatch sw = Stopwatch.StartNew();
-                int processed = 0;
-                int indexed = 0;
-                int skipped = 0;
-
-                Parallel.ForEach(
-                    rootWmos,
-                    new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
-                    item =>
+                else
+                {
+                    List<(string NormalizedKey, string VirtualPath)> rootWmos = DiscoverRootWmos(session, fullRoot, seenModelKeys);
+                    if (rootWmos.Count == 0)
                     {
-                        WmoGeometrySignature? signature = TryIndexSingleWmo(
-                            session,
-                            readLock,
-                            fullRoot,
-                            clientTag,
-                            item.VirtualPath);
+                        logOut.WriteLine($"[wmo-index] {clientTag}: 0 new root WMOs discovered.");
+                    }
+                    else
+                    {
+                        logOut.WriteLine($"[wmo-index] {clientTag}: indexing {rootWmos.Count} root WMOs from '{fullRoot}'...");
 
-                        if (signature is not null)
-                        {
-                            collected.Add(signature);
-                            Interlocked.Increment(ref indexed);
-                        }
-                        else
-                        {
-                            Interlocked.Increment(ref skipped);
-                        }
+                        object readLock = new();
+                        Stopwatch sw = Stopwatch.StartNew();
+                        int processed = 0;
+                        int indexed = 0;
+                        int skipped = 0;
 
-                        int done = Interlocked.Increment(ref processed);
-                        if (done % ProgressLogInterval == 0 || done == rootWmos.Count)
-                        {
-                            double elapsedSec = Math.Max(0.001, sw.Elapsed.TotalSeconds);
-                            double rate = done / elapsedSec;
-                            lock (logOut)
+                        Parallel.ForEach(
+                            rootWmos,
+                            new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
+                            item =>
                             {
-                                logOut.WriteLine(
-                                    $"[wmo-index {done}/{rootWmos.Count} | {rate:F0}/s | elapsed {elapsedSec:F1}s]");
-                            }
-                        }
-                    });
+                                WmoGeometrySignature? signature = TryIndexSingleWmo(
+                                    session,
+                                    readLock,
+                                    fullRoot,
+                                    clientTag,
+                                    item.VirtualPath);
 
-                logOut.WriteLine(
-                    $"[wmo-index] {clientTag}: indexed {indexed} WMOs (skipped {skipped}) in {sw.Elapsed.TotalSeconds:F1}s.");
+                                if (signature is not null)
+                                {
+                                    collected.Add(signature);
+                                    Interlocked.Increment(ref indexed);
+                                }
+                                else
+                                {
+                                    Interlocked.Increment(ref skipped);
+                                }
+
+                                int done = Interlocked.Increment(ref processed);
+                                if (done % ProgressLogInterval == 0 || done == rootWmos.Count)
+                                {
+                                    double elapsedSec = Math.Max(0.001, sw.Elapsed.TotalSeconds);
+                                    double rate = done / elapsedSec;
+                                    lock (logOut)
+                                    {
+                                        logOut.WriteLine(
+                                            $"[wmo-index {done}/{rootWmos.Count} | {rate:F0}/s | elapsed {elapsedSec:F1}s]");
+                                    }
+                                }
+                            });
+
+                        logOut.WriteLine(
+                            $"[wmo-index] {clientTag}: indexed {indexed} WMOs (skipped {skipped}) in {sw.Elapsed.TotalSeconds:F1}s.");
+                    }
+                }
 
                 if (includeM2)
                 {
@@ -240,8 +296,9 @@ public static partial class Pm4ModelLibraryIndex
             .OrderBy(static a => a.ModelPath, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
+        int indexVersion = usePd4 || !string.IsNullOrWhiteSpace(savePd4Dir) ? 3 : CurrentVersion;
         return new Pm4ModelLibraryFile(
-            CurrentVersion,
+            indexVersion,
             DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
             normalizedRoots,
             orderedAssets);
@@ -455,7 +512,7 @@ public static partial class Pm4ModelLibraryIndex
         return !WmoGroupFilePattern().IsMatch(path);
     }
 
-    private static List<(string NormalizedKey, string VirtualPath)> DiscoverRootWmos(
+    internal static List<(string NormalizedKey, string VirtualPath)> DiscoverRootWmos(
         ViewerClientSession session,
         string fullRoot,
         HashSet<string> seenModelKeys)

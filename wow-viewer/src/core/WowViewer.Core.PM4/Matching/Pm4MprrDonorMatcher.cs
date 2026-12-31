@@ -300,6 +300,14 @@ public static class Pm4MprrDonorMatcher
             List<Pm4MprrDonorMatch> matches = [];
             foreach (Pm4MprrTileFeatures donor in donors)
             {
+                if (!string.IsNullOrEmpty(target.MapName)
+                    && string.Equals(target.MapName, donor.MapName, StringComparison.OrdinalIgnoreCase)
+                    && target.TileX == donor.TileX
+                    && target.TileY == donor.TileY)
+                {
+                    continue;
+                }
+
                 for (int t = 0; t < transforms.Length; t++)
                 {
                     Pm4D4Transform transform = transforms[t];
@@ -363,12 +371,13 @@ public static class Pm4MprrDonorMatcher
             .ThenBy(static n => n, StringComparer.Ordinal)
             .ToArray();
 
+        string targetMapName = targetTiles[0].MapName ?? string.Empty;
         int effectiveBlock = 0;
         List<Pm4MprrTileFeatures> targetBlocks = [];
         List<Pm4MprrTileFeatures> donorBlocks = [];
         for (int b = requestedBlock; b >= 1; b--)
         {
-            List<Pm4MprrTileFeatures> tBlocks = BuildContiguousBlocks(targetGrid, string.Empty, b, cellRes, options.MinActiveFraction);
+            List<Pm4MprrTileFeatures> tBlocks = BuildContiguousBlocks(targetGrid, targetMapName, b, cellRes, options.MinActiveFraction);
             if (tBlocks.Count == 0)
                 continue;
 
@@ -398,6 +407,14 @@ public static class Pm4MprrDonorMatcher
             List<Pm4MprrMacroRegionMatch> matches = [];
             foreach (Pm4MprrTileFeatures donorBlock in donorBlocks)
             {
+                if (!string.IsNullOrEmpty(targetBlock.MapName)
+                    && string.Equals(targetBlock.MapName, donorBlock.MapName, StringComparison.OrdinalIgnoreCase)
+                    && Math.Abs(targetBlock.TileX - donorBlock.TileX) < effectiveBlock
+                    && Math.Abs(targetBlock.TileY - donorBlock.TileY) < effectiveBlock)
+                {
+                    continue;
+                }
+
                 for (int t = 0; t < transforms.Length; t++)
                 {
                     Pm4D4Transform transform = transforms[t];

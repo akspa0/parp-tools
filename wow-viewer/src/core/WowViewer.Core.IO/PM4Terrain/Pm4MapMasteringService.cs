@@ -606,6 +606,66 @@ public static partial class Pm4MapMasteringService
         return result;
     }
 
+    /// <summary>
+    /// Reads donor ADT placements (<c>MODF</c>/<c>MDDF</c>) from a loose map directory (resolving
+    /// split <c>_obj0.adt</c> companions via <see cref="AdtTileFamilyResolver"/>) and collision
+    /// geometry from <paramref name="archiveCatalog"/> without running PM4 mastering.
+    /// </summary>
+    public static Dictionary<(int TileX, int TileY), IReadOnlyList<Pm4ProvenanceTemplate>> ExtractDonorTemplatesFromDirectory(
+        string mapDirectory,
+        string mapName,
+        IArchiveCatalog archiveCatalog,
+        IReadOnlyCollection<(int X, int Y)> tileCoords,
+        bool includeWmos = true,
+        bool includeM2s = true,
+        Func<int, int, Pm4MprrTileFeatures?>? donorMprrProvider = null,
+        float walkableNormalZ = Pm4TitiPlacementMath.WalkableNormalZ)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(mapDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
+        ArgumentNullException.ThrowIfNull(archiveCatalog);
+        ArgumentNullException.ThrowIfNull(tileCoords);
+
+        Dictionary<(int TileX, int TileY), IReadOnlyList<Pm4ProvenanceTemplate>> result = [];
+        if (tileCoords.Count == 0 || (!includeWmos && !includeM2s) || !Directory.Exists(mapDirectory))
+            return result;
+
+        AssetCache cache = new();
+        List<string> warnings = [];
+        foreach ((int tileX, int tileY) in tileCoords.Distinct().OrderBy(static c => c.Y).ThenBy(static c => c.X))
+        {
+            string unpadded = Path.Combine(mapDirectory, $"{mapName}_{tileX}_{tileY}.adt");
+            string padded = Path.Combine(mapDirectory, $"{mapName}_{tileX:D2}_{tileY:D2}.adt");
+            string rootPath = File.Exists(unpadded) ? unpadded : (File.Exists(padded) ? padded : string.Empty);
+            if (string.IsNullOrEmpty(rootPath))
+                continue;
+
+            AdtTileFamily family = AdtTileFamilyResolver.Resolve(rootPath);
+            if (!family.HasRoot)
+                continue;
+
+            try
+            {
+                byte[] rootBytes = File.ReadAllBytes(family.RootPath);
+                byte[]? obj0Bytes = family.HasObj0 ? File.ReadAllBytes(family.Obj0Path) : null;
+                (List<Pm4WmoPlacementInput> wmos, List<Pm4M2PlacementInput> m2s) = LoadAdtPlacementsFromBytes(
+                    rootBytes, obj0Bytes, tileX, tileY, archiveCatalog, includeWmos, includeM2s, cache, warnings);
+
+                Pm4MprrTileFeatures? mprrFeatures = donorMprrProvider?.Invoke(tileX, tileY);
+                IReadOnlyList<Pm4ProvenanceTemplate> templates = Pm4ProvenanceObjectMatcher.ExtractTemplatesDirect(
+                    tileX, tileY, wmos, m2s, mprrFeatures, walkableNormalZ);
+                if (templates.Count > 0)
+                    result[(tileX, tileY)] = templates;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or ArgumentException)
+            {
+                warnings.Add($"Failed to extract templates for loose tile ({tileX}, {tileY}) from '{rootPath}': {ex.Message}");
+            }
+        }
+
+        return result;
+    }
+
     private static (List<Pm4WmoPlacementInput> Wmos, List<Pm4M2PlacementInput> M2s)
         LoadAdtPlacementsFromBytes(
             byte[] rootBytes,

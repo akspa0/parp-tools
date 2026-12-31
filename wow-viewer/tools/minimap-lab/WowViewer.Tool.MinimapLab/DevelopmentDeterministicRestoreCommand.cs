@@ -92,7 +92,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
         string? wdlPath = GetOption(args, "--wdl");
         IReadOnlyList<string> clientRoots = GetOptions(args, "--client-root", "-c");
         string? mprrMatchesPath = GetOption(args, "--mprr-matches");
-        string? donorMprrRoot = GetOption(args, "--donor-mprr-root");
+        IReadOnlyList<string> donorMprrRoots = GetOptions(args, "--donor-mprr-root");
         string? macroMatchesPath = GetOption(args, "--macro-matches");
         IReadOnlyList<string> pm4PlacementPaths = GetOptions(args, "--pm4-placements");
         string? outDir = GetOption(args, "--out", "-o");
@@ -116,8 +116,11 @@ public static partial class DevelopmentDeterministicRestoreCommand
                 if (RejectIfForbiddenEra(root, "--client-root"))
                     return 2;
             }
-            if (RejectIfForbiddenEra(donorMprrRoot, "--donor-mprr-root"))
-                return 2;
+            foreach (string mprrRoot in donorMprrRoots)
+            {
+                if (RejectIfForbiddenEra(mprrRoot, "--donor-mprr-root"))
+                    return 2;
+            }
         }
 
         string fullOrigDir = NormalizeDir(originalDevDir);
@@ -219,16 +222,29 @@ public static partial class DevelopmentDeterministicRestoreCommand
             return loaded;
         }
 
-        string? fullDonorMprrRoot = !string.IsNullOrWhiteSpace(donorMprrRoot) ? NormalizeDir(donorMprrRoot) : null;
+        List<string> fullDonorMprrRoots = donorMprrRoots
+            .Where(static r => !string.IsNullOrWhiteSpace(r))
+            .Select(NormalizeDir)
+            .ToList();
         Pm4MprrTileFeatures? GetDonorMprr(string donorMap, int dtx, int dty)
         {
-            if (fullDonorMprrRoot is null)
+            if (string.Equals(donorMap, MapName, StringComparison.OrdinalIgnoreCase))
+                return GetTargetMprr(dtx, dty);
+            if (fullDonorMprrRoots.Count == 0)
                 return null;
             var key = (donorMap, dtx, dty);
             if (donorMprrCache.TryGetValue(key, out Pm4MprrTileFeatures? cached))
                 return cached;
-            string path = Path.Combine(fullDonorMprrRoot, donorMap, $"{donorMap}_{dtx:D2}_{dty:D2}.pm4");
-            Pm4MprrTileFeatures? loaded = File.Exists(path) ? LoadMprrFeatures(path, donorMap, dtx, dty) : null;
+            Pm4MprrTileFeatures? loaded = null;
+            foreach (string root in fullDonorMprrRoots)
+            {
+                string path = Path.Combine(root, donorMap, $"{donorMap}_{dtx:D2}_{dty:D2}.pm4");
+                if (File.Exists(path))
+                {
+                    loaded = LoadMprrFeatures(path, donorMap, dtx, dty);
+                    break;
+                }
+            }
             donorMprrCache[key] = loaded;
             return loaded;
         }
@@ -240,7 +256,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
         Dictionary<(int X, int Y), List<DonorCandidate>> candidatesByTarget = LoadTier2Candidates(
             mprrMatchesPath, macroMatchesPath, tier1Families.Keys.ToHashSet());
 
-        if (candidatesByTarget.Count > 0 && clientRoots.Count > 0)
+        if (candidatesByTarget.Count > 0 && (clientRoots.Count > 0 || tier1Families.Count > 0))
         {
             List<ViewerClientSession> sessions = [];
             try
@@ -250,6 +266,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
 
                 byte[]? GetDonorMinimapRgb(string donorMap, int dtx, int dty)
                 {
+                    if (string.Equals(donorMap, MapName, StringComparison.OrdinalIgnoreCase))
+                        return GetTargetMinimapRgb(dtx, dty);
                     var key = (donorMap, dtx, dty);
                     if (donorMinimapCache.TryGetValue(key, out byte[]? cached))
                         return cached;
@@ -291,6 +309,13 @@ public static partial class DevelopmentDeterministicRestoreCommand
 
                     foreach (DonorCandidate cand in candidates)
                     {
+                        bool isSelfMap = string.Equals(cand.DonorMap, MapName, StringComparison.OrdinalIgnoreCase);
+                        if (isSelfMap && ((cand.DonorTileX == tx && cand.DonorTileY == ty)
+                            || !tier1Families.ContainsKey((cand.DonorTileX, cand.DonorTileY))))
+                        {
+                            continue;
+                        }
+
                         byte[]? donorRgb = GetDonorMinimapRgb(cand.DonorMap, cand.DonorTileX, cand.DonorTileY);
                         float? mmCorr = (targetRgb is not null && donorRgb is not null)
                             ? ComputeRgbPearson(targetRgb, donorRgb)
@@ -358,24 +383,37 @@ public static partial class DevelopmentDeterministicRestoreCommand
                     if (bestCand is null)
                         continue;
 
-                    byte[]? rootBytes = null, tex0Bytes = null, obj0Bytes = null;
-                    foreach (ViewerClientSession session in sessions)
+                    LkAdtData donorAdt;
+                    if (string.Equals(bestCand.DonorMap, MapName, StringComparison.OrdinalIgnoreCase)
+                        && tier1Families.TryGetValue((bestCand.DonorTileX, bestCand.DonorTileY), out SplitFamilyPaths? selfFamily))
                     {
-                        if (MacroRestoreCommand.TryReadClientAdtFamily(
-                            session, bestCand.DonorMap, bestCand.DonorTileX, bestCand.DonorTileY,
-                            out rootBytes, out tex0Bytes, out obj0Bytes))
+                        donorAdt = CataclysmSplitToLkConverter.Convert(selfFamily);
+                    }
+                    else
+                    {
+                        byte[]? rootBytes = null, tex0Bytes = null, obj0Bytes = null;
+                        foreach (ViewerClientSession session in sessions)
                         {
-                            break;
+                            if (MacroRestoreCommand.TryReadClientAdtFamily(
+                                session, bestCand.DonorMap, bestCand.DonorTileX, bestCand.DonorTileY,
+                                out rootBytes, out tex0Bytes, out obj0Bytes))
+                            {
+                                break;
+                            }
                         }
-                    }
 
-                    if (rootBytes is not { Length: > 0 })
-                    {
-                        warnings.Add($"Tier 2 donor ADT missing in client archives: {bestCand.DonorMap}_{bestCand.DonorTileX}_{bestCand.DonorTileY} -> ({tx},{ty})");
-                        continue;
-                    }
+                        if (rootBytes is not { Length: > 0 })
+                        {
+                            warnings.Add($"Tier 2 donor ADT missing in client archives: {bestCand.DonorMap}_{bestCand.DonorTileX}_{bestCand.DonorTileY} -> ({tx},{ty})");
+                            continue;
+                        }
 
-                    LkAdtData donorAdt = LkAdtReader.Read(rootBytes, tex0Bytes, obj0Bytes, tx, ty);
+                        donorAdt = (tex0Bytes is { Length: > 0 } || obj0Bytes is { Length: > 0 })
+                            ? CataclysmSplitToLkConverter.Convert(
+                                rootBytes, tex0Bytes, obj0Bytes, tx, ty,
+                                $"{bestCand.DonorMap}_{bestCand.DonorTileX}_{bestCand.DonorTileY}")
+                            : LkAdtReader.Read(rootBytes, null, null, tx, ty);
+                    }
                     float deltaX = (bestCand.DonorTileY - ty) * TileSize;
                     float deltaY = (bestCand.DonorTileX - tx) * TileSize;
 

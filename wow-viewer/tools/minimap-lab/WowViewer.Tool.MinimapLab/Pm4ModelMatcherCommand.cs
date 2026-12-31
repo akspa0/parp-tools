@@ -25,7 +25,10 @@ public sealed record Pm4ModelMatchOptions(
     int TopK = 5,
     bool IncludeAuthoredTiles = false,
     bool VerifyAgainstObj0 = false,
-    bool IncludeM2 = false);
+    bool IncludeM2 = false,
+    bool UsePd4 = false,
+    string? SavePd4Dir = null,
+    string? LoadPd4Dir = null);
 
 /// <summary>
 /// Single matched WMO/M2 placement entry using the exact JSON field schema consumed by
@@ -192,7 +195,10 @@ public static class Pm4ModelMatcherCommand
             options.SaveWmoIndexPath,
             logOut,
             logErr,
-            includeM2: options.IncludeM2);
+            includeM2: options.IncludeM2,
+            usePd4: options.UsePd4 || !string.IsNullOrWhiteSpace(options.SavePd4Dir),
+            savePd4Dir: options.SavePd4Dir,
+            loadPd4Dir: options.LoadPd4Dir);
 
         WmoGeometrySignature[] wmoLibrary = library.Assets
             .Where(static a => !string.Equals(a.AssetKind, "M2", StringComparison.OrdinalIgnoreCase))

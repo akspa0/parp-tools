@@ -283,6 +283,57 @@ public class Pm4MprrDonorMatcherTests
     }
 
     [Fact]
+    public void MatchTilesFine_AndMacroRegions_ExcludeSelfTileAndOverlappingSelfBlock_ButMatchShiftedCopyOnSameMap()
+    {
+        const int size = 8;
+        Pm4MprrTileFeatures tileA = CreateAsymmetricTile("development", 5, 5, size, seed: 41);
+        Pm4MprrTileFeatures tileACopy = tileA with { TileX = 9, TileY = 5 };
+        Pm4MprrTileFeatures distractor = CreateAsymmetricTile("development", 12, 12, size, seed: 99);
+
+        Pm4MprrMatchOptions fineOptions = new(FineResolution: size, TopK: 5, MinScore: 0.1f, AllowReflections: false);
+        IReadOnlyList<Pm4MprrDonorMatch> fineMatches = Pm4MprrDonorMatcher.MatchTilesFine(
+            [tileA],
+            [tileA, distractor, tileACopy],
+            fineOptions);
+
+        Assert.NotEmpty(fineMatches);
+        Assert.DoesNotContain(fineMatches, m => m.DonorMap == "development" && m.DonorTileX == 5 && m.DonorTileY == 5);
+        Assert.Equal("development", fineMatches[0].DonorMap);
+        Assert.Equal(9, fineMatches[0].DonorTileX);
+        Assert.Equal(5, fineMatches[0].DonorTileY);
+        Assert.Equal(1f, fineMatches[0].Score, 5);
+
+        // 2x2 macro block on same map: block at (2, 2) must skip overlapping (2, 2), (3, 2), (2, 3), (3, 3)
+        // and still match the shifted non-overlapping copy at (10, 10).
+        const int blockTiles = 2;
+        const int cellRes = 4;
+        Pm4MprrTileFeatures mosaic = CreateAsymmetricTile("development", 2, 2, blockTiles * cellRes, seed: 73);
+        List<Pm4MprrTileFeatures> targetBlock = SplitMosaicIntoTiles(mosaic, "development", originX: 2, originY: 2, blockTiles, cellRes);
+        List<Pm4MprrTileFeatures> shiftedBlock = SplitMosaicIntoTiles(mosaic, "development", originX: 10, originY: 10, blockTiles, cellRes);
+        Pm4MprrMatchOptions macroOptions = new(
+            MacroBlockSize: blockTiles,
+            MacroCellResolution: cellRes,
+            TopK: 5,
+            MinScore: 0.1f,
+            MinActiveFraction: 0.01f,
+            AllowReflections: false);
+
+        IReadOnlyList<Pm4MprrMacroRegionMatch> macroMatches = Pm4MprrDonorMatcher.MatchMacroRegions(
+            targetBlock,
+            [.. targetBlock, .. shiftedBlock],
+            macroOptions);
+
+        Assert.NotEmpty(macroMatches);
+        Assert.DoesNotContain(
+            macroMatches,
+            m => m.DonorMap == "development" && Math.Abs(m.DonorOriginX - 2) < blockTiles && Math.Abs(m.DonorOriginY - 2) < blockTiles);
+        Assert.Equal("development", macroMatches[0].DonorMap);
+        Assert.Equal(10, macroMatches[0].DonorOriginX);
+        Assert.Equal(10, macroMatches[0].DonorOriginY);
+        Assert.Equal(1f, macroMatches[0].Score, 5);
+    }
+
+    [Fact]
     public void MatchTilesFine_AllowReflectionsFalse_ExcludesReflectionsAndKeepsPureRotations()
     {
         const int size = 8;

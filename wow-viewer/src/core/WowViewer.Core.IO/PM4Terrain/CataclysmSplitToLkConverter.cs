@@ -46,6 +46,26 @@ public static class CataclysmSplitToLkConverter
         byte[] rootBytes = File.ReadAllBytes(family.RootPath);
         byte[]? tex0Bytes = ReadOptional(family.Tex0Path);
         byte[]? obj0Bytes = ReadOptional(family.Obj0Path);
+        return Convert(rootBytes, tex0Bytes, obj0Bytes, family.TileX, family.TileY, family.RootPath);
+    }
+
+    /// <summary>
+    /// Builds a complete LK ADT from in-memory split-ADT buffers (supporting archive/MPQ-backed
+    /// Cataclysm 4.0.x donor tiles without touching disk).
+    /// </summary>
+    public static LkAdtData Convert(
+        byte[] rootBytes,
+        byte[]? tex0Bytes,
+        byte[]? obj0Bytes,
+        int tileX,
+        int tileY,
+        string? virtualStem = null)
+    {
+        ArgumentNullException.ThrowIfNull(rootBytes);
+        if (rootBytes.Length == 0)
+            throw new InvalidDataException("Split ADT root buffer cannot be empty.");
+
+        string stem = string.IsNullOrWhiteSpace(virtualStem) ? $"tile_{tileX}_{tileY}" : virtualStem;
 
         // Terrain base via the proven split->LK merge. tex0Bytes is passed so MCCV carried only by
         // the texture companion is preserved; obj0Bytes is deliberately NOT passed here because
@@ -55,21 +75,27 @@ public static class CataclysmSplitToLkConverter
         // overflow offsets on real tiles (development_1_0). Its layers/alpha/shadow are rebuilt
         // from AdtTextureReader below anyway, so the merge is skipped for that layout.
         byte[]? tex0ForMerge = tex0Bytes is null || HasHeaderlessMcnk(tex0Bytes) ? null : tex0Bytes;
-        LkAdtData baseAdt = LkAdtReader.Read(rootBytes, tex0ForMerge, null, family.TileX, family.TileY);
+        LkAdtData baseAdt = LkAdtReader.Read(rootBytes, tex0ForMerge, null, tileX, tileY);
 
         // Objects from _obj0: name tables, placements and per-chunk MCRF refs by position.
-        if (!string.IsNullOrWhiteSpace(family.Obj0Path) && File.Exists(family.Obj0Path))
+        if (obj0Bytes is { Length: > 0 })
         {
-            AdtPlacementCatalog catalog = AdtPlacementReader.Read(family.Obj0Path);
+            using MemoryStream objMs = new(obj0Bytes, writable: false);
+            MapFileSummary objSummary = MapFileSummaryReader.Read(objMs, $"{stem}_obj0.adt");
+            objMs.Position = 0;
+            AdtPlacementCatalog catalog = AdtPlacementReader.Read(objMs, objSummary);
             baseAdt = BlankAdtFactory.WithPlacements(baseAdt, catalog);
         }
 
         // Alpha from the correctly decoded _tex0. This overrides the stale-offset MCLY/MCAL that
         // LkAdtReader merged from the raw tex0 bytes.
-        if (!string.IsNullOrWhiteSpace(family.Tex0Path) && File.Exists(family.Tex0Path))
+        if (tex0Bytes is { Length: > 0 })
         {
+            using MemoryStream texMs = new(tex0Bytes, writable: false);
+            MapFileSummary texSummary = MapFileSummaryReader.Read(texMs, $"{stem}_tex0.adt");
+            texMs.Position = 0;
             AdtTextureFile textureFile = AdtTextureReader.Read(
-                family.Tex0Path, AdtMcalDecodeProfile.Cataclysm400);
+                texMs, texSummary, AdtMcalDecodeProfile.Cataclysm400);
             baseAdt = ApplyAlphaOverlay(baseAdt, textureFile);
         }
 

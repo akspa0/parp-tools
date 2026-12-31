@@ -3,6 +3,7 @@ using System.Text.Json;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using WowViewer.Core.IO.Maps;
+using WowViewer.Core.IO.PM4Terrain;
 using WowViewer.Core.Maps;
 using WowViewer.Core.PM4.Mastering;
 using WowViewer.Core.PM4.Models;
@@ -277,6 +278,224 @@ public sealed class DevelopmentDeterministicRestoreTests
             new Vector3(match.PositionX, match.PositionY, match.PositionZ),
             targetAdtPos);
         Assert.True(posErr < 0.5f, $"Expected position error < 0.5 yd, got {posErr:F3} yd (matched scale={match.Scale:F4}, yaw={match.RotationY:F2}).");
+    }
+
+    [Fact]
+    public void RestoreDevelopment_SelfMatchesAuthenticDevelopmentTileAsTier2Donor()
+    {
+        using TempTestDir root = new();
+        string origDir = root.SubDir(Path.Combine("orig", "World", "Maps", "development"));
+        string minimapDir = root.SubDir(Path.Combine("orig", "World", "Textures", "Minimap"));
+        string outDir = root.SubDir("restored_self");
+
+        // Authentic Tier 1 tile (5, 5) with texture + WMO placement.
+        byte[] tier1Bytes = BuildSyntheticLkAdtBytes("development", 5, 5, height: 18f, addTextureAndPlacement: true);
+        File.WriteAllBytes(Path.Combine(origDir, "development_5_5.adt"), tier1Bytes);
+
+        // Build matching PM4 MPRR footprints for authentic (5, 5) and missing PM4-only (6, 5).
+        Pm4MprrNode16[] mprrNodes =
+        [
+            Pm4MprrNode16.Leaf(0, 0, Pm4MprrQuadtreeBuilder.TypeSteep, Pm4MprrNode16.DryLiquidSentinel, 0, 0, 127, 255),
+            Pm4MprrNode16.Leaf(0, 0, Pm4MprrQuadtreeBuilder.TypeWalkable, Pm4MprrNode16.DryLiquidSentinel, 128, 0, 511, 511),
+            Pm4MprrNode16.Leaf(0, 0, Pm4MprrQuadtreeBuilder.TypeWalkable, Pm4MprrNode16.DryLiquidSentinel, 0, 256, 127, 511),
+        ];
+        File.WriteAllBytes(Path.Combine(origDir, "development_05_05.pm4"), Pm4BinaryWriter.WriteMastered(BuildMprrOnlyTile(5, 5, mprrNodes)));
+        File.WriteAllBytes(Path.Combine(origDir, "development_06_05.pm4"), Pm4BinaryWriter.WriteMastered(BuildMprrOnlyTile(6, 5, mprrNodes)));
+
+        // Identical non-constant minimap gradient for (5, 5) and (6, 5) so Pearson RGB correlation = 1.0.
+        WriteGradientMinimapPng(Path.Combine(minimapDir, "development_5_5.png"));
+        WriteGradientMinimapPng(Path.Combine(minimapDir, "development_6_5.png"));
+
+        // Run match-mprr-donors with --include-self-authored (no external donor roots!).
+        string mprrOutDir = root.SubDir("mprr_self");
+        int matchExit = MprrDonorMatchCommand.Run(
+        [
+            "--target-pm4-dir", origDir,
+            "--include-self-authored",
+            "--no-reflections",
+            "--out", mprrOutDir,
+        ]);
+        Assert.Equal(0, matchExit);
+
+        // Run restore-development with NO --client-root: Tier 2 must copy Tier 1 (5, 5) -> (6, 5).
+        int restoreExit = DevelopmentDeterministicRestoreCommand.Run(
+        [
+            "--original-dev-dir", origDir,
+            "--minimap-dir", minimapDir,
+            "--mprr-matches", Path.Combine(mprrOutDir, "mprr-donor-matches.json"),
+            "--out", outDir,
+            "--skip-wdl-only",
+        ]);
+        Assert.Equal(0, restoreExit);
+
+        using JsonDocument report = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "restore-development-report.json")));
+        Assert.Equal(1, report.RootElement.GetProperty("tier1_authentic").GetInt32());
+        Assert.Equal(1, report.RootElement.GetProperty("tier2_verified_donors").GetInt32());
+        Assert.Equal(0, report.RootElement.GetProperty("tier3_pm4_wdl_mprl").GetInt32());
+
+        LkAdtData restored65 = LkAdtReader.Read(
+            File.ReadAllBytes(Path.Combine(outDir, "World", "Maps", "development", "development_6_5.adt")),
+            null, null, 6, 5);
+        Assert.Contains(restored65.TextureNames, t => t.Contains("authentic_grass", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(restored65.WorldModelNames, w => w.Contains("authentic_house", StringComparison.OrdinalIgnoreCase));
+        Assert.Single(restored65.WorldModelPlacements);
+
+        // Verify WMO position was translated by (dty - ty)*TileSize, (dtx - tx)*TileSize = (0, -533.3333).
+        const float mapOrigin = 17066.6666667f;
+        const float tileSize = 533.3333333f;
+        float expectedX = mapOrigin - (5.1f * tileSize);
+        float expectedY = mapOrigin - (6.1f * tileSize);
+        Assert.Equal(expectedX, restored65.WorldModelPlacements[0].Position.X, 1);
+        Assert.Equal(expectedY, restored65.WorldModelPlacements[0].Position.Y, 1);
+    }
+
+    [Fact]
+    public void CataclysmSplitToLkConverter_InMemoryBytesOverload_ProducesIdenticalAdt()
+    {
+        using TempTestDir root = new();
+        byte[] adtBytes = BuildSyntheticLkAdtBytes("development", 5, 5, height: 12f, addTextureAndPlacement: true);
+        string rootPath = Path.Combine(root.RootPath, "development_5_5.adt");
+        File.WriteAllBytes(rootPath, adtBytes);
+
+        LkAdtData fromFile = CataclysmSplitToLkConverter.Convert(new SplitFamilyPaths(rootPath, null, null, "5_5", 5, 5));
+        LkAdtData fromBytes = CataclysmSplitToLkConverter.Convert(adtBytes, null, null, 5, 5, "development_5_5");
+
+        Assert.Equal(fromFile.TileX, fromBytes.TileX);
+        Assert.Equal(fromFile.TileY, fromBytes.TileY);
+        Assert.Equal(fromFile.TextureNames, fromBytes.TextureNames);
+        Assert.Equal(fromFile.WorldModelNames, fromBytes.WorldModelNames);
+        Assert.Equal(fromFile.WorldModelPlacements.Count, fromBytes.WorldModelPlacements.Count);
+        Assert.Equal(fromFile.Chunks.Count, fromBytes.Chunks.Count);
+        Assert.Equal(fromFile.Chunks[0].BaseHeight, fromBytes.Chunks[0].BaseHeight);
+    }
+
+    [Fact]
+    public void Pm4Pd4LibraryBuilder_BakesStage1Pd4_SavesAndReloadsAndMatchesPm4Hull()
+    {
+        using TempTestDir root = new();
+        string pd4Dir = root.SubDir("pd4_lib");
+
+        // Build an asymmetric L-shaped WMO floor at z=0 (4x4 cell grid) plus a low ceiling slab at z=1.2
+        // (< 2.0 yd clearance) over one quadrant so Stage-1 mastering exercises the clearance cut.
+        List<Vector3> verts = [];
+        List<ushort> indices = [];
+        List<byte> faceFlags = [];
+        List<byte> faceMats = [];
+        void AddQuad(float x0, float y0, float x1, float y1, float z, bool faceUp)
+        {
+            ushort b = (ushort)verts.Count;
+            verts.Add(new Vector3(x0, y0, z));
+            verts.Add(new Vector3(x1, y0, z));
+            verts.Add(new Vector3(x1, y1, z));
+            verts.Add(new Vector3(x0, y1, z));
+            if (faceUp)
+            {
+                indices.Add(b); indices.Add((ushort)(b + 1)); indices.Add((ushort)(b + 2));
+                indices.Add(b); indices.Add((ushort)(b + 2)); indices.Add((ushort)(b + 3));
+            }
+            else
+            {
+                indices.Add(b); indices.Add((ushort)(b + 2)); indices.Add((ushort)(b + 1));
+                indices.Add(b); indices.Add((ushort)(b + 3)); indices.Add((ushort)(b + 2));
+            }
+            faceFlags.Add(0x20); faceFlags.Add(0x20);
+            faceMats.Add(0); faceMats.Add(0);
+        }
+
+        // Open L-shaped floor (12x8 + 4x12 wing)
+        AddQuad(0f, 0f, 12f, 8f, 0f, faceUp: true);
+        AddQuad(0f, 8f, 4f, 16f, 0f, faceUp: true);
+        // Second elevated deck at z=4.0 for asymmetric 3D profile
+        AddQuad(8f, 0f, 14f, 5f, 4f, faceUp: true);
+        // Low ceiling at z=1.2 (< 2.0 yd room height) over x=4..8, y=4..8
+        AddQuad(4f, 4f, 8f, 8f, 1.2f, faceUp: false);
+
+        Pm4WmoGroupInput group = new(
+            GroupIndex: 0,
+            Flags: 0x08u,
+            BoundsMin: new Vector3(0f, 0f, 0f),
+            BoundsMax: new Vector3(14f, 16f, 4f),
+            Vertices: verts.ToArray(),
+            Indices: indices.ToArray(),
+            FaceFlags: faceFlags.ToArray(),
+            FaceMaterials: faceMats.ToArray(),
+            Liquid: null);
+
+        Pm4WmoPlacementInput wmo = new(
+            ModelPath: @"world\wmo\test\pd4_hall.wmo",
+            UniqueId: 100u,
+            Position: Vector3.Zero,
+            RotationDegrees: Vector3.Zero,
+            Scale: 1f,
+            BoundsMin: group.BoundsMin,
+            BoundsMax: group.BoundsMax,
+            Groups: [group]);
+
+        Pm4MasteringOptions stage1Opts = new(MprrOnly: false, GeneratePd4: true, IncludeM2Hulls: false);
+        Pm4Stage1WmoResult stage1 = Pm4NavmeshMasterBuilder.BuildStage1Wmo(wmo, stage1Opts);
+        Assert.NotNull(stage1.Pd4Model);
+        Assert.NotEmpty(stage1.Msur);
+
+        // Save .pd4 and manifest, then reload via LoadFromPd4Directory (exercises WritePd4Msvt Y/X axis swap).
+        string relPd4 = @"world\wmo\test\pd4_hall.pd4";
+        string pd4Path = Path.Combine(pd4Dir, relPd4.Replace('\\', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(pd4Path)!);
+        File.WriteAllBytes(pd4Path, Pm4BinaryWriter.WritePd4(stage1.Pd4Model!));
+        File.WriteAllText(
+            Path.Combine(pd4Dir, Pm4Pd4LibraryBuilder.ManifestFileName),
+            JsonSerializer.Serialize(new Pd4LibraryManifest(
+                Pm4Pd4LibraryBuilder.ManifestVersion,
+                DateTimeOffset.UtcNow.ToString("O"),
+                [new Pd4ManifestEntry(wmo.ModelPath, relPd4, "test", root.RootPath, stage1.Msur.Count, stage1.LocalMsvt.Count)]), JsonOptions));
+
+        List<WmoGeometrySignature> loadedSigs = Pm4Pd4LibraryBuilder.LoadFromPd4Directory(pd4Dir, TextWriter.Null, TextWriter.Null);
+        WmoGeometrySignature loadedSig = Assert.Single(loadedSigs);
+        WmoGeometrySignature? directSig = Pm4Pd4LibraryBuilder.ExtractSignatureFromStage1(root.RootPath, "test", wmo.ModelPath, stage1);
+        Assert.NotNull(directSig);
+        Assert.Equal(directSig!.SpanX, loadedSig.SpanX, 3);
+        Assert.Equal(directSig.SpanY, loadedSig.SpanY, 3);
+        Assert.Equal(directSig.SpanZ, loadedSig.SpanZ, 3);
+
+        // Confirm the Stage-1 signature matches cleanly in-memory as a PM4 WMO hull (self-consistency of local axes).
+        Pm4HullMatchResult match = Pm4ModelMatcherCommand.MatchInMemory(
+            loadedSig, loadedSigs, tileX: 5, tileY: 5, ck24: 1u, minScore: 0.85f, topK: 3);
+        Assert.NotNull(match.Best);
+        Assert.Equal(wmo.ModelPath, match.Best!.Asset.ModelPath);
+        Assert.True(match.Best.Score > 0.90f, $"Expected PD4 round-trip score > 0.90, got {match.Best.Score:F3}");
+    }
+
+    private static Pm4MasteredTile BuildMprrOnlyTile(int tileX, int tileY, Pm4MprrNode16[] mprrNodes)
+    {
+        return new Pm4MasteredTile(
+            Version: Pm4MasteringVersion.Pm4Version,
+            TileFileX: tileX,
+            TileFileY: tileY,
+            Mshd: new Pm4GenerationMshd(534, 1, 534, 0, 0, 0, 0, 0),
+            Mprl: [],
+            Mprr: mprrNodes,
+            DestructibleBuildings: [],
+            Mspv: [],
+            Mspi: [],
+            Mscn: [],
+            Mslk: [],
+            Msvt: [],
+            Msvi: [],
+            Msur: [],
+            Mdos: [],
+            Mdsf: [],
+            Provenance: []);
+    }
+
+    private static void WriteGradientMinimapPng(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using Image<Rgba32> img = new(256, 256);
+        for (int y = 0; y < 256; y++)
+        {
+            for (int x = 0; x < 256; x++)
+                img[x, y] = new Rgba32((byte)x, (byte)y, (byte)((x + y) / 2), 255);
+        }
+        img.SaveAsPng(path);
     }
 
     private static Pm4MasteredTile BuildPm4WithGhostPortal(

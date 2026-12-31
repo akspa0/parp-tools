@@ -56,15 +56,19 @@ public static partial class MprrDonorMatchCommand
         float minScore = ParseFloat(args, "--min-score", 0.15f);
         bool allowReflections = !HasFlag(args, "--no-reflections");
         bool allowAnyEra = HasFlag(args, "--allow-any-era");
+        bool includeSelfAuthored = HasFlag(args, "--include-self-authored");
+        bool donorRequireAdt = HasFlag(args, "--donor-require-adt");
 
-        if (string.IsNullOrWhiteSpace(targetPm4Dir) || (donorSpecs.Count == 0 && donorRoots.Count == 0) || string.IsNullOrWhiteSpace(outDir))
+        if (string.IsNullOrWhiteSpace(targetPm4Dir)
+            || (!includeSelfAuthored && donorSpecs.Count == 0 && donorRoots.Count == 0)
+            || string.IsNullOrWhiteSpace(outDir))
         {
             Console.Error.WriteLine(
-                "Error: 'match-mprr-donors' requires --target-pm4-dir <dir>, (--donor-pm4-dir <[name=]dir> or --donor-root <dir>, repeatable), and --out <dir>.");
+                "Error: 'match-mprr-donors' requires --target-pm4-dir <dir>, (--donor-pm4-dir <[name=]dir>, --donor-root <dir>, or --include-self-authored), and --out <dir>.");
             return 2;
         }
 
-        List<(string MapName, string Directory)> donors = [];
+        List<(string MapName, string Directory, bool RequireAdt)> donors = [];
         foreach (string rawRoot in donorRoots)
         {
             if (!allowAnyEra && IsForbiddenDonorEra(rawRoot))
@@ -93,7 +97,7 @@ public static partial class MprrDonorMatchCommand
             foreach (string subDir in subDirs)
             {
                 if (Directory.EnumerateFiles(subDir, "*.pm4", SearchOption.TopDirectoryOnly).Any())
-                    donors.Add((GetDirectoryLeafName(subDir), subDir));
+                    donors.Add((GetDirectoryLeafName(subDir), subDir, donorRequireAdt));
             }
         }
 
@@ -121,13 +125,7 @@ public static partial class MprrDonorMatchCommand
                 return 2;
             }
 
-            donors.Add((mapName, fullDir));
-        }
-
-        if (donors.Count == 0)
-        {
-            Console.Error.WriteLine("Error: no donor PM4 directories containing .pm4 files were found.");
-            return 2;
+            donors.Add((mapName, fullDir, donorRequireAdt));
         }
 
         string fullTargetDir = Path.GetFullPath(targetPm4Dir);
@@ -137,10 +135,19 @@ public static partial class MprrDonorMatchCommand
             return 2;
         }
 
+        string targetMapName = GetDirectoryLeafName(fullTargetDir);
+        if (includeSelfAuthored && !donors.Any(d => string.Equals(Path.GetFullPath(d.Directory), fullTargetDir, StringComparison.OrdinalIgnoreCase)))
+            donors.Add((targetMapName, fullTargetDir, true));
+
+        if (donors.Count == 0)
+        {
+            Console.Error.WriteLine("Error: no donor PM4 directories containing .pm4 files were found.");
+            return 2;
+        }
+
         string fullOutDir = Path.GetFullPath(outDir);
         Directory.CreateDirectory(fullOutDir);
 
-        string targetMapName = GetDirectoryLeafName(fullTargetDir);
         Console.WriteLine($"Loading target MPRR tiles from '{fullTargetDir}'...");
         Console.Out.Flush();
         List<Pm4MprrTileFeatures> targetTiles = LoadMprrFeaturesFromDirectory(fullTargetDir, targetMapName, fineRes);
@@ -148,9 +155,14 @@ public static partial class MprrDonorMatchCommand
         Console.WriteLine($"Loading donor MPRR tiles from {donors.Count} map(s)...");
         Console.Out.Flush();
         List<Pm4MprrTileFeatures> donorTiles = [];
-        foreach ((string donorMap, string donorDir) in donors)
+        foreach ((string donorMap, string donorDir, bool requireAdt) in donors)
         {
-            List<Pm4MprrTileFeatures> loaded = LoadMprrFeaturesFromDirectory(donorDir, donorMap, fineRes);
+            bool isSelfDir = string.Equals(Path.GetFullPath(donorDir), fullTargetDir, StringComparison.OrdinalIgnoreCase);
+            List<Pm4MprrTileFeatures> loaded = LoadMprrFeaturesFromDirectory(
+                donorDir,
+                donorMap,
+                fineRes,
+                requireCompanionAdt: requireAdt || isSelfDir);
             donorTiles.AddRange(loaded);
         }
 
@@ -179,7 +191,7 @@ public static partial class MprrDonorMatchCommand
             target_tile_count = targetTiles.Count,
             donor_tile_count = donorTiles.Count,
             allow_any_era = allowAnyEra,
-            donors = donors.Select(static d => new { map = d.MapName, dir = d.Directory }).ToArray(),
+            donors = donors.Select(static d => new { map = d.MapName, dir = d.Directory, require_adt = d.RequireAdt }).ToArray(),
             options = new
             {
                 macro_block_size = options.MacroBlockSize,
@@ -239,10 +251,21 @@ public static partial class MprrDonorMatchCommand
         return 0;
     }
 
+    private static bool HasCompanionRootAdt(string directory, string mapName, int tileX, int tileY)
+    {
+        string unpadded = Path.Combine(directory, $"{mapName}_{tileX}_{tileY}.adt");
+        if (File.Exists(unpadded) && new FileInfo(unpadded).Length > 0)
+            return true;
+
+        string padded = Path.Combine(directory, $"{mapName}_{tileX:D2}_{tileY:D2}.adt");
+        return File.Exists(padded) && new FileInfo(padded).Length > 0;
+    }
+
     private static List<Pm4MprrTileFeatures> LoadMprrFeaturesFromDirectory(
         string directory,
         string mapName,
-        int fineRes)
+        int fineRes,
+        bool requireCompanionAdt = false)
     {
         string[] pm4Files = Directory.GetFiles(directory, "*.pm4", SearchOption.TopDirectoryOnly);
         Array.Sort(pm4Files, StringComparer.OrdinalIgnoreCase);
@@ -253,6 +276,9 @@ public static partial class MprrDonorMatchCommand
         {
             string file = pm4Files[i];
             if (!TryParsePm4TileCoords(file, out int tileX, out int tileY))
+                return;
+
+            if (requireCompanionAdt && !HasCompanionRootAdt(directory, mapName, tileX, tileY))
                 return;
 
             Pm4ResearchDocument doc = Pm4ResearchReader.ReadFile(file);
