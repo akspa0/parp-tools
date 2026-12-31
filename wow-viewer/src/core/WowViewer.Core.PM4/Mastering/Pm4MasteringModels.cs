@@ -46,8 +46,15 @@ public sealed record Pm4MasteringOptions(
     bool GeneratePd4 = false,
     bool IncludeM2Hulls = true,
     float WalkableNormalZ = Pm4TitiPlacementMath.WalkableNormalZ,
-    Pm4MasteringVersion.Release Version = Pm4MasteringVersion.Wrath335)
+    Pm4MasteringVersion.Release Version = Pm4MasteringVersion.Wrath335,
+    long AssetCacheBudgetBytes = Pm4MasteringOptions.DefaultAssetCacheBudgetBytes)
 {
+    /// <summary>
+    /// Default per-map WMO/M2/Stage-1 asset-cache budget (512 MiB). The cache is an LRU: entries
+    /// are evicted once the approximate retained bytes exceed this budget, so a whole-map run
+    /// cannot grow without bound. Set to <c>0</c> to disable caching entirely.
+    /// </summary>
+    public const long DefaultAssetCacheBudgetBytes = 512L * 1024 * 1024;
     /// <summary>WMO Stage-1 floor cutoff for the 1.0 release (<c>PATH_WALKABLE_Z_1_0</c>, cos 50 deg).</summary>
     public const float Vanilla10WmoWalkableNormalZ = 0.642788f;
 

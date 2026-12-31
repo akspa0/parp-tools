@@ -57,6 +57,7 @@ public static partial class Pm4MasterCommand
         bool resume = HasFlag(args, "--resume");
         int defaultJobs = Math.Clamp(Environment.ProcessorCount, 1, 8);
         int jobs = ParsePositiveInt(args, "--jobs", defaultJobs);
+        long cacheBudgetBytes = ParseCacheBudgetBytes(args);
         object consoleLock = new();
 
         Action<Pm4TileMasteringProgress> progressHandler = p =>
@@ -105,7 +106,8 @@ public static partial class Pm4MasterCommand
             GeneratePd4: generatePd4,
             IncludeM2Hulls: !noM2,
             WalkableNormalZ: Pm4TitiPlacementMath.WalkableNormalZ,
-            Version: version);
+            Version: version,
+            AssetCacheBudgetBytes: cacheBudgetBytes);
 
         string fullOutDir = Path.GetFullPath(outDir);
         Directory.CreateDirectory(fullOutDir);
@@ -383,7 +385,7 @@ public static partial class Pm4MasterCommand
                 mprl_count = t.MprlCount,
                 wmo_count = t.WmoCount,
                 m2_count = t.M2Count,
-                provenance_count = t.Provenance.Count,
+                provenance_count = t.ProvenanceCount,
                 pd4_paths = t.WrittenPd4Paths,
             }).ToArray(),
         };
@@ -471,6 +473,21 @@ public static partial class Pm4MasterCommand
         if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) || value <= 0)
             throw new ArgumentException($"Option '{name}' requires a positive integer, got '{raw}'.");
         return value;
+    }
+
+    /// <summary>
+    /// Parses <c>--cache-budget-mb</c> (default 512 MiB, <c>0</c> disables the asset cache).
+    /// The cache is an LRU over WMO/M2 collision geometry and Stage-1 WMO results; bounding it
+    /// is what keeps a whole-map run from growing without limit.
+    /// </summary>
+    private static long ParseCacheBudgetBytes(string[] args)
+    {
+        string? raw = GetOption(args, "--cache-budget-mb");
+        if (string.IsNullOrWhiteSpace(raw))
+            return Pm4MasteringOptions.DefaultAssetCacheBudgetBytes;
+        if (!long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out long megabytes) || megabytes < 0)
+            throw new ArgumentException($"Option '--cache-budget-mb' requires a non-negative integer, got '{raw}'.");
+        return megabytes * 1024L * 1024L;
     }
 
     private static string? GetOption(string[] args, string longName, string? shortName = null)

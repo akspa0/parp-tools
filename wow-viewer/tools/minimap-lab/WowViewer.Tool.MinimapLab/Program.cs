@@ -1060,6 +1060,7 @@ public static class Program
         Console.WriteLine("  master-pm4 (--map-dir <dir> --map <name> | --root-adt <file> | --client-root <dir> (--map <name> | --all-maps)) --out <dir>");
         Console.WriteLine("             [--client-root <dir>] [--tiles x_y,...] [--mprr-only] [--pd4] [--resume] [--jobs <n>]");
         Console.WriteLine("             [--no-m2] [--write-provenance] [--pm4-version 1.0|3.3.5] [--release-1x]");
+        Console.WriteLine("             [--cache-budget-mb <n>]  (default 512; 0 disables the bounded asset cache)");
         Console.WriteLine("      Master Titi-faithful .pm4 (and optional per-WMO .pd4) files from loose ADT terrain or MPQ archives.");
         Console.WriteLine("      --pm4-version selects the WMO Stage-1 floor cutoff (1.0 = 50 deg, 3.3.5 = 53 deg; default 3.3.5); terrain and M2s stay at 53 deg.");
         Console.WriteLine();

@@ -169,7 +169,7 @@ internal static partial class Pm4MasterCommandSupport
                 t.MprlCount,
                 t.WmoCount,
                 t.M2Count,
-                t.Provenance.Count,
+                t.ProvenanceCount,
                 t.WrittenPd4Paths))
             .ToArray();
 

@@ -34,7 +34,8 @@ public sealed record Pm4TileMasteringResult(
     int WmoCount,
     int M2Count,
     IReadOnlyList<Pm4SurfaceProvenance> Provenance,
-    IReadOnlyList<string> WrittenPd4Paths);
+    IReadOnlyList<string> WrittenPd4Paths,
+    int ProvenanceCount = 0);
 
 /// <summary>
 /// Live progress snapshot reported as each tile completes (or is skipped) during map mastering.
@@ -144,7 +145,7 @@ public static partial class Pm4MapMasteringService
         ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPm4Path);
 
-        AssetCache cache = new();
+        AssetCache cache = new(options.AssetCacheBudgetBytes);
         List<string> warnings = [];
         return MasterTileFromAdtInternal(
             rootAdtPath,
@@ -191,7 +192,7 @@ public static partial class Pm4MapMasteringService
         string? pd4OutputDir = options.GeneratePd4 ? Path.Combine(outputDirectory, "pd4") : null;
 
         List<string> warnings = [];
-        AssetCache cache = new();
+        AssetCache cache = new(options.AssetCacheBudgetBytes);
         HashSet<string> writtenPd4Stems = new(StringComparer.OrdinalIgnoreCase);
         object syncLock = new();
         int skipped = 0;
@@ -259,7 +260,10 @@ public static partial class Pm4MapMasteringService
                     writtenPd4Stems,
                     warnings,
                     dop > 1 ? syncLock : null,
-                    clearProvenanceAfterWrite: writeProvenanceJson);
+                    // Map runs never retain per-tile provenance in the report: the JSON is written
+                    // to disk first, and only the count is kept. This is the per-tile half of the
+                    // whole-map OOM fix.
+                    clearProvenanceAfterWrite: true);
 
                 slotResults[index] = tileResult;
                 if (tileResult.WrittenPd4Paths.Count > 0)
@@ -341,7 +345,7 @@ public static partial class Pm4MapMasteringService
         string? pd4OutputDir = options.GeneratePd4 ? Path.Combine(outputDirectory, "pd4") : null;
 
         List<string> warnings = [];
-        AssetCache cache = new();
+        AssetCache cache = new(options.AssetCacheBudgetBytes);
         HashSet<string> writtenPd4Stems = new(StringComparer.OrdinalIgnoreCase);
         object syncLock = new();
         int skipped = 0;
@@ -465,7 +469,7 @@ public static partial class Pm4MapMasteringService
                     writeProvenanceJson,
                     dop > 1 ? syncLock : null,
                     cache: cache,
-                    clearProvenanceAfterWrite: writeProvenanceJson);
+                    clearProvenanceAfterWrite: true);
 
                 slotResults[index] = tileResult;
                 if (tileResult.WrittenPd4Paths.Count > 0)
@@ -545,7 +549,7 @@ public static partial class Pm4MapMasteringService
         if (tileCoords.Count == 0 || (!includeWmos && !includeM2s))
             return result;
 
-        AssetCache cache = new();
+        AssetCache cache = new(Pm4MasteringOptions.DefaultAssetCacheBudgetBytes);
         List<string> warnings = [];
         List<(int X, int Y)> ordered = tileCoords
             .Distinct()
@@ -634,7 +638,7 @@ public static partial class Pm4MapMasteringService
         if (tileCoords.Count == 0 || (!includeWmos && !includeM2s) || !Directory.Exists(mapDirectory))
             return result;
 
-        AssetCache cache = new();
+        AssetCache cache = new(Pm4MasteringOptions.DefaultAssetCacheBudgetBytes);
         List<string> warnings = [];
         foreach ((int tileX, int tileY) in tileCoords.Distinct().OrderBy(static c => c.Y).ThenBy(static c => c.X))
         {
@@ -768,7 +772,7 @@ public static partial class Pm4MapMasteringService
 
         List<string> warnings = [];
         (Pm4TerrainTileInput terrain, List<Pm4WmoPlacementInput> wmos, List<Pm4M2PlacementInput> m2s) =
-            LoadAdtTileAndAssets(rootAdtPath, tileFileX, tileFileY, archiveCatalog, includeM2Hulls: true, new AssetCache(), warnings);
+            LoadAdtTileAndAssets(rootAdtPath, tileFileX, tileFileY, archiveCatalog, includeM2Hulls: true, new AssetCache(Pm4MasteringOptions.DefaultAssetCacheBudgetBytes), warnings);
 
         Pm4MasteringOptions options = Pm4MasteringOptions.MprrOnlyDefault with
         {
@@ -902,12 +906,14 @@ public static partial class Pm4MapMasteringService
                     RotationDegrees = Vector3.Zero,
                     Scale = 1f,
                 };
-                Lazy<Pm4Stage1WmoResult> lazy = cache.Stage1Wmos.GetOrAdd(
+                Lazy<Pm4Stage1WmoResult> lazy = cache.GetOrAddStage1(
                     normKey,
                     _ => new Lazy<Pm4Stage1WmoResult>(
                         () => Pm4NavmeshMasterBuilder.BuildStage1Wmo(canonicalWmo, options),
                         LazyThreadSafetyMode.ExecutionAndPublication));
-                stage1Map[normKey] = lazy.Value;
+                Pm4Stage1WmoResult stage1 = lazy.Value;
+                cache.NoteStage1Size(normKey, stage1);
+                stage1Map[normKey] = stage1;
             }
         }
 
@@ -968,6 +974,7 @@ public static partial class Pm4MapMasteringService
             File.WriteAllText(provenancePath, json);
         }
 
+        int provenanceCount = mastered.Provenance.Count;
         return new Pm4TileMasteringResult(
             TileFileX: terrain.TileFileX,
             TileFileY: terrain.TileFileY,
@@ -979,7 +986,8 @@ public static partial class Pm4MapMasteringService
             WmoCount: wmos.Count,
             M2Count: m2s.Count,
             Provenance: clearProvenanceAfterWrite ? [] : mastered.Provenance,
-            WrittenPd4Paths: writtenPd4Paths);
+            WrittenPd4Paths: writtenPd4Paths,
+            ProvenanceCount: provenanceCount);
     }
 
     private static (Pm4TerrainTileInput Terrain, List<Pm4WmoPlacementInput> Wmos, List<Pm4M2PlacementInput> M2s)
@@ -1353,7 +1361,7 @@ public static partial class Pm4MapMasteringService
         List<string> warnings)
     {
         string key = NormalizeVirtualPath(rawPath);
-        if (cache.Wmos.TryGetValue(key, out CachedWmoModel? cached))
+        if (cache.TryGetWmo(key, out CachedWmoModel? cached))
             return cached;
 
         CachedWmoModel? loaded = null;
@@ -1419,7 +1427,7 @@ public static partial class Pm4MapMasteringService
             warnings.Add($"Failed to load WMO '{key}': {ex.Message}");
         }
 
-        cache.Wmos[key] = loaded;
+        cache.AddWmo(key, loaded);
         return loaded;
     }
 
@@ -1430,7 +1438,7 @@ public static partial class Pm4MapMasteringService
         List<string> warnings)
     {
         string key = NormalizeVirtualPath(rawPath);
-        if (cache.M2s.TryGetValue(key, out CachedM2Model? cached))
+        if (cache.TryGetM2(key, out CachedM2Model? cached))
             return cached;
 
         CachedM2Model? loaded = null;
@@ -1478,7 +1486,7 @@ public static partial class Pm4MapMasteringService
             warnings.Add($"Failed to load M2/MDX '{key}': {ex.Message}");
         }
 
-        cache.M2s[key] = loaded;
+        cache.AddM2(key, loaded);
         return loaded;
     }
 
@@ -1636,10 +1644,246 @@ public static partial class Pm4MapMasteringService
         IReadOnlyList<Vector3> CollisionVertices,
         IReadOnlyList<ushort> CollisionIndices);
 
+    /// <summary>
+    /// Bounded LRU cache for WMO/M2 collision geometry and Stage-1 WMO mastering results.
+    /// <para>
+    /// A whole-map run can touch thousands of unique models. An unbounded cache retains every
+    /// model's vertices/indices and every Stage-1 result for the whole map, which is the
+    /// 121 MB-class OOM. Each sub-cache has its own byte budget (40% WMO, 20% M2, 40% Stage-1)
+    /// and evicts least-recently-used entries once its share is exceeded. A budget of <c>0</c>
+    /// disables caching entirely.
+    /// </para>
+    /// </summary>
     private sealed class AssetCache
     {
-        public Dictionary<string, CachedWmoModel?> Wmos { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public Dictionary<string, CachedM2Model?> M2s { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public ConcurrentDictionary<string, Lazy<Pm4Stage1WmoResult>> Stage1Wmos { get; } = new(StringComparer.OrdinalIgnoreCase);
+        private readonly long _wmoBudget;
+        private readonly long _m2Budget;
+        private readonly long _stage1Budget;
+        private readonly object _lock = new();
+
+        private readonly Dictionary<string, LinkedListNode<CacheEntry<CachedWmoModel?>>> _wmos = new(StringComparer.OrdinalIgnoreCase);
+        private readonly LinkedList<CacheEntry<CachedWmoModel?>> _wmoLru = new();
+        private long _wmoBytes;
+
+        private readonly Dictionary<string, LinkedListNode<CacheEntry<CachedM2Model?>>> _m2s = new(StringComparer.OrdinalIgnoreCase);
+        private readonly LinkedList<CacheEntry<CachedM2Model?>> _m2Lru = new();
+        private long _m2Bytes;
+
+        private readonly Dictionary<string, LinkedListNode<CacheEntry<Lazy<Pm4Stage1WmoResult>>>> _stage1 = new(StringComparer.OrdinalIgnoreCase);
+        private readonly LinkedList<CacheEntry<Lazy<Pm4Stage1WmoResult>>> _stage1Lru = new();
+        private long _stage1Bytes;
+
+        public AssetCache(long budgetBytes)
+        {
+            long budget = Math.Max(0, budgetBytes);
+            _wmoBudget = budget * 2 / 5;
+            _m2Budget = budget / 5;
+            _stage1Budget = budget - _wmoBudget - _m2Budget;
+        }
+
+        public bool Enabled => _wmoBudget > 0 || _m2Budget > 0 || _stage1Budget > 0;
+
+        public bool TryGetWmo(string key, out CachedWmoModel? value)
+            => TryGet(_wmos, _wmoLru, key, out value);
+
+        public void AddWmo(string key, CachedWmoModel? value)
+            => Add(_wmos, _wmoLru, key, value, ApproxBytes(value), _wmoBudget, ref _wmoBytes);
+
+        public bool TryGetM2(string key, out CachedM2Model? value)
+            => TryGet(_m2s, _m2Lru, key, out value);
+
+        public void AddM2(string key, CachedM2Model? value)
+            => Add(_m2s, _m2Lru, key, value, ApproxBytes(value), _m2Budget, ref _m2Bytes);
+
+        public Lazy<Pm4Stage1WmoResult> GetOrAddStage1(
+            string key,
+            Func<string, Lazy<Pm4Stage1WmoResult>> factory)
+        {
+            lock (_lock)
+            {
+                if (_stage1.TryGetValue(key, out LinkedListNode<CacheEntry<Lazy<Pm4Stage1WmoResult>>>? node))
+                {
+                    _stage1Lru.Remove(node);
+                    _stage1Lru.AddFirst(node);
+                    return node.Value.Value;
+                }
+            }
+
+            Lazy<Pm4Stage1WmoResult> created = factory(key);
+            if (!Enabled)
+                return created;
+
+            lock (_lock)
+            {
+                if (_stage1.TryGetValue(key, out LinkedListNode<CacheEntry<Lazy<Pm4Stage1WmoResult>>>? existing))
+                {
+                    _stage1Lru.Remove(existing);
+                    _stage1Lru.AddFirst(existing);
+                    return existing.Value.Value;
+                }
+
+                LinkedListNode<CacheEntry<Lazy<Pm4Stage1WmoResult>>> added =
+                    _stage1Lru.AddFirst(new CacheEntry<Lazy<Pm4Stage1WmoResult>>(key, created, 0));
+                _stage1[key] = added;
+                Evict(_stage1, _stage1Lru, _stage1Budget, ref _stage1Bytes);
+            }
+
+            return created;
+        }
+
+        /// <summary>Records the evaluated size of a Stage-1 result and trims the cache.</summary>
+        public void NoteStage1Size(string key, Pm4Stage1WmoResult value)
+        {
+            if (!Enabled)
+                return;
+
+            long bytes = ApproxBytes(value);
+            lock (_lock)
+            {
+                if (!_stage1.TryGetValue(key, out LinkedListNode<CacheEntry<Lazy<Pm4Stage1WmoResult>>>? node))
+                    return;
+
+                _stage1Bytes -= node.Value.Bytes;
+                node.Value.Bytes = bytes;
+                _stage1Bytes += bytes;
+                _stage1Lru.Remove(node);
+                _stage1Lru.AddFirst(node);
+                Evict(_stage1, _stage1Lru, _stage1Budget, ref _stage1Bytes);
+            }
+        }
+
+        private bool TryGet<T>(
+            Dictionary<string, LinkedListNode<CacheEntry<T>>> map,
+            LinkedList<CacheEntry<T>> lru,
+            string key,
+            out T value)
+        {
+            lock (_lock)
+            {
+                if (map.TryGetValue(key, out LinkedListNode<CacheEntry<T>>? node))
+                {
+                    lru.Remove(node);
+                    lru.AddFirst(node);
+                    value = node.Value.Value;
+                    return true;
+                }
+            }
+
+            value = default!;
+            return false;
+        }
+
+        private void Add<T>(
+            Dictionary<string, LinkedListNode<CacheEntry<T>>> map,
+            LinkedList<CacheEntry<T>> lru,
+            string key,
+            T value,
+            long bytes,
+            long budget,
+            ref long totalBytes)
+        {
+            if (!Enabled)
+                return;
+
+            lock (_lock)
+            {
+                if (map.TryGetValue(key, out LinkedListNode<CacheEntry<T>>? existing))
+                {
+                    totalBytes -= existing.Value.Bytes;
+                    existing.Value.Bytes = bytes;
+                    totalBytes += bytes;
+                    lru.Remove(existing);
+                    lru.AddFirst(existing);
+                }
+                else
+                {
+                    LinkedListNode<CacheEntry<T>> node = lru.AddFirst(new CacheEntry<T>(key, value, bytes));
+                    map[key] = node;
+                    totalBytes += bytes;
+                }
+
+                Evict(map, lru, budget, ref totalBytes);
+            }
+        }
+
+        private static void Evict<T>(
+            Dictionary<string, LinkedListNode<CacheEntry<T>>> map,
+            LinkedList<CacheEntry<T>> lru,
+            long budget,
+            ref long totalBytes)
+        {
+            while (totalBytes > budget && lru.Last is { } last)
+            {
+                lru.RemoveLast();
+                map.Remove(last.Value.Key);
+                totalBytes -= last.Value.Bytes;
+            }
+        }
+
+        private static long ApproxBytes(CachedWmoModel? model)
+        {
+            if (model is null)
+                return 64;
+
+            long bytes = 128;
+            for (int i = 0; i < model.Groups.Count; i++)
+            {
+                Pm4WmoGroupInput group = model.Groups[i];
+                bytes += 96;
+                bytes += group.Vertices.Count * 12L;
+                bytes += group.Indices.Count * 2L;
+                bytes += group.FaceFlags.Count;
+                bytes += group.FaceMaterials.Count;
+                if (group.Liquid is { } liquid)
+                    bytes += (liquid.Heights.Length * 4L) + liquid.TileFlags.Length;
+            }
+
+            return bytes;
+        }
+
+        private static long ApproxBytes(CachedM2Model? model)
+            => model is null
+                ? 64
+                : 64 + (model.CollisionVertices.Count * 12L) + (model.CollisionIndices.Count * 2L);
+
+        private static long ApproxBytes(Pm4Stage1WmoResult result)
+        {
+            long bytes = 256;
+            for (int i = 0; i < result.Polygons.Count; i++)
+            {
+                Pm4Stage1Polygon polygon = result.Polygons[i];
+                bytes += 128;
+                bytes += polygon.RawCorners.Count * 12L;
+                bytes += polygon.PooledCorners.Count * 12L;
+            }
+
+            bytes += result.LocalMsvt.Count * 12L;
+            bytes += result.Msvi.Count * 4L;
+            bytes += result.Msur.Count * 40L;
+            bytes += result.Mslk.Count * 24L;
+            bytes += result.Mspv.Count * 12L;
+            bytes += result.Mspi.Count * 4L;
+            bytes += result.Mscn.Count * 12L;
+
+            if (result.Pd4Model is { } pd4)
+            {
+                bytes += pd4.Mspv.Count * 12L;
+                bytes += pd4.Mspi.Count * 4L;
+                bytes += pd4.Mscn.Count * 12L;
+                bytes += pd4.Mslk.Count * 24L;
+                bytes += pd4.Msvi.Count * 4L;
+                bytes += pd4.LocalMsvt.Count * 12L;
+                bytes += pd4.Msur.Count * 40L;
+            }
+
+            return bytes;
+        }
+
+        private sealed class CacheEntry<T>(string key, T value, long bytes)
+        {
+            public string Key { get; } = key;
+            public T Value { get; } = value;
+            public long Bytes { get; set; } = bytes;
+        }
     }
 }

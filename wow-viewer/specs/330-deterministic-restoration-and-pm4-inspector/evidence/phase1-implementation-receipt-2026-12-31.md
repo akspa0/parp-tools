@@ -150,3 +150,34 @@ dotnet run --project I:/parp/parp-tools/wow-viewer/tools/minimap-lab/WowViewer.T
 
 Acceptance for the operator smoke: `AhnQiraj_29_48.pm4` completes in seconds and is ~1–5 MB (not 121 MB),
 with no `MSLK`/`MSPI` explosion. Live `WoWViewer` visual acceptance belongs to Phase 3.
+
+## Follow-up: whole-map OOM fix (2026-12-31, operator-reported)
+
+The first `master-pm4 --all-maps` run still grew without bound. Root cause was **not** the link
+explosion (Phase 1 fixed that) but two unbounded retentions in `Pm4MapMasteringService`:
+
+1. **Unbounded per-map asset cache.** `AssetCache` held every unique WMO's full collision geometry,
+   every unique M2's collision geometry, and every unique WMO's full Stage-1 mastering result
+   (`Stage1Wmos`) for the entire map. A 1,131-tile map with thousands of unique models retained
+   gigabytes. Fixed with a bounded LRU:
+   - `Pm4MasteringOptions.AssetCacheBudgetBytes` (default **512 MiB**; `0` disables caching).
+   - Per-sub-cache budgets: 40% WMO, 20% M2, 40% Stage-1; least-recently-used entries are evicted
+     once a sub-cache exceeds its share.
+   - `--cache-budget-mb <n>` on `master-pm4` (MinimapLab).
+2. **Per-tile provenance retained in the map report.** `Pm4TileMasteringResult.Provenance` kept a
+   full `Pm4SurfaceProvenance` list for every tile when `--write-provenance` was not passed. Map
+   runs now always clear the list after writing the JSON and keep only `ProvenanceCount`; the
+   report writers use `ProvenanceCount`.
+
+Verification after the fix:
+
+| Command | Result |
+|---|---|
+| `dotnet build WowViewer.slnx -c Debug` | `0 Error(s)` |
+| `dotnet test Core.PM4.Tests -c Debug` | `Failed: 0, Passed: 571, Total: 571` |
+| `dotnet test MinimapLab.Tests -c Release` | `Failed: 0, Passed: 247, Total: 247` |
+| `master-pm4 --map-dir .../development --map development --tiles 0_0,1_0,2_0 --cache-budget-mb 16 --jobs 4` | `tiles=3, skipped=463, warnings=0`; 3 `.pm4` written |
+
+New regression test: `MasterMapFromArchive_BoundedCacheAndProvenanceCount_DoNotRetainPerTileProvenance`
+in `Pm4M2CollisionReaderTests.cs` (asserts the 512 MiB default, cache-disabled path, empty per-tile
+provenance, populated `ProvenanceCount`, and both output files).

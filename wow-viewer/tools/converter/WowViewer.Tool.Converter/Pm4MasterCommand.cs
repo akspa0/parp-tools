@@ -182,7 +182,7 @@ internal static partial class Pm4MasterCommand
                 MprlCount: t.MprlCount,
                 WmoCount: t.WmoCount,
                 M2Count: t.M2Count,
-                ProvenanceCount: t.Provenance.Count,
+                ProvenanceCount: t.ProvenanceCount,
                 WrittenPd4Paths: t.WrittenPd4Paths)).ToArray(),
             Warnings: report.Warnings);
 

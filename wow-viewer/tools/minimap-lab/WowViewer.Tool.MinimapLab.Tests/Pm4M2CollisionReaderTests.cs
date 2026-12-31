@@ -291,6 +291,50 @@ public sealed class Pm4M2CollisionReaderTests
         }
     }
 
+    [Fact]
+    public void MasterMapFromArchive_BoundedCacheAndProvenanceCount_DoNotRetainPerTileProvenance()
+    {
+        // Spec 330 OOM regression: the asset cache is bounded (0 = disabled here) and a map run
+        // must not retain per-tile provenance in the report; only the count survives.
+        Assert.Equal(512L * 1024 * 1024, Pm4MasteringOptions.DefaultAssetCacheBudgetBytes);
+
+        string tempRoot = Path.Combine(AppContext.BaseDirectory, "spec330_cache_tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            byte[] rootAdtBytes = BuildChunk("REVM", BitConverter.GetBytes(18u));
+            InMemoryArchiveCatalog catalog = new(new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                [@"World\Maps\Northrend\Northrend_28_28.adt"] = rootAdtBytes,
+            });
+
+            Pm4MasteringOptions options = Pm4MasteringOptions.MprrOnlyDefault with
+            {
+                AssetCacheBudgetBytes = 0,
+            };
+
+            Pm4MapMasteringReport report = Pm4MapMasteringService.MasterMapFromArchive(
+                catalog,
+                "Northrend",
+                tempRoot,
+                options,
+                tileFilter: [(28, 28)],
+                writeProvenanceJson: true);
+
+            Assert.Equal(1, report.TilesMastered);
+            Pm4TileMasteringResult tile = Assert.Single(report.Tiles);
+            Assert.Empty(tile.Provenance);
+            Assert.True(tile.ProvenanceCount >= 0);
+            Assert.True(File.Exists(Path.Combine(tempRoot, "Northrend_28_28.pm4")));
+            Assert.True(File.Exists(Path.Combine(tempRoot, "Northrend_28_28.pm4.provenance.json")));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
     private sealed class InMemoryArchiveCatalog(IReadOnlyDictionary<string, byte[]> files) : IArchiveCatalog
     {
         private readonly IReadOnlyDictionary<string, byte[]> _files = files;
