@@ -12,7 +12,9 @@ Canonical documentation router for `wow-viewer`. Start here for user guides, CLI
 
 - [Viewer user guide](WoWViewer/USERGUIDE.md) — app controls, docks, shortcuts, and workflows.
 - [UI reference](WoWViewer/UI-REFERENCE.md) — build-enforced generated list of all 198 documented controls.
-- [Development map restoration guide](WoWViewer/development-map-restoration.md) — PM4 restore inputs, safe batch commands, validation, and viewer overlay workflow.
+- [Development map restoration guide](WoWViewer/development-map-restoration.md) — current deterministic `MinimapLab` PM4/PD4 restoration workflow and safe run layout.
+- [Deterministic restoration architecture](architecture/development-restoration-architecture.md) — Mermaid diagrams, 5-tier deterministic tree, texture-invariant matching, and paused/retired lanes (2026-12-31).
+- [PM4 mastering fix & inspector plan](architecture/pm4-mastering-and-inspector-plan.md) — 4-phase roadmap covering the 213 s mastering hang diagnosis, Winter BG matching fix, and Titi-inspired hover-tooltip UI (2026-12-31).
 - [Viewer guide index](WoWViewer/README.md) — viewer documentation entry points (`src/viewer/WoWViewer/README.md` covers app structure).
 - [Core libraries](../src/core/README.md) — ownership boundaries for all 8 shared libraries in `src/core/`.
 - [CLI tooling](../tools/README.md) — canonical single-document entry point for all 10 CLI projects.
@@ -31,5 +33,5 @@ Canonical documentation router for `wow-viewer`. Start here for user guides, CLI
 
 ## Active Architecture vs. Historical Reference
 
-- **Active architecture docs (`architecture/`)**: [`pm4-chunk-semantics.md`](architecture/pm4-chunk-semantics.md), [`pm4-color-palette.md`](architecture/pm4-color-palette.md), [`adt-v26-format.md`](architecture/adt-v26-format.md).
+- **Active architecture docs (`architecture/`)**: [`development-restoration-architecture.md`](architecture/development-restoration-architecture.md), [`pm4-mastering-and-inspector-plan.md`](architecture/pm4-mastering-and-inspector-plan.md), [`pm4-chunk-semantics.md`](architecture/pm4-chunk-semantics.md), [`pm4-color-palette.md`](architecture/pm4-color-palette.md), [`adt-v26-format.md`](architecture/adt-v26-format.md).
 - **Historical & release records**: `archive/` and `releases/` (e.g. [`releases/v0.7.3.md`](releases/v0.7.3.md)) record shipped snapshots and superseded design packs; do not treat archived docs as active specification authority unless linked from a live spec.

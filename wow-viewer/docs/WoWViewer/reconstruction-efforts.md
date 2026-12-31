@@ -1,5 +1,17 @@
 # Reconstruction efforts — restoring the `development` map from game files
 
+> [!NOTE]
+> **2026-12-31 Regrouping Update:** This file is the **historical ledger through 2026-12-18**.
+> The current active architecture, Mermaid diagrams, and 4-phase deterministic plan live in:
+> - [`../architecture/development-restoration-architecture.md`](../architecture/development-restoration-architecture.md)
+> - [`../architecture/pm4-mastering-and-inspector-plan.md`](../architecture/pm4-mastering-and-inspector-plan.md)
+> - [`development-map-restoration.md`](development-map-restoration.md) (updated pipeline guide)
+>
+> In particular, the 2026-12-18 note below stating "Museum covers 100% / donor lane closed" was
+> superseded by Amendment A4 (2026-12-27) and Spec 329 (2026-12-31), which restore from
+> `original_development`, multi-era donor MPQs (`0.5.3` / `3.0.1` / `4.0.x`), and PM4/PD4 data
+> rather than treating `335-dev` / Museum as authoritative.
+
 This document is the consolidated record of every attempt to restore the `development` map from
 data that resides in the various game files: the original development corpus, the PM4 collision
 files, the WDL height index, the minimap images, the `WL*` liquid bodies, and the multi-era donor
