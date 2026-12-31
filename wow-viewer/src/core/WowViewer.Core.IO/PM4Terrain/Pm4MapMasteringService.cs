@@ -1231,12 +1231,15 @@ public static partial class Pm4MapMasteringService
         int baseCellY = chunkY * CellsPerChunkSide;
 
         // Per Titi PM4.md#liquid-height: all layers write in order; the last layer stays.
+        // Format-2 ocean layers (DepthOnly) have no heights and write none: the ocean stays at 0
+        // (the grid's start), and over another liquid the other liquid's height stays.
         for (int li = 0; li < chunkLiquid.Layers.Count; li++)
         {
             AdtLiquidLayer layer = chunkLiquid.Layers[li];
             if (layer.Width <= 0 || layer.Height <= 0)
                 continue;
 
+            bool writesHeights = layer.VertexFormat != AdtLiquidVertexFormat.DepthOnly;
             int vertStride = layer.Width + 1;
             for (int ly = 0; ly < layer.Height; ly++)
             {
@@ -1252,6 +1255,9 @@ public static partial class Pm4MapMasteringService
 
                     liquidWet[cellY, cellX] = true;
                     wroteAny = true;
+
+                    if (!writesHeights)
+                        continue;
 
                     WriteMh2oCorner(layer, vertStride, lx, ly, cellX, cellY, liquidHeights);
                     WriteMh2oCorner(layer, vertStride, lx + 1, ly, cellX + 1, cellY, liquidHeights);

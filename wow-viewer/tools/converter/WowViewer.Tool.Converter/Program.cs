@@ -4599,7 +4599,7 @@ static void ShowUsage()
 	Console.WriteLine("  wowviewer-converter convert-wmo-v17-to-v14 --input-root <root.wmo> --output <output.wmo> [--groups-dir <dir>] [--verbose|-v]");
 	Console.WriteLine("  wowviewer-converter convert-m2-to-mdx --input <model.m2> --skin <model00.skin> --output <output.mdx> [--verbose|-v]");
 	Console.WriteLine("  wowviewer-converter convert-mdx-to-m2 --input <model.mdx> --output <output.m2> [--verbose|-v]");
-	Console.WriteLine("  wowviewer-converter master-pm4 (--map-dir <dir> --map <name> | --root-adt <file> [--map <name>]) --out <dir> [--client-root <dir>] [--tiles <x_y,...>] [--mprr-only] [--pd4] [--no-m2] [--write-provenance] [--release-1x]");
+	Console.WriteLine("  wowviewer-converter master-pm4 (--map-dir <dir> --map <name> | --root-adt <file> [--map <name>]) --out <dir> [--client-root <dir>] [--tiles <x_y,...>] [--mprr-only] [--pd4] [--no-m2] [--write-provenance] [--pm4-version 1.0|3.3.5] [--release-1x]");
 }
 
 file sealed record V10TensorExtractionResult(

@@ -62,17 +62,14 @@ public static class Pm4NavmeshMasterBuilder
     private const byte ClassFlag0x01 = 0x01;
     private const byte ClassM2 = 0x03;
 
-    // MSLK link flags.
-    private const byte LinkSharedEdge = 0x01;
-    private const byte LinkCollinear = 0x02;
-    private const byte LinkGap = 0x04;
-    private const byte LinkStepBit = 0x08;
-
     private const int TileKdTreeDepth = 8;
-    private const float CollinearToleranceYards = 0.1f;
     private const float PortalClipTolerance = 0.01f;
     private const float ContactInsideTolerance = 0.05f;
     private const float ContactCandidateMargin = 2.0f;
+
+    // Client's OO_COORD_TO_SUBCHUNK = 0.24 (4 subchunks per MPRR cell -> 0.96).
+    private const float OoCoordToSubchunk = 0.24f;
+    private const float OoCoordToMprrCell = OoCoordToSubchunk * 4f;
 
     /// <summary>
     /// Runs stage-1 mastering for a single WMO group in model-local space.
@@ -142,7 +139,7 @@ public static class Pm4NavmeshMasterBuilder
         Pm4GenerationMshd mshd = ComputeMshd(terrain.TileFileX, terrain.TileFileY, wmos, m2s, options.IncludeM2Hulls, out float treeMinS1, out float treeMaxS1, out float treeMinS0, out float treeMaxS0, out float treeMinH, out float treeMaxH);
 
         // Prepare cover objects for MPRR cover ray tests (both MprrOnly and full paths).
-        List<Pm4MprrCoverObject> coverObjects = BuildCoverObjects(wmos, m2s, options.IncludeM2Hulls);
+        List<Pm4MprrCoverObject> coverObjects = Pm4TileSight.BuildMprrCoverObjects(wmos, m2s, options.IncludeM2Hulls);
         Pm4MprrBuildResult mprrBuild = Pm4MprrQuadtreeBuilder.Build(terrain, coverObjects, options.WalkableNormalZ);
 
         // Fast MPRR-only path: return full MPRR + MSHD with empty navmesh arrays.
@@ -358,22 +355,20 @@ public static class Pm4NavmeshMasterBuilder
 
         // Build links, portals (MSPV/MSPI), MSCN, and MSUR windows.
         uint tileId = 0xFFFF0000u | ((uint)terrain.TileFileY << 8) | (uint)terrain.TileFileX;
-        BuildAdjacencyAndPools(
-            tilePolys,
-            tileId,
-            out List<Pm4GenerationMslk> mslk,
-            out List<Vector3> mspv,
-            out List<uint> mspi,
-            out List<Vector3> mscn,
-            out List<int> mslkStartPerPoly,
-            out List<byte> mslkCountPerPoly);
+        Pm4FloorLinkResult linkResult = BuildFloorLinks(tilePolys, wmos, m2s, tileId);
+        List<Pm4GenerationMslk> mslk = [.. linkResult.Mslk];
+        List<Vector3> mspv = [.. linkResult.Mspv];
+        List<uint> mspi = [.. linkResult.Mspi];
+        List<Vector3> mscn = [.. linkResult.Mscn];
+        List<int> mslkStartPerPoly = [.. linkResult.MslkStartPerPoly];
+        List<byte> mslkCountPerPoly = [.. linkResult.MslkCountPerPoly];
 
         // Apply 10 mm corner pool over the tile for MSVT/MSVI first-use order.
         List<Vector3> msvt = [];
         List<uint> msvi = [];
         List<Pm4GenerationMsur> msur = [];
         List<Pm4SurfaceProvenance> provenance = [];
-        CornerPool vertexPool = new(Pm4TitiPlacementMath.CornerPoolRadiusYards);
+        Pm4VertexPool vertexPool = new();
 
         for (int i = 0; i < tilePolys.Count; i++)
         {
@@ -528,7 +523,7 @@ public static class Pm4NavmeshMasterBuilder
                         }
                     }
 
-                    if (abovePart.Count >= 3 && normal.Z >= options.WalkableNormalZ)
+                    if (abovePart.Count >= 3 && normal.Z >= options.WmoWalkableNormalZ)
                     {
                         List<Vector3> aboveClean = Pm4TitiPlacementMath.CollapseShortEdgesSequential(abovePart);
                         if (aboveClean.Count >= 3 && PolygonArea3D(aboveClean) >= Pm4TitiPlacementMath.MinPolygonArea)
@@ -558,7 +553,7 @@ public static class Pm4NavmeshMasterBuilder
                     continue;
                 }
 
-                if (normal.Z < options.WalkableNormalZ)
+                if (normal.Z < options.WmoWalkableNormalZ)
                     continue;
 
                 polys.Add(new WorkPoly(
@@ -589,9 +584,10 @@ public static class Pm4NavmeshMasterBuilder
         }
 
         // Merge -> own 2 yd clearance cut (leaf size <= 2) -> merge -> finish -> 10 mm corner pool.
-        polys = MergeCoplanarPolygons(polys, options.WalkableNormalZ, isStage1: true);
-        polys = CutWithKdTree(polys, modelMin, modelMax, maxDepth: 16, leafSizeLimit: 2, options.WalkableNormalZ);
-        polys = MergeCoplanarPolygons(polys, options.WalkableNormalZ, isStage1: true);
+        float wmoWalkableZ = options.WmoWalkableNormalZ;
+        polys = MergeCoplanarPolygons(polys, wmoWalkableZ, isStage1: true);
+        polys = CutWithKdTree(polys, modelMin, modelMax, maxDepth: 16, leafSizeLimit: 2, wmoWalkableZ);
+        polys = MergeCoplanarPolygons(polys, wmoWalkableZ, isStage1: true);
         polys = FinishPolygons(polys);
 
         // Compute frames before corner pool.
@@ -606,17 +602,16 @@ public static class Pm4NavmeshMasterBuilder
 
         // Build intra-model links (note: only drop unlinked islands when the model has at least one link,
         // preserving single-room/minimal synthetic WMOs used in unit tests).
-        BuildAdjacencyAndPools(
-            polys,
-            targetTileId: 0,
-            out List<Pm4GenerationMslk> mslk,
-            out List<Vector3> mspv,
-            out List<uint> mspi,
-            out List<Vector3> mscn,
-            out List<int> mslkStartPerPoly,
-            out List<byte> mslkCountPerPoly);
+        Pm4FloorLinkResult linkResult = BuildFloorLinks(
+            polys, [], [], targetTileId: 0, isStage1: true, stage1Groups: groups);
+        List<Pm4GenerationMslk> mslk = [.. linkResult.Mslk];
+        List<Vector3> mspv = [.. linkResult.Mspv];
+        List<uint> mspi = [.. linkResult.Mspi];
+        List<Vector3> mscn = [.. linkResult.Mscn];
+        List<int> mslkStartPerPoly = [.. linkResult.MslkStartPerPoly];
+        List<byte> mslkCountPerPoly = [.. linkResult.MslkCountPerPoly];
 
-        CornerPool pool = new(Pm4TitiPlacementMath.CornerPoolRadiusYards);
+        Pm4VertexPool pool = new();
         List<Vector3> localMsvt = [];
         List<uint> msvi = [];
         List<Pm4GenerationMsur> msur = [];
@@ -1303,242 +1298,71 @@ public static class Pm4NavmeshMasterBuilder
         return output;
     }
 
-    private static void BuildAdjacencyAndPools(
+    private static Pm4FloorLinkResult BuildFloorLinks(
         List<WorkPoly> polys,
+        IReadOnlyList<Pm4WmoPlacementInput> wmos,
+        IReadOnlyList<Pm4M2PlacementInput> m2s,
         uint targetTileId,
-        out List<Pm4GenerationMslk> mslk,
-        out List<Vector3> mspv,
-        out List<uint> mspi,
-        out List<Vector3> mscn,
-        out List<int> mslkStartPerPoly,
-        out List<byte> mslkCountPerPoly)
+        bool isStage1 = false,
+        IReadOnlyList<Pm4WmoGroupInput>? stage1Groups = null)
     {
-        mslk = [];
-        mspv = [];
-        mspi = [];
-        mscn = new List<Vector3>(polys.Count + 64);
-        mslkStartPerPoly = new List<int>(polys.Count);
-        mslkCountPerPoly = new List<byte>(polys.Count);
+        List<Pm4FloorNode> nodes = ToFloorNodes(polys);
+        Pm4FloorTree tree = new(nodes);
+        Pm4TileSight sight = new();
+        if (isStage1)
+        {
+            sight.UseNoTolerance = true;
+            if (stage1Groups is not null && stage1Groups.Count > 0)
+                sight.AddObjects([Pm4TileSight.BuildStage1SightObject(stage1Groups)]);
+        }
+        else
+        {
+            sight.AddObjects(Pm4TileSight.BuildSightObjects(wmos, m2s));
+        }
 
-        // First len(MSUR) MSCN entries are the polygon graph points.
+        sight.Build();
+        return Pm4FloorLinker.MakeLinks(nodes, tree, sight, targetTileId);
+    }
+
+    private static List<Pm4FloorNode> ToFloorNodes(List<WorkPoly> polys)
+    {
+        List<Pm4FloorNode> nodes = new(polys.Count);
         for (int i = 0; i < polys.Count; i++)
-            mscn.Add(polys[i].GraphPoint);
-
-        CornerPool portalPool = new(Pm4TitiPlacementMath.CornerPoolRadiusYards);
-        uint nextConnId = 0;
-        Dictionary<(int A, int B), uint> pairConnIds = new();
-
-        int polyCount = polys.Count;
-        (Vector3 Min, Vector3 Max)[] bounds = new (Vector3, Vector3)[polyCount];
-        float queryPad = MathF.Max(CollinearToleranceYards, Pm4TitiPlacementMath.CornerPoolRadiusYards) + 0.05f;
-        SpatialPolyGrid2D grid = new(cellSize: 4.0f, initialCapacity: polyCount);
-        for (int i = 0; i < polyCount; i++)
         {
-            bounds[i] = PolyBounds(polys[i].Corners);
-            grid.Insert(i, bounds[i].Min, bounds[i].Max, queryPad);
-        }
-
-        int[] visitStamp = new int[polyCount];
-        int stamp = 0;
-        List<int> candidates = new(32);
-
-        for (int i = 0; i < polyCount; i++)
-        {
-            WorkPoly a = polys[i];
-            int start = mslk.Count;
-            byte count = 0;
-            HashSet<int> linkedTargets = [];
-
-            stamp++;
-            if (stamp == int.MaxValue) { Array.Clear(visitStamp); stamp = 1; }
-            grid.QueryCandidates(bounds[i].Min, bounds[i].Max, queryPad, visitStamp, stamp, candidates);
-            candidates.Sort();
-
-            // 1. Shared edges (flag 0x01, no portal).
-            for (int ea = 0; ea < a.Corners.Count && count < 250; ea++)
+            WorkPoly wp = polys[i];
+            (Vector3 min, Vector3 max) = PolyBounds(wp.Corners);
+            nodes.Add(new Pm4FloorNode
             {
-                Vector3 a0 = a.Corners[ea];
-                Vector3 a1 = a.Corners[(ea + 1) % a.Corners.Count];
-
-                for (int ci = 0; ci < candidates.Count; ci++)
-                {
-                    int j = candidates[ci];
-                    if (j == i || linkedTargets.Contains(j))
-                        continue;
-
-                    WorkPoly b = polys[j];
-                    bool found = false;
-                    for (int eb = 0; eb < b.Corners.Count; eb++)
-                    {
-                        Vector3 b0 = b.Corners[eb];
-                        Vector3 b1 = b.Corners[(eb + 1) % b.Corners.Count];
-                        if (ApproxEqualAxis(a0, b1, Pm4TitiPlacementMath.CornerPoolRadiusYards)
-                            && ApproxEqualAxis(a1, b0, Pm4TitiPlacementMath.CornerPoolRadiusYards))
-                        {
-                            found = true;
-                            break;
-                        }
-                    }
-
-                    if (!found)
-                        continue;
-
-                    (int, int) key = i < j ? (i, j) : (j, i);
-                    if (!pairConnIds.TryGetValue(key, out uint connId))
-                    {
-                        connId = nextConnId++;
-                        pairConnIds[key] = connId;
-                        Vector3 mid = (a0 + a1) * 0.5f;
-                        mscn.Add(mid);
-                    }
-
-                    mslk.Add(new Pm4GenerationMslk(
-                        TypeFlags: LinkSharedEdge,
-                        Subtype: (byte)ea,
-                        Padding: 0,
-                        GroupObjectId: connId,
-                        MspiFirstIndex: -1,
-                        MspiIndexCount: 0,
-                        LinkId: targetTileId,
-                        RefIndex: (ushort)j,
-                        SystemFlag: 0x8000));
-                    linkedTargets.Add(j);
-                    count++;
-                    break;
-                }
-            }
-
-            // 2. Collinear partial links (flag 0x02, portal quad, optional +0x08 step bit).
-            for (int ea = 0; ea < a.Corners.Count && count < 250; ea++)
-            {
-                Vector3 a0 = a.Corners[ea];
-                Vector3 a1 = a.Corners[(ea + 1) % a.Corners.Count];
-                Vector3 edgeDir = a1 - a0;
-                float edgeLen = MathF.Sqrt((edgeDir.X * edgeDir.X) + (edgeDir.Y * edgeDir.Y));
-                if (edgeLen < Pm4TitiPlacementMath.MinEdgeLengthYards)
-                    continue;
-                Vector3 edgeN = new(-edgeDir.Y / edgeLen, edgeDir.X / edgeLen, 0f);
-                float edgeD = -((edgeN.X * a0.X) + (edgeN.Y * a0.Y));
-
-                for (int ci = 0; ci < candidates.Count; ci++)
-                {
-                    int j = candidates[ci];
-                    if (j == i || linkedTargets.Contains(j))
-                        continue;
-
-                    WorkPoly b = polys[j];
-                    for (int eb = 0; eb < b.Corners.Count; eb++)
-                    {
-                        Vector3 b0 = b.Corners[eb];
-                        Vector3 b1 = b.Corners[(eb + 1) % b.Corners.Count];
-                        float d0 = MathF.Abs((edgeN.X * b0.X) + (edgeN.Y * b0.Y) + edgeD);
-                        float d1 = MathF.Abs((edgeN.X * b1.X) + (edgeN.Y * b1.Y) + edgeD);
-                        if (d0 > CollinearToleranceYards || d1 > CollinearToleranceYards)
-                            continue;
-
-                        // Opposed or square edges only (dot <= 0).
-                        if (Vector3.Dot(edgeDir, b1 - b0) > 0f)
-                            continue;
-
-                        List<Vector3> portal = BuildPortalQuad(a, b, a0, a1, b0, b1);
-                        if (portal.Count < 4)
-                            continue;
-
-                        // Line-of-sight eye height check (0.33 yd above graph points).
-                        Vector3 portalCenter = AverageVector(portal);
-                        if (!HasClearSight(a.GraphPoint + (Vector3.UnitZ * Pm4TitiPlacementMath.LinkSightEyeHeightYards), portalCenter))
-                            continue;
-
-                        byte flags = LinkCollinear;
-                        if (IsSteppedPortal(a, portal))
-                            flags |= LinkStepBit;
-
-                        (int, int) key = i < j ? (i, j) : (j, i);
-                        if (!pairConnIds.TryGetValue(key, out uint connId))
-                        {
-                            connId = nextConnId++;
-                            pairConnIds[key] = connId;
-                            mscn.Add(portalCenter);
-                        }
-
-                        int mspiFirst = mspi.Count;
-                        for (int pv = 0; pv < portal.Count; pv++)
-                            mspi.Add(portalPool.GetOrAdd(portal[pv], mspv));
-
-                        mslk.Add(new Pm4GenerationMslk(
-                            TypeFlags: flags,
-                            Subtype: (byte)ea,
-                            Padding: 0,
-                            GroupObjectId: connId,
-                            MspiFirstIndex: mspiFirst,
-                            MspiIndexCount: (byte)Math.Min(portal.Count, byte.MaxValue),
-                            LinkId: targetTileId,
-                            RefIndex: (ushort)j,
-                            SystemFlag: 0x8000));
-                        linkedTargets.Add(j);
-                        count++;
-                        break;
-                    }
-                }
-            }
-
-            mslkStartPerPoly.Add(start);
-            mslkCountPerPoly.Add(count);
-        }
-    }
-
-    private static List<Vector3> BuildPortalQuad(WorkPoly a, WorkPoly b, Vector3 a0, Vector3 a1, Vector3 b0, Vector3 b1)
-    {
-        float topA = a.LiquidHeightLimit.HasValue
-            ? a.LiquidHeightLimit.Value + Pm4TitiPlacementMath.WmoLiquidFloorClearanceOverSurfaceYards
-            : a0.Z + Pm4TitiPlacementMath.RoomHeightYards;
-        float topB = b.LiquidHeightLimit.HasValue
-            ? b.LiquidHeightLimit.Value + Pm4TitiPlacementMath.WmoLiquidFloorClearanceOverSurfaceYards
-            : b0.Z + Pm4TitiPlacementMath.RoomHeightYards;
-
-        float top = MathF.Min(topA, topB);
-        float bottom = MathF.Max(MathF.Min(a0.Z, a1.Z), MathF.Min(b0.Z, b1.Z));
-        if (top <= bottom + 0.01f)
-            return [];
-
-        Vector3 dir = a1 - a0;
-        float lenSq = (dir.X * dir.X) + (dir.Y * dir.Y);
-        if (lenSq < 1e-6f)
-            return [];
-
-        float t0 = Math.Clamp((((b0.X - a0.X) * dir.X) + ((b0.Y - a0.Y) * dir.Y)) / lenSq, 0f, 1f);
-        float t1 = Math.Clamp((((b1.X - a0.X) * dir.X) + ((b1.Y - a0.Y) * dir.Y)) / lenSq, 0f, 1f);
-        float tMin = MathF.Min(t0, t1);
-        float tMax = MathF.Max(t0, t1);
-        if (tMax - tMin < 0.01f)
-            return [];
-
-        Vector3 p0 = new(a0.X + (dir.X * tMin), a0.Y + (dir.Y * tMin), bottom);
-        Vector3 p1 = new(a0.X + (dir.X * tMax), a0.Y + (dir.Y * tMax), bottom);
-        Vector3 p2 = new(p1.X, p1.Y, top);
-        Vector3 p3 = new(p0.X, p0.Y, top);
-        return [p0, p1, p2, p3];
-    }
-
-    private static bool IsSteppedPortal(WorkPoly owner, IReadOnlyList<Vector3> portal)
-    {
-        if (MathF.Abs(owner.Normal.Z) < 1e-6f)
-            return false;
-
-        int closeCount = 0;
-        for (int i = 0; i < portal.Count; i++)
-        {
-            Vector3 p = portal[i];
-            float planeZ = -(((owner.Normal.X * p.X) + (owner.Normal.Y * p.Y) + owner.PlaneD) / owner.Normal.Z);
-            if (MathF.Abs(p.Z - planeZ) <= Pm4TitiPlacementMath.LinkStepHeightYards)
-                closeCount++;
+                Index = i,
+                Corners = wp.Corners,
+                Min = min,
+                Max = max,
+                Normal = wp.Normal,
+                PlaneD = wp.PlaneD,
+                GraphPoint = wp.GraphPoint,
+                SurfaceClass = wp.SurfaceClass,
+                LiquidHeightLimit = wp.LiquidHeightLimit,
+                GroupIndex = wp.GroupIndex,
+                UniqueId = wp.UniqueId,
+                AssetKind = wp.AssetKind,
+                BuildingId = wp.AssetKind == "WMO" ? wp.UniqueId : 0u,
+                BuildingState = 0,
+                EdgePlanes = Pm4FloorNode.GetEdgePlanes(wp.Corners, raisedCornerFirst: true),
+                FloorPlane = new Pm4Plane(wp.Normal, wp.PlaneD),
+                CeilingPlane = Pm4FloorNode.MakeCeiling(wp.Normal, wp.PlaneD, wp.LiquidHeightLimit),
+            });
         }
 
-        return closeCount < 2;
+        return nodes;
     }
 
-    private static bool HasClearSight(Vector3 from, Vector3 to)
-        => Vector3.DistanceSquared(from, to) >= 0f;
+    /// <summary>
+    /// Whole-map MPRR cell index for a stored coordinate, using Titi's float32
+    /// <c>floor(coord * 0.96f)</c> minus the tile's first cell (<c>OO_COORD_TO_SUBCHUNK = 0.24</c>).
+    /// </summary>
+    private static int WholeMapMprrCell(float coord, float tileOrigin)
+        => (int)MathF.Floor(coord * OoCoordToMprrCell)
+        - (int)MathF.Floor(tileOrigin * OoCoordToMprrCell);
 
     private static List<Pm4GenerationMprl> BuildGroundContacts(
         Pm4TerrainTileInput terrain,
@@ -1599,9 +1423,14 @@ public static class Pm4NavmeshMasterBuilder
 
                         float px = originS1 + ((cx + 0.5f) * step);
                         float py = originS0 + ((cy + 0.5f) * step);
-                        float groundZ = terrain.CornerHeights[Math.Clamp(cy / 4, 0, 128), Math.Clamp(cx / 4, 0, 128)];
+                        Vector3 testPt = new(py, px, 0f); // MSVT stored frame (s0, s1, height)
+                        int groundCellX = WholeMapMprrCell(testPt.Y, originS1);
+                        int groundCellY = WholeMapMprrCell(testPt.X, originS0);
+                        float groundZ = terrain.CornerHeights[
+                            Math.Clamp(groundCellY / 4, 0, 128),
+                            Math.Clamp(groundCellX / 4, 0, 128)];
+                        testPt.Z = groundZ;
 
-                        Vector3 testPt = new(py, px, groundZ); // MSVT stored frame (s0, s1, height)
                         short edgeIdx = -1;
                         Vector3 contactStored = testPt;
 
@@ -1623,12 +1452,24 @@ public static class Pm4NavmeshMasterBuilder
                             continue;
                         float planeZ = -(((wp.Normal.X * contactStored.X) + (wp.Normal.Y * contactStored.Y) + wp.PlaneD) / wp.Normal.Z);
 
-                        if (edgeIdx == -1 && MathF.Abs(groundZ - planeZ) > 1.0f)
+                        // On an edge the ground is that of the cell the edge point lies in,
+                        // even when that cell is in the neighbor tile (PM4.md#map-cell).
+                        float effectiveGroundZ = groundZ;
+                        if (edgeIdx >= 0)
+                        {
+                            int edgeCellX = WholeMapMprrCell(contactStored.Y, originS1);
+                            int edgeCellY = WholeMapMprrCell(contactStored.X, originS0);
+                            effectiveGroundZ = MathF.Max(groundZ, terrain.CornerHeights[
+                                Math.Clamp(edgeCellY / 4, 0, 128),
+                                Math.Clamp(edgeCellX / 4, 0, 128)]);
+                        }
+
+                        if (edgeIdx == -1 && MathF.Abs(effectiveGroundZ - planeZ) > 1.0f)
                             continue;
-                        if (edgeIdx >= 0 && MathF.Abs(groundZ - planeZ) > 1.5f)
+                        if (edgeIdx >= 0 && MathF.Abs(effectiveGroundZ - planeZ) > 1.5f)
                             continue;
 
-                        float contactZ = MathF.Max(groundZ, planeZ);
+                        float contactZ = MathF.Max(effectiveGroundZ, planeZ);
                         // Convert MSVT stored (s0, s1, z) -> MPRL placement frame (s1, z, s0).
                         Vector3 mprlPos = new(contactStored.Y, contactZ, contactStored.X);
                         ushort marker = edgeIdx == -1 ? (ushort)0x3FFF : (ushort)0;
@@ -1776,109 +1617,6 @@ public static class Pm4NavmeshMasterBuilder
         return new Pm4GenerationMshd(spanS1, spanH, spanS0, 0, 0, 0, 0, 0);
     }
 
-    private static List<Pm4MprrCoverObject> BuildCoverObjects(
-        IReadOnlyList<Pm4WmoPlacementInput> wmos,
-        IReadOnlyList<Pm4M2PlacementInput> m2s,
-        bool includeM2s)
-    {
-        List<Pm4MprrCoverObject> result = [];
-
-        for (int i = 0; i < wmos.Count; i++)
-        {
-            Pm4WmoPlacementInput w = wmos[i];
-            float[] matrix = Pm4TitiPlacementMath.BuildPlacementMatrix(
-                [w.RotationDegrees.X, w.RotationDegrees.Y, w.RotationDegrees.Z], w.Scale);
-            Vector3 storedPos = Pm4TitiPlacementMath.BuildStoredPosition(w.Position);
-
-            List<Pm4MprrCoverTriangle> tris = [];
-            Vector3 min = new(float.PositiveInfinity);
-            Vector3 max = new(float.NegativeInfinity);
-
-            for (int g = 0; g < w.Groups.Count; g++)
-            {
-                Pm4WmoGroupInput grp = w.Groups[g];
-                int triCount = grp.Indices.Count / 3;
-                for (int t = 0; t < triCount; t++)
-                {
-                    if (t >= grp.FaceFlags.Count || !IsCollidableWmoFace(grp.FaceFlags[t]))
-                        continue;
-
-                    int i0 = grp.Indices[(t * 3) + 0];
-                    int i1 = grp.Indices[(t * 3) + 1];
-                    int i2 = grp.Indices[(t * 3) + 2];
-                    if (i0 >= grp.Vertices.Count || i1 >= grp.Vertices.Count || i2 >= grp.Vertices.Count)
-                        continue;
-
-                    Vector3 l0 = grp.Vertices[i0];
-                    Vector3 l1 = grp.Vertices[i1];
-                    Vector3 l2 = grp.Vertices[i2];
-                    Vector3 v0 = Pm4TitiPlacementMath.PlaceVertex(matrix, l0, storedPos, Pm4PlacementVertexOrder.Wmo);
-                    Vector3 v1 = Pm4TitiPlacementMath.PlaceVertex(matrix, l1, storedPos, Pm4PlacementVertexOrder.Wmo);
-                    Vector3 v2 = Pm4TitiPlacementMath.PlaceVertex(matrix, l2, storedPos, Pm4PlacementVertexOrder.Wmo);
-
-                    min = Vector3.Min(min, Vector3.Min(v0, Vector3.Min(v1, v2)));
-                    max = Vector3.Max(max, Vector3.Max(v0, Vector3.Max(v1, v2)));
-
-                    bool upInModel = Vector3.Cross(l1 - l0, l2 - l0).Z > 0f;
-                    bool upInWorld = Vector3.Cross(v1 - v0, v2 - v0).Z > 0f;
-                    tris.Add(new Pm4MprrCoverTriangle(v0, v1, v2, l0, l1, l2, IsWmo: true, upInModel, upInWorld, grp.GroupIndex));
-                }
-            }
-
-            if (tris.Count > 0)
-                result.Add(new Pm4MprrCoverObject(IsWmo: true, min, max, tris));
-        }
-
-        if (includeM2s)
-        {
-            for (int i = 0; i < m2s.Count; i++)
-            {
-                Pm4M2PlacementInput m = m2s[i];
-                // Narrow M2s (< 1 yd unscaled header box width) do not cover ground.
-                if (IsNarrowM2(m))
-                    continue;
-
-                float scale = Pm4TitiPlacementMath.ScaleOf(m.RawScale1024);
-                float[] matrix = Pm4TitiPlacementMath.BuildPlacementMatrix(
-                    [m.RotationDegrees.X, m.RotationDegrees.Y, m.RotationDegrees.Z], scale);
-                Vector3 storedPos = Pm4TitiPlacementMath.BuildStoredPosition(m.Position);
-
-                List<Pm4MprrCoverTriangle> tris = [];
-                Vector3 min = new(float.PositiveInfinity);
-                Vector3 max = new(float.NegativeInfinity);
-
-                int triCount = m.CollisionIndices.Count / 3;
-                for (int t = 0; t < triCount; t++)
-                {
-                    int i0 = m.CollisionIndices[(t * 3) + 0];
-                    int i1 = m.CollisionIndices[(t * 3) + 1];
-                    int i2 = m.CollisionIndices[(t * 3) + 2];
-                    if (i0 >= m.CollisionVertices.Count || i1 >= m.CollisionVertices.Count || i2 >= m.CollisionVertices.Count)
-                        continue;
-
-                    Vector3 l0 = m.CollisionVertices[i0];
-                    Vector3 l1 = m.CollisionVertices[i1];
-                    Vector3 l2 = m.CollisionVertices[i2];
-                    Vector3 v0 = Pm4TitiPlacementMath.PlaceVertex(matrix, l0, storedPos, Pm4PlacementVertexOrder.M2Solid);
-                    Vector3 v1 = Pm4TitiPlacementMath.PlaceVertex(matrix, l1, storedPos, Pm4PlacementVertexOrder.M2Solid);
-                    Vector3 v2 = Pm4TitiPlacementMath.PlaceVertex(matrix, l2, storedPos, Pm4PlacementVertexOrder.M2Solid);
-
-                    min = Vector3.Min(min, Vector3.Min(v0, Vector3.Min(v1, v2)));
-                    max = Vector3.Max(max, Vector3.Max(v0, Vector3.Max(v1, v2)));
-
-                    bool upInModel = Vector3.Cross(l1 - l0, l2 - l0).Z > 0f;
-                    bool upInWorld = Vector3.Cross(v1 - v0, v2 - v0).Z > 0f;
-                    tris.Add(new Pm4MprrCoverTriangle(v0, v1, v2, l0, l1, l2, IsWmo: false, upInModel, upInWorld, 0));
-                }
-
-                if (tris.Count > 0)
-                    result.Add(new Pm4MprrCoverObject(IsWmo: false, min, max, tris));
-            }
-        }
-
-        return result;
-    }
-
     private static string NormalizeModelPath(string path)
         => string.IsNullOrWhiteSpace(path)
             ? string.Empty
@@ -1910,57 +1648,6 @@ public static class Pm4NavmeshMasterBuilder
         }
 
         return (min, max);
-    }
-
-    private static Vector3 AverageVector(IReadOnlyList<Vector3> pts)
-    {
-        Vector3 sum = Vector3.Zero;
-        for (int i = 0; i < pts.Count; i++)
-            sum += pts[i];
-        return pts.Count > 0 ? sum / pts.Count : Vector3.Zero;
-    }
-
-    private sealed class CornerPool(float radius)
-    {
-        private readonly Dictionary<(int X, int Y, int Z), List<uint>> _buckets = new();
-        private readonly float _invCell = 1f / MathF.Max(radius, 1e-4f);
-
-        public uint GetOrAdd(Vector3 p, List<Vector3> vertices)
-        {
-            int bx = (int)MathF.Floor(p.X * _invCell);
-            int by = (int)MathF.Floor(p.Y * _invCell);
-            int bz = (int)MathF.Floor(p.Z * _invCell);
-
-            for (int dz = -1; dz <= 1; dz++)
-            {
-                for (int dy = -1; dy <= 1; dy++)
-                {
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        if (!_buckets.TryGetValue((bx + dx, by + dy, bz + dz), out List<uint>? list))
-                            continue;
-
-                        for (int i = 0; i < list.Count; i++)
-                        {
-                            uint idx = list[i];
-                            if (ApproxEqualAxis(vertices[(int)idx], p, radius))
-                                return idx;
-                        }
-                    }
-                }
-            }
-
-            uint newIdx = (uint)vertices.Count;
-            vertices.Add(p);
-            if (!_buckets.TryGetValue((bx, by, bz), out List<uint>? bucket))
-            {
-                bucket = [];
-                _buckets[(bx, by, bz)] = bucket;
-            }
-
-            bucket.Add(newIdx);
-            return newIdx;
-        }
     }
 
     private sealed record WorkPoly(

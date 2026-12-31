@@ -5,7 +5,10 @@ using WowViewer.Core.PM4.Services;
 namespace WowViewer.Core.PM4.Mastering;
 
 /// <summary>
-/// Format version constants verified against Titi's PM4 and PD4 reference corpus.
+/// Format version constants and mastering release selection verified against Titi's PM4 and PD4
+/// reference corpus. The nested <see cref="Release"/> enum keeps the existing
+/// <c>Pm4MasteringVersion.Pm4Version</c> / <c>Pd4Version</c> constants source-compatible while
+/// exposing <c>Pm4MasteringVersion.Vanilla10</c> and <c>Pm4MasteringVersion.Wrath335</c>.
 /// </summary>
 public static class Pm4MasteringVersion
 {
@@ -14,6 +17,25 @@ public static class Pm4MasteringVersion
 
     /// <summary>PD4 <c>MVER</c> version constant (<c>0x30</c>).</summary>
     public const uint Pd4Version = 0x30;
+
+    /// <summary>
+    /// Pathing-tool release whose WMO Stage-1 floor cutoff differs (<c>PATH_WALKABLE_Z_1_0</c>
+    /// vs <c>PATH_WALKABLE_Z</c>). Terrain and M2 floors always use 53 degrees.
+    /// </summary>
+    public enum Release
+    {
+        /// <summary>1.0 release: WMO Stage-1 floors need normal.Z >= cos(50 deg) = 0.642788f.</summary>
+        Vanilla10 = 0,
+
+        /// <summary>3.3.5 release: WMO Stage-1 floors need normal.Z >= cos(53 deg) = 0.601815f.</summary>
+        Wrath335 = 1,
+    }
+
+    /// <summary>Convenience constant for <see cref="Release.Vanilla10"/>.</summary>
+    public const Release Vanilla10 = Release.Vanilla10;
+
+    /// <summary>Convenience constant for <see cref="Release.Wrath335"/>.</summary>
+    public const Release Wrath335 = Release.Wrath335;
 }
 
 /// <summary>
@@ -23,13 +45,29 @@ public sealed record Pm4MasteringOptions(
     bool MprrOnly = false,
     bool GeneratePd4 = false,
     bool IncludeM2Hulls = true,
-    float WalkableNormalZ = Pm4TitiPlacementMath.WalkableNormalZ)
+    float WalkableNormalZ = Pm4TitiPlacementMath.WalkableNormalZ,
+    Pm4MasteringVersion.Release Version = Pm4MasteringVersion.Wrath335)
 {
+    /// <summary>WMO Stage-1 floor cutoff for the 1.0 release (<c>PATH_WALKABLE_Z_1_0</c>, cos 50 deg).</summary>
+    public const float Vanilla10WmoWalkableNormalZ = 0.642788f;
+
+    /// <summary>WMO Stage-1 floor cutoff for the 3.3.5 release (<c>PATH_WALKABLE_Z</c>, cos 53 deg).</summary>
+    public const float Wrath335WmoWalkableNormalZ = 0.601815f;
+
     /// <summary>Default full mastering options using cos(53 deg) walkable slope threshold.</summary>
     public static Pm4MasteringOptions Default { get; } = new();
 
     /// <summary>Fast MPRR-only options (skips stage-2 navmesh cut/merge/link solving while preserving cover rays).</summary>
     public static Pm4MasteringOptions MprrOnlyDefault { get; } = new(MprrOnly: true);
+
+    /// <summary>
+    /// WMO Stage-1 floor normal.Z cutoff for the selected mastering release. Terrain (<c>MPRR</c>)
+    /// and M2 floors always use <see cref="WalkableNormalZ"/> (cos 53 deg).
+    /// </summary>
+    public float WmoWalkableNormalZ
+        => Version == Pm4MasteringVersion.Vanilla10
+            ? Vanilla10WmoWalkableNormalZ
+            : Wrath335WmoWalkableNormalZ;
 }
 
 /// <summary>

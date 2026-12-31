@@ -42,6 +42,18 @@ public static partial class Pm4MasterCommand
         bool noM2 = HasFlag(args, "--no-m2");
         bool writeProvenance = HasFlag(args, "--write-provenance");
         bool release1x = HasFlag(args, "--release-1x");
+        string? pm4VersionRaw = GetOption(args, "--pm4-version");
+        if (!TryParsePm4Version(pm4VersionRaw, out Pm4MasteringVersion.Release parsedVersion, out string? versionError))
+        {
+            Console.Error.WriteLine($"Error: {versionError}");
+            return 2;
+        }
+
+        Pm4MasteringVersion.Release version = pm4VersionRaw is not null
+            ? parsedVersion
+            : release1x
+                ? Pm4MasteringVersion.Vanilla10
+                : Pm4MasteringVersion.Wrath335;
         bool resume = HasFlag(args, "--resume");
         int defaultJobs = Math.Clamp(Environment.ProcessorCount, 1, 8);
         int jobs = ParsePositiveInt(args, "--jobs", defaultJobs);
@@ -92,9 +104,8 @@ public static partial class Pm4MasterCommand
             MprrOnly: mprrOnly,
             GeneratePd4: generatePd4,
             IncludeM2Hulls: !noM2,
-            WalkableNormalZ: release1x
-                ? Pm4TitiPlacementMath.WalkableNormalZRelease1x
-                : Pm4TitiPlacementMath.WalkableNormalZ);
+            WalkableNormalZ: Pm4TitiPlacementMath.WalkableNormalZ,
+            Version: version);
 
         string fullOutDir = Path.GetFullPath(outDir);
         Directory.CreateDirectory(fullOutDir);
@@ -209,7 +220,7 @@ public static partial class Pm4MasterCommand
                     maxDegreeOfParallelism: jobs,
                     onTileProgress: progressHandler);
 
-                string mapReportPath = WriteReport(mapOutDir, mapReport, options, clientRoot, writeProvenance, release1x);
+                string mapReportPath = WriteReport(mapOutDir, mapReport, options, clientRoot, writeProvenance, release1x, version);
                 Console.WriteLine(
                     $"  [{map.Directory}] tiles={mapReport.TilesMastered}, skipped={mapReport.TilesSkipped}, " +
                     $"pd4={mapReport.Pd4Written}, warnings={mapReport.Warnings.Count}");
@@ -241,6 +252,7 @@ public static partial class Pm4MasterCommand
                 generate_pd4 = options.GeneratePd4,
                 write_provenance = writeProvenance,
                 release_1x = release1x,
+                pm4_version = FormatPm4Version(version),
                 maps_processed = discovered.Count,
                 total_tiles_mastered = totalMastered,
                 total_tiles_skipped = totalSkipped,
@@ -280,7 +292,7 @@ public static partial class Pm4MasterCommand
                 onTileProgress: progressHandler);
         }
 
-        string reportPath = WriteReport(fullOutDir, report, options, clientRoot, writeProvenance, release1x);
+        string reportPath = WriteReport(fullOutDir, report, options, clientRoot, writeProvenance, release1x, version);
         LogSummary(report, reportPath, Console.Out, Console.Error);
         return (report.TilesMastered > 0 || (resume && report.TilesSkipped > 0)) ? 0 : 1;
     }
@@ -310,7 +322,8 @@ public static partial class Pm4MasterCommand
             MprrOnly: mprrOnly,
             GeneratePd4: generatePd4,
             IncludeM2Hulls: true,
-            WalkableNormalZ: Pm4TitiPlacementMath.WalkableNormalZ);
+            WalkableNormalZ: Pm4TitiPlacementMath.WalkableNormalZ,
+            Version: Pm4MasteringVersion.Wrath335);
 
         using ViewerClientSession? session = !string.IsNullOrWhiteSpace(clientRoot)
             ? new ViewerClientSession(clientRoot)
@@ -325,7 +338,7 @@ public static partial class Pm4MasterCommand
             tileFilter: null,
             writeProvenanceJson: false);
 
-        string reportPath = WriteReport(fullOutDir, report, options, clientRoot, writeProvenance: false, release1x: false);
+        string reportPath = WriteReport(fullOutDir, report, options, clientRoot, writeProvenance: false, release1x: false, version: Pm4MasteringVersion.Wrath335);
         LogSummary(report, reportPath, logOut, logErr);
         return report.TilesMastered;
     }
@@ -336,7 +349,8 @@ public static partial class Pm4MasterCommand
         Pm4MasteringOptions options,
         string? clientRoot,
         bool writeProvenance,
-        bool release1x)
+        bool release1x,
+        Pm4MasteringVersion.Release version)
     {
         string reportPath = Path.Combine(outDir, ReportFileName);
         var payload = new
@@ -348,7 +362,9 @@ public static partial class Pm4MasterCommand
             generate_pd4 = options.GeneratePd4,
             include_m2_hulls = options.IncludeM2Hulls,
             walkable_normal_z = options.WalkableNormalZ,
+            wmo_walkable_normal_z = options.WmoWalkableNormalZ,
             release_1x = release1x,
+            pm4_version = FormatPm4Version(version),
             write_provenance = writeProvenance,
             client_root_provided = !string.IsNullOrWhiteSpace(clientRoot),
             tiles_mastered = report.TilesMastered,
@@ -416,6 +432,36 @@ public static partial class Pm4MasterCommand
 
     private static bool HasFlag(string[] args, string flag) =>
         args.Any(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Parses <c>--pm4-version 1.0|3.3.5</c> (case-insensitive, default <c>3.3.5</c>).
+    /// </summary>
+    private static bool TryParsePm4Version(
+        string? raw,
+        out Pm4MasteringVersion.Release version,
+        out string? error)
+    {
+        version = Pm4MasteringVersion.Wrath335;
+        error = null;
+        if (string.IsNullOrWhiteSpace(raw))
+            return true;
+
+        string value = raw.Trim();
+        if (string.Equals(value, "1.0", StringComparison.OrdinalIgnoreCase))
+            version = Pm4MasteringVersion.Vanilla10;
+        else if (string.Equals(value, "3.3.5", StringComparison.OrdinalIgnoreCase))
+            version = Pm4MasteringVersion.Wrath335;
+        else
+        {
+            error = $"invalid --pm4-version '{raw}'; expected '1.0' or '3.3.5'.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string FormatPm4Version(Pm4MasteringVersion.Release version)
+        => version == Pm4MasteringVersion.Vanilla10 ? "1.0" : "3.3.5";
 
     private static int ParsePositiveInt(string[] args, string name, int defaultValue)
     {

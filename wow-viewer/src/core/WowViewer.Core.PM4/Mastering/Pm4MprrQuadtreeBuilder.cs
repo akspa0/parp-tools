@@ -46,7 +46,7 @@ public sealed record Pm4MprrBuildResult(
 /// <item>float32 slope test (<c>normal.Z &lt; 0.601815f</c> -&gt; <c>0x05</c> steep vs <c>0x03</c> walkable);</item>
 /// <item>deep liquid (&gt; <c>1.5 yd</c>) setting bit <c>0x08</c> with quarter-yard truncation toward zero (<c>-0.25 yd -&gt; -1</c>);</item>
 /// <item>hole and impassable chunk (<c>MCNK 0x02</c>) marking as <c>0x11</c> (or <c>0x19</c>/<c>0x29</c> under deep liquid cover);</item>
-/// <item>object cover queries: box-touch + 6-plane box clip (<c>0.01 yd</c> tolerance) + 1,000 yd vertical ray (<c>WmoRaySlack</c>/<c>M2RaySlack</c>);</item>
+/// <item>object cover queries: box-touch + 6-plane box clip (<c>0.01 yd</c> tolerance) + 1,000 yd vertical ray (<c>WmoRaySlack</c>/<c>M2RaySlack</c>), with WMO plane-crossing distance from a double-precision normal length (<c>PathTerrain.cpp:GetPlaneCrossing</c>);</item>
 /// <item>steep/deep split rule for squares &gt;= 4 cells;</item>
 /// <item>empty-ground 256 <c>0x11</c> root leaves;</item>
 /// <item>minimal bottom-up collapse by type byte (liquid height and MPRL never prevent collapse);</item>
@@ -165,16 +165,24 @@ public static class Pm4MprrQuadtreeBuilder
                 float p42 = (b + d) * 0.5f; // substitution: b for c
                 float p44 = d;
 
-                // ADT cell liquid height (mean of wet corner cells).
+                // Titi PATHCHUNKLIQUIDS (PM4.md#liquid-height): 9x9 vertex wetness per chunk.
+                // A vertex (vy, vx) has liquid when its own cell (vy, vx) has liquid; for the
+                // layer's last row/column the last cell there counts (clamped to 127).
+                // An ADT cell is wet when ANY of its 4 corner vertices has liquid, and its height
+                // is the mean of those wet vertices (extending water one cell up and left).
+                int lastCell = AdtCellsPerSide - 1;
+                int vy1 = Math.Min(ay + 1, lastCell);
+                int vx1 = Math.Min(ax + 1, lastCell);
+
                 cornerLiquidHeights[0] = terrain.LiquidHeights[ay, ax];
                 cornerLiquidHeights[1] = terrain.LiquidHeights[ay, ax + 1];
                 cornerLiquidHeights[2] = terrain.LiquidHeights[ay + 1, ax];
                 cornerLiquidHeights[3] = terrain.LiquidHeights[ay + 1, ax + 1];
 
                 cornerLiquidWet[0] = terrain.LiquidWet[ay, ax];
-                cornerLiquidWet[1] = ax + 1 < AdtCellsPerSide && terrain.LiquidWet[ay, ax + 1];
-                cornerLiquidWet[2] = ay + 1 < AdtCellsPerSide && terrain.LiquidWet[ay + 1, ax];
-                cornerLiquidWet[3] = ax + 1 < AdtCellsPerSide && ay + 1 < AdtCellsPerSide && terrain.LiquidWet[ay + 1, ax + 1];
+                cornerLiquidWet[1] = terrain.LiquidWet[ay, vx1];
+                cornerLiquidWet[2] = terrain.LiquidWet[vy1, ax];
+                cornerLiquidWet[3] = terrain.LiquidWet[vy1, vx1];
 
                 float cellLiq = Pm4TitiPlacementMath.ComputeCellLiquidHeight(cornerLiquidHeights, cornerLiquidWet);
 
@@ -1135,6 +1143,11 @@ public static class Pm4MprrQuadtreeBuilder
 
         if (isWmo)
         {
+            // Titi's WMO cover ray (PathTerrain.cpp:GetPlaneCrossing) measures the nearest face
+            // with a / (a - b) from the face plane, whose normal is normalized by the reciprocal
+            // of its length computed in double precision and rounded once to float32.
+            Vector3 end = origin + (dir * rayLen);
+            dist = GetPlaneCrossing(tr.A, tr.B, tr.C, origin, end) * rayLen;
             if (dist < 0f || dist > rayLen)
                 return;
 
@@ -1185,6 +1198,30 @@ public static class Pm4MprrQuadtreeBuilder
 
         t = Vector3.Dot(e2, q) * invDet;
         return true;
+    }
+
+    /// <summary>
+    /// Titi's <c>CPathCover::GetPlaneCrossing</c> (<c>PathTerrain.cpp:582</c>): the fraction along
+    /// the cover segment where the triangle's plane is crossed. The reciprocal of the cross-product
+    /// normal's length is evaluated in double precision and rounded once to float32 before the
+    /// plane distance and the two deliberately differently ordered dot products.
+    /// </summary>
+    private static float GetPlaneCrossing(Vector3 a, Vector3 b, Vector3 c, Vector3 start, Vector3 end)
+    {
+        Vector3 normal = Vector3.Cross(b - a, c - a);
+        double x = normal.X;
+        double y = normal.Y;
+        double z = normal.Z;
+        double lenSq = (x * x) + (y * y) + (z * z);
+        if (lenSq <= 0.0)
+            return 0f;
+
+        normal *= (float)(1.0 / Math.Sqrt(lenSq));
+
+        float distance = -(((normal.Y * a.Y) + (normal.Z * a.Z)) + (normal.X * a.X));
+        float startDist = (((normal.X * start.X) + (normal.Y * start.Y)) + (normal.Z * start.Z)) + distance;
+        float endDist = (((normal.X * end.X) + (normal.Z * end.Z)) + (normal.Y * end.Y)) + distance;
+        return startDist / (startDist - endDist);
     }
 
     private sealed record CoverTriFrame(

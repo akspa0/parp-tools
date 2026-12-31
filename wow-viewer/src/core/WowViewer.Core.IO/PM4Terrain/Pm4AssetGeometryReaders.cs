@@ -104,6 +104,8 @@ public static class Pm4AssetGeometryReaders
     /// <c>MOVT</c>, <c>MOVI</c>/<c>MOIN</c>, <c>MOPY</c>, optional <c>MLIQ</c>, and optional <c>MOBN</c>/<c>MOBR</c>.
     /// Uses <see cref="ChunkHeaderReader.TryRead"/> so reversed-on-disk FourCCs (e.g. <c>"PGOM"</c>)
     /// decode cleanly to <see cref="WmoChunkIds"/> constants.
+    /// Returns <c>null</c> when <c>MOGP 0x80</c> marks an unreachable group, so it is skipped as
+    /// both a floor source and a sight/cover blocker (Titi's <c>MakePathing</c> rule).
     /// </summary>
     public static Pm4RawWmoGroupGeometry? ReadWmoGroupGeometry(ReadOnlySpan<byte> wmoGroupBytes, int groupIndex)
     {
@@ -145,6 +147,10 @@ public static class Pm4AssetGeometryReaders
 
         // Verified against WmoGroupSummaryReader: flags @ 0x08, boundsMin @ 0x0C, boundsMax @ 0x18.
         uint mogpFlags = BinaryPrimitives.ReadUInt32LittleEndian(mogp.Slice(0x08, sizeof(uint)));
+        // MOGP 0x80 marks an unreachable WMO group: skip it as both floor and sight blocker.
+        if ((mogpFlags & 0x80) != 0)
+            return null;
+
         Vector3 boundsMin = ReadVector3(mogp.Slice(0x0C, Vector3Stride));
         Vector3 boundsMax = ReadVector3(mogp.Slice(0x18, Vector3Stride));
 

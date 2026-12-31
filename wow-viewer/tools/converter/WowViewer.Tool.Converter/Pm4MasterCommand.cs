@@ -40,15 +40,19 @@ internal static partial class Pm4MasterCommand
         string outDir = Path.GetFullPath(opts.OutDir);
         Directory.CreateDirectory(outDir);
 
-        float walkableNormalZ = opts.Release1x
-            ? Pm4TitiPlacementMath.WalkableNormalZRelease1x
-            : Pm4TitiPlacementMath.WalkableNormalZ;
+        Pm4MasteringVersion.Release version = opts.Pm4Version is not null
+            ? ParsePm4Version(opts.Pm4Version)
+            : opts.Release1x
+                ? Pm4MasteringVersion.Vanilla10
+                : Pm4MasteringVersion.Wrath335;
+        float walkableNormalZ = Pm4TitiPlacementMath.WalkableNormalZ;
 
         Pm4MasteringOptions masteringOptions = new(
             MprrOnly: opts.MprrOnly,
             GeneratePd4: opts.GeneratePd4,
             IncludeM2Hulls: !opts.NoM2,
-            WalkableNormalZ: walkableNormalZ);
+            WalkableNormalZ: walkableNormalZ,
+            Version: version);
 
         using MpqArchiveCatalog? catalog = OpenClientCatalog(opts.ClientRoot);
 
@@ -112,12 +116,12 @@ internal static partial class Pm4MasterCommand
             }
 
             string reportPath = Path.Combine(outDir, ReportFileName);
-            WriteReport(reportPath, report, opts, walkableNormalZ);
+            WriteReport(reportPath, report, opts, walkableNormalZ, version);
 
             Console.WriteLine(
                 $"Mastered {report.MapName}: tiles={report.TilesMastered} skipped={report.TilesSkipped} " +
                 $"pd4={report.Pd4Written} warnings={report.Warnings.Count} mprrOnly={report.MprrOnly} " +
-                $"release1x={opts.Release1x} m2={masteringOptions.IncludeM2Hulls} report={reportPath}");
+                $"pm4Version={FormatPm4Version(version)} release1x={opts.Release1x} m2={masteringOptions.IncludeM2Hulls} report={reportPath}");
 
             for (int i = 0; i < Math.Min(report.Warnings.Count, 10); i++)
                 Console.Error.WriteLine($"  warning: {report.Warnings[i]}");
@@ -148,7 +152,8 @@ internal static partial class Pm4MasterCommand
         string reportPath,
         Pm4MapMasteringReport report,
         ParsedOptions opts,
-        float walkableNormalZ)
+        float walkableNormalZ,
+        Pm4MasteringVersion.Release version)
     {
         CliReport cliReport = new(
             MapName: report.MapName,
@@ -161,7 +166,9 @@ internal static partial class Pm4MasterCommand
             IncludeM2Hulls: !opts.NoM2,
             WriteProvenance: opts.WriteProvenance,
             Release1x: opts.Release1x,
+            Pm4Version: FormatPm4Version(version),
             WalkableNormalZ: walkableNormalZ,
+            WmoWalkableNormalZ: masteringWmoWalkableNormalZ(version),
             TilesMastered: report.TilesMastered,
             TilesSkipped: report.TilesSkipped,
             Pd4Written: report.Pd4Written,
@@ -199,6 +206,7 @@ internal static partial class Pm4MasterCommand
         string? outDir = null;
         string? clientRoot = null;
         string? tilesArg = null;
+        string? pm4Version = null;
         bool mprrOnly = false;
         bool generatePd4 = false;
         bool noM2 = false;
@@ -253,11 +261,18 @@ internal static partial class Pm4MasterCommand
                 case "--release-1x":
                     release1x = true;
                     break;
+                case "--pm4-version":
+                    if (!TryReadValue(args, ref i, arg, out pm4Version, out error))
+                        return false;
+                    break;
                 default:
                     error = $"unknown argument '{arg}'.";
                     return false;
             }
         }
+
+        if (pm4Version is not null && !TryParsePm4Version(pm4Version, out _, out error))
+            return false;
 
         if (mapDir is not null && rootAdt is not null)
         {
@@ -318,10 +333,46 @@ internal static partial class Pm4MasterCommand
             GeneratePd4: generatePd4,
             NoM2: noM2,
             WriteProvenance: writeProvenance,
-            Release1x: release1x);
+            Release1x: release1x,
+            Pm4Version: pm4Version);
 
         return true;
     }
+
+    /// <summary>Parses <c>--pm4-version 1.0|3.3.5</c> (case-insensitive, default <c>3.3.5</c>).</summary>
+    private static bool TryParsePm4Version(
+        string raw,
+        out Pm4MasteringVersion.Release version,
+        out string? error)
+    {
+        version = Pm4MasteringVersion.Wrath335;
+        error = null;
+        string value = raw.Trim();
+        if (string.Equals(value, "1.0", StringComparison.OrdinalIgnoreCase))
+            version = Pm4MasteringVersion.Vanilla10;
+        else if (string.Equals(value, "3.3.5", StringComparison.OrdinalIgnoreCase))
+            version = Pm4MasteringVersion.Wrath335;
+        else
+        {
+            error = $"invalid --pm4-version '{raw}'; expected '1.0' or '3.3.5'.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static Pm4MasteringVersion.Release ParsePm4Version(string raw)
+        => TryParsePm4Version(raw, out Pm4MasteringVersion.Release version, out _)
+            ? version
+            : Pm4MasteringVersion.Wrath335;
+
+    private static string FormatPm4Version(Pm4MasteringVersion.Release version)
+        => version == Pm4MasteringVersion.Vanilla10 ? "1.0" : "3.3.5";
+
+    private static float masteringWmoWalkableNormalZ(Pm4MasteringVersion.Release version)
+        => version == Pm4MasteringVersion.Vanilla10
+            ? Pm4MasteringOptions.Vanilla10WmoWalkableNormalZ
+            : Pm4MasteringOptions.Wrath335WmoWalkableNormalZ;
 
     private static bool TryReadValue(string[] args, ref int index, string flag, out string? value, out string? error)
     {
@@ -404,7 +455,7 @@ internal static partial class Pm4MasterCommand
             "Usage: wowviewer-converter master-pm4 " +
             "(--map-dir <dir> --map <name> | --root-adt <file> [--map <name>]) " +
             "--out <dir> [--client-root <dir>] [--tiles <x_y,...>] " +
-            "[--mprr-only] [--pd4] [--no-m2] [--write-provenance] [--release-1x]");
+            "[--mprr-only] [--pd4] [--no-m2] [--write-provenance] [--pm4-version 1.0|3.3.5] [--release-1x]");
     }
 
     [GeneratedRegex(@"^(.+)_(\d+)_(\d+)\.adt$", RegexOptions.IgnoreCase)]
@@ -421,7 +472,8 @@ internal static partial class Pm4MasterCommand
         bool GeneratePd4,
         bool NoM2,
         bool WriteProvenance,
-        bool Release1x);
+        bool Release1x,
+        string? Pm4Version);
 
     private sealed record CliReport(
         string MapName,
@@ -434,7 +486,9 @@ internal static partial class Pm4MasterCommand
         bool IncludeM2Hulls,
         bool WriteProvenance,
         bool Release1x,
+        string Pm4Version,
         float WalkableNormalZ,
+        float WmoWalkableNormalZ,
         int TilesMastered,
         int TilesSkipped,
         int Pd4Written,
