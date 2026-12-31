@@ -83,7 +83,24 @@ public static partial class DevelopmentDeterministicRestoreCommand
         float? MinimapCorr = null,
         bool MccvPainted = false,
         int MddfCount = 0,
-        int ModfCount = 0);
+        int ModfCount = 0,
+        float? ZScale = null,
+        float? DeltaZ = null,
+        string? ZAnchorSource = null);
+
+    private sealed record PendingTier2Donor(
+        int TileX,
+        int TileY,
+        DonorCandidate BestCand,
+        float BestMprrScore,
+        float BestMmCorr,
+        bool Painted,
+        LkAdtData RelocatedAdt,
+        float[,] DonorHeight257,
+        WdlTileSummary? WdlTile,
+        GuidedTerrainFusionService.WlGuideData? WlGuide,
+        IReadOnlyList<Vector3>? MprlWorld,
+        MprrTerrainGrid? MprrGrid);
 
     public static int Run(string[] args)
     {
@@ -99,6 +116,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
         float minMprrScore = ParseFloat(args, "--min-mprr-score", 0.45f);
         float minMinimapCorr = ParseFloat(args, "--min-minimap-corr", 0.55f);
         float minMacroR = ParseFloat(args, "--min-macro-r", 0.60f);
+        float maxReliefNoWdl = ParseFloat(args, "--donor-max-relief-no-wdl", DevelopmentDonorZAligner.DefaultMaxReliefNoWdlYards);
         bool skipWdlOnly = HasFlag(args, "--skip-wdl-only");
         bool allowAnyEra = HasFlag(args, "--allow-any-era");
 
@@ -147,6 +165,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
         Directory.CreateDirectory(outMapsDir);
 
         WdlSummary? wdlSummary = File.Exists(resolvedWdlPath) ? WdlSummaryReader.Read(resolvedWdlPath) : null;
+        Dictionary<(int TileX, int TileY), GuidedTerrainFusionService.WlGuideData> wlGuides =
+            GuidedTerrainFusionService.LoadWlGuides(fullOrigDir, Console.Error, out int wlFileCount);
         Dictionary<(int X, int Y), SplitFamilyPaths> tier1Families = IndexSplitFamilies(fullOrigDir);
         Dictionary<(int X, int Y), string> pm4Files = IndexPm4Files(fullOrigDir);
         Dictionary<(int X, int Y), string> targetMinimaps = IndexTargetMinimaps(resolvedMinimapDir);
@@ -155,12 +175,14 @@ public static partial class DevelopmentDeterministicRestoreCommand
 
         Console.WriteLine(
             $"restore-development: origTiles={tier1Families.Count}, pm4={pm4Files.Count}, " +
-            $"minimaps={targetMinimaps.Count}, wdl={(wdlSummary is not null ? "yes" : "no")}");
+            $"minimaps={targetMinimaps.Count}, wdl={(wdlSummary is not null ? "yes" : "no")}, " +
+            $"wlFiles={wlFileCount}, wlTiles={wlGuides.Count}");
         Console.Out.Flush();
 
         Dictionary<(int X, int Y), string> writtenAdtsByCoord = [];
         Dictionary<(int X, int Y), TileObjectPlacements> allPlacementsForIds = [];
         Dictionary<(int X, int Y), LkAdtData> stagedAdts = [];
+        Dictionary<(int X, int Y), float[,]> anchoredHeights257 = [];
         Dictionary<(int X, int Y), TileRestoreRecord> records = [];
         List<string> warnings = [];
         int totalMccvPainted = 0;
@@ -175,6 +197,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
             string outPath = Path.Combine(outMapsDir, $"{MapName}_{tx}_{ty}.adt");
             LkAdtWriter.Write(outPath, adt, MapConversionTargetFormat.LkAdtV18);
             writtenAdtsByCoord[(tx, ty)] = outPath;
+            anchoredHeights257[(tx, ty)] = GuidedTerrainFusionService.AssembleDenseAdtHeight257(adt);
 
             TileObjectPlacements? tier1Placements = ExtractExistingPlacements(adt, "Tier1_Authored");
             if (tier1Placements is not null)
@@ -253,6 +276,10 @@ public static partial class DevelopmentDeterministicRestoreCommand
         int tier2Count = 0;
         int tier2Rejected = 0;
         int suppressedTier2Wmos = 0;
+        int tier2WlAnchored = 0;
+        int tier2Propagated = 0;
+        int tier2Isolated = 0;
+        List<PendingTier2Donor> pendingTier2 = [];
         Dictionary<(int X, int Y), List<DonorCandidate>> candidatesByTarget = LoadTier2Candidates(
             mprrMatchesPath, macroMatchesPath, tier1Families.Keys.ToHashSet());
 
@@ -509,29 +536,30 @@ public static partial class DevelopmentDeterministicRestoreCommand
                         MfboFlightBounds = donorAdt.MfboFlightBounds,
                     };
 
-                    stagedAdts[(tx, ty)] = relocated;
-                    if (translatedMddf.Count > 0 || translatedModf.Count > 0)
+                    WdlTileSummary? tileWdl = null;
+                    wdlSummary?.TryGetTile(tx, ty, out tileWdl);
+                    wlGuides.TryGetValue((tx, ty), out GuidedTerrainFusionService.WlGuideData? tileWl);
+
+                    List<Vector3>? tileMprl = null;
+                    MprrTerrainGrid? tileMprrGrid = null;
+                    if (pm4Files.TryGetValue((tx, ty), out string? targetPm4Path))
                     {
-                        allPlacementsForIds[(tx, ty)] = new TileObjectPlacements(
-                            [.. donorAdt.ModelNames],
-                            [.. donorAdt.WorldModelNames],
-                            translatedMddf,
-                            translatedModf,
-                            $"Tier2_Donor:{bestCand.DonorMap}_{bestCand.DonorTileX}_{bestCand.DonorTileY}");
+                        Pm4ResearchDocument pm4Doc = Pm4ResearchReader.ReadFile(targetPm4Path);
+                        if (pm4Doc.KnownChunks.Mprl.Count > 0)
+                        {
+                            tileMprl = pm4Doc.KnownChunks.Mprl
+                                .Select(static p => Pm4CoordinateService.MprlToAdtPlacement(p.Position))
+                                .ToList();
+                        }
+                        IReadOnlyList<MprrBlock16> blocks = Pm4MprrAnalyzer.ParseFile(targetPm4Path);
+                        if (blocks.Count > 0)
+                            tileMprrGrid = MprrTerrainGrid.Build(blocks);
                     }
 
-                    if (painted) totalMccvPainted++;
-                    tier2Count++;
-                    records[(tx, ty)] = new TileRestoreRecord(
-                        tx, ty, "Tier2_VerifiedDonor",
-                        DonorMap: bestCand.DonorMap,
-                        DonorTileX: bestCand.DonorTileX,
-                        DonorTileY: bestCand.DonorTileY,
-                        MprrScore: bestMprrScore,
-                        MinimapCorr: bestMmCorr,
-                        MccvPainted: painted,
-                        MddfCount: translatedMddf.Count,
-                        ModfCount: translatedModf.Count);
+                    pendingTier2.Add(new PendingTier2Donor(
+                        tx, ty, bestCand, bestMprrScore, bestMmCorr, painted, relocated,
+                        GuidedTerrainFusionService.AssembleDenseAdtHeight257(relocated),
+                        tileWdl, tileWl, tileMprl, tileMprrGrid));
                 }
             }
             finally
@@ -541,7 +569,114 @@ public static partial class DevelopmentDeterministicRestoreCommand
             }
         }
 
-        Console.WriteLine($"  [Tier 2] accepted={tier2Count}, rejected={tier2Rejected}, suppressedWmos={suppressedTier2Wmos}");
+        // Seed WDL-only neighbor references (excluded if that neighbor is itself a pending Tier 2 donor)
+        // so WDL-less donors touching WDL-backed tiles anchor cleanly in Pass 1.
+        HashSet<(int X, int Y)> pendingTier2Coords = pendingTier2.Select(static p => (p.TileX, p.TileY)).ToHashSet();
+        Dictionary<(int X, int Y), float[,]> zAnchorNeighbors = new(anchoredHeights257);
+        if (wdlSummary is not null)
+        {
+            foreach (PendingTier2Donor p in pendingTier2)
+            {
+                foreach ((int nx, int ny) in new[] { (p.TileX - 1, p.TileY), (p.TileX + 1, p.TileY), (p.TileX, p.TileY - 1), (p.TileX, p.TileY + 1) })
+                {
+                    if (zAnchorNeighbors.ContainsKey((nx, ny)) || pendingTier2Coords.Contains((nx, ny)))
+                        continue;
+                    if (wdlSummary.TryGetTile(nx, ny, out WdlTileSummary? nWdl) && nWdl is not null)
+                        zAnchorNeighbors[(nx, ny)] = DevelopmentDonorZAligner.BuildWdlDense257(nWdl);
+                }
+            }
+        }
+
+        void CommitTier2Aligned(PendingTier2Donor item, List<DonorZAnchorSample> samples, string rawSource)
+        {
+            (float zScale, float deltaZ, string finalSource) = DevelopmentDonorZAligner.SolveAffineZ(
+                samples, item.DonorHeight257, item.WdlTile is not null, maxReliefNoWdl, rawSource);
+
+            DonorZAlignmentResult aligned = DevelopmentDonorZAligner.ApplyZAlignment(
+                item.RelocatedAdt, item.DonorHeight257, item.TileX, item.TileY, zScale, deltaZ, finalSource, samples.Count);
+
+            stagedAdts[(item.TileX, item.TileY)] = aligned.AlignedAdt;
+            anchoredHeights257[(item.TileX, item.TileY)] = aligned.AlignedHeight257;
+            zAnchorNeighbors[(item.TileX, item.TileY)] = aligned.AlignedHeight257;
+
+            if (aligned.AlignedAdt.ModelPlacements.Count > 0 || aligned.AlignedAdt.WorldModelPlacements.Count > 0)
+            {
+                allPlacementsForIds[(item.TileX, item.TileY)] = new TileObjectPlacements(
+                    [.. aligned.AlignedAdt.ModelNames],
+                    [.. aligned.AlignedAdt.WorldModelNames],
+                    [.. aligned.AlignedAdt.ModelPlacements],
+                    [.. aligned.AlignedAdt.WorldModelPlacements],
+                    $"Tier2_Donor:{item.BestCand.DonorMap}_{item.BestCand.DonorTileX}_{item.BestCand.DonorTileY}");
+            }
+
+            if (item.Painted) totalMccvPainted++;
+            if (finalSource.Contains("WL", StringComparison.Ordinal)) tier2WlAnchored++;
+            tier2Count++;
+            records[(item.TileX, item.TileY)] = new TileRestoreRecord(
+                item.TileX, item.TileY, "Tier2_VerifiedDonor",
+                DonorMap: item.BestCand.DonorMap,
+                DonorTileX: item.BestCand.DonorTileX,
+                DonorTileY: item.BestCand.DonorTileY,
+                MprrScore: item.BestMprrScore,
+                MinimapCorr: item.BestMmCorr,
+                MccvPainted: item.Painted,
+                MddfCount: aligned.AlignedAdt.ModelPlacements.Count,
+                ModfCount: aligned.AlignedAdt.WorldModelPlacements.Count,
+                ZScale: MathF.Round(aligned.ZScale, 4),
+                DeltaZ: MathF.Round(aligned.DeltaZ, 3),
+                ZAnchorSource: aligned.AnchorSource);
+        }
+
+        // Pass 1: align all Tier 2 donors with a direct anchor (WDL, WL*, MPRL, MPRR liquid, or Tier 1/WDL neighbor).
+        List<PendingTier2Donor> remainingTier2 = [];
+        foreach (PendingTier2Donor item in pendingTier2)
+        {
+            List<DonorZAnchorSample> samples = DevelopmentDonorZAligner.CollectAnchorSamples(
+                item.TileX, item.TileY, item.DonorHeight257, item.RelocatedAdt,
+                item.WdlTile, item.WlGuide, item.MprlWorld, item.MprrGrid, zAnchorNeighbors, out string src);
+            if (samples.Count > 0)
+                CommitTier2Aligned(item, samples, src);
+            else
+                remainingTier2.Add(item);
+        }
+
+        // Propagation passes: align remaining WDL-less donors touching newly anchored Tier 2 neighbors.
+        while (remainingTier2.Count > 0)
+        {
+            List<PendingTier2Donor> stillPending = [];
+            int progressed = 0;
+            foreach (PendingTier2Donor item in remainingTier2)
+            {
+                List<DonorZAnchorSample> samples = DevelopmentDonorZAligner.CollectAnchorSamples(
+                    item.TileX, item.TileY, item.DonorHeight257, item.RelocatedAdt,
+                    item.WdlTile, item.WlGuide, item.MprlWorld, item.MprrGrid, zAnchorNeighbors, out string src);
+                if (samples.Count > 0)
+                {
+                    CommitTier2Aligned(item, samples, $"{src}:Propagated");
+                    tier2Propagated++;
+                    progressed++;
+                }
+                else
+                {
+                    stillPending.Add(item);
+                }
+            }
+
+            if (progressed == 0)
+                break;
+            remainingTier2 = stillPending;
+        }
+
+        // Final pass: ground any completely isolated donors relative to their own p10 base.
+        foreach (PendingTier2Donor item in remainingTier2)
+        {
+            CommitTier2Aligned(item, [], "IsolatedBase");
+            tier2Isolated++;
+        }
+
+        Console.WriteLine(
+            $"  [Tier 2] accepted={tier2Count}, rejected={tier2Rejected}, suppressedWmos={suppressedTier2Wmos}, " +
+            $"wlAnchored={tier2WlAnchored}, propagated={tier2Propagated}, isolated={tier2Isolated}");
         Console.Out.Flush();
 
         // ── Tier 3: PM4-Only Missing Tiles (WDL + MPRL + Minimap MCCV + Decoded PM4 Objects) ──
@@ -594,10 +729,20 @@ public static partial class DevelopmentDeterministicRestoreCommand
             IReadOnlyList<MprrBlock16> blocks = Pm4MprrAnalyzer.ParseFile(pm4Path);
             MprrTerrainGrid grid = MprrTerrainGrid.Build(blocks);
 
-            // Pure deterministic WDL + MPRL heights (NO ML, NO steep-step diagonal MPRR relief).
-            HybridTerrainHeightResolver resolver = HybridTerrainHeightResolver.FromFallback(wdlTile, mprlWorld, tx, ty);
+            // Pure deterministic WDL + MPRL heights (or WL* bed/bank prior when WDL & MPRL are absent).
             byte[]? targetRgb = GetTargetMinimapRgb(tx, ty);
-            LkAdtData adt = BuildDeterministicTerrainAdt(tx, ty, resolver, grid, targetRgb, out bool painted);
+            LkAdtData adt;
+            bool painted;
+            if (wdlTile is null && mprlWorld.Count == 0 && wlGuides.TryGetValue((tx, ty), out GuidedTerrainFusionService.WlGuideData? tier3Wl))
+            {
+                float[,] wlField = DevelopmentDonorZAligner.BuildWlOnlyField257(tier3Wl);
+                adt = BuildAdtFromDense257(tx, ty, wlField, targetRgb, out painted);
+            }
+            else
+            {
+                HybridTerrainHeightResolver resolver = HybridTerrainHeightResolver.FromFallback(wdlTile, mprlWorld, tx, ty);
+                adt = BuildDeterministicTerrainAdt(tx, ty, resolver, grid, targetRgb, out painted);
+            }
 
             int mddfCount = 0, modfCount = 0;
             if (pm4PlacementsByTile.TryGetValue((tx, ty), out List<Pm4MatchedPlacementEntry>? entries) && entries.Count > 0)
@@ -749,6 +894,11 @@ public static partial class DevelopmentDeterministicRestoreCommand
             tier1_authentic = tier1Families.Count,
             tier2_verified_donors = tier2Count,
             tier2_rejected_candidates = tier2Rejected,
+            tier2_wl_anchored = tier2WlAnchored,
+            tier2_propagated = tier2Propagated,
+            tier2_isolated = tier2Isolated,
+            wl_file_count = wlFileCount,
+            wl_tile_count = wlGuides.Count,
             tier3_pm4_wdl_mprl = tier3Count,
             tier4_ghost_portals = tier4Count,
             tier5_wdl_only = tier5Count,
@@ -764,6 +914,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
                 min_mprr_score = minMprrScore,
                 min_minimap_corr = minMinimapCorr,
                 min_macro_r = minMacroR,
+                donor_max_relief_no_wdl = maxReliefNoWdl,
                 skip_wdl_only = skipWdlOnly,
             },
             tiles = records.Values

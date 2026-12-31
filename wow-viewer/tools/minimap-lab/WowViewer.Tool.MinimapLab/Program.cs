@@ -1083,7 +1083,7 @@ public static class Program
         Console.WriteLine("                      [--minimap-dir <dir>] [--wdl <file>] [--client-root <dir>] [...]");
         Console.WriteLine("                      [--mprr-matches <json>] [--donor-mprr-root <dir>] [...] [--macro-matches <json>]");
         Console.WriteLine("                      [--pm4-placements <json>] [...] [--min-mprr-score 0.45] [--min-minimap-corr 0.55]");
-        Console.WriteLine("                      [--min-macro-r 0.60] [--skip-wdl-only] [--allow-any-era]");
+        Console.WriteLine("                      [--min-macro-r 0.60] [--donor-max-relief-no-wdl 75] [--skip-wdl-only] [--allow-any-era]");
         Console.WriteLine("      100% deterministic Amendment A4 restoration (zero ML): authentic split ADTs -> joint");
         Console.WriteLine("      minimap+MPRR real donors -> PM4 WDL+MPRL+MCCV+decoded objects -> ghost portal tiles -> WDL+MCCV.");
         Console.WriteLine();

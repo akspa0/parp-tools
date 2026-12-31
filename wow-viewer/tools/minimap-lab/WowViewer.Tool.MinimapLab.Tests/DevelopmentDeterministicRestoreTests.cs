@@ -464,6 +464,182 @@ public sealed class DevelopmentDeterministicRestoreTests
         Assert.True(match.Best.Score > 0.90f, $"Expected PD4 round-trip score > 0.90, got {match.Best.Score:F3}");
     }
 
+    [Fact]
+    public void DonorZAligner_NoWdlDonorAnchoredByWlGuideAndNeighbor_EliminatesCliffPedestalAndKeepsObjectsGrounded()
+    {
+        // Build a Northrend-like donor tile sitting at +320..+520 yd (200 yd relief) with sloped height along Y
+        // plus MDDF and MODF placed flush on the donor terrain.
+        const float mapOrigin = 17066.6666667f;
+        const float tileSize = 533.3333333f;
+        const int tx = 10, ty = 10;
+        float[,] donor257 = new float[257, 257];
+        for (int y = 0; y < 257; y++)
+        {
+            float t = y / 256f;
+            float z = 320f + (200f * t);
+            for (int x = 0; x < 257; x++)
+                donor257[y, x] = z;
+        }
+
+        LkAdtData donorAdt = BuildAdtWithSlopeAndObjects(tx, ty, donor257, out float mddfGroundZ, out float modfGroundZ, out float origModfHeight);
+
+        // WDL-less target has a WL* water surface at Z=10 covering the low edge (y in [0..64])
+        // and an anchored west neighbor sloping from Z=10..60 yd (50 yd relief).
+        GuidedTerrainFusionService.WlGuideData wl = BuildSyntheticWlGuide(coverTopRows: 32, surfaceZ: 10f);
+        float[,] west257 = new float[257, 257];
+        for (int y = 0; y < 257; y++)
+            for (int x = 0; x < 257; x++)
+                west257[y, x] = 10f + (50f * (y / 256f));
+
+        Dictionary<(int X, int Y), float[,]> neighbors = new() { [(tx - 1, ty)] = west257 };
+        List<DonorZAnchorSample> samples = DevelopmentDonorZAligner.CollectAnchorSamples(
+            tx, ty, donor257, donorAdt, wdlTile: null, wlGuide: wl,
+            mprlWorld: null, mprrGrid: null, neighbors, out string source);
+
+        Assert.Contains("WL", source);
+        Assert.Contains("Neighbor", source);
+
+        (float zScale, float deltaZ, string finalSource) = DevelopmentDonorZAligner.SolveAffineZ(
+            samples, donor257, hasTargetWdl: false,
+            maxReliefNoWdl: DevelopmentDonorZAligner.DefaultMaxReliefNoWdlYards,
+            primarySource: source);
+
+        Assert.True(zScale < 0.6f, $"Expected vertical relief scaled down (< 0.6), got {zScale:F3} ({finalSource}).");
+
+        DonorZAlignmentResult result = DevelopmentDonorZAligner.ApplyZAlignment(
+            donorAdt, donor257, tx, ty, zScale, deltaZ, finalSource, samples.Count);
+
+        // Water-bed region should sit near ~7 yd (WL* 10 yd - shallow bed depth), NOT floating at +320 yd.
+        float alignedWaterBedZ = result.AlignedHeight257[16, 128];
+        Assert.InRange(alignedWaterBedZ, 2f, 13f);
+
+        // Verify MDDF & MODF stayed flush on aligned terrain and MODF vertical box height is preserved.
+        float newMddfGround = result.AlignedHeight257[128, 128];
+        float newModfGround = result.AlignedHeight257[192, 128];
+        Assert.True(MathF.Abs(result.AlignedAdt.ModelPlacements[0].Position.Z - newMddfGround) < 0.5f,
+            $"MDDF drifted from aligned terrain: objZ={result.AlignedAdt.ModelPlacements[0].Position.Z:F2}, ground={newMddfGround:F2} (orig={mddfGroundZ:F2})");
+        Assert.True(MathF.Abs(result.AlignedAdt.WorldModelPlacements[0].Position.Z - newModfGround) < 0.5f,
+            $"MODF drifted from aligned terrain: objZ={result.AlignedAdt.WorldModelPlacements[0].Position.Z:F2}, ground={newModfGround:F2} (orig={modfGroundZ:F2})");
+        float newModfHeight = result.AlignedAdt.WorldModelPlacements[0].BoundsMax.Z - result.AlignedAdt.WorldModelPlacements[0].BoundsMin.Z;
+        Assert.Equal(origModfHeight, newModfHeight, 3);
+        _ = mapOrigin;
+        _ = tileSize;
+    }
+
+    [Fact]
+    public void DonorZAligner_MultiPassPropagation_AlignsAdjacentWdlLessDonorTileFromWlAnchoredNeighbor()
+    {
+        float[,] raw350 = new float[257, 257];
+        for (int y = 0; y < 257; y++)
+            for (int x = 0; x < 257; x++)
+                raw350[y, x] = 350f;
+
+        LkAdtData adt10 = BuildAdtWithSlopeAndObjects(10, 10, raw350, out _, out _, out _);
+        LkAdtData adt11 = BuildAdtWithSlopeAndObjects(11, 10, raw350, out _, out _, out _);
+        GuidedTerrainFusionService.WlGuideData wl = BuildSyntheticWlGuide(coverTopRows: 64, surfaceZ: 12f);
+
+        // Step 1: Tile (10, 10) anchors directly against WL* water plane at Z=12 yd.
+        Dictionary<(int X, int Y), float[,]> anchored = [];
+        List<DonorZAnchorSample> s10 = DevelopmentDonorZAligner.CollectAnchorSamples(
+            10, 10, raw350, adt10, null, wl, null, null, anchored, out string src10);
+        Assert.Contains("WL", src10);
+        (float zScale10, float dz10, string finalSrc10) = DevelopmentDonorZAligner.SolveAffineZ(
+            s10, raw350, hasTargetWdl: false, DevelopmentDonorZAligner.DefaultMaxReliefNoWdlYards, src10);
+        DonorZAlignmentResult r10 = DevelopmentDonorZAligner.ApplyZAlignment(adt10, raw350, 10, 10, zScale10, dz10, finalSrc10, s10.Count);
+        anchored[(10, 10)] = r10.AlignedHeight257;
+
+        // Step 2: Adjacent tile (11, 10) has NO WL* of its own — propagates from (10, 10)'s east border.
+        List<DonorZAnchorSample> s11 = DevelopmentDonorZAligner.CollectAnchorSamples(
+            11, 10, raw350, adt11, null, null, null, null, anchored, out string src11);
+        Assert.Contains("Neighbor", src11);
+        (float zScale11, float dz11, string finalSrc11) = DevelopmentDonorZAligner.SolveAffineZ(
+            s11, raw350, hasTargetWdl: false, DevelopmentDonorZAligner.DefaultMaxReliefNoWdlYards, src11);
+        DonorZAlignmentResult r11 = DevelopmentDonorZAligner.ApplyZAlignment(adt11, raw350, 11, 10, zScale11, dz11, finalSrc11, s11.Count);
+
+        float borderErr = MathF.Abs(r10.AlignedHeight257[128, 256] - r11.AlignedHeight257[128, 0]);
+        Assert.True(borderErr < 1.0f, $"Expected propagated border error < 1.0 yd, got {borderErr:F3} yd.");
+        Assert.InRange(r11.AlignedHeight257[128, 128], 5f, 16f);
+    }
+
+    private static GuidedTerrainFusionService.WlGuideData BuildSyntheticWlGuide(int coverTopRows, float surfaceZ)
+    {
+        bool[,] covered = new bool[129, 129];
+        float[,] surf = new float[129, 129];
+        int count = 0;
+        for (int r = 0; r < coverTopRows; r++)
+        {
+            for (int c = 0; c < 129; c++)
+            {
+                covered[r, c] = true;
+                surf[r, c] = surfaceZ;
+                count++;
+            }
+        }
+        GuidedWaterwayPriorService.ComputeSignedShoreDistanceAndNearestSurface129(
+            covered, surf, surfaceZ, out float[,] signedDist, out float[,] nearestSurf);
+        return new GuidedTerrainFusionService.WlGuideData(
+            surf, covered, signedDist, nearestSurf, surfaceZ, count, count / (129f * 129f), 64f, coverTopRows * 0.5f);
+    }
+
+    private static LkAdtData BuildAdtWithSlopeAndObjects(
+        int tileX,
+        int tileY,
+        float[,] field257,
+        out float mddfGroundZ,
+        out float modfGroundZ,
+        out float modfHeight)
+    {
+        const float mapOrigin = 17066.6666667f;
+        const float tileSize = 533.3333333f;
+        const float chunkSize = 33.3333333f;
+        mddfGroundZ = field257[128, 128];
+        modfGroundZ = field257[192, 128];
+        modfHeight = 18f;
+
+        List<LkMcnkData> chunks = new(256);
+        for (int cy = 0; cy < 16; cy++)
+        {
+            for (int cx = 0; cx < 16; cx++)
+            {
+                float[] abs = new float[145];
+                for (int i = 0; i < 145; i++)
+                {
+                    TerrainVertexLattice.ResolveDenseCoordinates(cx, cy, i, out int sx, out int sy);
+                    abs[i] = field257[sy, sx];
+                }
+                float baseH = abs[0];
+                float[] rel = new float[145];
+                for (int i = 0; i < 145; i++)
+                    rel[i] = abs[i] - baseH;
+                chunks.Add(new LkMcnkData
+                {
+                    IndexX = cx,
+                    IndexY = cy,
+                    BaseHeight = baseH,
+                    Heights = rel,
+                    Normals = new byte[448],
+                    PosX = mapOrigin - (tileY * tileSize) - (cy * chunkSize),
+                    PosY = mapOrigin - (tileX * tileSize) - (cx * chunkSize),
+                    PosZ = baseH,
+                });
+            }
+        }
+
+        Vector3 mddfPos = new(mapOrigin - ((tileY + 0.5f) * tileSize), mapOrigin - ((tileX + 0.5f) * tileSize), mddfGroundZ);
+        Vector3 modfPos = new(mapOrigin - ((tileY + 0.75f) * tileSize), mapOrigin - ((tileX + 0.5f) * tileSize), modfGroundZ);
+        return new LkAdtData
+        {
+            MapName = "development",
+            TileX = tileX,
+            TileY = tileY,
+            ModelNames = [@"world\doodads\test\prop.m2"],
+            WorldModelNames = [@"world\wmo\test\hall.wmo"],
+            ModelPlacements = [new LkMddfEntry(0, 1, mddfPos, Vector3.Zero, 1f)],
+            WorldModelPlacements = [new LkModfEntry(0, 2, modfPos, Vector3.Zero, modfPos - new Vector3(5, 5, 0), modfPos + new Vector3(5, 5, modfHeight), 0, 0, 0, 1f)],
+            Chunks = chunks,
+        };
+    }
+
     private static Pm4MasteredTile BuildMprrOnlyTile(int tileX, int tileY, Pm4MprrNode16[] mprrNodes)
     {
         return new Pm4MasteredTile(

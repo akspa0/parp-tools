@@ -234,3 +234,23 @@ dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.Tests/WowViewer.C
 - `dotnet test ...WowViewer.Tool.MinimapLab.Tests.csproj --filter "FullyQualifiedName~DevelopmentDeterministicRestore|FullyQualifiedName~Pm4"` — Exit 0 (**42/42 passed**, 915 ms).
 
 > **Proof boundary (`AGENTS.md` §9.2):** Real-corpus complete PM4 mastering for 3.0.1/4.0.1, PD4 library generation, `match-mprr-donors --include-self-authored`, `decode-pm4-objects`, `restore-development`, and live `WoWViewer` visual inspection remain operator-owned.
+
+---
+
+## Follow-up 3 — Deterministic Z-Anchoring & Relief Scaling for WDL-Less Donor Tiles (`WL*` / `MPRL` / `MPRR` / Neighbor Propagation, 2026-12-31)
+
+### Root Cause (from operator viewer screenshot)
+Tier 2 donor ADTs copied verbatim at their source continent's raw Z (`+300..+500 yd` in Northrend) formed towering cliff pedestals above adjacent terrain and leftover `WL*` (`.wlw`/`.wlm`/`.wlq`) water planes.
+
+### Files Created / Edited
+- `GuidedTerrainFusionService.cs` — exposed `LoadWlGuides` as `internal static` (zero logic changes).
+- `DevelopmentDonorZAligner.cs` (NEW) — deterministic affine elevation fit (`z' = zScale * z + deltaZ`, `zScale ∈ [0.25, 1.50]`, WDL-less relief clamp default `75 yd` via `--donor-max-relief-no-wdl`) using WDL 17×17, `WL*` bed/bank + water-to-water `MH2O` locks, PM4 `MPRL` contacts, PM4 `MPRR` wet liquid heights, and shared borders of already-anchored neighbors; updates chunk heights/base heights, recomputes `MCNR` normals when `|zScale - 1| > 0.01`, transforms `AdtLiquidLayer` heights, and shifts `MDDF`/`MODF` rigidly onto aligned ground height (preserving building bounding-box height). Also provides `BuildWlOnlyField257` for WDL-less Tier 3 PM4 tiles with no `MPRL`.
+- `DevelopmentDeterministicRestoreCommand.cs` — loads `WL*` guides, splits Tier 2 into load + multi-pass deterministic Z-alignment (Pass 1 direct anchors incl. Tier 1/WDL-only neighbors, propagation loop across newly anchored Tier 2 neighbors, isolated fallback to donor `p10 = 0 yd`), adds `ZScale`/`DeltaZ`/`ZAnchorSource` to report JSON, and grounds WDL-less/MPRL-less Tier 3 tiles with `WL*`.
+- `Program.cs` — documented `[--donor-max-relief-no-wdl 75]` in `restore-development` usage.
+- `DevelopmentDeterministicRestoreTests.cs` — added `DonorZAligner_NoWdlDonorAnchoredByWlGuideAndNeighbor_EliminatesCliffPedestalAndKeepsObjectsGrounded` and `DonorZAligner_MultiPassPropagation_AlignsAdjacentWdlLessDonorTileFromWlAnchoredNeighbor`.
+
+### Verification Receipt (exit 0, `BypassSandbox: true`)
+- `dotnet build I:/parp/parp-tools/wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/WowViewer.Tool.MinimapLab.Tests.csproj -c Debug` — Exit 0 (`0 Error(s)`, 2 `NU1902` warnings).
+- `dotnet test ...WowViewer.Tool.MinimapLab.Tests.csproj --no-build --filter "FullyQualifiedName~DevelopmentDeterministicRestore|FullyQualifiedName~Pm4"` — Exit 0 (**44/44 passed**, 1 s).
+
+> **Proof boundary (`AGENTS.md` §9.2):** Real-corpus `restore-development` visual inspection of aligned donor tiles and `WL*` shorelines in `WoWViewer` remains operator-owned.

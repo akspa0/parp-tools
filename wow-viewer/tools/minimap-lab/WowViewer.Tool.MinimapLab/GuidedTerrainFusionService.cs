@@ -216,7 +216,7 @@ public static class GuidedTerrainFusionService
             wlFileCount);
     }
 
-    private static Dictionary<(int TileX, int TileY), WlGuideData> LoadWlGuides(string guideDir, TextWriter logErr, out int wlFileCount)
+    internal static Dictionary<(int TileX, int TileY), WlGuideData> LoadWlGuides(string guideDir, TextWriter logErr, out int wlFileCount)
     {
         wlFileCount = 0;
         Dictionary<(int TileX, int TileY), List<WlFileDocument>> buckets = new();
