@@ -920,80 +920,82 @@ public static class Pm4NavmeshMasterBuilder
                     continue;
 
                 WorkPoly a = list[i];
-                bool keepScanning = true;
-                while (keepScanning)
+                stamp++;
+                if (stamp == int.MaxValue) { Array.Clear(visitStamp); stamp = 1; }
+                grid.QueryCandidates(bounds[i].Min, bounds[i].Max, pad, visitStamp, stamp, candidates);
+                candidates.Sort();
+
+                // One candidate query per receiver. After a merge the receiver's bounds grow, but
+                // the merged neighbour's own bounds already covered that area, so the original
+                // candidate list still contains every plausible next neighbour. Re-querying the
+                // grid after every merge made the post-cut merge O(N x candidates x merges) and
+                // hung a dense raid tile.
+                for (int c = 0; c < candidates.Count; c++)
                 {
-                    keepScanning = false;
-                    stamp++;
-                    if (stamp == int.MaxValue) { Array.Clear(visitStamp); stamp = 1; }
-                    grid.QueryCandidates(bounds[i].Min, bounds[i].Max, pad, visitStamp, stamp, candidates);
-                    candidates.Sort();
+                    int j = candidates[c];
+                    if (j <= i || removed[j])
+                        continue;
 
-                    for (int c = 0; c < candidates.Count; c++)
+                    WorkPoly b = list[j];
+                    if (a.SurfaceClass != b.SurfaceClass)
+                        continue;
+                    if (isStage1 && a.GroupIndex != b.GroupIndex)
+                        continue;
+                    if (a.Corners.Count + b.Corners.Count - 2 > 12)
+                        continue;
+
+                    (Vector3 bMin, Vector3 bMax) = bounds[j];
+                    if (bMax.X + pad < bounds[i].Min.X || bMin.X - pad > bounds[i].Max.X
+                        || bMax.Y + pad < bounds[i].Min.Y || bMin.Y - pad > bounds[i].Max.Y
+                        || bMax.Z + pad < bounds[i].Min.Z || bMin.Z - pad > bounds[i].Max.Z)
+                        continue;
+
+                    if (!TryMergeDirected(a, b, out List<Vector3>? mergedCorners))
+                        continue;
+
+                    // Receiver-plane tolerance: every corner of b within 1/6 yd of a's plane.
+                    bool onPlane = true;
+                    for (int k = 0; k < b.Corners.Count; k++)
                     {
-                        int j = candidates[c];
-                        if (j <= i || removed[j])
-                            continue;
-
-                        WorkPoly b = list[j];
-                        if (a.SurfaceClass != b.SurfaceClass)
-                            continue;
-                        if (isStage1 && a.GroupIndex != b.GroupIndex)
-                            continue;
-                        if (a.Corners.Count + b.Corners.Count - 2 > 12)
-                            continue;
-
-                        (Vector3 bMin, Vector3 bMax) = bounds[j];
-                        if (bMax.X + pad < bounds[i].Min.X || bMin.X - pad > bounds[i].Max.X
-                            || bMax.Y + pad < bounds[i].Min.Y || bMin.Y - pad > bounds[i].Max.Y
-                            || bMax.Z + pad < bounds[i].Min.Z || bMin.Z - pad > bounds[i].Max.Z)
-                            continue;
-
-                        if (!TryMergeDirected(a, b, out List<Vector3>? mergedCorners))
-                            continue;
-
-                        // Receiver-plane tolerance: every corner of b within 1/6 yd of a's plane.
-                        bool onPlane = true;
-                        for (int k = 0; k < b.Corners.Count; k++)
+                        float dist = MathF.Abs(Vector3.Dot(a.Normal, b.Corners[k]) + a.PlaneD);
+                        if (dist > Pm4TitiPlacementMath.MergePlaneToleranceYards)
                         {
-                            float dist = MathF.Abs(Vector3.Dot(a.Normal, b.Corners[k]) + a.PlaneD);
-                            if (dist > Pm4TitiPlacementMath.MergePlaneToleranceYards)
-                            {
-                                onPlane = false;
-                                break;
-                            }
+                            onPlane = false;
+                            break;
                         }
-                        if (!onPlane)
-                            continue;
-
-                        if (!IsConvexXY(mergedCorners!))
-                            continue;
-
-                        (Vector3 norm, float d, Vector3 pt) = Pm4TitiPlacementMath.ComputeMergedPolygonFrame(mergedCorners!);
-                        float minNz = (a.SurfaceClass & ClassLiquidFloor) != 0
-                            ? Pm4TitiPlacementMath.WmoLiquidFloorMinNormalZ
-                            : walkableNormalZ;
-                        if (norm.Z < minNz)
-                            continue;
-
-                        (Vector3 oldMin, Vector3 oldMax) = bounds[i];
-                        a = a with
-                        {
-                            Corners = mergedCorners!,
-                            Normal = norm,
-                            PlaneD = d,
-                            GraphPoint = pt,
-                            WasMergedOrCut = true,
-                        };
-                        list[i] = a;
-                        removed[j] = true;
-                        (Vector3 newMin, Vector3 newMax) = PolyBounds(mergedCorners!);
-                        bounds[i] = (newMin, newMax);
-                        grid.InsertExpandedIfChanged(i, oldMin, oldMax, newMin, newMax, pad);
-                        mergedAny = true;
-                        keepScanning = true;
-                        break;
                     }
+                    if (!onPlane)
+                        continue;
+
+                    if (!IsConvexXY(mergedCorners!))
+                        continue;
+
+                    (Vector3 norm, float d, Vector3 pt) = Pm4TitiPlacementMath.ComputeMergedPolygonFrame(mergedCorners!);
+                    float minNz = (a.SurfaceClass & ClassLiquidFloor) != 0
+                        ? Pm4TitiPlacementMath.WmoLiquidFloorMinNormalZ
+                        : walkableNormalZ;
+                    if (norm.Z < minNz)
+                        continue;
+
+                    (Vector3 oldMin, Vector3 oldMax) = bounds[i];
+                    a = a with
+                    {
+                        Corners = mergedCorners!,
+                        Normal = norm,
+                        PlaneD = d,
+                        GraphPoint = pt,
+                        WasMergedOrCut = true,
+                    };
+                    list[i] = a;
+                    removed[j] = true;
+                    (Vector3 newMin, Vector3 newMax) = PolyBounds(mergedCorners!);
+                    bounds[i] = (newMin, newMax);
+                    grid.InsertExpandedIfChanged(i, oldMin, oldMax, newMin, newMax, pad);
+                    mergedAny = true;
+
+                    // Restart the candidate scan so the grown receiver can absorb the next
+                    // neighbour from the same list.
+                    c = -1;
                 }
             }
 
