@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
@@ -45,10 +46,17 @@ public static partial class Pm4ProvenanceMatchCommand
         string? donorMatchesPath = GetOption(args, "--donor-matches");
         string? donorMapDir = GetOption(args, "--donor-map-dir");
         string? donorPm4Dir = GetOption(args, "--donor-pm4-dir");
-        string? clientRoot = GetOption(args, "--client-root", "-c");
+        string? donorRoot = GetOption(args, "--donor-root");
+        string? donorMapName = GetOption(args, "--donor-map");
+        IReadOnlyList<string> clientRoots = GetOptions(args, "--client-root", "-c");
+        string? clientRoot = clientRoots.Count > 0 ? clientRoots[0] : null;
         string targetMap = GetOption(args, "--target-map") ?? "development";
         string? outManifestPath = GetOption(args, "--out", "-o");
         string? applyToMapDir = GetOption(args, "--apply-to-map-dir");
+        string? patchAdtDir = GetOption(args, "--patch-adt-dir");
+        string? patchOutDir = GetOption(args, "--patch-out-dir");
+        string? guideMapDir = GetOption(args, "--guide-map-dir");
+        string? placementsJsonPath = GetOption(args, "--placements-json");
         bool allowAnyEra = HasFlag(args, "--allow-any-era");
         bool includeWmos = !HasFlag(args, "--no-wmos");
         bool includeM2s = !HasFlag(args, "--no-m2s");
@@ -57,6 +65,44 @@ public static partial class Pm4ProvenanceMatchCommand
         float minScore = ParseFloat(args, "--min-score", 0.25f);
         float maxChamfer = ParseFloat(args, "--max-chamfer", 12.0f);
         int yawSteps = ParsePositiveInt(args, "--yaw-steps", 24);
+        int defaultJobs = Math.Clamp(Environment.ProcessorCount, 1, 8);
+        int jobs = ParsePositiveInt(args, "--jobs", defaultJobs);
+        int topK = ParseNonNegativeInt(args, "--top-k", 0);
+        float minDonorScore = ParseFloat(args, "--min-donor-score", 0f);
+
+        if (string.IsNullOrWhiteSpace(patchAdtDir) != string.IsNullOrWhiteSpace(patchOutDir))
+        {
+            Console.Error.WriteLine(
+                "Error: --patch-adt-dir and --patch-out-dir must be supplied together.");
+            return 2;
+        }
+
+        // Fast patch-only mode from a previously decoded Pm4MatchedPlacementManifest JSON.
+        if (!string.IsNullOrWhiteSpace(placementsJsonPath))
+        {
+            if (string.IsNullOrWhiteSpace(patchAdtDir) || string.IsNullOrWhiteSpace(patchOutDir))
+            {
+                Console.Error.WriteLine(
+                    "Error: --placements-json requires --patch-adt-dir <dir> and --patch-out-dir <dir>.");
+                return 2;
+            }
+
+            Pm4MatchedPlacementManifest loadedManifest = MapObjectTransferService.LoadPm4PlacementManifest(placementsJsonPath);
+            string resolvedMapName = string.IsNullOrWhiteSpace(GetOption(args, "--target-map")) && !string.IsNullOrWhiteSpace(loadedManifest.TargetMap)
+                ? loadedManifest.TargetMap
+                : targetMap;
+            Pm4AdtPatchReport patchOnlyReport = Pm4AdtPlacementPatcher.PatchMapDirectory(
+                loadedManifest,
+                patchAdtDir,
+                patchOutDir,
+                resolvedMapName,
+                guideMapDir,
+                DedupRadiusYards,
+                Console.Out,
+                Console.Error);
+            PrintPatchReport(patchOnlyReport, Path.GetFullPath(patchOutDir));
+            return 0;
+        }
 
         if (string.IsNullOrWhiteSpace(targetPm4Dir) || string.IsNullOrWhiteSpace(outManifestPath))
         {
@@ -65,10 +111,18 @@ public static partial class Pm4ProvenanceMatchCommand
             return 2;
         }
 
-        if (string.IsNullOrWhiteSpace(donorMapDir) && string.IsNullOrWhiteSpace(donorPm4Dir))
+        if (string.IsNullOrWhiteSpace(donorMapDir) && string.IsNullOrWhiteSpace(donorPm4Dir) && string.IsNullOrWhiteSpace(clientRoot))
         {
             Console.Error.WriteLine(
-                "Error: 'decode-pm4-objects' requires either --donor-map-dir <dir> or --donor-pm4-dir <dir>.");
+                "Error: 'decode-pm4-objects' requires --donor-map-dir <dir>, --donor-pm4-dir <dir>, or --client-root <dir> (with --donor-map <name> or --donor-matches <json>).");
+            return 2;
+        }
+
+        if (string.IsNullOrWhiteSpace(donorMapDir) && string.IsNullOrWhiteSpace(donorPm4Dir)
+            && string.IsNullOrWhiteSpace(donorMapName) && string.IsNullOrWhiteSpace(donorMatchesPath))
+        {
+            Console.Error.WriteLine(
+                "Error: archive donor mode requires either --donor-map <name> or --donor-matches <json>.");
             return 2;
         }
 
@@ -76,7 +130,8 @@ public static partial class Pm4ProvenanceMatchCommand
         {
             if (RejectIfForbiddenEra(donorMapDir, "--donor-map-dir") ||
                 RejectIfForbiddenEra(donorPm4Dir, "--donor-pm4-dir") ||
-                RejectIfForbiddenEra(clientRoot, "--client-root"))
+                RejectIfForbiddenEra(donorRoot, "--donor-root") ||
+                clientRoots.Any(r => RejectIfForbiddenEra(r, "--client-root")))
             {
                 return 2;
             }
@@ -109,10 +164,10 @@ public static partial class Pm4ProvenanceMatchCommand
                 return 2;
             }
 
-            alignmentsByTarget = LoadDonorAlignments(fullMatchesPath);
+            alignmentsByTarget = LoadDonorAlignments(fullMatchesPath, topK, minDonorScore);
         }
 
-        Dictionary<(int X, int Y), LoadedDonorTile> donorTiles;
+        Dictionary<(string MapName, int X, int Y), LoadedDonorTile> donorTiles;
         if (!string.IsNullOrWhiteSpace(donorPm4Dir))
         {
             string fullDonorPm4Dir = Path.GetFullPath(donorPm4Dir);
@@ -124,9 +179,9 @@ public static partial class Pm4ProvenanceMatchCommand
 
             donorTiles = LoadPreMasteredDonorTiles(fullDonorPm4Dir);
         }
-        else
+        else if (!string.IsNullOrWhiteSpace(donorMapDir))
         {
-            string fullDonorMapDir = Path.GetFullPath(donorMapDir!);
+            string fullDonorMapDir = Path.GetFullPath(donorMapDir);
             if (!Directory.Exists(fullDonorMapDir))
             {
                 Console.Error.WriteLine($"Error: donor map directory not found: '{fullDonorMapDir}'.");
@@ -140,6 +195,16 @@ public static partial class Pm4ProvenanceMatchCommand
 
             donorTiles = MasterDonorAdts(fullDonorMapDir, clientRoot, cacheDir, neededCoords);
         }
+        else
+        {
+            donorTiles = LoadDonorTemplatesDirectFromArchive(
+                clientRoots,
+                donorMapName,
+                donorRoot,
+                alignmentsByTarget,
+                includeWmos,
+                includeM2s);
+        }
 
         Pm4ProvenanceMatchOptions matchOptions = new(
             MaxChamferDistanceYards: maxChamfer,
@@ -152,14 +217,26 @@ public static partial class Pm4ProvenanceMatchCommand
             AllowM2ScaleRefinement: true,
             AllowWmoScaleRefinement: allowWmoScale);
 
-        List<Pm4MatchedPlacementEntry> allEntries = [];
-        List<float> refinedRmsValues = [];
-        int matchedTargetTiles = 0;
-        int refinedCount = 0;
-        int exactVertexSum = 0;
+        List<KeyValuePair<(int X, int Y), Pm4ResearchDocument>> orderedTargets = targetDocs
+            .OrderBy(static kv => kv.Key.Y)
+            .ThenBy(static kv => kv.Key.X)
+            .ToList();
 
-        foreach ((var targetCoord, Pm4ResearchDocument targetDoc) in targetDocs.OrderBy(static kv => kv.Key.Y).ThenBy(static kv => kv.Key.X))
+        Console.WriteLine(
+            $"Matching donor templates across {orderedTargets.Count} target PM4 tile(s) " +
+            $"(donors={donorTiles.Count}, jobs={jobs}, refine7dof={enableRefine7Dof})...");
+        Console.Out.Flush();
+
+        List<Pm4ProvenancePlacementMatch>[] slotMatches = new List<Pm4ProvenancePlacementMatch>[orderedTargets.Count];
+        bool allowFallbackByCoord = !string.IsNullOrWhiteSpace(donorMapName) || !string.IsNullOrWhiteSpace(donorMapDir) || !string.IsNullOrWhiteSpace(donorPm4Dir);
+        int doneTargets = 0;
+        int matchedSoFar = 0;
+        int placementsSoFar = 0;
+        object progressLock = new();
+
+        void MatchTargetAt(int index)
         {
+            ((int X, int Y) targetCoord, Pm4ResearchDocument targetDoc) = orderedTargets[index];
             targetFeatures.TryGetValue(targetCoord, out Pm4MprrTileFeatures? targetMprr);
             List<Pm4ProvenancePlacementMatch> tileMatches = [];
 
@@ -167,7 +244,8 @@ public static partial class Pm4ProvenanceMatchCommand
             {
                 foreach (DonorAlignment alignment in alignments)
                 {
-                    if (!donorTiles.TryGetValue((alignment.DonorTileX, alignment.DonorTileY), out LoadedDonorTile? donor))
+                    LoadedDonorTile? donor = FindDonorTile(donorTiles, alignment.DonorMap, alignment.DonorTileX, alignment.DonorTileY, allowFallbackByCoord);
+                    if (donor is null)
                         continue;
 
                     string sourceTag = $"mprr-provenance:{alignment.DonorMap}:{alignment.DonorTileX}_{alignment.DonorTileY}:{alignment.Transform}";
@@ -202,6 +280,39 @@ public static partial class Pm4ProvenanceMatchCommand
             }
 
             List<Pm4ProvenancePlacementMatch> deduped = DeduplicateTileMatches(tileMatches, DedupRadiusYards);
+            slotMatches[index] = deduped;
+
+            int done = Interlocked.Increment(ref doneTargets);
+            int curMatched = deduped.Count > 0 ? Interlocked.Increment(ref matchedSoFar) : Volatile.Read(ref matchedSoFar);
+            int curPlacements = deduped.Count > 0 ? Interlocked.Add(ref placementsSoFar, deduped.Count) : Volatile.Read(ref placementsSoFar);
+            if (done == orderedTargets.Count || done % 20 == 0)
+            {
+                lock (progressLock)
+                {
+                    Console.WriteLine(
+                        $"  [decode-pm4-objects] {done}/{orderedTargets.Count} target tiles (matched={curMatched}, placements={curPlacements})");
+                    Console.Out.Flush();
+                }
+            }
+        }
+
+        if (jobs > 1 && orderedTargets.Count > 1)
+            Parallel.For(0, orderedTargets.Count, new ParallelOptions { MaxDegreeOfParallelism = jobs }, MatchTargetAt);
+        else
+        {
+            for (int i = 0; i < orderedTargets.Count; i++)
+                MatchTargetAt(i);
+        }
+
+        List<Pm4MatchedPlacementEntry> allEntries = [];
+        List<float> refinedRmsValues = [];
+        int matchedTargetTiles = 0;
+        int refinedCount = 0;
+        int exactVertexSum = 0;
+
+        for (int i = 0; i < slotMatches.Length; i++)
+        {
+            List<Pm4ProvenancePlacementMatch> deduped = slotMatches[i];
             if (deduped.Count > 0)
                 matchedTargetTiles++;
 
@@ -294,7 +405,33 @@ public static partial class Pm4ProvenanceMatchCommand
                 $"  Apply per-tile: written={writtenPerTile}, skippedTier1={skippedTier1}");
         }
 
+        if (!string.IsNullOrWhiteSpace(patchAdtDir) && !string.IsNullOrWhiteSpace(patchOutDir))
+        {
+            Console.WriteLine($"Patching LK v18 ADTs from '{Path.GetFullPath(patchAdtDir)}' -> '{Path.GetFullPath(patchOutDir)}'...");
+            Console.Out.Flush();
+            Pm4AdtPatchReport patchReport = Pm4AdtPlacementPatcher.PatchMapDirectory(
+                manifest,
+                patchAdtDir,
+                patchOutDir,
+                targetMap,
+                guideMapDir,
+                DedupRadiusYards,
+                Console.Out,
+                Console.Error);
+            PrintPatchReport(patchReport, Path.GetFullPath(patchOutDir));
+        }
+
         return 0;
+    }
+
+    private static void PrintPatchReport(Pm4AdtPatchReport report, string fullOutDir)
+    {
+        Console.WriteLine(
+            $"Patched LK v18 ADTs: patched={report.PatchedTiles}, copiedUnmodified={report.CopiedUnmodifiedTiles}, " +
+            $"skippedTier1={report.SkippedTier1Tiles}, missingBase={report.MissingBaseAdtTiles}, " +
+            $"addedModf={report.AddedModfCount}, addedMddf={report.AddedMddfCount}, " +
+            $"suppressedConflicts={report.SuppressedTier1ConflictWmos}, renumberedIds={report.RenumberedUniqueIds}, " +
+            $"out={fullOutDir}");
     }
 
     private static bool RejectIfForbiddenEra(string? rawPath, string flagName)
@@ -358,9 +495,9 @@ public static partial class Pm4ProvenanceMatchCommand
         return result;
     }
 
-    private static Dictionary<(int X, int Y), LoadedDonorTile> LoadPreMasteredDonorTiles(string donorPm4Dir)
+    private static Dictionary<(string MapName, int X, int Y), LoadedDonorTile> LoadPreMasteredDonorTiles(string donorPm4Dir)
     {
-        Dictionary<(int X, int Y), LoadedDonorTile> result = new();
+        Dictionary<(string MapName, int X, int Y), LoadedDonorTile> result = new(DonorTileKeyComparer.Instance);
         string mapName = GetDirectoryLeafName(donorPm4Dir);
         string[] files = Directory.GetFiles(donorPm4Dir, "*.pm4", SearchOption.TopDirectoryOnly);
         Array.Sort(files, StringComparer.OrdinalIgnoreCase);
@@ -386,19 +523,19 @@ public static partial class Pm4ProvenanceMatchCommand
             if (templates.Count == 0)
                 continue;
 
-            result[(tileX, tileY)] = new LoadedDonorTile(mapName, tileX, tileY, templates);
+            result[(mapName, tileX, tileY)] = new LoadedDonorTile(mapName, tileX, tileY, templates);
         }
 
         return result;
     }
 
-    private static Dictionary<(int X, int Y), LoadedDonorTile> MasterDonorAdts(
+    private static Dictionary<(string MapName, int X, int Y), LoadedDonorTile> MasterDonorAdts(
         string donorMapDir,
         string? clientRoot,
         string cacheDir,
         HashSet<(int X, int Y)>? neededCoords)
     {
-        Dictionary<(int X, int Y), LoadedDonorTile> result = new();
+        Dictionary<(string MapName, int X, int Y), LoadedDonorTile> result = new(DonorTileKeyComparer.Instance);
         Directory.CreateDirectory(cacheDir);
         string mapName = GetDirectoryLeafName(donorMapDir);
 
@@ -455,10 +592,120 @@ public static partial class Pm4ProvenanceMatchCommand
             if (templates.Count == 0)
                 continue;
 
-            result[(tileX, tileY)] = new LoadedDonorTile(mapName, tileX, tileY, templates);
+            result[(mapName, tileX, tileY)] = new LoadedDonorTile(mapName, tileX, tileY, templates);
         }
 
         return result;
+    }
+
+    private static Dictionary<(string MapName, int X, int Y), LoadedDonorTile> LoadDonorTemplatesDirectFromArchive(
+        IReadOnlyList<string> clientRoots,
+        string? explicitDonorMap,
+        string? donorRoot,
+        Dictionary<(int X, int Y), List<DonorAlignment>> alignmentsByTarget,
+        bool includeWmos,
+        bool includeM2s)
+    {
+        Dictionary<(string MapName, int X, int Y), LoadedDonorTile> combined = new(DonorTileKeyComparer.Instance);
+        string? fullDonorRoot = !string.IsNullOrWhiteSpace(donorRoot) ? Path.GetFullPath(donorRoot) : null;
+
+        List<(string MapName, HashSet<(int X, int Y)>? Coords)> work = [];
+        if (!string.IsNullOrWhiteSpace(explicitDonorMap))
+        {
+            HashSet<(int X, int Y)>? neededCoords = alignmentsByTarget.Count > 0
+                ? alignmentsByTarget.Values.SelectMany(static list => list).Select(static a => (a.DonorTileX, a.DonorTileY)).ToHashSet()
+                : null;
+            work.Add((explicitDonorMap.Trim(), neededCoords));
+        }
+        else
+        {
+            foreach (IGrouping<string, DonorAlignment> mapGroup in alignmentsByTarget.Values
+                .SelectMany(static list => list)
+                .GroupBy(static a => a.DonorMap, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(static g => g.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                work.Add((mapGroup.Key, mapGroup.Select(static a => (a.DonorTileX, a.DonorTileY)).ToHashSet()));
+            }
+        }
+
+        List<ViewerClientSession> sessions = [];
+        try
+        {
+            foreach (string root in clientRoots)
+                sessions.Add(new ViewerClientSession(root));
+
+            foreach ((string mapName, HashSet<(int X, int Y)>? neededCoords) in work)
+            {
+                if (neededCoords is null || neededCoords.Count == 0)
+                    continue;
+
+                Stopwatch sw = Stopwatch.StartNew();
+                string? mapMprrDir = fullDonorRoot is not null ? Path.Combine(fullDonorRoot, mapName) : null;
+                Func<int, int, Pm4MprrTileFeatures?>? mprrProvider = mapMprrDir is not null && Directory.Exists(mapMprrDir)
+                    ? (tx, ty) =>
+                    {
+                        string pm4Path = Path.Combine(mapMprrDir, $"{mapName}_{tx:D2}_{ty:D2}.pm4");
+                        if (!File.Exists(pm4Path))
+                            return null;
+                        Pm4ResearchDocument doc = Pm4ResearchReader.ReadFile(pm4Path);
+                        return ExtractMprrFeatures(doc, mapName, tx, ty);
+                    }
+                    : null;
+
+                Dictionary<(int TileX, int TileY), IReadOnlyList<Pm4ProvenanceTemplate>> mapTemplates = [];
+                foreach (ViewerClientSession session in sessions)
+                {
+                    mapTemplates = Pm4MapMasteringService.ExtractDonorTemplatesFromArchive(
+                        session.Catalog,
+                        mapName,
+                        neededCoords,
+                        includeWmos,
+                        includeM2s,
+                        mprrProvider,
+                        Pm4TitiPlacementMath.WalkableNormalZ);
+                    if (mapTemplates.Count > 0)
+                        break;
+                }
+
+                int templateCount = 0;
+                foreach ((var coord, IReadOnlyList<Pm4ProvenanceTemplate> templates) in mapTemplates)
+                {
+                    combined[(mapName, coord.TileX, coord.TileY)] = new LoadedDonorTile(mapName, coord.TileX, coord.TileY, templates);
+                    templateCount += templates.Count;
+                }
+
+                sw.Stop();
+                Console.WriteLine(
+                    $"[donor-templates] {mapName}: {neededCoords.Count} tile(s) -> {mapTemplates.Count} tile(s) ({templateCount} templates) in {sw.ElapsedMilliseconds}ms");
+                Console.Out.Flush();
+            }
+        }
+        finally
+        {
+            foreach (ViewerClientSession session in sessions)
+                session.Dispose();
+        }
+
+        return combined;
+    }
+
+    private static LoadedDonorTile? FindDonorTile(
+        Dictionary<(string MapName, int X, int Y), LoadedDonorTile> donorTiles,
+        string donorMap,
+        int tileX,
+        int tileY,
+        bool allowFallbackByCoord)
+    {
+        if (donorTiles.TryGetValue((donorMap, tileX, tileY), out LoadedDonorTile? exact))
+            return exact;
+        if (!allowFallbackByCoord)
+            return null;
+        foreach (LoadedDonorTile tile in donorTiles.Values)
+        {
+            if (tile.TileX == tileX && tile.TileY == tileY)
+                return tile;
+        }
+        return null;
     }
 
     private static Pm4MasteredTile WrapResearchDocWithProvenance(
@@ -518,7 +765,10 @@ public static partial class Pm4ProvenanceMatchCommand
             : null;
     }
 
-    private static Dictionary<(int X, int Y), List<DonorAlignment>> LoadDonorAlignments(string path)
+    private static Dictionary<(int X, int Y), List<DonorAlignment>> LoadDonorAlignments(
+        string path,
+        int topK,
+        float minDonorScore)
     {
         Dictionary<(int X, int Y), List<DonorAlignment>> result = new();
         using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
@@ -538,13 +788,16 @@ public static partial class Pm4ProvenanceMatchCommand
                     continue;
                 }
 
+                float score = item.TryGetProperty("score", out JsonElement sEl) ? sEl.GetSingle() : 0f;
+                if (score < minDonorScore)
+                    continue;
+
                 if (!Enum.TryParse(trEl.GetString(), ignoreCase: true, out Pm4D4Transform transform))
                     transform = Pm4D4Transform.Rot0;
 
                 string donorMap = item.TryGetProperty("donor_map", out JsonElement dmEl)
                     ? dmEl.GetString() ?? "donor"
                     : "donor";
-                float score = item.TryGetProperty("score", out JsonElement sEl) ? sEl.GetSingle() : 0f;
 
                 (int tx, int ty) key = (txEl.GetInt32(), tyEl.GetInt32());
                 if (!result.TryGetValue(key, out List<DonorAlignment>? list))
@@ -554,8 +807,12 @@ public static partial class Pm4ProvenanceMatchCommand
             }
         }
 
-        foreach (List<DonorAlignment> list in result.Values)
-            list.Sort(static (a, b) => b.Score.CompareTo(a.Score));
+        foreach (var kv in result.ToList())
+        {
+            kv.Value.Sort(static (a, b) => b.Score.CompareTo(a.Score));
+            if (topK > 0 && kv.Value.Count > topK)
+                kv.Value.RemoveRange(topK, kv.Value.Count - topK);
+        }
 
         return result;
     }
@@ -650,6 +907,16 @@ public static partial class Pm4ProvenanceMatchCommand
         return value;
     }
 
+    private static int ParseNonNegativeInt(string[] args, string name, int defaultValue)
+    {
+        string? raw = GetOption(args, name);
+        if (string.IsNullOrWhiteSpace(raw))
+            return defaultValue;
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) || value < 0)
+            throw new ArgumentException($"Option '{name}' requires a non-negative integer, got '{raw}'.");
+        return value;
+    }
+
     private static float ParseFloat(string[] args, string name, float defaultValue)
     {
         string? raw = GetOption(args, name);
@@ -658,6 +925,20 @@ public static partial class Pm4ProvenanceMatchCommand
         if (!float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) || !float.IsFinite(value))
             throw new ArgumentException($"Option '{name}' requires a finite float, got '{raw}'.");
         return value;
+    }
+
+    private static IReadOnlyList<string> GetOptions(string[] args, string longName, string? shortName = null)
+    {
+        List<string> values = [];
+        for (int i = 0; i < args.Length; i++)
+        {
+            bool match = string.Equals(args[i], longName, StringComparison.OrdinalIgnoreCase) ||
+                         (shortName is not null && string.Equals(args[i], shortName, StringComparison.OrdinalIgnoreCase));
+            if (match && i + 1 < args.Length)
+                values.Add(args[++i]);
+        }
+
+        return values;
     }
 
     private static string? GetOption(string[] args, string longName, string? shortName = null)
@@ -671,6 +952,17 @@ public static partial class Pm4ProvenanceMatchCommand
         }
 
         return null;
+    }
+
+    private sealed class DonorTileKeyComparer : IEqualityComparer<(string MapName, int X, int Y)>
+    {
+        public static DonorTileKeyComparer Instance { get; } = new();
+
+        public bool Equals((string MapName, int X, int Y) a, (string MapName, int X, int Y) b) =>
+            a.X == b.X && a.Y == b.Y && string.Equals(a.MapName, b.MapName, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((string MapName, int X, int Y) key) =>
+            HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(key.MapName), key.X, key.Y);
     }
 
     private sealed record DonorAlignment(

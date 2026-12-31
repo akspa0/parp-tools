@@ -88,7 +88,8 @@ public static partial class Pm4ModelLibraryIndex
         string? loadIndexPath,
         string? saveIndexPath,
         TextWriter? output = null,
-        TextWriter? error = null)
+        TextWriter? error = null,
+        bool includeM2 = false)
     {
         ArgumentNullException.ThrowIfNull(clientRoots);
 
@@ -114,7 +115,7 @@ public static partial class Pm4ModelLibraryIndex
             logErr.WriteLine($"Warning: requested WMO index not found at '{fullLoadPath}'; rebuilding from client roots.");
         }
 
-        Pm4ModelLibraryFile built = BuildFromClients(clientRoots, logOut, logErr);
+        Pm4ModelLibraryFile built = BuildFromClients(clientRoots, logOut, logErr, includeM2);
 
         if (!string.IsNullOrWhiteSpace(saveIndexPath))
         {
@@ -132,7 +133,8 @@ public static partial class Pm4ModelLibraryIndex
     public static Pm4ModelLibraryFile BuildFromClients(
         IReadOnlyList<string> clientRoots,
         TextWriter? output = null,
-        TextWriter? error = null)
+        TextWriter? error = null,
+        bool includeM2 = false)
     {
         ArgumentNullException.ThrowIfNull(clientRoots);
 
@@ -223,6 +225,14 @@ public static partial class Pm4ModelLibraryIndex
 
                 logOut.WriteLine(
                     $"[wmo-index] {clientTag}: indexed {indexed} WMOs (skipped {skipped}) in {sw.Elapsed.TotalSeconds:F1}s.");
+
+                if (includeM2)
+                {
+                    List<WmoGeometrySignature> m2Assets = Pm4M2LibraryMatcher.IndexM2Assets(
+                        session, fullRoot, clientTag, seenModelKeys, logOut, logErr);
+                    foreach (WmoGeometrySignature m2 in m2Assets)
+                        collected.Add(m2);
+                }
             }
         }
 

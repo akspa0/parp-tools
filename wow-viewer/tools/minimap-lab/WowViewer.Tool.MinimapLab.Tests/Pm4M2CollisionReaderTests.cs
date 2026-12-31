@@ -1,6 +1,9 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Text;
+using WowViewer.Core.IO.Files;
 using WowViewer.Core.IO.PM4Terrain;
+using WowViewer.Core.PM4.Mastering;
 
 namespace WowViewer.Tool.MinimapLab.Tests;
 
@@ -187,6 +190,152 @@ public sealed class Pm4M2CollisionReaderTests
         Assert.Equal(ExpectedBoundsMax, parsed.BoundsMax);
         Assert.Equal(ExpectedVerts, parsed.Vertices);
         Assert.Equal(ExpectedIndices, parsed.Indices);
+    }
+
+    [Fact]
+    public void MasterTileFromAdt_SplitTex0WithLargeHeaderlessKncm_SucceedsWithoutNegativeSrcOffset()
+    {
+        string tempRoot = Path.Combine(AppContext.BaseDirectory, "spec329_split_tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            string rootAdt = Path.Combine(tempRoot, "synthetic_1_0.adt");
+            string tex0Adt = Path.Combine(tempRoot, "synthetic_1_0_tex0.adt");
+            string obj0Adt = Path.Combine(tempRoot, "synthetic_1_0_obj0.adt");
+            string outPm4 = Path.Combine(tempRoot, "synthetic_01_00.pm4");
+
+            // Minimal root ADT with MVER + empty KNCM
+            File.WriteAllBytes(rootAdt, BuildChunk("REVM", BitConverter.GetBytes(18u)));
+
+            // Split _tex0.adt with a 256-byte headerless KNCM whose offsets at 0x24/0x28 overflow signed int.
+            byte[] evilKncm = new byte[256];
+            BinaryPrimitives.WriteUInt32LittleEndian(evilKncm.AsSpan(0x24, 4), 0x80000C00u); // ofsMcal -> negative sum
+            BinaryPrimitives.WriteUInt32LittleEndian(evilKncm.AsSpan(0x28, 4), 0x00001000u); // sizeMcal > 0
+            byte[] tex0Bytes = ConcatBytes(
+                BuildChunk("REVM", BitConverter.GetBytes(18u)),
+                BuildChunk("KNCM", evilKncm));
+            File.WriteAllBytes(tex0Adt, tex0Bytes);
+
+            // Split _obj0.adt with both a large evil KNCM and valid top-level empty placement tables.
+            byte[] obj0Bytes = ConcatBytes(
+                BuildChunk("REVM", BitConverter.GetBytes(18u)),
+                BuildChunk("KNCM", evilKncm),
+                BuildChunk("XDMM", []),
+                BuildChunk("DIMM", []),
+                BuildChunk("OMWM", []),
+                BuildChunk("DIWM", []),
+                BuildChunk("FDDM", []),
+                BuildChunk("FDOM", []));
+            File.WriteAllBytes(obj0Adt, obj0Bytes);
+
+            Pm4TileMasteringResult result = Pm4MapMasteringService.MasterTileFromAdt(
+                rootAdt, 1, 0, Pm4MasteringOptions.MprrOnlyDefault, outPm4);
+
+            Assert.True(File.Exists(outPm4));
+            Assert.True(result.MprrNodeCount >= 256);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void BuildTerrainTileInputFromAdt_OriginalDevelopment_1_0_IfPresent_Succeeds()
+    {
+        string? repoRoot = FindRepoRoot();
+        if (repoRoot is null)
+            return;
+
+        string adtPath = Path.Combine(
+            repoRoot, "wow-viewer", "test_data", "original_development", "World", "Maps", "development", "development_1_0.adt");
+        if (!File.Exists(adtPath))
+            return;
+
+        Pm4TerrainTileInput terrain = Pm4MapMasteringService.BuildTerrainTileInputFromAdt(adtPath, 1, 0);
+        Assert.Equal(1, terrain.TileFileX);
+        Assert.Equal(0, terrain.TileFileY);
+    }
+
+    [Fact]
+    public void MasterMapFromArchive_ReadsAdtDirectlyFromArchiveCatalog()
+    {
+        string tempRoot = Path.Combine(AppContext.BaseDirectory, "spec329_archive_tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            byte[] rootAdtBytes = BuildChunk("REVM", BitConverter.GetBytes(18u));
+            InMemoryArchiveCatalog catalog = new(new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                [@"World\Maps\Northrend\Northrend_28_28.adt"] = rootAdtBytes,
+            });
+
+            Pm4MapMasteringReport report = Pm4MapMasteringService.MasterMapFromArchive(
+                catalog,
+                "Northrend",
+                tempRoot,
+                Pm4MasteringOptions.MprrOnlyDefault,
+                tileFilter: [(28, 28)],
+                writeProvenanceJson: true);
+
+            Assert.Equal(1, report.TilesMastered);
+            Assert.Equal(0, report.TilesSkipped);
+            Assert.Empty(report.Warnings);
+            Assert.True(File.Exists(Path.Combine(tempRoot, "Northrend_28_28.pm4")));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    private sealed class InMemoryArchiveCatalog(IReadOnlyDictionary<string, byte[]> files) : IArchiveCatalog
+    {
+        private readonly IReadOnlyDictionary<string, byte[]> _files = files;
+
+        public void LoadArchives(IEnumerable<string> searchPaths) { }
+        public void LoadListfile(string path) { }
+        public void LoadListfileEntries(IEnumerable<string> entries) { }
+        public IReadOnlyList<string> ExtractInternalListfiles() => [];
+        public IReadOnlyList<string> GetAllKnownFiles() => _files.Keys.ToArray();
+        public bool FileExists(string virtualPath) => _files.ContainsKey(virtualPath);
+        public byte[]? ReadFile(string virtualPath) => _files.TryGetValue(virtualPath, out byte[]? data) ? data : null;
+        public void Dispose() { }
+    }
+
+    private static string? FindRepoRoot()
+    {
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (Directory.Exists(Path.Combine(dir.FullName, "wow-viewer")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        return null;
+    }
+
+    private static byte[] BuildChunk(string fourCc, byte[] payload)
+    {
+        byte[] chunk = new byte[8 + payload.Length];
+        Encoding.ASCII.GetBytes(fourCc).CopyTo(chunk, 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(chunk.AsSpan(4, 4), (uint)payload.Length);
+        payload.CopyTo(chunk, 8);
+        return chunk;
+    }
+
+    private static byte[] ConcatBytes(params byte[][] parts)
+    {
+        byte[] result = new byte[parts.Sum(static p => p.Length)];
+        int offset = 0;
+        foreach (byte[] p in parts)
+        {
+            p.CopyTo(result, offset);
+            offset += p.Length;
+        }
+        return result;
     }
 
     private static byte[] BuildSyntheticMd20(uint version, int delta, bool includeCollision, bool injectPre302Traps)

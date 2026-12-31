@@ -145,6 +145,193 @@ public static class Pm4ProvenanceObjectMatcher
         return templates;
     }
 
+    /// <summary>
+    /// Extracts donor WMO and M2 surface templates directly from placed collision inputs without
+    /// running PM4 navmesh mastering or quadtree generation.
+    /// </summary>
+    public static IReadOnlyList<Pm4ProvenanceTemplate> ExtractTemplatesDirect(
+        int tileFileX,
+        int tileFileY,
+        IReadOnlyList<Pm4WmoPlacementInput> wmos,
+        IReadOnlyList<Pm4M2PlacementInput> m2s,
+        Pm4MprrTileFeatures? donorMprrFeatures = null,
+        float walkableNormalZ = Pm4TitiPlacementMath.WalkableNormalZ)
+    {
+        ArgumentNullException.ThrowIfNull(wmos);
+        ArgumentNullException.ThrowIfNull(m2s);
+
+        List<Pm4ProvenanceTemplate> templates = new(wmos.Count + m2s.Count);
+        List<Vector3> uniquePoints = [];
+        List<byte> uniqueClasses = [];
+        HashSet<(int X, int Y, int Z)> seen = [];
+
+        for (int i = 0; i < wmos.Count; i++)
+        {
+            Pm4WmoPlacementInput w = wmos[i];
+            if (string.IsNullOrWhiteSpace(w.ModelPath) || w.Groups.Count == 0)
+                continue;
+
+            uniquePoints.Clear();
+            uniqueClasses.Clear();
+            seen.Clear();
+
+            float safeScale = w.Scale > 0f && float.IsFinite(w.Scale) ? w.Scale : 1f;
+            float[] matrix = Pm4TitiPlacementMath.BuildPlacementMatrix(
+                [w.RotationDegrees.X, w.RotationDegrees.Y, w.RotationDegrees.Z], safeScale);
+            Vector3 storedPos = Pm4TitiPlacementMath.BuildStoredPosition(w.Position);
+
+            Vector3 sampledMin = new(float.PositiveInfinity);
+            Vector3 sampledMax = new(float.NegativeInfinity);
+
+            for (int g = 0; g < w.Groups.Count; g++)
+            {
+                Pm4WmoGroupInput grp = w.Groups[g];
+                int triCount = grp.Indices.Count / 3;
+                if (triCount == 0 || grp.Vertices.Count == 0)
+                    continue;
+
+                byte cls = (byte)(WmoClassBit
+                    | ((grp.Flags & 0x08u) != 0 ? 0x02 : 0)
+                    | ((grp.Flags & 0x8000u) != 0 ? 0x01 : 0));
+
+                for (int t = 0; t < triCount; t++)
+                {
+                    if (t >= grp.FaceFlags.Count)
+                        continue;
+
+                    byte flag = grp.FaceFlags[t];
+                    if ((flag & 0x08) == 0 && ((flag & 0x20) == 0 || (flag & 0x04) != 0))
+                        continue;
+
+                    int i0 = grp.Indices[(t * 3) + 0];
+                    int i1 = grp.Indices[(t * 3) + 1];
+                    int i2 = grp.Indices[(t * 3) + 2];
+                    if ((uint)i0 >= (uint)grp.Vertices.Count || (uint)i1 >= (uint)grp.Vertices.Count || (uint)i2 >= (uint)grp.Vertices.Count)
+                        continue;
+
+                    Vector3 v0 = Pm4TitiPlacementMath.PlaceVertex(matrix, grp.Vertices[i0], storedPos, Pm4PlacementVertexOrder.Wmo);
+                    Vector3 v1 = Pm4TitiPlacementMath.PlaceVertex(matrix, grp.Vertices[i1], storedPos, Pm4PlacementVertexOrder.Wmo);
+                    Vector3 v2 = Pm4TitiPlacementMath.PlaceVertex(matrix, grp.Vertices[i2], storedPos, Pm4PlacementVertexOrder.Wmo);
+
+                    Vector3 cross = Vector3.Cross(v1 - v0, v2 - v0);
+                    float len = cross.Length();
+                    if (len <= 1e-6f || (cross.Z / len) < walkableNormalZ)
+                        continue;
+
+                    AddDirectWorldPoint(Pm4CoordinateService.Pm4LocalToAdtPlacement(v0), cls, uniquePoints, uniqueClasses, seen, ref sampledMin, ref sampledMax);
+                    AddDirectWorldPoint(Pm4CoordinateService.Pm4LocalToAdtPlacement(v1), cls, uniquePoints, uniqueClasses, seen, ref sampledMin, ref sampledMax);
+                    AddDirectWorldPoint(Pm4CoordinateService.Pm4LocalToAdtPlacement(v2), cls, uniquePoints, uniqueClasses, seen, ref sampledMin, ref sampledMax);
+                }
+            }
+
+            if (uniquePoints.Count == 0)
+                continue;
+
+            (Vector3[] points, byte[] classes) = SampleDeterministically(uniquePoints, uniqueClasses, MaxTemplateSurfacePoints);
+            Vector3 boundsMin = sampledMin;
+            Vector3 boundsMax = sampledMax;
+            if (IsFiniteVector(w.BoundsMin) && IsFiniteVector(w.BoundsMax)
+                && w.BoundsMin.X <= w.BoundsMax.X && w.BoundsMin.Y <= w.BoundsMax.Y && w.BoundsMin.Z <= w.BoundsMax.Z
+                && (w.BoundsMax.X > w.BoundsMin.X || w.BoundsMax.Y > w.BoundsMin.Y || w.BoundsMax.Z > w.BoundsMin.Z))
+            {
+                boundsMin = Vector3.Min(boundsMin, w.BoundsMin);
+                boundsMax = Vector3.Max(boundsMax, w.BoundsMax);
+            }
+
+            float[]? coverMask = donorMprrFeatures is not null
+                ? ExtractTemplateCoverMask(donorMprrFeatures, tileFileX, tileFileY, boundsMin, boundsMax)
+                : null;
+
+            templates.Add(new Pm4ProvenanceTemplate(
+                "WMO", w.ModelPath.Replace('\\', '/'), w.UniqueId, tileFileX, tileFileY,
+                w.Position, w.RotationDegrees, safeScale, boundsMin, boundsMax,
+                w.Position.Z, points, classes, coverMask));
+        }
+
+        for (int i = 0; i < m2s.Count; i++)
+        {
+            Pm4M2PlacementInput m = m2s[i];
+            if (string.IsNullOrWhiteSpace(m.ModelPath) || m.CollisionVertices.Count == 0 || m.CollisionIndices.Count < 3)
+                continue;
+
+            float widthX = MathF.Abs(m.HeaderBoundsMax.X - m.HeaderBoundsMin.X);
+            float widthY = MathF.Abs(m.HeaderBoundsMax.Y - m.HeaderBoundsMin.Y);
+            if (widthX < Pm4TitiPlacementMath.M2MinHeaderBoxWidthYards || widthY < Pm4TitiPlacementMath.M2MinHeaderBoxWidthYards)
+                continue;
+
+            uniquePoints.Clear();
+            uniqueClasses.Clear();
+            seen.Clear();
+
+            float scale = Pm4TitiPlacementMath.ScaleOf(m.RawScale1024);
+            float[] matrix = Pm4TitiPlacementMath.BuildPlacementMatrix(
+                [m.RotationDegrees.X, m.RotationDegrees.Y, m.RotationDegrees.Z], scale);
+            Vector3 storedPos = Pm4TitiPlacementMath.BuildStoredPosition(m.Position);
+
+            Vector3 sampledMin = new(float.PositiveInfinity);
+            Vector3 sampledMax = new(float.NegativeInfinity);
+
+            int triCount = m.CollisionIndices.Count / 3;
+            for (int t = 0; t < triCount; t++)
+            {
+                int i0 = m.CollisionIndices[(t * 3) + 0];
+                int i1 = m.CollisionIndices[(t * 3) + 1];
+                int i2 = m.CollisionIndices[(t * 3) + 2];
+                if ((uint)i0 >= (uint)m.CollisionVertices.Count || (uint)i1 >= (uint)m.CollisionVertices.Count || (uint)i2 >= (uint)m.CollisionVertices.Count)
+                    continue;
+
+                Vector3 p0 = Pm4TitiPlacementMath.PlaceVertex(matrix, m.CollisionVertices[i0], storedPos, Pm4PlacementVertexOrder.M2Corner0);
+                Vector3 p1 = Pm4TitiPlacementMath.PlaceVertex(matrix, m.CollisionVertices[i1], storedPos, Pm4PlacementVertexOrder.M2Corner12);
+                Vector3 p2 = Pm4TitiPlacementMath.PlaceVertex(matrix, m.CollisionVertices[i2], storedPos, Pm4PlacementVertexOrder.M2Corner12);
+
+                Vector3 cross = Vector3.Cross(p1 - p0, p2 - p0);
+                float len = cross.Length();
+                if (len <= 1e-6f || (cross.Z / len) < walkableNormalZ)
+                    continue;
+
+                AddDirectWorldPoint(Pm4CoordinateService.Pm4LocalToAdtPlacement(p0), M2ClassValue, uniquePoints, uniqueClasses, seen, ref sampledMin, ref sampledMax);
+                AddDirectWorldPoint(Pm4CoordinateService.Pm4LocalToAdtPlacement(p1), M2ClassValue, uniquePoints, uniqueClasses, seen, ref sampledMin, ref sampledMax);
+                AddDirectWorldPoint(Pm4CoordinateService.Pm4LocalToAdtPlacement(p2), M2ClassValue, uniquePoints, uniqueClasses, seen, ref sampledMin, ref sampledMax);
+            }
+
+            if (uniquePoints.Count == 0)
+                continue;
+
+            (Vector3[] points, byte[] classes) = SampleDeterministically(uniquePoints, uniqueClasses, MaxTemplateSurfacePoints);
+            float[]? coverMask = donorMprrFeatures is not null
+                ? ExtractTemplateCoverMask(donorMprrFeatures, tileFileX, tileFileY, sampledMin, sampledMax)
+                : null;
+
+            templates.Add(new Pm4ProvenanceTemplate(
+                "M2", m.ModelPath.Replace('\\', '/'), m.UniqueId, tileFileX, tileFileY,
+                m.Position, m.RotationDegrees, scale, sampledMin, sampledMax,
+                0f, points, classes, coverMask));
+        }
+
+        return templates;
+    }
+
+    private static void AddDirectWorldPoint(
+        Vector3 worldPt,
+        byte surfaceClass,
+        List<Vector3> uniquePoints,
+        List<byte> uniqueClasses,
+        HashSet<(int X, int Y, int Z)> seen,
+        ref Vector3 min,
+        ref Vector3 max)
+    {
+        if (!IsFiniteVector(worldPt))
+            return;
+
+        min = Vector3.Min(min, worldPt);
+        max = Vector3.Max(max, worldPt);
+        if (seen.Add(QuantizePoint(worldPt)))
+        {
+            uniquePoints.Add(worldPt);
+            uniqueClasses.Add(surfaceClass);
+        }
+    }
+
     /// <summary>Matches donor provenance templates against a parsed target <see cref="Pm4ResearchDocument"/>.</summary>
     public static IReadOnlyList<Pm4ProvenancePlacementMatch> MatchAgainstTargetTile(
         IReadOnlyList<Pm4ProvenanceTemplate> donorTemplates, Pm4ResearchDocument targetPm4,
@@ -402,9 +589,13 @@ public static class Pm4ProvenanceObjectMatcher
 
         if (targetStored.Count < 3) return initial;
         float? lockedZ = isWmo ? ComputeConsensusWmoZ(nonZeroZs, initial.MatchedPosition.Z, options.PlacementZToleranceYards) : null;
+        float minScale = MathF.Min(initScale, MathF.Max(0.45f, initScale * 0.5f));
+        float maxScale = MathF.Max(initScale, MathF.Min(2.5f, initScale * 2.0f));
         Pm4ExactPlacementOptions solverOpts = new(
             MaxIterations: Math.Max(1, options.RefinementMaxIterations),
             InitialInlierRadiusYards: MathF.Max(1.5f, maxChamfer),
+            MinScale: minScale,
+            MaxScale: maxScale,
             MaxShiftYards: MathF.Max(0.5f, options.MaxRefinementShiftYards),
             AllowWmoScaleFit: isWmo ? options.AllowWmoScaleRefinement : options.AllowM2ScaleRefinement);
 
@@ -416,7 +607,7 @@ public static class Pm4ProvenanceObjectMatcher
             lockedWmoPlacementZ: isWmo ? lockedZ : null,
             options: solverOpts);
 
-        if (!fit.ImprovedOverInitial) return initial;
+        if (!fit.ImprovedOverInitial || fit.InlierCount < 3) return initial;
 
         Pm4PlacementVertexOrder order = isWmo ? Pm4PlacementVertexOrder.Wmo : Pm4PlacementVertexOrder.M2Corner12;
         float[] mat = Pm4TitiPlacementMath.BuildPlacementMatrix([fit.RotationDegrees.X, fit.RotationDegrees.Y, fit.RotationDegrees.Z], fit.Scale);

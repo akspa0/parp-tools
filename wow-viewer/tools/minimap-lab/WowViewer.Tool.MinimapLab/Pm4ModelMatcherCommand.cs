@@ -24,7 +24,8 @@ public sealed record Pm4ModelMatchOptions(
     float MinScore = 0.58f,
     int TopK = 5,
     bool IncludeAuthoredTiles = false,
-    bool VerifyAgainstObj0 = false);
+    bool VerifyAgainstObj0 = false,
+    bool IncludeM2 = false);
 
 /// <summary>
 /// Single matched WMO/M2 placement entry using the exact JSON field schema consumed by
@@ -190,10 +191,26 @@ public static class Pm4ModelMatcherCommand
             options.LoadWmoIndexPath,
             options.SaveWmoIndexPath,
             logOut,
-            logErr);
+            logErr,
+            includeM2: options.IncludeM2);
 
-        PreparedSignature[] preparedLibrary = PrepareLibrary(library.Assets);
+        WmoGeometrySignature[] wmoLibrary = library.Assets
+            .Where(static a => !string.Equals(a.AssetKind, "M2", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        WmoGeometrySignature[] m2Library = options.IncludeM2
+            ? library.Assets
+                .Where(static a => string.Equals(a.AssetKind, "M2", StringComparison.OrdinalIgnoreCase))
+                .ToArray()
+            : [];
+
+        PreparedSignature[] preparedLibrary = PrepareLibrary(wmoLibrary);
         logOut.WriteLine($"[pm4-match] Prepared {preparedLibrary.Length} library WMO signatures for '{mapName}'.");
+        if (options.IncludeM2)
+        {
+            logOut.WriteLine($"[pm4-match] Prepared {m2Library.Length} library M2 signatures for '{mapName}'.");
+            if (m2Library.Length == 0)
+                logErr.WriteLine("Warning: --include-m2 was set, but the loaded library contains 0 M2 assets. Rebuild the index without --load-wmo-index to include M2 collision geometry.");
+        }
 
         List<Pm4TileWorkItem> tiles = DiscoverPm4Tiles(fullGuideDir, mapName);
         int tilesSkippedAuthored = 0;
@@ -244,7 +261,7 @@ public static class Pm4ModelMatcherCommand
                 IReadOnlyList<Pm4HullCandidate> hulls;
                 try
                 {
-                    hulls = ExtractPm4HullsFromFile(tile.Pm4Path, tile.TileX, tile.TileY);
+                    hulls = ExtractPm4HullsFromFile(tile.Pm4Path, tile.TileX, tile.TileY, includeM2Hulls: options.IncludeM2);
                 }
                 catch (Exception ex)
                 {
@@ -288,8 +305,15 @@ public static class Pm4ModelMatcherCommand
                     }
                 }
 
-                IReadOnlyList<Pm4HullMatchResult> results = hulls.Count > 0 && preparedLibrary.Length > 0
-                    ? MatchPrepared(hulls, preparedLibrary, options.MinScore, options.TopK)
+                IReadOnlyList<Pm4HullCandidate> wmoHulls = options.IncludeM2
+                    ? hulls.Where(static h => h.SurfaceClass != MsurClassM2).ToArray()
+                    : hulls;
+                IReadOnlyList<Pm4HullCandidate> m2Hulls = options.IncludeM2
+                    ? hulls.Where(static h => h.SurfaceClass == MsurClassM2).ToArray()
+                    : [];
+
+                IReadOnlyList<Pm4HullMatchResult> results = wmoHulls.Count > 0 && preparedLibrary.Length > 0
+                    ? MatchPrepared(wmoHulls, preparedLibrary, options.MinScore, options.TopK)
                     : [];
 
                 bool emitThisTile = options.IncludeAuthoredTiles || tile.Obj0Path is null;
@@ -304,6 +328,15 @@ public static class Pm4ModelMatcherCommand
                     matchedOnTile++;
                     if (emitThisTile)
                         emittedEntries.Add(ToManifestRecord(result.Hull, result.Best));
+                }
+
+                if (options.IncludeM2 && emitThisTile && m2Hulls.Count > 0 && m2Library.Length > 0)
+                {
+                    List<Pm4MatchManifestRecord> m2Matches = Pm4M2LibraryMatcher.MatchM2Hulls(
+                        m2Hulls, m2Library, options.MinScore, options.TopK);
+                    matchedOnTile += m2Matches.Count;
+                    for (int m = 0; m < m2Matches.Count; m++)
+                        emittedEntries.Add(m2Matches[m]);
                 }
 
                 if (emitThisTile)
@@ -352,7 +385,7 @@ public static class Pm4ModelMatcherCommand
             string fullOutPath = Path.GetFullPath(options.OutputManifestPath.Trim());
             SaveManifest(fullOutPath, manifest);
             logOut.WriteLine(
-                $"[pm4-match] Wrote {manifest.TotalEntries} matched WMO placements to '{fullOutPath}'.");
+                $"[pm4-match] Wrote {manifest.TotalEntries} matched object placements to '{fullOutPath}'.");
         }
 
         Pm4Obj0VerificationSummary? verification = null;

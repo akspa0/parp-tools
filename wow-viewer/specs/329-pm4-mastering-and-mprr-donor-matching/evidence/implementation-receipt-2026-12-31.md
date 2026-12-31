@@ -196,3 +196,23 @@ dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.Tests/WowViewer.C
   - `WowViewer.Tool.MinimapLab.Tests`: `Failed: 0, Passed: 229, Skipped: 0, Total: 229` (23 s).
   - `WowViewer.Core.PM4.Tests` (`Pm4ExactPlacementSolverTests|Pm4ProvenanceObjectMatcherTests|Pm4MasteringRoundTripTests|Pm4MprrDonorMatcherTests`): `Failed: 0, Passed: 54, Skipped: 0, Total: 54` (372 ms).
 - **Follow-up fix (2026-12-31):** Expanded `ReadM2Collision` to `Δ ∈ {0x00, 0x0C, 0x14, 0x04, 0x08}`, recognized Blizzard's `(+FLT_MAX, -FLT_MAX)` empty `CAaBox` initializer (sanitizing to `Vector3.Zero`), scored radii softly, allowed degenerate `(0, 0, 0)` collision normals, and added `version=0x..., len=0x...` to any remaining parse warning. Added 3 tests in `Pm4M2CollisionReaderTests.cs` (`WowViewer.slnx` Debug: 0 errors / 602 pre-existing warnings; `WowViewer.Tool.MinimapLab.Tests`: **232/232 passed**, 22 s).
+- **Split `_tex0.adt`/`_obj0.adt` fix (2026-12-31):** Real `master-pm4` run mastered 465/466 tiles with **0 M2 warnings** (down from 633); tile `(1, 0)` (`development_1_0.adt`) hit `srcOffset = -2147480057` inside frozen `LkAdtReader.ReadMcnkChunk` when reading headerless `KNCM` chunks ≥ 128 B from `_tex0.adt`. Fixed in `Pm4MapMasteringService.cs` by passing `tex0Bytes: null` and stripping `MCNK`/`KNCM` chunks from `_obj0.adt` via `StripHeaderlessObj0Mcnks`. Verified: `WowViewer.slnx` Debug `0 Error(s)`, `WowViewer.Tool.MinimapLab.Tests` **234/234 passed** (23 s, incl. authentic `development_1_0.adt` test).
+
+---
+
+## Follow-up — Mastering Performance, Direct Patching, Deterministic `restore-development` & M2 Library Matching (2026-12-31)
+
+### Files Created / Edited
+- **Mastering & MPRR matcher speedups:** `Pm4MprrQuadtreeBuilder.cs`, `Pm4MapMasteringService.cs`, `Pm4MasterCommand.cs`, `MprrDonorMatchCommand.cs`, `Pm4MprrDonorMatcher.cs`, `Pm4MasteringRoundTripTests.cs` (64×64 CSR spatial grid fixing large raid WMO freeze, tile-footprint culling, `--resume`, `--jobs`, `OccupiedTiles` routing, live progress, fast aligned MPRR scoring).
+- **Direct archive provenance matching & ADT patching:** `Pm4ProvenanceObjectMatcher.cs`, `Pm4ProvenanceMatchCommand.cs`, `Pm4AdtPlacementPatcher.cs`, `Pm4ProvenanceObjectMatcherTests.cs`, `Pm4MasteringAndMatchingCliTests.cs` (direct archive donor template extraction without donor PM4 re-mastering, clamped M2 scale bounds, direct LK v18 ADT patching with Tier 1 & split-companion protection).
+- **5-tier Amendment A4 deterministic `restore-development` CLI:** `MuseumPm4MapMerger.cs`, `DevelopmentDeterministicRestoreCommand.cs`, `DevelopmentDeterministicRestoreTests.cs` (Tier 1 authentic split→LK v18, Tier 2 joint minimap+MPRR `Rot0` donors, Tier 3 WDL+MPRL+MCCV + repeatable `--pm4-placements`, Tier 4 ghost portals, Tier 5 WDL+MCCV; rejects 3.3.5 by default).
+- **Whole-client M2 library matching (`match-pm4-objects --include-m2`):** `Pm4M2LibraryMatcher.cs`, `Pm4ModelLibraryIndex.cs`, `Pm4ModelMatcherCommand.cs`, `Program.cs` (indexes unique `.m2` collision meshes via `Pm4AssetGeometryReaders.ReadM2Collision` and matches PM4 class `0x03` hulls via 3-stage scale-invariant prefilter, scaled Chamfer yaw sweep, and 7-DOF Kabsch/Umeyama + trimmed ICP with integer `1/1024` scale snapping).
+
+### Verification Receipt (exit 0 on targeted builds & tests)
+- `dotnet build I:/parp/parp-tools/wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/WowViewer.Tool.MinimapLab.Tests.csproj -c Debug` — Exit 0 (`0 Error(s)`, 2 `NU1902` warnings).
+- `dotnet build I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.PM4.Tests/WowViewer.Core.PM4.Tests.csproj -c Debug` — Exit 0 (`0 Error(s)`, 2 `NU1902` warnings).
+- `dotnet test ...WowViewer.Core.PM4.Tests.csproj --no-build --filter "FullyQualifiedName~Pm4Mastering|FullyQualifiedName~Pm4Provenance|FullyQualifiedName~Pm4ExactPlacement|FullyQualifiedName~Pm4MprrDonor"` — Exit 0 (**56/56 passed**, 1 s).
+- `dotnet test ...WowViewer.Tool.MinimapLab.Tests.csproj --no-build --filter "FullyQualifiedName~DevelopmentDeterministicRestore|FullyQualifiedName~Pm4"` — Exit 0 (**39/39 passed**, 1 s).
+- Full `WowViewer.slnx` Debug build hit `MSB3027`/`MSB3021` file lock on `WoWViewer.csproj` output only because `ParpToolsWoWViewer.exe` (PID 30464) was open during the build; all core/PM4/IO/MinimapLab/test projects built with 0 errors.
+
+> **Proof boundary (`AGENTS.md` §9.2):** Real-corpus `match-pm4-objects --include-m2`, `restore-development`, and live `WoWViewer` visual inspection remain operator-owned.

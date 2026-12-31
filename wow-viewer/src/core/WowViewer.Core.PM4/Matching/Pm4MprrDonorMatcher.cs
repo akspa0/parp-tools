@@ -293,12 +293,17 @@ public static class Pm4MprrDonorMatcher
         RunIndexed(targets.Length, donors.Length, i =>
         {
             Pm4MprrTileFeatures target = targets[i];
+            Pm4MprrTileFeatures[] alignedTargets = new Pm4MprrTileFeatures[transforms.Length];
+            for (int t = 0; t < transforms.Length; t++)
+                alignedTargets[t] = PreTransformTarget(target, transforms[t]);
+
             List<Pm4MprrDonorMatch> matches = [];
             foreach (Pm4MprrTileFeatures donor in donors)
             {
-                foreach (Pm4D4Transform transform in transforms)
+                for (int t = 0; t < transforms.Length; t++)
                 {
-                    var (score, sIoU, lIoU, cIoU, wIoU) = ComputeWeightedScore(target, donor, transform, options);
+                    Pm4D4Transform transform = transforms[t];
+                    var (score, sIoU, lIoU, cIoU, wIoU) = ComputeWeightedScoreAligned(alignedTargets[t], donor, options);
                     if (score >= options.MinScore)
                         matches.Add(new Pm4MprrDonorMatch(target.TileX, target.TileY, donor.MapName, donor.TileX, donor.TileY,
                             transform, score, sIoU, lIoU, cIoU, wIoU, transform.IsReflection(), 0));
@@ -386,12 +391,17 @@ public static class Pm4MprrDonorMatcher
         RunIndexed(targetBlocks.Count, donorBlocks.Count, i =>
         {
             Pm4MprrTileFeatures targetBlock = targetBlocks[i];
+            Pm4MprrTileFeatures[] alignedTargets = new Pm4MprrTileFeatures[transforms.Length];
+            for (int t = 0; t < transforms.Length; t++)
+                alignedTargets[t] = PreTransformTarget(targetBlock, transforms[t]);
+
             List<Pm4MprrMacroRegionMatch> matches = [];
             foreach (Pm4MprrTileFeatures donorBlock in donorBlocks)
             {
-                foreach (Pm4D4Transform transform in transforms)
+                for (int t = 0; t < transforms.Length; t++)
                 {
-                    var (score, sIoU, lIoU, cIoU, wIoU) = ComputeWeightedScore(targetBlock, donorBlock, transform, options);
+                    Pm4D4Transform transform = transforms[t];
+                    var (score, sIoU, lIoU, cIoU, wIoU) = ComputeWeightedScoreAligned(alignedTargets[t], donorBlock, options);
                     if (score >= options.MinScore)
                         matches.Add(new Pm4MprrMacroRegionMatch(targetBlock.TileX, targetBlock.TileY, effectiveBlock, effectiveBlock,
                             donorBlock.MapName, donorBlock.TileX, donorBlock.TileY, transform, score, sIoU, lIoU, cIoU, wIoU,
@@ -484,6 +494,79 @@ public static class Pm4MprrDonorMatcher
         }
 
         return new Pm4MprrTileFeatures(tile.MapName, tile.TileX, tile.TileY, targetSize, steep, liquid, cover, walkable, tile.ActiveFraction);
+    }
+
+    private static Pm4MprrTileFeatures PreTransformTarget(Pm4MprrTileFeatures target, Pm4D4Transform transform)
+    {
+        if (transform == Pm4D4Transform.Rot0)
+            return target;
+
+        int size = target.Size;
+        int len = size * size;
+        float[] steep = new float[len];
+        float[] liquid = new float[len];
+        float[] cover = new float[len];
+        float[] walkable = new float[len];
+
+        float[] tSteep = target.Steep, tLiquid = target.Liquid, tCover = target.ObjectCover, tWalk = target.Walkable;
+        for (int dy = 0; dy < size; dy++)
+        {
+            int dstRow = dy * size;
+            for (int dx = 0; dx < size; dx++)
+            {
+                (int tx, int ty) = transform.TransformCoords(dx, dy, size);
+                int ti = (ty * size) + tx;
+                int di = dstRow + dx;
+                steep[di] = tSteep[ti];
+                liquid[di] = tLiquid[ti];
+                cover[di] = tCover[ti];
+                walkable[di] = tWalk[ti];
+            }
+        }
+
+        return new Pm4MprrTileFeatures(target.MapName, target.TileX, target.TileY, size, steep, liquid, cover, walkable, target.ActiveFraction);
+    }
+
+    private static (float Score, float SteepIoU, float LiquidIoU, float CoverIoU, float WalkableIoU)
+        ComputeWeightedScoreAligned(
+            Pm4MprrTileFeatures alignedTarget,
+            Pm4MprrTileFeatures donor,
+            Pm4MprrMatchOptions options)
+    {
+        int len = alignedTarget.Steep.Length;
+        if (len == 0)
+            return (0f, 0f, 0f, 0f, 0f);
+
+        double sMin = 0, sMax = 0, lMin = 0, lMax = 0, cMin = 0, cMax = 0, wMin = 0, wMax = 0;
+        float[] tSteep = alignedTarget.Steep, dSteep = donor.Steep, tLiquid = alignedTarget.Liquid, dLiquid = donor.Liquid;
+        float[] tCover = alignedTarget.ObjectCover, dCover = donor.ObjectCover, tWalk = alignedTarget.Walkable, dWalk = donor.Walkable;
+
+        for (int i = 0; i < len; i++)
+        {
+            float ts = tSteep[i], ds = dSteep[i];
+            sMin += ts < ds ? ts : ds;
+            sMax += ts > ds ? ts : ds;
+
+            float tl = tLiquid[i], dl = dLiquid[i];
+            lMin += tl < dl ? tl : dl;
+            lMax += tl > dl ? tl : dl;
+
+            float tc = tCover[i], dc = dCover[i];
+            cMin += tc < dc ? tc : dc;
+            cMax += tc > dc ? tc : dc;
+
+            float tw = tWalk[i], dw = dWalk[i];
+            wMin += tw < dw ? tw : dw;
+            wMax += tw > dw ? tw : dw;
+        }
+
+        float weightSum = 0f, weightedSum = 0f;
+        float steepIoU = AccumulateChannel(sMin, sMax, options.SteepWeight, ref weightSum, ref weightedSum);
+        float liquidIoU = AccumulateChannel(lMin, lMax, options.LiquidWeight, ref weightSum, ref weightedSum);
+        float coverIoU = AccumulateChannel(cMin, cMax, options.CoverWeight, ref weightSum, ref weightedSum);
+        float walkableIoU = AccumulateChannel(wMin, wMax, options.WalkableWeight, ref weightSum, ref weightedSum);
+        float score = weightSum > 1e-6f ? weightedSum / weightSum : 0f;
+        return (score, steepIoU, liquidIoU, coverIoU, walkableIoU);
     }
 
     private static float AccumulateChannel(double minSum, double maxSum, float weight, ref float weightSum, ref float weightedSum)

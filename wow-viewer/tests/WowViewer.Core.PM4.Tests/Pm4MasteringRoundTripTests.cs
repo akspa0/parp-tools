@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Numerics;
 using WowViewer.Core.PM4.Mastering;
 using WowViewer.Core.PM4.Models;
@@ -460,6 +461,111 @@ public sealed class Pm4MasteringRoundTripTests
         {
             Assert.Equal(i, full.Provenance[i].MsurIndex);
             Assert.Equal(full.Msur[i].GroupKey, full.Provenance[i].SurfaceClass);
+        }
+    }
+
+    [Fact]
+    public void MprrQuadtree_LargeRaidWmo_IsFastAndExact()
+    {
+        Pm4TerrainTileInput terrain = CreateUniformTerrain(tileFileX: 0, tileFileY: 0, height: 10f);
+        float tileWidth = Pm4TitiPlacementMath.TileWidthFloat32;
+
+        // 1. Performance regression: 25,000 in-tile triangles + 500 out-of-tile triangles.
+        List<Pm4MprrCoverTriangle> raidTris = new(25_500);
+        const int gridDim = 112; // 112 * 112 * 2 = 25,088 triangles covering the tile
+        float step = tileWidth / gridDim;
+        for (int gy = 0; gy < gridDim; gy++)
+        {
+            for (int gx = 0; gx < gridDim; gx++)
+            {
+                // Leave a courtyard opening so the quadtree has both walkable and covered leaves.
+                if (gx is >= 20 and < 30 && gy is >= 20 and < 30)
+                    continue;
+                float s0 = gy * step;
+                float s1 = gx * step;
+                float z = ((gx + gy) & 1) == 0 ? 11f : 40f; // Mix near-ground and overhead roof
+                bool up = ((gx ^ gy) & 3) != 0;
+                Vector3 v0 = new(s0, s1, z);
+                Vector3 v1 = new(s0 + step, s1, z);
+                Vector3 v2 = new(s0 + step, s1 + step, z);
+                Vector3 v3 = new(s0, s1 + step, z);
+                raidTris.Add(new Pm4MprrCoverTriangle(v0, v1, v2, v0, v1, v2, IsWmo: true, FacesUpInModel: up, FacesUpInWorld: up, GroupIndex: 0));
+                raidTris.Add(new Pm4MprrCoverTriangle(v0, v2, v3, v0, v2, v3, IsWmo: true, FacesUpInModel: up, FacesUpInWorld: up, GroupIndex: 0));
+            }
+        }
+        for (int i = 0; i < 500; i++)
+        {
+            Vector3 far0 = new(tileWidth + 50f + i, 50f, 12f);
+            Vector3 far1 = new(tileWidth + 52f + i, 50f, 12f);
+            Vector3 far2 = new(tileWidth + 50f + i, 52f, 12f);
+            raidTris.Add(new Pm4MprrCoverTriangle(far0, far1, far2, far0, far1, far2, IsWmo: true, FacesUpInModel: true, FacesUpInWorld: true, GroupIndex: 0));
+        }
+
+        Pm4MprrCoverObject raidWmo = new(
+            IsWmo: true,
+            BoxMinStored: new Vector3(0f, 0f, 11f),
+            BoxMaxStored: new Vector3(tileWidth + 600f, tileWidth, 40f),
+            Triangles: raidTris);
+
+        Stopwatch sw = Stopwatch.StartNew();
+        Pm4MprrBuildResult raidResult = Pm4MprrQuadtreeBuilder.Build(terrain, [raidWmo]);
+        sw.Stop();
+
+        Assert.True(sw.ElapsedMilliseconds < 3000,
+            $"Expected 25k-tri raid WMO MPRR build < 3000ms, got {sw.ElapsedMilliseconds}ms.");
+        Assert.Contains(raidResult.Nodes, n => n.IsLeaf && n.Type == Pm4MprrQuadtreeBuilder.TypeCovered);
+        Assert.Contains(raidResult.Nodes, n => n.IsLeaf && n.Type == Pm4MprrQuadtreeBuilder.TypeWalkable);
+
+        // 2. Equivalence: grid-accelerated path (> 32 tris) must match linear path (<= 32 tris)
+        // bit-for-bit across all cells in the test region for both WMO and M2 (incl. tie-breaking).
+        foreach (bool isWmo in new[] { true, false })
+        {
+            List<Pm4MprrCoverTriangle> baseTris = [];
+            for (int i = 0; i < 16; i++)
+            {
+                float s0 = 20f + (i * 11f);
+                float s1 = 18f + (i * 12f);
+                float zNear = 10.5f;
+                float zHigh = 25f;
+                // Overlapping pair at exact same Z with opposite normals to exercise tie-breaking order.
+                Vector3 a0 = new(s0, s1, zNear);
+                Vector3 a1 = new(s0 + 18f, s1 + 1f, zNear + 0.4f);
+                Vector3 a2 = new(s0 + 2f, s1 + 17f, zNear + 0.8f);
+                baseTris.Add(new Pm4MprrCoverTriangle(a0, a1, a2, a0, a1, a2, isWmo, FacesUpInModel: false, FacesUpInWorld: false, GroupIndex: 0));
+
+                Vector3 b0 = new(s0, s1, zHigh);
+                Vector3 b1 = new(s0 + 20f, s1, zHigh);
+                Vector3 b2 = new(s0, s1 + 20f, zHigh);
+                baseTris.Add(new Pm4MprrCoverTriangle(b0, b1, b2, b0, b1, b2, isWmo, FacesUpInModel: (i & 1) == 0, FacesUpInWorld: (i & 1) == 0, GroupIndex: 0));
+            }
+
+            List<Pm4MprrCoverTriangle> gridTris = [.. baseTris];
+            for (int d = 0; d < 40; d++)
+            {
+                // Place padding triangles strictly in far corner chunk (15, 15) so they force CSR grid
+                // construction (> 32 tris) without affecting chunks (0..12, 0..12).
+                float s0 = tileWidth - 20f + (d * 0.2f);
+                float s1 = tileWidth - 20f + (d * 0.2f);
+                Vector3 d0 = new(s0, s1, 15f);
+                Vector3 d1 = new(s0 + 0.5f, s1, 15f);
+                Vector3 d2 = new(s0, s1 + 0.5f, 15f);
+                gridTris.Add(new Pm4MprrCoverTriangle(d0, d1, d2, d0, d1, d2, isWmo, FacesUpInModel: true, FacesUpInWorld: true, GroupIndex: 0));
+            }
+
+            Pm4MprrCoverObject linearObj = new(isWmo, new Vector3(0f, 0f, 10f), new Vector3(260f, 260f, 30f), baseTris);
+            Pm4MprrCoverObject gridObj = new(isWmo, new Vector3(0f, 0f, 10f), new Vector3(tileWidth, tileWidth, 30f), gridTris);
+
+            Pm4MprrBuildResult linearRes = Pm4MprrQuadtreeBuilder.Build(terrain, [linearObj]);
+            Pm4MprrBuildResult gridRes = Pm4MprrQuadtreeBuilder.Build(terrain, [gridObj]);
+
+            for (int y = 0; y < 384; y++)
+            {
+                int row = y * Pm4MprrQuadtreeBuilder.GridSize;
+                for (int x = 0; x < 384; x++)
+                {
+                    Assert.Equal(linearRes.CellTypes[row + x], gridRes.CellTypes[row + x]);
+                }
+            }
         }
     }
 

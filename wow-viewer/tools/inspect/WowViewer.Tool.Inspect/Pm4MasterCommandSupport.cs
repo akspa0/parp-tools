@@ -68,9 +68,9 @@ internal static partial class Pm4MasterCommandSupport
                     tileFilter: parsed.Tiles,
                     writeProvenanceJson: parsed.WriteProvenance);
             }
-            else
+            else if (parsed.RootAdt is not null)
             {
-                string fullRootAdt = Path.GetFullPath(parsed.RootAdt!);
+                string fullRootAdt = Path.GetFullPath(parsed.RootAdt);
                 if (!TryParseAdtTileCoords(fullRootAdt, out int tileX, out int tileY))
                 {
                     Console.Error.WriteLine($"pm4 master: could not parse tile coordinates from ADT filename '{Path.GetFileName(fullRootAdt)}'.");
@@ -114,6 +114,16 @@ internal static partial class Pm4MasterCommandSupport
                         Tiles: [tile],
                         Warnings: []);
                 }
+            }
+            else
+            {
+                report = Pm4MapMasteringService.MasterMapFromArchive(
+                    archiveCatalog: catalog!,
+                    mapName: parsed.MapName,
+                    outputDirectory: outDir,
+                    options: options,
+                    tileFilter: parsed.Tiles,
+                    writeProvenanceJson: parsed.WriteProvenance);
             }
 
             string reportPath = Path.Combine(outDir, ReportFileName);
@@ -247,9 +257,9 @@ internal static partial class Pm4MasterCommandSupport
             return false;
         }
 
-        if (mapDir is null && rootAdt is null)
+        if (mapDir is null && rootAdt is null && (clientRoot is null || string.IsNullOrWhiteSpace(mapName)))
         {
-            error = "one of --map-dir or --root-adt is required.";
+            error = "one of --map-dir, --root-adt, or (--client-root and --map) is required.";
             return false;
         }
 
@@ -285,7 +295,9 @@ internal static partial class Pm4MasterCommandSupport
         {
             mapName = mapDir is not null
                 ? Path.GetFileName(Path.GetFullPath(mapDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
-                : ExtractMapNameFromAdt(rootAdt!);
+                : rootAdt is not null
+                    ? ExtractMapNameFromAdt(rootAdt)
+                    : null;
         }
 
         if (string.IsNullOrWhiteSpace(mapName))

@@ -66,9 +66,9 @@ internal static partial class Pm4MasterCommand
                     tileFilter: opts.TileFilter,
                     writeProvenanceJson: opts.WriteProvenance);
             }
-            else
+            else if (opts.RootAdt is not null)
             {
-                string rootAdtPath = Path.GetFullPath(opts.RootAdt!);
+                string rootAdtPath = Path.GetFullPath(opts.RootAdt);
                 if (!TryParseAdtTileCoordinates(rootAdtPath, out int tileX, out int tileY, out string inferredMapName))
                 {
                     Console.Error.WriteLine($"Error: could not parse tile coordinates from ADT filename '{Path.GetFileName(rootAdtPath)}'.");
@@ -99,6 +99,16 @@ internal static partial class Pm4MasterCommand
                     Pd4Written: tileResult.WrittenPd4Paths.Count,
                     Tiles: [tileResult],
                     Warnings: []);
+            }
+            else
+            {
+                report = Pm4MapMasteringService.MasterMapFromArchive(
+                    archiveCatalog: catalog!,
+                    mapName: opts.MapName!,
+                    outputDirectory: outDir,
+                    options: masteringOptions,
+                    tileFilter: opts.TileFilter,
+                    writeProvenanceJson: opts.WriteProvenance);
             }
 
             string reportPath = Path.Combine(outDir, ReportFileName);
@@ -143,8 +153,8 @@ internal static partial class Pm4MasterCommand
         CliReport cliReport = new(
             MapName: report.MapName,
             OutputDirectory: report.OutputDirectory,
-            SourceMode: opts.MapDir is not null ? "map-dir" : "root-adt",
-            SourcePath: Path.GetFullPath(opts.MapDir ?? opts.RootAdt!),
+            SourceMode: opts.MapDir is not null ? "map-dir" : opts.RootAdt is not null ? "root-adt" : "archive",
+            SourcePath: opts.MapDir is not null ? Path.GetFullPath(opts.MapDir) : opts.RootAdt is not null ? Path.GetFullPath(opts.RootAdt) : $"archive:{opts.MapName}",
             ClientRoot: opts.ClientRoot is not null ? Path.GetFullPath(opts.ClientRoot) : null,
             MprrOnly: report.MprrOnly,
             GeneratePd4: opts.GeneratePd4,
@@ -255,9 +265,9 @@ internal static partial class Pm4MasterCommand
             return false;
         }
 
-        if (mapDir is null && rootAdt is null)
+        if (mapDir is null && rootAdt is null && (clientRoot is null || string.IsNullOrWhiteSpace(mapName)))
         {
-            error = "one of --map-dir <dir> or --root-adt <file> is required.";
+            error = "one of --map-dir <dir>, --root-adt <file>, or (--client-root <dir> and --map <name>) is required.";
             return false;
         }
 
@@ -281,7 +291,7 @@ internal static partial class Pm4MasterCommand
                 return false;
             }
         }
-        else if (!File.Exists(rootAdt))
+        else if (rootAdt is not null && !File.Exists(rootAdt))
         {
             error = $"root ADT file not found: '{rootAdt}'.";
             return false;

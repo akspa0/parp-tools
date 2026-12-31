@@ -71,6 +71,8 @@ public static class Pm4MprrQuadtreeBuilder
     private const byte McnkFlagImpassable = 0x02;
     private const float ClipTolerance = 0.01f;
     private const float M2MinHeightAboveBottom = 0.1f;
+    private const int SpatialGridBins = 64;
+    private const int SpatialGridMinTriangles = 32;
 
     /// <summary>
     /// Builds the 512x512 <c>MPRR</c> quadtree for <paramref name="terrain"/> and optional placed cover objects.
@@ -229,19 +231,43 @@ public static class Pm4MprrQuadtreeBuilder
             }
         }
 
-        // Convert cover objects into MPRR square frame (x = s1, y = s0, z = height) for fast queries.
-        List<CoverObjFrame> preparedCover = PrepareCoverObjects(coverObjects);
+        // Convert cover objects into MPRR square frame (x = s1, y = s0, z = height) with tile-footprint
+        // culling and per-object 64x64 CSR 2D spatial grids for fast, bit-identical queries.
+        float tileWidth = Pm4TitiPlacementMath.TileWidthFloat32;
+        float tilePad = MathF.Max(ClipTolerance, Pm4TitiPlacementMath.WmoRaySlack) + 1e-4f;
+        List<CoverObjFrame> preparedCover = PrepareCoverObjects(
+            coverObjects, tileOriginX, tileOriginY, tileWidth, tilePad, out int maxTriCount);
+        int[] visitStamp = maxTriCount > 0 ? new int[maxTriCount] : [];
+        int stampToken = 0;
+        List<CoverObjFrame> chunkCover = preparedCover.Count > 0 ? new(preparedCover.Count) : [];
 
         // Classify each chunk top-down using Titi's quadtree cover & steep/deep split rules.
         for (int chunkY = 0; chunkY < ChunkCountPerSide; chunkY++)
         {
+            float chunkMinY = tileOriginY + ((chunkY * ChunkCellSize) * mprrCellStep) - tilePad;
+            float chunkMaxY = tileOriginY + (((chunkY + 1) * ChunkCellSize) * mprrCellStep) + tilePad;
             for (int chunkX = 0; chunkX < ChunkCountPerSide; chunkX++)
             {
-                int chunkIdx = (chunkY * ChunkCountPerSide) + chunkX;
                 if (!terrain.ChunkHasGround(chunkX, chunkY))
                 {
                     FillSquareType(cellTypes, chunkX * ChunkCellSize, chunkY * ChunkCellSize, ChunkCellSize, TypeCovered);
                     continue;
+                }
+
+                chunkCover.Clear();
+                if (preparedCover.Count > 0)
+                {
+                    float chunkMinX = tileOriginX + ((chunkX * ChunkCellSize) * mprrCellStep) - tilePad;
+                    float chunkMaxX = tileOriginX + (((chunkX + 1) * ChunkCellSize) * mprrCellStep) + tilePad;
+                    for (int i = 0; i < preparedCover.Count; i++)
+                    {
+                        CoverObjFrame obj = preparedCover[i];
+                        if (obj.MaxX >= chunkMinX && obj.MinX <= chunkMaxX
+                            && obj.MaxY >= chunkMinY && obj.MinY <= chunkMaxY)
+                        {
+                            chunkCover.Add(obj);
+                        }
+                    }
                 }
 
                 ClassifySquare(
@@ -255,7 +281,9 @@ public static class Pm4MprrQuadtreeBuilder
                     cellIsHoleOrImpassable,
                     cellIsDeepLiquid,
                     adtCellSteep2x2,
-                    preparedCover,
+                    chunkCover,
+                    visitStamp,
+                    ref stampToken,
                     cellTypes);
             }
         }
@@ -466,6 +494,8 @@ public static class Pm4MprrQuadtreeBuilder
         bool[] cellIsDeepLiquid,
         bool[] adtCellSteep2x2,
         IReadOnlyList<CoverObjFrame> coverObjects,
+        int[] visitStamp,
+        ref int stampToken,
         byte[] cellTypes)
     {
         bool anyHole = false;
@@ -527,14 +557,14 @@ public static class Pm4MprrQuadtreeBuilder
 
                 if (obj.IsWmo)
                 {
-                    if (nearBox && !wmoNear && AnyTriangleNear(obj.Triangles, boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ, isM2: false))
+                    if (nearBox && !wmoNear && AnyTriangleNear(obj, boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ, isM2: false, visitStamp, ref stampToken))
                         wmoNear = true;
                     if (rayBox && !wmoInside && RayCoversSquare(obj, centerX, centerY, lowG))
                         wmoInside = true;
                 }
                 else
                 {
-                    if (nearBox && !m2Near && AnyTriangleNear(obj.Triangles, boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ, isM2: true))
+                    if (nearBox && !m2Near && AnyTriangleNear(obj, boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ, isM2: true, visitStamp, ref stampToken))
                         m2Near = true;
                     if (rayBox && !m2Inside && RayCoversSquare(obj, centerX, centerY, lowG))
                         m2Inside = true;
@@ -615,10 +645,10 @@ public static class Pm4MprrQuadtreeBuilder
 
         // Otherwise split into 4 quadrants in counterclockwise order.
         int half = size / 2;
-        ClassifySquare(minX, minY, half, tileOriginX, tileOriginY, mprrCellStep, cellGround, cellIsHoleOrImpassable, cellIsDeepLiquid, adtCellSteep2x2, coverObjects, cellTypes);
-        ClassifySquare(minX + half, minY, half, tileOriginX, tileOriginY, mprrCellStep, cellGround, cellIsHoleOrImpassable, cellIsDeepLiquid, adtCellSteep2x2, coverObjects, cellTypes);
-        ClassifySquare(minX + half, minY + half, half, tileOriginX, tileOriginY, mprrCellStep, cellGround, cellIsHoleOrImpassable, cellIsDeepLiquid, adtCellSteep2x2, coverObjects, cellTypes);
-        ClassifySquare(minX, minY + half, half, tileOriginX, tileOriginY, mprrCellStep, cellGround, cellIsHoleOrImpassable, cellIsDeepLiquid, adtCellSteep2x2, coverObjects, cellTypes);
+        ClassifySquare(minX, minY, half, tileOriginX, tileOriginY, mprrCellStep, cellGround, cellIsHoleOrImpassable, cellIsDeepLiquid, adtCellSteep2x2, coverObjects, visitStamp, ref stampToken, cellTypes);
+        ClassifySquare(minX + half, minY, half, tileOriginX, tileOriginY, mprrCellStep, cellGround, cellIsHoleOrImpassable, cellIsDeepLiquid, adtCellSteep2x2, coverObjects, visitStamp, ref stampToken, cellTypes);
+        ClassifySquare(minX + half, minY + half, half, tileOriginX, tileOriginY, mprrCellStep, cellGround, cellIsHoleOrImpassable, cellIsDeepLiquid, adtCellSteep2x2, coverObjects, visitStamp, ref stampToken, cellTypes);
+        ClassifySquare(minX, minY + half, half, tileOriginX, tileOriginY, mprrCellStep, cellGround, cellIsHoleOrImpassable, cellIsDeepLiquid, adtCellSteep2x2, coverObjects, visitStamp, ref stampToken, cellTypes);
     }
 
     private static void FillSquareType(byte[] cellTypes, int minX, int minY, int size, byte type)
@@ -719,11 +749,24 @@ public static class Pm4MprrQuadtreeBuilder
         return Pm4MprrNode16.Inner(baseIdx, baseIdx + 1, baseIdx + 2, baseIdx + 3);
     }
 
-    private static List<CoverObjFrame> PrepareCoverObjects(IReadOnlyList<Pm4MprrCoverObject>? coverObjects)
+    private static List<CoverObjFrame> PrepareCoverObjects(
+        IReadOnlyList<Pm4MprrCoverObject>? coverObjects,
+        float tileOriginX,
+        float tileOriginY,
+        float tileWidth,
+        float tilePad,
+        out int maxTriCount)
     {
         List<CoverObjFrame> result = [];
+        maxTriCount = 0;
         if (coverObjects is null || coverObjects.Count == 0)
             return result;
+
+        float tileMinX = tileOriginX - tilePad;
+        float tileMaxX = tileOriginX + tileWidth + tilePad;
+        float tileMinY = tileOriginY - tilePad;
+        float tileMaxY = tileOriginY + tileWidth + tilePad;
+        float invBinWidth = SpatialGridBins / tileWidth;
 
         for (int i = 0; i < coverObjects.Count; i++)
         {
@@ -739,7 +782,10 @@ public static class Pm4MprrQuadtreeBuilder
             float minZ = obj.BoxMinStored.Z;
             float maxZ = obj.BoxMaxStored.Z;
 
-            CoverTriFrame[] tris = new CoverTriFrame[obj.Triangles.Count];
+            if (maxX < tileMinX || minX > tileMaxX || maxY < tileMinY || minY > tileMaxY)
+                continue;
+
+            List<CoverTriFrame> keptTris = new(obj.Triangles.Count);
             for (int t = 0; t < obj.Triangles.Count; t++)
             {
                 Pm4MprrCoverTriangle tr = obj.Triangles[t];
@@ -748,13 +794,85 @@ public static class Pm4MprrQuadtreeBuilder
                 Vector3 c = new(tr.V2.Y, tr.V2.X, tr.V2.Z);
                 Vector3 tMin = Vector3.Min(a, Vector3.Min(b, c));
                 Vector3 tMax = Vector3.Max(a, Vector3.Max(b, c));
-                tris[t] = new CoverTriFrame(a, b, c, tMin, tMax, tr.IsWmo, tr.FacesUpInModel, tr.FacesUpInWorld, tr.GroupIndex);
+                if (tMax.X < tileMinX || tMin.X > tileMaxX || tMax.Y < tileMinY || tMin.Y > tileMaxY)
+                    continue;
+
+                keptTris.Add(new CoverTriFrame(a, b, c, tMin, tMax, tr.IsWmo, tr.FacesUpInModel, tr.FacesUpInWorld, tr.GroupIndex));
             }
 
-            result.Add(new CoverObjFrame(obj.IsWmo, minX, minY, minZ, maxX, maxY, maxZ, tris));
+            if (keptTris.Count == 0)
+                continue;
+
+            CoverTriFrame[] tris = keptTris.ToArray();
+            CoverSpatialGrid? grid = tris.Length > SpatialGridMinTriangles
+                ? BuildSpatialGrid(tris, obj.IsWmo, tileOriginX, tileOriginY, invBinWidth)
+                : null;
+
+            if (grid is not null && tris.Length > maxTriCount)
+                maxTriCount = tris.Length;
+
+            result.Add(new CoverObjFrame(obj.IsWmo, minX, minY, minZ, maxX, maxY, maxZ, tris, grid));
         }
 
         return result;
+    }
+
+    private static CoverSpatialGrid BuildSpatialGrid(
+        CoverTriFrame[] tris,
+        bool isWmo,
+        float tileOriginX,
+        float tileOriginY,
+        float invBinWidth)
+    {
+        float pad = MathF.Max(ClipTolerance, isWmo ? Pm4TitiPlacementMath.WmoRaySlack : Pm4TitiPlacementMath.M2RaySlack) + 1e-4f;
+        int binCount = SpatialGridBins * SpatialGridBins;
+        int[] counts = new int[binCount];
+
+        for (int t = 0; t < tris.Length; t++)
+        {
+            CoverTriFrame tr = tris[t];
+            int bx0 = Math.Clamp((int)MathF.Floor(((tr.Min.X - pad) - tileOriginX) * invBinWidth), 0, SpatialGridBins - 1);
+            int bx1 = Math.Clamp((int)MathF.Floor(((tr.Max.X + pad) - tileOriginX) * invBinWidth), 0, SpatialGridBins - 1);
+            int by0 = Math.Clamp((int)MathF.Floor(((tr.Min.Y - pad) - tileOriginY) * invBinWidth), 0, SpatialGridBins - 1);
+            int by1 = Math.Clamp((int)MathF.Floor(((tr.Max.Y + pad) - tileOriginY) * invBinWidth), 0, SpatialGridBins - 1);
+
+            for (int by = by0; by <= by1; by++)
+            {
+                int row = by * SpatialGridBins;
+                for (int bx = bx0; bx <= bx1; bx++)
+                    counts[row + bx]++;
+            }
+        }
+
+        int[] cellOffsets = new int[binCount + 1];
+        for (int i = 0; i < binCount; i++)
+            cellOffsets[i + 1] = cellOffsets[i] + counts[i];
+
+        int[] writeCursor = new int[binCount];
+        Array.Copy(cellOffsets, 0, writeCursor, 0, binCount);
+
+        int[] triIndices = new int[cellOffsets[binCount]];
+        // Iterate in strict ascending triangle order so every bin slice preserves Titi's tie-break order.
+        for (int t = 0; t < tris.Length; t++)
+        {
+            CoverTriFrame tr = tris[t];
+            int bx0 = Math.Clamp((int)MathF.Floor(((tr.Min.X - pad) - tileOriginX) * invBinWidth), 0, SpatialGridBins - 1);
+            int bx1 = Math.Clamp((int)MathF.Floor(((tr.Max.X + pad) - tileOriginX) * invBinWidth), 0, SpatialGridBins - 1);
+            int by0 = Math.Clamp((int)MathF.Floor(((tr.Min.Y - pad) - tileOriginY) * invBinWidth), 0, SpatialGridBins - 1);
+            int by1 = Math.Clamp((int)MathF.Floor(((tr.Max.Y + pad) - tileOriginY) * invBinWidth), 0, SpatialGridBins - 1);
+
+            for (int by = by0; by <= by1; by++)
+            {
+                int row = by * SpatialGridBins;
+                for (int bx = bx0; bx <= bx1; bx++)
+                {
+                    int bin = row + bx;
+                    triIndices[writeCursor[bin]++] = t;
+                }
+            }
+        }
+
+        return new CoverSpatialGrid(tileOriginX, tileOriginY, invBinWidth, cellOffsets, triIndices);
     }
 
     private static bool BoxesTouch(
@@ -765,22 +883,104 @@ public static class Pm4MprrQuadtreeBuilder
         && aMinZ <= bMaxZ && aMaxZ >= bMinZ;
 
     private static bool AnyTriangleNear(
-        CoverTriFrame[] tris,
+        CoverObjFrame obj,
         float boxMinX, float boxMinY, float boxMinZ,
         float boxMaxX, float boxMaxY, float boxMaxZ,
-        bool isM2)
+        bool isM2,
+        int[] visitStamp,
+        ref int stampToken)
     {
-        for (int i = 0; i < tris.Length; i++)
-        {
-            CoverTriFrame tr = tris[i];
-            if (!BoxesTouch(
-                boxMinX - ClipTolerance, boxMinY - ClipTolerance, boxMinZ - ClipTolerance,
-                boxMaxX + ClipTolerance, boxMaxY + ClipTolerance, boxMaxZ + ClipTolerance,
-                tr.Min.X, tr.Min.Y, tr.Min.Z, tr.Max.X, tr.Max.Y, tr.Max.Z))
-                continue;
+        CoverTriFrame[] tris = obj.Triangles;
+        CoverSpatialGrid? grid = obj.Grid;
+        float padMinX = boxMinX - ClipTolerance;
+        float padMaxX = boxMaxX + ClipTolerance;
+        float padMinY = boxMinY - ClipTolerance;
+        float padMaxY = boxMaxY + ClipTolerance;
+        float padMinZ = boxMinZ - ClipTolerance;
+        float padMaxZ = boxMaxZ + ClipTolerance;
 
-            if (TriangleClipsIntoBox(tr.A, tr.B, tr.C, boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ, isM2))
-                return true;
+        if (grid is null)
+        {
+            for (int i = 0; i < tris.Length; i++)
+            {
+                CoverTriFrame tr = tris[i];
+                if (!BoxesTouch(
+                    padMinX, padMinY, padMinZ, padMaxX, padMaxY, padMaxZ,
+                    tr.Min.X, tr.Min.Y, tr.Min.Z, tr.Max.X, tr.Max.Y, tr.Max.Z))
+                    continue;
+
+                if (TriangleClipsIntoBox(tr.A, tr.B, tr.C, boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ, isM2))
+                    return true;
+            }
+
+            return false;
+        }
+
+        int bx0 = Math.Clamp((int)MathF.Floor((padMinX - grid.OriginX) * grid.InvBinWidth), 0, SpatialGridBins - 1);
+        int bx1 = Math.Clamp((int)MathF.Floor((padMaxX - grid.OriginX) * grid.InvBinWidth), 0, SpatialGridBins - 1);
+        int by0 = Math.Clamp((int)MathF.Floor((padMinY - grid.OriginY) * grid.InvBinWidth), 0, SpatialGridBins - 1);
+        int by1 = Math.Clamp((int)MathF.Floor((padMaxY - grid.OriginY) * grid.InvBinWidth), 0, SpatialGridBins - 1);
+
+        int[] offsets = grid.CellOffsets;
+        int[] indices = grid.TriIndices;
+
+        // Fast single-bin path (no visit deduplication needed).
+        if (bx0 == bx1 && by0 == by1)
+        {
+            int bin = (by0 * SpatialGridBins) + bx0;
+            int start = offsets[bin];
+            int end = offsets[bin + 1];
+            for (int k = start; k < end; k++)
+            {
+                CoverTriFrame tr = tris[indices[k]];
+                if (!BoxesTouch(
+                    padMinX, padMinY, padMinZ, padMaxX, padMaxY, padMaxZ,
+                    tr.Min.X, tr.Min.Y, tr.Min.Z, tr.Max.X, tr.Max.Y, tr.Max.Z))
+                    continue;
+
+                if (TriangleClipsIntoBox(tr.A, tr.B, tr.C, boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ, isM2))
+                    return true;
+            }
+
+            return false;
+        }
+
+        if (stampToken == int.MaxValue)
+        {
+            Array.Clear(visitStamp, 0, visitStamp.Length);
+            stampToken = 1;
+        }
+        else
+        {
+            stampToken++;
+        }
+
+        int token = stampToken;
+        for (int by = by0; by <= by1; by++)
+        {
+            int row = by * SpatialGridBins;
+            for (int bx = bx0; bx <= bx1; bx++)
+            {
+                int bin = row + bx;
+                int start = offsets[bin];
+                int end = offsets[bin + 1];
+                for (int k = start; k < end; k++)
+                {
+                    int triIdx = indices[k];
+                    if (visitStamp[triIdx] == token)
+                        continue;
+                    visitStamp[triIdx] = token;
+
+                    CoverTriFrame tr = tris[triIdx];
+                    if (!BoxesTouch(
+                        padMinX, padMinY, padMinZ, padMaxX, padMaxY, padMaxZ,
+                        tr.Min.X, tr.Min.Y, tr.Min.Z, tr.Max.X, tr.Max.Y, tr.Max.Z))
+                        continue;
+
+                    if (TriangleClipsIntoBox(tr.A, tr.B, tr.C, boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ, isM2))
+                        return true;
+                }
+            }
         }
 
         return false;
@@ -797,26 +997,31 @@ public static class Pm4MprrQuadtreeBuilder
         float maxX, float maxY, float maxZ,
         bool isM2)
     {
-        List<Vector3> poly = [a, b, c];
-        poly = ClipAxis(poly, axis: 0, plane: minX, keepGreater: true);
-        if (poly.Count == 0) return false;
-        poly = ClipAxis(poly, axis: 1, plane: minY, keepGreater: true);
-        if (poly.Count == 0) return false;
-        poly = ClipAxis(poly, axis: 0, plane: maxX, keepGreater: false);
-        if (poly.Count == 0) return false;
-        poly = ClipAxis(poly, axis: 1, plane: maxY, keepGreater: false);
-        if (poly.Count == 0) return false;
-        poly = ClipAxis(poly, axis: 2, plane: minZ, keepGreater: true);
-        if (poly.Count == 0) return false;
-        poly = ClipAxis(poly, axis: 2, plane: maxZ, keepGreater: false);
-        if (poly.Count == 0) return false;
+        Span<Vector3> bufA = stackalloc Vector3[16];
+        Span<Vector3> bufB = stackalloc Vector3[16];
+        bufA[0] = a;
+        bufA[1] = b;
+        bufA[2] = c;
+
+        int count = ClipAxis(bufA, 3, bufB, axis: 0, plane: minX, keepGreater: true);
+        if (count == 0) return false;
+        count = ClipAxis(bufB, count, bufA, axis: 1, plane: minY, keepGreater: true);
+        if (count == 0) return false;
+        count = ClipAxis(bufA, count, bufB, axis: 0, plane: maxX, keepGreater: false);
+        if (count == 0) return false;
+        count = ClipAxis(bufB, count, bufA, axis: 1, plane: maxY, keepGreater: false);
+        if (count == 0) return false;
+        count = ClipAxis(bufA, count, bufB, axis: 2, plane: minZ, keepGreater: true);
+        if (count == 0) return false;
+        count = ClipAxis(bufB, count, bufA, axis: 2, plane: maxZ, keepGreater: false);
+        if (count == 0) return false;
 
         if (isM2)
         {
             float reqZ = minZ + M2MinHeightAboveBottom;
-            for (int i = 0; i < poly.Count; i++)
+            for (int i = 0; i < count; i++)
             {
-                if (poly[i].Z >= reqZ)
+                if (bufA[i].Z >= reqZ)
                     return true;
             }
 
@@ -826,37 +1031,43 @@ public static class Pm4MprrQuadtreeBuilder
         return true;
     }
 
-    private static List<Vector3> ClipAxis(List<Vector3> poly, int axis, float plane, bool keepGreater)
+    private static int ClipAxis(
+        ReadOnlySpan<Vector3> input,
+        int inputCount,
+        Span<Vector3> output,
+        int axis,
+        float plane,
+        bool keepGreater)
     {
-        List<Vector3> output = new(poly.Count + 1);
-        Vector3 prev = poly[^1];
+        int outCount = 0;
+        Vector3 prev = input[inputCount - 1];
         float prevCoord = axis == 0 ? prev.X : axis == 1 ? prev.Y : prev.Z;
         float prevDist = keepGreater ? (prevCoord - plane) : (plane - prevCoord);
         bool prevIn = prevDist >= -ClipTolerance;
 
-        for (int i = 0; i < poly.Count; i++)
+        for (int i = 0; i < inputCount; i++)
         {
-            Vector3 curr = poly[i];
+            Vector3 curr = input[i];
             float currCoord = axis == 0 ? curr.X : axis == 1 ? curr.Y : curr.Z;
             float currDist = keepGreater ? (currCoord - plane) : (plane - currCoord);
             bool currIn = currDist >= -ClipTolerance;
 
-            if (currIn != prevIn)
+            if (currIn != prevIn && outCount < output.Length)
             {
                 float denom = prevDist - currDist;
                 float t = MathF.Abs(denom) > 1e-12f ? prevDist / denom : 0f;
-                output.Add(curr + ((prev - curr) * (1f - t)));
+                output[outCount++] = curr + ((prev - curr) * (1f - t));
             }
 
-            if (currIn)
-                output.Add(curr);
+            if (currIn && outCount < output.Length)
+                output[outCount++] = curr;
 
             prev = curr;
             prevDist = currDist;
             prevIn = currIn;
         }
 
-        return output;
+        return outCount;
     }
 
     private static bool RayCoversSquare(CoverObjFrame obj, float rayX, float rayY, float startZ)
@@ -874,46 +1085,80 @@ public static class Pm4MprrQuadtreeBuilder
         bool bestFacesUp = false;
         bool hit = false;
 
-        for (int i = 0; i < obj.Triangles.Length; i++)
+        CoverTriFrame[] tris = obj.Triangles;
+        CoverSpatialGrid? grid = obj.Grid;
+        if (grid is null)
         {
-            CoverTriFrame tr = obj.Triangles[i];
-            if (rayX < tr.Min.X - slack || rayX > tr.Max.X + slack
-                || rayY < tr.Min.Y - slack || rayY > tr.Max.Y + slack
-                || tr.Max.Z < startZ)
-                continue;
-
-            if (!IntersectVerticalRay(origin, dir, tr.A, tr.B, tr.C, slack, out float dist))
-                continue;
-
-            if (obj.IsWmo)
+            for (int i = 0; i < tris.Length; i++)
             {
-                if (dist < 0f || dist > rayLen)
-                    continue;
-
-                // WMO: last of equals wins.
-                if (dist <= bestT)
-                {
-                    bestT = dist;
-                    bestFacesUp = tr.FacesUpInModel;
-                    hit = true;
-                }
+                TestRayTriangle(tris[i], obj.IsWmo, rayX, rayY, startZ, origin, dir, slack, rayLen, ref bestT, ref bestFacesUp, ref hit);
             }
-            else
+        }
+        else
+        {
+            int bx = Math.Clamp((int)MathF.Floor((rayX - grid.OriginX) * grid.InvBinWidth), 0, SpatialGridBins - 1);
+            int by = Math.Clamp((int)MathF.Floor((rayY - grid.OriginY) * grid.InvBinWidth), 0, SpatialGridBins - 1);
+            int bin = (by * SpatialGridBins) + bx;
+            int start = grid.CellOffsets[bin];
+            int end = grid.CellOffsets[bin + 1];
+            int[] indices = grid.TriIndices;
+            for (int k = start; k < end; k++)
             {
-                // M2: face at distance 0 does not count; first of equals wins.
-                if (dist <= 0f || dist > rayLen)
-                    continue;
-
-                if (dist < bestT)
-                {
-                    bestT = dist;
-                    bestFacesUp = tr.FacesUpInWorld;
-                    hit = true;
-                }
+                TestRayTriangle(tris[indices[k]], obj.IsWmo, rayX, rayY, startZ, origin, dir, slack, rayLen, ref bestT, ref bestFacesUp, ref hit);
             }
         }
 
         return hit && bestFacesUp;
+    }
+
+    private static void TestRayTriangle(
+        CoverTriFrame tr,
+        bool isWmo,
+        float rayX,
+        float rayY,
+        float startZ,
+        Vector3 origin,
+        Vector3 dir,
+        float slack,
+        float rayLen,
+        ref float bestT,
+        ref bool bestFacesUp,
+        ref bool hit)
+    {
+        if (rayX < tr.Min.X - slack || rayX > tr.Max.X + slack
+            || rayY < tr.Min.Y - slack || rayY > tr.Max.Y + slack
+            || tr.Max.Z < startZ)
+            return;
+
+        if (!IntersectVerticalRay(origin, dir, tr.A, tr.B, tr.C, slack, out float dist))
+            return;
+
+        if (isWmo)
+        {
+            if (dist < 0f || dist > rayLen)
+                return;
+
+            // WMO: last of equals wins.
+            if (dist <= bestT)
+            {
+                bestT = dist;
+                bestFacesUp = tr.FacesUpInModel;
+                hit = true;
+            }
+        }
+        else
+        {
+            // M2: face at distance 0 does not count; first of equals wins.
+            if (dist <= 0f || dist > rayLen)
+                return;
+
+            if (dist < bestT)
+            {
+                bestT = dist;
+                bestFacesUp = tr.FacesUpInWorld;
+                hit = true;
+            }
+        }
     }
 
     private static bool IntersectVerticalRay(
@@ -953,6 +1198,13 @@ public static class Pm4MprrQuadtreeBuilder
         bool FacesUpInWorld,
         int GroupIndex);
 
+    private sealed record CoverSpatialGrid(
+        float OriginX,
+        float OriginY,
+        float InvBinWidth,
+        int[] CellOffsets,
+        int[] TriIndices);
+
     private sealed record CoverObjFrame(
         bool IsWmo,
         float MinX,
@@ -961,7 +1213,8 @@ public static class Pm4MprrQuadtreeBuilder
         float MaxX,
         float MaxY,
         float MaxZ,
-        CoverTriFrame[] Triangles);
+        CoverTriFrame[] Triangles,
+        CoverSpatialGrid? Grid);
 
     private sealed class BuildNode
     {

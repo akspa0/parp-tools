@@ -2,6 +2,7 @@ using System.Numerics;
 using WowViewer.Core.PM4.Mastering;
 using WowViewer.Core.PM4.Matching;
 using WowViewer.Core.PM4.Models;
+using WowViewer.Core.PM4.Research;
 using WowViewer.Core.PM4.Services;
 
 namespace WowViewer.Core.PM4.Tests;
@@ -75,6 +76,61 @@ public sealed class Pm4ProvenanceObjectMatcherTests
             Assert.Equal(16 * 16, tpl.MprrCoverMask!.Length);
             Assert.Contains(tpl.MprrCoverMask, v => v > 0f);
         }
+    }
+
+    [Fact]
+    public void ExtractTemplatesDirect_MatchesTargetWithoutMasteringDonorPm4()
+    {
+        const int tileX = 0;
+        const int tileY = 0;
+        Pm4TerrainTileInput terrain = CreateUniformTerrain(tileX, tileY, height: 10f);
+        Pm4WmoPlacementInput wmo = CreateWmoFloor(
+            modelPath: @"World\Wmo\Test\direct_hall.wmo",
+            uniqueId: 3001u,
+            storedOrigin: new Vector3(110f, 120f, 14f),
+            scale: 1.0f);
+        Pm4M2PlacementInput m2 = CreateM2Doodad(
+            modelPath: @"World\Doodad\Test\direct_crate.m2",
+            uniqueId: 4001u,
+            storedOrigin: new Vector3(240f, 230f, 10f),
+            rawScale1024: 1280);
+
+        // Extract donor templates directly from raw collision inputs (zero donor PM4 mastering).
+        IReadOnlyList<Pm4ProvenanceTemplate> templates = Pm4ProvenanceObjectMatcher.ExtractTemplatesDirect(
+            tileX,
+            tileY,
+            [wmo],
+            [m2]);
+        Assert.Equal(2, templates.Count);
+        Assert.Contains(templates, t => t.AssetKind == "WMO" && t.ModelPath == "World/Wmo/Test/direct_hall.wmo");
+        Assert.Contains(templates, t => t.AssetKind == "M2" && t.ModelPath == "World/Doodad/Test/direct_crate.m2");
+
+        // Match directly extracted templates against a target PM4 tile.
+        Pm4MasteredTile targetMastered = Pm4NavmeshMasterBuilder.BuildTile(
+            terrain,
+            [wmo],
+            [m2],
+            [],
+            Pm4MasteringOptions.Default);
+        byte[] targetBytes = Pm4BinaryWriter.WriteMastered(targetMastered);
+        Pm4ResearchDocument targetDoc = Pm4ResearchReader.Read(targetBytes, "target_00_00.pm4");
+
+        IReadOnlyList<Pm4ProvenancePlacementMatch> hits = Pm4ProvenanceObjectMatcher.MatchAgainstTargetTile(
+            templates,
+            targetDoc,
+            tileX,
+            tileY,
+            Pm4D4Transform.Rot0,
+            targetMprrFeatures: null,
+            new Pm4ProvenanceMatchOptions(MinScore: 0.50f, EnableExact7DofRefinement: true));
+
+        Pm4ProvenancePlacementMatch wmoHit = Assert.Single(hits, h => h.AssetKind == "WMO");
+        Pm4ProvenancePlacementMatch m2Hit = Assert.Single(hits, h => h.AssetKind == "M2");
+        Assert.Equal("World/Wmo/Test/direct_hall.wmo", wmoHit.ModelPath);
+        Assert.Equal("World/Doodad/Test/direct_crate.m2", m2Hit.ModelPath);
+        Assert.True(Vector3.Distance(wmoHit.MatchedPosition, wmo.Position) < 0.5f);
+        Assert.True(Vector3.Distance(m2Hit.MatchedPosition, m2.Position) < 0.5f);
+        Assert.Equal(1.25f, m2Hit.Scale, 2);
     }
 
     [Theory]

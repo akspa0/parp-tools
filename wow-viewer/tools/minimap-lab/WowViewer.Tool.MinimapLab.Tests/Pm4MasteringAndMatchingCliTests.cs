@@ -1,6 +1,8 @@
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using WowViewer.Core.IO.Maps;
+using WowViewer.Core.Maps;
 using WowViewer.Core.PM4.Mastering;
 using WowViewer.Core.PM4.Services;
 
@@ -260,6 +262,49 @@ public sealed class Pm4MasteringAndMatchingCliTests
     }
 
     [Fact]
+    public void MprrDonorMatchCommand_DonorRoot_DiscoversAllMapSubdirectories_AndEnforcesA4Guard()
+    {
+        using TempTestDir root = new();
+        string targetDir = root.SubDir("target_pm4");
+        string donorRoot = root.SubDir("donor_root");
+        string donorAzeroth = root.SubDir(Path.Combine("donor_root", "Azeroth"));
+        string donorNorthrend = root.SubDir(Path.Combine("donor_root", "Northrend"));
+        string outDir = root.SubDir("out_match");
+        string forbiddenRoot = root.SubDir("donor_3.3.5_root");
+
+        Pm4MasteredTile targetTile = BuildAsymmetricTile(tileX: 10, tileY: 12, includeCover: true, variant: 0);
+        Pm4MasteredTile decoyTile = BuildAsymmetricTile(tileX: 10, tileY: 12, includeCover: true, variant: 1);
+        WriteMasteredTile(targetDir, "development", targetTile, writeProvenance: false);
+        WriteMasteredTile(donorAzeroth, "Azeroth", decoyTile, writeProvenance: false);
+        WriteMasteredTile(donorNorthrend, "Northrend", targetTile, writeProvenance: false);
+
+        (int guardExit, string _, string guardErr) = InvokeCapturingConsole(() =>
+            MprrDonorMatchCommand.Run(
+            [
+                "--target-pm4-dir", targetDir,
+                "--donor-root", forbiddenRoot,
+                "--out", outDir,
+            ]));
+        Assert.Equal(2, guardExit);
+        Assert.Contains("Amendment A4", guardErr, StringComparison.OrdinalIgnoreCase);
+
+        (int exit, string _, string err) = InvokeCapturingConsole(() =>
+            MprrDonorMatchCommand.Run(
+            [
+                "--target-pm4-dir", targetDir,
+                "--donor-root", donorRoot,
+                "--out", outDir,
+                "--min-score", "0.10",
+            ]));
+        Assert.True(exit == 0, $"Expected exit 0, got {exit}. Stderr: {err}");
+
+        using JsonDocument json = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "mprr-donor-matches.json")));
+        Assert.Equal(2, json.RootElement.GetProperty("donors").GetArrayLength());
+        JsonElement first = json.RootElement.GetProperty("fine_matches")[0];
+        Assert.Equal("Northrend", first.GetProperty("donor_map").GetString());
+    }
+
+    [Fact]
     public void Pm4ProvenanceMatchCommand_Rejects335DonorRoot_ByDefault()
     {
         using TempTestDir root = new();
@@ -338,6 +383,170 @@ public sealed class Pm4MasteringAndMatchingCliTests
             Assert.Equal(5, e.TileX);
             Assert.Equal(7, e.TileY);
         });
+    }
+
+    [Fact]
+    public void Pm4MasterCommand_Resume_SkipsExistingFiles_AndJobsProducesIdenticalBytes()
+    {
+        using TempTestDir root = new();
+        string mapDir = root.SubDir("map_src");
+        string outJobs1 = root.SubDir("out_j1");
+        string outJobs2 = root.SubDir("out_j2");
+
+        File.WriteAllBytes(Path.Combine(mapDir, "testmap_0_0.adt"), BuildMinimalLkAdtBytes("testmap", 0, 0, 12f));
+        File.WriteAllBytes(Path.Combine(mapDir, "testmap_1_0.adt"), BuildMinimalLkAdtBytes("testmap", 1, 0, 18f));
+
+        (int exit1, string _, string err1) = InvokeCapturingConsole(() =>
+            Pm4MasterCommand.Run(["--map-dir", mapDir, "--map", "testmap", "--out", outJobs1, "--mprr-only", "--jobs", "1"]));
+        Assert.True(exit1 == 0, $"Expected exit 0 for jobs=1, got {exit1}. Stderr: {err1}");
+
+        (int exit2, string _, string err2) = InvokeCapturingConsole(() =>
+            Pm4MasterCommand.Run(["--map-dir", mapDir, "--map", "testmap", "--out", outJobs2, "--mprr-only", "--jobs", "2"]));
+        Assert.True(exit2 == 0, $"Expected exit 0 for jobs=2, got {exit2}. Stderr: {err2}");
+
+        string[] pm4Names = ["testmap_00_00.pm4", "testmap_01_00.pm4"];
+        foreach (string name in pm4Names)
+        {
+            byte[] b1 = File.ReadAllBytes(Path.Combine(outJobs1, name));
+            byte[] b2 = File.ReadAllBytes(Path.Combine(outJobs2, name));
+            Assert.NotEmpty(b1);
+            Assert.Equal(b1, b2);
+        }
+
+        // Write sentinel bytes to confirm --resume does not overwrite existing mastered outputs.
+        string sentinelPath = Path.Combine(outJobs1, pm4Names[0]);
+        byte[] sentinel = Encoding.ASCII.GetBytes("EXISTING-PM4-SENTINEL");
+        File.WriteAllBytes(sentinelPath, sentinel);
+
+        (int exitResume, string outResume, string errResume) = InvokeCapturingConsole(() =>
+            Pm4MasterCommand.Run(["--map-dir", mapDir, "--map", "testmap", "--out", outJobs1, "--mprr-only", "--resume", "--jobs", "2"]));
+        Assert.True(exitResume == 0, $"Expected exit 0 for --resume, got {exitResume}. Stderr: {errResume}");
+        Assert.Equal(sentinel, File.ReadAllBytes(sentinelPath));
+        Assert.Contains("skipped (resume)", outResume, StringComparison.OrdinalIgnoreCase);
+
+        using JsonDocument report = JsonDocument.Parse(File.ReadAllText(Path.Combine(outJobs1, "pm4-master-report.json")));
+        Assert.Equal(0, report.RootElement.GetProperty("tiles_mastered").GetInt32());
+        Assert.Equal(2, report.RootElement.GetProperty("tiles_skipped").GetInt32());
+    }
+
+    [Fact]
+    public void Pm4ProvenanceMatchCommand_PatchAdtDir_WritesPatchedLkAdts_AndProtectsTier1Tiles()
+    {
+        using TempTestDir root = new();
+        string donorDir = root.SubDir("donor_pm4");
+        string targetDir = root.SubDir("target_pm4");
+        string sourceAdtDir = root.SubDir("source_adts");
+        string guideMapDir = root.SubDir("guide_adts");
+        string patchOutDir = root.SubDir("patch_out");
+        string patchOutDir2 = root.SubDir("patch_out_2");
+        string manifestPath = Path.Combine(root.SubDir("out"), "matched.json");
+
+        Pm4MasteredTile tile56 = BuildAsymmetricTile(tileX: 5, tileY: 6, includeCover: true, variant: 0);
+        Pm4MasteredTile tile57 = BuildAsymmetricTile(tileX: 5, tileY: 7, includeCover: true, variant: 0);
+        WriteMasteredTile(donorDir, "donor", tile56, writeProvenance: true);
+        WriteMasteredTile(donorDir, "donor", tile57, writeProvenance: true);
+        WriteMasteredTile(targetDir, "development", tile56, writeProvenance: false);
+        WriteMasteredTile(targetDir, "development", tile57, writeProvenance: false);
+
+        byte[] base56 = BuildMinimalLkAdtBytes("development", 5, 6, 10f);
+        byte[] base57 = BuildMinimalLkAdtBytes("development", 5, 7, 10f);
+        byte[] tex0Bytes = Encoding.ASCII.GetBytes("FAKE-TEX0-SENTINEL");
+        byte[] obj0Bytes = Encoding.ASCII.GetBytes("FAKE-OBJ0-SENTINEL");
+        byte[] wdtBytes = Encoding.ASCII.GetBytes("FAKE-WDT-SENTINEL");
+        File.WriteAllBytes(Path.Combine(sourceAdtDir, "development_5_6.adt"), base56);
+        File.WriteAllBytes(Path.Combine(sourceAdtDir, "development_5_6_tex0.adt"), tex0Bytes);
+        File.WriteAllBytes(Path.Combine(sourceAdtDir, "development_5_6_obj0.adt"), obj0Bytes);
+        File.WriteAllBytes(Path.Combine(sourceAdtDir, "development_5_7.adt"), base57);
+        File.WriteAllBytes(Path.Combine(sourceAdtDir, "development.wdt"), wdtBytes);
+
+        // Authentic Tier 1 tile (5, 6) in guide dir must remain untouched verbatim.
+        File.WriteAllBytes(Path.Combine(guideMapDir, "development_5_6.adt"), base56);
+
+        (int exit, string outText, string err) = InvokeCapturingConsole(() =>
+            Pm4ProvenanceMatchCommand.Run(
+            [
+                "--target-pm4-dir", targetDir,
+                "--donor-pm4-dir", donorDir,
+                "--target-map", "development",
+                "--out", manifestPath,
+                "--patch-adt-dir", sourceAdtDir,
+                "--patch-out-dir", patchOutDir,
+                "--guide-map-dir", guideMapDir,
+                "--min-score", "0.20",
+                "--jobs", "2",
+            ]));
+
+        Assert.True(exit == 0, $"Expected exit 0, got {exit}. Stderr: {err}");
+        Assert.Contains("Patched LK v18 ADTs:", outText, StringComparison.Ordinal);
+        Assert.Equal(wdtBytes, File.ReadAllBytes(Path.Combine(patchOutDir, "development.wdt")));
+        Assert.Equal(base56, File.ReadAllBytes(Path.Combine(patchOutDir, "development_5_6.adt")));
+        Assert.Equal(tex0Bytes, File.ReadAllBytes(Path.Combine(patchOutDir, "development_5_6_tex0.adt")));
+        Assert.Equal(obj0Bytes, File.ReadAllBytes(Path.Combine(patchOutDir, "development_5_6_obj0.adt")));
+
+        byte[] patched57Bytes = File.ReadAllBytes(Path.Combine(patchOutDir, "development_5_7.adt"));
+        LkAdtData patched57 = LkAdtReader.Read(patched57Bytes, tex0Bytes: null, obj0Bytes: null, 5, 7);
+        Assert.Contains(patched57.WorldModelNames, n => string.Equals(n.Replace('\\', '/'), ExpectedWmoPath, StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(patched57.ModelNames, n => string.Equals(n.Replace('\\', '/'), ExpectedM2Path, StringComparison.OrdinalIgnoreCase));
+        Assert.NotEmpty(patched57.WorldModelPlacements);
+        Assert.NotEmpty(patched57.ModelPlacements);
+        Assert.All(patched57.WorldModelPlacements, w => Assert.True(w.UniqueId > 0));
+        Assert.All(patched57.ModelPlacements, m => Assert.True(m.UniqueId > 0));
+        Assert.Contains(patched57.Chunks, c => c.WorldModelRefs.Count > 0);
+        Assert.Contains(patched57.Chunks, c => c.DoodadRefs.Count > 0);
+
+        // Fast patch-only mode from saved JSON manifest produces identical bytes without PM4/client inputs.
+        (int exit2, string _, string err2) = InvokeCapturingConsole(() =>
+            Pm4ProvenanceMatchCommand.Run(
+            [
+                "--placements-json", manifestPath,
+                "--patch-adt-dir", sourceAdtDir,
+                "--patch-out-dir", patchOutDir2,
+                "--guide-map-dir", guideMapDir,
+            ]));
+        Assert.True(exit2 == 0, $"Expected exit 0 in --placements-json mode, got {exit2}. Stderr: {err2}");
+        Assert.Equal(patched57Bytes, File.ReadAllBytes(Path.Combine(patchOutDir2, "development_5_7.adt")));
+        Assert.Equal(base56, File.ReadAllBytes(Path.Combine(patchOutDir2, "development_5_6.adt")));
+    }
+
+    private static byte[] BuildMinimalLkAdtBytes(string mapName, int tileX, int tileY, float height)
+    {
+        const float mapOrigin = 17066.6666667f;
+        const float tileSize = 533.3333333f;
+        const float chunkSize = 33.3333333f;
+        List<LkMcnkData> chunks = new(256);
+        for (int cy = 0; cy < TerrainVertexLattice.ChunksPerAxis; cy++)
+        {
+            for (int cx = 0; cx < TerrainVertexLattice.ChunksPerAxis; cx++)
+            {
+                chunks.Add(new LkMcnkData
+                {
+                    IndexX = cx,
+                    IndexY = cy,
+                    Flags = 0,
+                    AreaId = 0,
+                    NLayers = 0,
+                    HoleMask = 0,
+                    BaseHeight = height,
+                    Heights = new float[TerrainVertexLattice.SamplesPerChunk],
+                    Normals = new byte[448],
+                    Layers = [],
+                    MccvColors = null,
+                    PosX = mapOrigin - (tileY * tileSize) - (cy * chunkSize),
+                    PosY = mapOrigin - (tileX * tileSize) - (cx * chunkSize),
+                    PosZ = height,
+                });
+            }
+        }
+
+        LkAdtData adt = new()
+        {
+            MapName = mapName,
+            TileX = tileX,
+            TileY = tileY,
+            TextureNames = [],
+            Chunks = chunks,
+        };
+        return LkAdtWriter.Build(adt, MapConversionTargetFormat.LkAdtV18);
     }
 
     [Fact]

@@ -48,6 +48,7 @@ public static partial class MprrDonorMatchCommand
     {
         string? targetPm4Dir = GetOption(args, "--target-pm4-dir");
         IReadOnlyList<string> donorSpecs = GetOptions(args, "--donor-pm4-dir");
+        IReadOnlyList<string> donorRoots = GetOptions(args, "--donor-root");
         string? outDir = GetOption(args, "--out", "-o");
         int macroBlockSize = ParsePositiveInt(args, "--macro-block-size", 3);
         int fineRes = ParsePositiveInt(args, "--fine-res", 64);
@@ -56,14 +57,46 @@ public static partial class MprrDonorMatchCommand
         bool allowReflections = !HasFlag(args, "--no-reflections");
         bool allowAnyEra = HasFlag(args, "--allow-any-era");
 
-        if (string.IsNullOrWhiteSpace(targetPm4Dir) || donorSpecs.Count == 0 || string.IsNullOrWhiteSpace(outDir))
+        if (string.IsNullOrWhiteSpace(targetPm4Dir) || (donorSpecs.Count == 0 && donorRoots.Count == 0) || string.IsNullOrWhiteSpace(outDir))
         {
             Console.Error.WriteLine(
-                "Error: 'match-mprr-donors' requires --target-pm4-dir <dir>, --donor-pm4-dir <[name=]dir> (repeatable), and --out <dir>.");
+                "Error: 'match-mprr-donors' requires --target-pm4-dir <dir>, (--donor-pm4-dir <[name=]dir> or --donor-root <dir>, repeatable), and --out <dir>.");
             return 2;
         }
 
         List<(string MapName, string Directory)> donors = [];
+        foreach (string rawRoot in donorRoots)
+        {
+            if (!allowAnyEra && IsForbiddenDonorEra(rawRoot))
+            {
+                Console.Error.WriteLine(
+                    $"Error: Amendment A4 era guard rejected --donor-root path '{rawRoot}' (3.3.5 donor roots are forbidden by default; pass --allow-any-era to override).");
+                return 2;
+            }
+
+            string fullRoot = Path.GetFullPath(rawRoot);
+            if (!allowAnyEra && IsForbiddenDonorEra(fullRoot))
+            {
+                Console.Error.WriteLine(
+                    $"Error: Amendment A4 era guard rejected --donor-root path '{fullRoot}' (3.3.5 donor roots are forbidden by default; pass --allow-any-era to override).");
+                return 2;
+            }
+
+            if (!Directory.Exists(fullRoot))
+            {
+                Console.Error.WriteLine($"Error: donor root directory not found: '{fullRoot}'.");
+                return 2;
+            }
+
+            string[] subDirs = Directory.GetDirectories(fullRoot);
+            Array.Sort(subDirs, StringComparer.OrdinalIgnoreCase);
+            foreach (string subDir in subDirs)
+            {
+                if (Directory.EnumerateFiles(subDir, "*.pm4", SearchOption.TopDirectoryOnly).Any())
+                    donors.Add((GetDirectoryLeafName(subDir), subDir));
+            }
+        }
+
         foreach (string spec in donorSpecs)
         {
             (string mapName, string rawDir) = ParseDonorSpec(spec);
@@ -91,6 +124,12 @@ public static partial class MprrDonorMatchCommand
             donors.Add((mapName, fullDir));
         }
 
+        if (donors.Count == 0)
+        {
+            Console.Error.WriteLine("Error: no donor PM4 directories containing .pm4 files were found.");
+            return 2;
+        }
+
         string fullTargetDir = Path.GetFullPath(targetPm4Dir);
         if (!Directory.Exists(fullTargetDir))
         {
@@ -102,10 +141,18 @@ public static partial class MprrDonorMatchCommand
         Directory.CreateDirectory(fullOutDir);
 
         string targetMapName = GetDirectoryLeafName(fullTargetDir);
+        Console.WriteLine($"Loading target MPRR tiles from '{fullTargetDir}'...");
+        Console.Out.Flush();
         List<Pm4MprrTileFeatures> targetTiles = LoadMprrFeaturesFromDirectory(fullTargetDir, targetMapName, fineRes);
+
+        Console.WriteLine($"Loading donor MPRR tiles from {donors.Count} map(s)...");
+        Console.Out.Flush();
         List<Pm4MprrTileFeatures> donorTiles = [];
         foreach ((string donorMap, string donorDir) in donors)
-            donorTiles.AddRange(LoadMprrFeaturesFromDirectory(donorDir, donorMap, fineRes));
+        {
+            List<Pm4MprrTileFeatures> loaded = LoadMprrFeaturesFromDirectory(donorDir, donorMap, fineRes);
+            donorTiles.AddRange(loaded);
+        }
 
         Pm4MprrMatchOptions options = new(
             MacroBlockSize: macroBlockSize,
@@ -114,8 +161,13 @@ public static partial class MprrDonorMatchCommand
             MinScore: minScore,
             AllowReflections: allowReflections);
 
+        Console.WriteLine($"Matching macro regions ({targetTiles.Count} target vs {donorTiles.Count} donor tile(s))...");
+        Console.Out.Flush();
         IReadOnlyList<Pm4MprrMacroRegionMatch> macroMatches =
             Pm4MprrDonorMatcher.MatchMacroRegions(targetTiles, donorTiles, options);
+
+        Console.WriteLine($"Matching fine tiles ({targetTiles.Count} target vs {donorTiles.Count} donor tile(s))...");
+        Console.Out.Flush();
         IReadOnlyList<Pm4MprrDonorMatch> fineMatches =
             Pm4MprrDonorMatcher.MatchTilesFine(targetTiles, donorTiles, options);
 
@@ -192,25 +244,42 @@ public static partial class MprrDonorMatchCommand
         string mapName,
         int fineRes)
     {
-        List<Pm4MprrTileFeatures> features = [];
         string[] pm4Files = Directory.GetFiles(directory, "*.pm4", SearchOption.TopDirectoryOnly);
         Array.Sort(pm4Files, StringComparer.OrdinalIgnoreCase);
 
-        foreach (string file in pm4Files)
+        Pm4MprrTileFeatures?[] slots = new Pm4MprrTileFeatures?[pm4Files.Length];
+
+        void LoadAt(int i)
         {
+            string file = pm4Files[i];
             if (!TryParsePm4TileCoords(file, out int tileX, out int tileY))
-                continue;
+                return;
 
             Pm4ResearchDocument doc = Pm4ResearchReader.ReadFile(file);
             Pm4ChunkRecord? mprrChunk = doc.Chunks.FirstOrDefault(static c => c.Signature == "MPRR");
             if (mprrChunk is null || mprrChunk.Payload.Length == 0)
-                continue;
+                return;
 
             IReadOnlyList<MprrBlock16> blocks = Pm4MprrAnalyzer.ParseBlocks(mprrChunk.Payload);
             if (blocks.Count == 0)
-                continue;
+                return;
 
-            features.Add(Pm4MprrTileFeatures.FromBlocks(mapName, tileX, tileY, blocks, fineRes));
+            slots[i] = Pm4MprrTileFeatures.FromBlocks(mapName, tileX, tileY, blocks, fineRes);
+        }
+
+        if (pm4Files.Length >= 8)
+            Parallel.For(0, pm4Files.Length, LoadAt);
+        else
+        {
+            for (int i = 0; i < pm4Files.Length; i++)
+                LoadAt(i);
+        }
+
+        List<Pm4MprrTileFeatures> features = new(slots.Length);
+        for (int i = 0; i < slots.Length; i++)
+        {
+            if (slots[i] is { } f)
+                features.Add(f);
         }
 
         return features;

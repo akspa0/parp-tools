@@ -33,11 +33,34 @@ public static partial class Pm4MasterCommand
         string? outDir = GetOption(args, "--out", "-o");
         string? clientRoot = GetOption(args, "--client-root", "-c");
         string? tilesSpec = GetOption(args, "--tiles");
+        string? excludeMapsSpec = GetOption(args, "--exclude-maps");
+        bool allMaps = HasFlag(args, "--all-maps")
+            || string.Equals(mapName?.Trim(), "ALL", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mapName?.Trim(), "*", StringComparison.OrdinalIgnoreCase);
         bool mprrOnly = HasFlag(args, "--mprr-only");
         bool generatePd4 = HasFlag(args, "--pd4");
         bool noM2 = HasFlag(args, "--no-m2");
         bool writeProvenance = HasFlag(args, "--write-provenance");
         bool release1x = HasFlag(args, "--release-1x");
+        bool resume = HasFlag(args, "--resume");
+        int defaultJobs = Math.Clamp(Environment.ProcessorCount, 1, 8);
+        int jobs = ParsePositiveInt(args, "--jobs", defaultJobs);
+        object consoleLock = new();
+
+        Action<Pm4TileMasteringProgress> progressHandler = p =>
+        {
+            if (p.ElapsedMs < 500 && p.CompletedCount != p.TotalCount && p.CompletedCount % 10 != 0)
+                return;
+
+            lock (consoleLock)
+            {
+                if (p.Skipped)
+                    Console.WriteLine($"  [{p.MapName}] {p.CompletedCount}/{p.TotalCount} ({p.TileX}, {p.TileY}) skipped (resume)");
+                else
+                    Console.WriteLine($"  [{p.MapName}] {p.CompletedCount}/{p.TotalCount} ({p.TileX}, {p.TileY}) nodes={p.MprrNodeCount} wmos={p.WmoCount} m2s={p.M2Count} {p.ElapsedMs}ms");
+                Console.Out.Flush();
+            }
+        };
 
         if (string.IsNullOrWhiteSpace(outDir))
         {
@@ -47,8 +70,12 @@ public static partial class Pm4MasterCommand
 
         if (string.IsNullOrWhiteSpace(mapDir) && string.IsNullOrWhiteSpace(rootAdt))
         {
-            Console.Error.WriteLine("Error: 'master-pm4' requires --map-dir <dir> or --root-adt <file>.");
-            return 2;
+            if (string.IsNullOrWhiteSpace(clientRoot) || (!allMaps && string.IsNullOrWhiteSpace(mapName)))
+            {
+                Console.Error.WriteLine(
+                    "Error: 'master-pm4' requires --map-dir <dir>, --root-adt <file>, (--client-root <dir> and --map <name>), or (--client-root <dir> and --all-maps).");
+                return 2;
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(mapDir) && string.IsNullOrWhiteSpace(mapName))
@@ -119,9 +146,9 @@ public static partial class Pm4MasterCommand
                 Tiles: [tileResult],
                 Warnings: []);
         }
-        else
+        else if (!string.IsNullOrWhiteSpace(mapDir))
         {
-            string fullMapDir = Path.GetFullPath(mapDir!);
+            string fullMapDir = Path.GetFullPath(mapDir);
             if (!Directory.Exists(fullMapDir))
             {
                 Console.Error.WriteLine($"Error: map directory not found: '{fullMapDir}'.");
@@ -135,12 +162,127 @@ public static partial class Pm4MasterCommand
                 options,
                 catalog,
                 tileFilter,
-                writeProvenance);
+                writeProvenance,
+                skipExisting: resume,
+                maxDegreeOfParallelism: jobs,
+                onTileProgress: progressHandler);
+        }
+        else if (allMaps && string.IsNullOrWhiteSpace(mapDir) && string.IsNullOrWhiteSpace(rootAdt))
+        {
+            HashSet<string> excluded = new(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(excludeMapsSpec))
+            {
+                foreach (string token in excludeMapsSpec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    excluded.Add(token);
+            }
+
+            IReadOnlyList<DiscoveredMapInfo> discovered = session!.DiscoverMaps()
+                .Where(m => m.OccupiedTileCount > 0 && !excluded.Contains(m.Directory))
+                .OrderBy(static m => m.Directory, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            Console.WriteLine($"Mastering {discovered.Count} map(s) from client archives into '{fullOutDir}' (mprrOnly={options.MprrOnly}, jobs={jobs}, resume={resume})...");
+            Console.Out.Flush();
+            int totalMastered = 0;
+            int totalSkipped = 0;
+            int totalPd4 = 0;
+            int totalWarnings = 0;
+            List<object> mapSummaries = [];
+
+            foreach (DiscoveredMapInfo map in discovered)
+            {
+                string mapOutDir = Path.Combine(fullOutDir, map.Directory);
+                IReadOnlyCollection<(int X, int Y)>? effectiveFilter = tileFilter
+                    ?? (map.OccupiedTiles.Count > 0 ? map.OccupiedTiles : null);
+
+                Console.WriteLine($"[{map.Directory}] starting {effectiveFilter?.Count ?? 0} tile(s)...");
+                Console.Out.Flush();
+
+                Pm4MapMasteringReport mapReport = Pm4MapMasteringService.MasterMapFromArchive(
+                    catalog!,
+                    map.Directory,
+                    mapOutDir,
+                    options,
+                    effectiveFilter,
+                    writeProvenance,
+                    skipExisting: resume,
+                    maxDegreeOfParallelism: jobs,
+                    onTileProgress: progressHandler);
+
+                string mapReportPath = WriteReport(mapOutDir, mapReport, options, clientRoot, writeProvenance, release1x);
+                Console.WriteLine(
+                    $"  [{map.Directory}] tiles={mapReport.TilesMastered}, skipped={mapReport.TilesSkipped}, " +
+                    $"pd4={mapReport.Pd4Written}, warnings={mapReport.Warnings.Count}");
+                Console.Out.Flush();
+
+                totalMastered += mapReport.TilesMastered;
+                totalSkipped += mapReport.TilesSkipped;
+                totalPd4 += mapReport.Pd4Written;
+                totalWarnings += mapReport.Warnings.Count;
+                mapSummaries.Add(new
+                {
+                    map = map.Directory,
+                    output_dir = mapOutDir,
+                    report = mapReportPath,
+                    tiles_mastered = mapReport.TilesMastered,
+                    tiles_skipped = mapReport.TilesSkipped,
+                    pd4_written = mapReport.Pd4Written,
+                    warning_count = mapReport.Warnings.Count,
+                });
+            }
+
+            string allReportPath = Path.Combine(fullOutDir, "pm4-master-all-report.json");
+            File.WriteAllText(allReportPath, JsonSerializer.Serialize(new
+            {
+                generated_utc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                client_root = Path.GetFullPath(clientRoot!),
+                output_directory = fullOutDir,
+                mprr_only = options.MprrOnly,
+                generate_pd4 = options.GeneratePd4,
+                write_provenance = writeProvenance,
+                release_1x = release1x,
+                maps_processed = discovered.Count,
+                total_tiles_mastered = totalMastered,
+                total_tiles_skipped = totalSkipped,
+                total_pd4_written = totalPd4,
+                total_warnings = totalWarnings,
+                maps = mapSummaries,
+            }, JsonOptions));
+
+            Console.WriteLine(
+                $"All-maps PM4 mastering complete: maps={discovered.Count}, tiles={totalMastered}, " +
+                $"skipped={totalSkipped}, pd4={totalPd4}, warnings={totalWarnings}, report={allReportPath}");
+            return (totalMastered > 0 || (resume && totalSkipped > 0)) ? 0 : 1;
+        }
+        else
+        {
+            string resolvedMap = mapName!.Trim();
+            IReadOnlyCollection<(int X, int Y)>? effectiveFilter = tileFilter;
+            if (effectiveFilter is null)
+            {
+                DiscoveredMapInfo? info = session!.TryInspectMap(resolvedMap);
+                if (info?.OccupiedTiles is { Count: > 0 } occupied)
+                    effectiveFilter = occupied;
+            }
+
+            Console.WriteLine($"[{resolvedMap}] starting {effectiveFilter?.Count ?? 0} tile(s) (mprrOnly={options.MprrOnly}, jobs={jobs}, resume={resume})...");
+            Console.Out.Flush();
+
+            report = Pm4MapMasteringService.MasterMapFromArchive(
+                catalog!,
+                resolvedMap,
+                fullOutDir,
+                options,
+                effectiveFilter,
+                writeProvenance,
+                skipExisting: resume,
+                maxDegreeOfParallelism: jobs,
+                onTileProgress: progressHandler);
         }
 
         string reportPath = WriteReport(fullOutDir, report, options, clientRoot, writeProvenance, release1x);
         LogSummary(report, reportPath, Console.Out, Console.Error);
-        return report.TilesMastered > 0 ? 0 : 1;
+        return (report.TilesMastered > 0 || (resume && report.TilesSkipped > 0)) ? 0 : 1;
     }
 
     /// <summary>
@@ -274,6 +416,16 @@ public static partial class Pm4MasterCommand
 
     private static bool HasFlag(string[] args, string flag) =>
         args.Any(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
+
+    private static int ParsePositiveInt(string[] args, string name, int defaultValue)
+    {
+        string? raw = GetOption(args, name);
+        if (string.IsNullOrWhiteSpace(raw))
+            return defaultValue;
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) || value <= 0)
+            throw new ArgumentException($"Option '{name}' requires a positive integer, got '{raw}'.");
+        return value;
+    }
 
     private static string? GetOption(string[] args, string longName, string? shortName = null)
     {

@@ -1014,7 +1014,7 @@ public sealed class MuseumPm4MapMerger
     /// are copied exactly from the neighbour so the tile is seamless; the interior is a weighted
     /// blend of the available edges. NaN where no neighbour supplies a value.
     /// </summary>
-    internal static float[,] BuildNeighbourField(
+    public static float[,] BuildNeighbourField(
         Dictionary<(int X, int Y), string> museumTiles, int tileX, int tileY)
     {
         var field = new float[DenseSize, DenseSize];
@@ -1493,7 +1493,7 @@ public sealed class MuseumPm4MapMerger
     /// Inverse-distance-weighted surface from the recovered portal ground samples. Each sample is
     /// one portal polygon's centroid XY and its minimum Z (the ground contact of the wall).
     /// </summary>
-    private static float[,] BuildIdwField(
+    public static float[,] BuildIdwField(
         List<(float X, float Y, float Z)> samples, int tileX, int tileY)
     {
         var field = new float[DenseSize, DenseSize];
@@ -1525,7 +1525,7 @@ public sealed class MuseumPm4MapMerger
     /// file links to it. The link's MspiFirstIndex/MspiIndexCount window selects MSPI indices into
     /// MSPV; those vertices are the portal wall in the source tile.
     /// </summary>
-    internal static (Dictionary<(int X, int Y), List<(float X, float Y, float Z)>> Samples,
+    public static (Dictionary<(int X, int Y), List<(float X, float Y, float Z)>> Samples,
         HashSet<(int X, int Y)> ReferencedAbsent) CollectGhostSamples(
         string pm4Directory, HashSet<(int X, int Y)> present, List<string> warnings)
     {

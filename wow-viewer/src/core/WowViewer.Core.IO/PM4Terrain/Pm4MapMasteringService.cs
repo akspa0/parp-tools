@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Numerics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -10,6 +11,7 @@ using WowViewer.Core.IO.Wmo;
 using WowViewer.Core.M2;
 using WowViewer.Core.Maps;
 using WowViewer.Core.PM4.Mastering;
+using WowViewer.Core.PM4.Matching;
 using WowViewer.Core.PM4.Models;
 using WowViewer.Core.PM4.Research;
 using WowViewer.Core.PM4.Services;
@@ -32,6 +34,21 @@ public sealed record Pm4TileMasteringResult(
     int M2Count,
     IReadOnlyList<Pm4SurfaceProvenance> Provenance,
     IReadOnlyList<string> WrittenPd4Paths);
+
+/// <summary>
+/// Live progress snapshot reported as each tile completes (or is skipped) during map mastering.
+/// </summary>
+public sealed record Pm4TileMasteringProgress(
+    string MapName,
+    int TileX,
+    int TileY,
+    int CompletedCount,
+    int TotalCount,
+    bool Skipped,
+    int MprrNodeCount,
+    int WmoCount,
+    int M2Count,
+    long ElapsedMs);
 
 /// <summary>
 /// Summary of mastering all matching root ADTs in a map directory.
@@ -156,7 +173,10 @@ public static partial class Pm4MapMasteringService
         Pm4MasteringOptions options,
         IArchiveCatalog? archiveCatalog = null,
         IReadOnlyCollection<(int X, int Y)>? tileFilter = null,
-        bool writeProvenanceJson = false)
+        bool writeProvenanceJson = false,
+        bool skipExisting = false,
+        int maxDegreeOfParallelism = 1,
+        Action<Pm4TileMasteringProgress>? onTileProgress = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(mapDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
@@ -169,16 +189,17 @@ public static partial class Pm4MapMasteringService
         Directory.CreateDirectory(outputDirectory);
         string? pd4OutputDir = options.GeneratePd4 ? Path.Combine(outputDirectory, "pd4") : null;
 
-        List<Pm4TileMasteringResult> results = [];
         List<string> warnings = [];
         AssetCache cache = new();
         HashSet<string> writtenPd4Stems = new(StringComparer.OrdinalIgnoreCase);
+        object syncLock = new();
         int skipped = 0;
         int pd4Written = 0;
 
         string[] adtFiles = Directory.GetFiles(mapDirectory, "*.adt", SearchOption.TopDirectoryOnly);
         Array.Sort(adtFiles, StringComparer.OrdinalIgnoreCase);
 
+        List<(string AdtPath, int TileX, int TileY)> workItems = [];
         foreach (string adtPath in adtFiles)
         {
             if (IsSplitCompanionAdt(adtPath))
@@ -197,7 +218,30 @@ public static partial class Pm4MapMasteringService
                 continue;
             }
 
+            workItems.Add((adtPath, tileX, tileY));
+        }
+
+        Pm4TileMasteringResult?[] slotResults = new Pm4TileMasteringResult?[workItems.Count];
+        int totalCount = workItems.Count;
+        int completedCount = 0;
+        int dop = Math.Max(1, maxDegreeOfParallelism);
+
+        void ProcessWorkItem(int index)
+        {
+            (string adtPath, int tileX, int tileY) = workItems[index];
             string outputPm4Path = Path.Combine(outputDirectory, $"{mapName}_{tileX:D2}_{tileY:D2}.pm4");
+            Stopwatch sw = Stopwatch.StartNew();
+
+            if (skipExisting && HasExistingOutput(outputPm4Path, writeProvenanceJson))
+            {
+                sw.Stop();
+                Interlocked.Increment(ref skipped);
+                int done = Interlocked.Increment(ref completedCount);
+                onTileProgress?.Invoke(new Pm4TileMasteringProgress(
+                    mapName, tileX, tileY, done, totalCount, Skipped: true, 0, 0, 0, sw.ElapsedMilliseconds));
+                return;
+            }
+
             try
             {
                 Pm4TileMasteringResult tileResult = MasterTileFromAdtInternal(
@@ -212,16 +256,51 @@ public static partial class Pm4MapMasteringService
                     writeProvenanceJson,
                     cache,
                     writtenPd4Stems,
-                    warnings);
+                    warnings,
+                    dop > 1 ? syncLock : null);
 
-                results.Add(tileResult);
-                pd4Written += tileResult.WrittenPd4Paths.Count;
+                slotResults[index] = tileResult;
+                if (tileResult.WrittenPd4Paths.Count > 0)
+                    Interlocked.Add(ref pd4Written, tileResult.WrittenPd4Paths.Count);
+
+                sw.Stop();
+                int done = Interlocked.Increment(ref completedCount);
+                onTileProgress?.Invoke(new Pm4TileMasteringProgress(
+                    mapName, tileX, tileY, done, totalCount, Skipped: false,
+                    tileResult.MprrNodeCount, tileResult.WmoCount, tileResult.M2Count, sw.ElapsedMilliseconds));
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or ArgumentException)
             {
-                warnings.Add($"Failed to master tile ({tileX}, {tileY}) from '{Path.GetFileName(adtPath)}': {ex.Message}");
-                skipped++;
+                sw.Stop();
+                if (dop > 1)
+                {
+                    lock (syncLock)
+                        warnings.Add($"Failed to master tile ({tileX}, {tileY}) from '{Path.GetFileName(adtPath)}': {ex.Message}");
+                }
+                else
+                {
+                    warnings.Add($"Failed to master tile ({tileX}, {tileY}) from '{Path.GetFileName(adtPath)}': {ex.Message}");
+                }
+                Interlocked.Increment(ref skipped);
+                int done = Interlocked.Increment(ref completedCount);
+                onTileProgress?.Invoke(new Pm4TileMasteringProgress(
+                    mapName, tileX, tileY, done, totalCount, Skipped: true, 0, 0, 0, sw.ElapsedMilliseconds));
             }
+        }
+
+        if (dop > 1 && workItems.Count > 1)
+            Parallel.For(0, workItems.Count, new ParallelOptions { MaxDegreeOfParallelism = dop }, ProcessWorkItem);
+        else
+        {
+            for (int i = 0; i < workItems.Count; i++)
+                ProcessWorkItem(i);
+        }
+
+        List<Pm4TileMasteringResult> results = new(slotResults.Length);
+        for (int i = 0; i < slotResults.Length; i++)
+        {
+            if (slotResults[i] is { } r)
+                results.Add(r);
         }
 
         return new Pm4MapMasteringReport(
@@ -233,6 +312,381 @@ public static partial class Pm4MapMasteringService
             Pd4Written: pd4Written,
             Tiles: results,
             Warnings: warnings);
+    }
+
+    /// <summary>
+    /// Reads root ADTs (and optional split <c>_obj0.adt</c> placement companions) directly from
+    /// an <see cref="IArchiveCatalog"/> MPQ/archive catalog and masters zero-padded
+    /// <c>{mapName}_{x:D2}_{y:D2}.pm4</c> tiles into <paramref name="outputDirectory"/>.
+    /// </summary>
+    public static Pm4MapMasteringReport MasterMapFromArchive(
+        IArchiveCatalog archiveCatalog,
+        string mapName,
+        string outputDirectory,
+        Pm4MasteringOptions options,
+        IReadOnlyCollection<(int X, int Y)>? tileFilter = null,
+        bool writeProvenanceJson = false,
+        bool skipExisting = false,
+        int maxDegreeOfParallelism = 1,
+        Action<Pm4TileMasteringProgress>? onTileProgress = null)
+    {
+        ArgumentNullException.ThrowIfNull(archiveCatalog);
+        ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputDirectory);
+        ArgumentNullException.ThrowIfNull(options);
+
+        Directory.CreateDirectory(outputDirectory);
+        string? pd4OutputDir = options.GeneratePd4 ? Path.Combine(outputDirectory, "pd4") : null;
+
+        List<string> warnings = [];
+        AssetCache cache = new();
+        HashSet<string> writtenPd4Stems = new(StringComparer.OrdinalIgnoreCase);
+        object syncLock = new();
+        int skipped = 0;
+        int pd4Written = 0;
+
+        List<(int X, int Y)> candidateList;
+        if (tileFilter is not null)
+        {
+            candidateList = tileFilter.OrderBy(static c => c.Y).ThenBy(static c => c.X).ToList();
+        }
+        else
+        {
+            List<(int X, int Y)> known = TryEnumerateKnownArchiveTiles(archiveCatalog, mapName);
+            candidateList = known.Count > 0
+                ? known
+                : Enumerable.Range(0, 64).SelectMany(static y => Enumerable.Range(0, 64).Select(x => (x, y))).ToList();
+        }
+
+        Pm4TileMasteringResult?[] slotResults = new Pm4TileMasteringResult?[candidateList.Count];
+        int totalCount = candidateList.Count;
+        int completedCount = 0;
+        int dop = Math.Max(1, maxDegreeOfParallelism);
+
+        void ProcessCandidate(int index)
+        {
+            (int tileX, int tileY) = candidateList[index];
+            Stopwatch sw = Stopwatch.StartNew();
+
+            if ((uint)tileX >= 64u || (uint)tileY >= 64u)
+            {
+                if (dop > 1)
+                {
+                    lock (syncLock)
+                        warnings.Add($"Skipped out-of-range tile coordinate ({tileX}, {tileY}).");
+                }
+                else
+                {
+                    warnings.Add($"Skipped out-of-range tile coordinate ({tileX}, {tileY}).");
+                }
+                Interlocked.Increment(ref skipped);
+                int done = Interlocked.Increment(ref completedCount);
+                onTileProgress?.Invoke(new Pm4TileMasteringProgress(
+                    mapName, tileX, tileY, done, totalCount, Skipped: true, 0, 0, 0, sw.ElapsedMilliseconds));
+                return;
+            }
+
+            string outputPm4Path = Path.Combine(outputDirectory, $"{mapName}_{tileX:D2}_{tileY:D2}.pm4");
+            if (skipExisting && HasExistingOutput(outputPm4Path, writeProvenanceJson))
+            {
+                sw.Stop();
+                Interlocked.Increment(ref skipped);
+                int done = Interlocked.Increment(ref completedCount);
+                onTileProgress?.Invoke(new Pm4TileMasteringProgress(
+                    mapName, tileX, tileY, done, totalCount, Skipped: true, 0, 0, 0, sw.ElapsedMilliseconds));
+                return;
+            }
+
+            string virtualRoot = $"World\\Maps\\{mapName}\\{mapName}_{tileX}_{tileY}.adt";
+            string virtualObj0 = $"World\\Maps\\{mapName}\\{mapName}_{tileX}_{tileY}_obj0.adt";
+            byte[]? rootBytes;
+            byte[]? obj0Bytes;
+            if (dop > 1)
+            {
+                lock (syncLock)
+                {
+                    rootBytes = TryReadArchiveFile(archiveCatalog, virtualRoot);
+                    obj0Bytes = rootBytes is { Length: > 0 } ? TryReadArchiveFile(archiveCatalog, virtualObj0) : null;
+                }
+            }
+            else
+            {
+                rootBytes = TryReadArchiveFile(archiveCatalog, virtualRoot);
+                obj0Bytes = rootBytes is { Length: > 0 } ? TryReadArchiveFile(archiveCatalog, virtualObj0) : null;
+            }
+
+            if (rootBytes is not { Length: > 0 })
+            {
+                if (tileFilter is not null)
+                {
+                    if (dop > 1)
+                    {
+                        lock (syncLock)
+                            warnings.Add($"ADT not found in archive: '{virtualRoot}'.");
+                    }
+                    else
+                    {
+                        warnings.Add($"ADT not found in archive: '{virtualRoot}'.");
+                    }
+                    Interlocked.Increment(ref skipped);
+                }
+                sw.Stop();
+                int done = Interlocked.Increment(ref completedCount);
+                onTileProgress?.Invoke(new Pm4TileMasteringProgress(
+                    mapName, tileX, tileY, done, totalCount, Skipped: true, 0, 0, 0, sw.ElapsedMilliseconds));
+                return;
+            }
+
+            try
+            {
+                (Pm4TerrainTileInput terrain, List<Pm4WmoPlacementInput> wmos, List<Pm4M2PlacementInput> m2s) =
+                    LoadAdtTileAndAssetsFromBytes(
+                        rootBytes,
+                        obj0Bytes,
+                        tileX,
+                        tileY,
+                        archiveCatalog,
+                        options.IncludeM2Hulls,
+                        cache,
+                        warnings,
+                        dop > 1 ? syncLock : null);
+
+                Pm4TileMasteringResult tileResult = MasterTileCore(
+                    terrain,
+                    wmos,
+                    m2s,
+                    destructibles: [],
+                    options,
+                    outputPm4Path,
+                    pd4OutputDir,
+                    writtenPd4Stems,
+                    writeProvenanceJson,
+                    dop > 1 ? syncLock : null);
+
+                slotResults[index] = tileResult;
+                if (tileResult.WrittenPd4Paths.Count > 0)
+                    Interlocked.Add(ref pd4Written, tileResult.WrittenPd4Paths.Count);
+
+                sw.Stop();
+                int done = Interlocked.Increment(ref completedCount);
+                onTileProgress?.Invoke(new Pm4TileMasteringProgress(
+                    mapName, tileX, tileY, done, totalCount, Skipped: false,
+                    tileResult.MprrNodeCount, tileResult.WmoCount, tileResult.M2Count, sw.ElapsedMilliseconds));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or ArgumentException)
+            {
+                sw.Stop();
+                if (dop > 1)
+                {
+                    lock (syncLock)
+                        warnings.Add($"Failed to master archive tile ({tileX}, {tileY}) from '{virtualRoot}': {ex.Message}");
+                }
+                else
+                {
+                    warnings.Add($"Failed to master archive tile ({tileX}, {tileY}) from '{virtualRoot}': {ex.Message}");
+                }
+                Interlocked.Increment(ref skipped);
+                int done = Interlocked.Increment(ref completedCount);
+                onTileProgress?.Invoke(new Pm4TileMasteringProgress(
+                    mapName, tileX, tileY, done, totalCount, Skipped: true, 0, 0, 0, sw.ElapsedMilliseconds));
+            }
+        }
+
+        if (dop > 1 && candidateList.Count > 1)
+            Parallel.For(0, candidateList.Count, new ParallelOptions { MaxDegreeOfParallelism = dop }, ProcessCandidate);
+        else
+        {
+            for (int i = 0; i < candidateList.Count; i++)
+                ProcessCandidate(i);
+        }
+
+        List<Pm4TileMasteringResult> results = new(slotResults.Length);
+        for (int i = 0; i < slotResults.Length; i++)
+        {
+            if (slotResults[i] is { } r)
+                results.Add(r);
+        }
+
+        return new Pm4MapMasteringReport(
+            MapName: mapName,
+            OutputDirectory: outputDirectory,
+            MprrOnly: options.MprrOnly,
+            TilesMastered: results.Count,
+            TilesSkipped: skipped,
+            Pd4Written: pd4Written,
+            Tiles: results,
+            Warnings: warnings);
+    }
+
+    /// <summary>
+    /// Reads donor ADT placements (<c>MODF</c>/<c>MDDF</c>) and collision geometry directly from
+    /// <paramref name="archiveCatalog"/> and builds <see cref="Pm4ProvenanceTemplate"/> lists
+    /// without running PM4 mastering or quadtree construction.
+    /// </summary>
+    public static Dictionary<(int TileX, int TileY), IReadOnlyList<Pm4ProvenanceTemplate>> ExtractDonorTemplatesFromArchive(
+        IArchiveCatalog archiveCatalog,
+        string mapName,
+        IReadOnlyCollection<(int X, int Y)> tileCoords,
+        bool includeWmos = true,
+        bool includeM2s = true,
+        Func<int, int, Pm4MprrTileFeatures?>? donorMprrProvider = null,
+        float walkableNormalZ = Pm4TitiPlacementMath.WalkableNormalZ,
+        Action<int, int, int, int>? onTileLoaded = null)
+    {
+        ArgumentNullException.ThrowIfNull(archiveCatalog);
+        ArgumentException.ThrowIfNullOrWhiteSpace(mapName);
+        ArgumentNullException.ThrowIfNull(tileCoords);
+
+        Dictionary<(int TileX, int TileY), IReadOnlyList<Pm4ProvenanceTemplate>> result = [];
+        if (tileCoords.Count == 0 || (!includeWmos && !includeM2s))
+            return result;
+
+        AssetCache cache = new();
+        List<string> warnings = [];
+        List<(int X, int Y)> ordered = tileCoords
+            .Distinct()
+            .OrderBy(static c => c.Y)
+            .ThenBy(static c => c.X)
+            .ToList();
+
+        int total = ordered.Count;
+        for (int idx = 0; idx < total; idx++)
+        {
+            (int tileX, int tileY) = ordered[idx];
+            if ((uint)tileX >= 64u || (uint)tileY >= 64u)
+            {
+                onTileLoaded?.Invoke(idx + 1, total, tileX, tileY);
+                continue;
+            }
+
+            string virtualRoot = $"World\\Maps\\{mapName}\\{mapName}_{tileX}_{tileY}.adt";
+            byte[]? rootBytes = TryReadArchiveFile(archiveCatalog, virtualRoot);
+            if (rootBytes is not { Length: > 0 })
+            {
+                onTileLoaded?.Invoke(idx + 1, total, tileX, tileY);
+                continue;
+            }
+
+            string virtualObj0 = $"World\\Maps\\{mapName}\\{mapName}_{tileX}_{tileY}_obj0.adt";
+            byte[]? rawObj0Bytes = TryReadArchiveFile(archiveCatalog, virtualObj0);
+
+            try
+            {
+                (List<Pm4WmoPlacementInput> wmos, List<Pm4M2PlacementInput> m2s) = LoadAdtPlacementsFromBytes(
+                    rootBytes,
+                    rawObj0Bytes,
+                    tileX,
+                    tileY,
+                    archiveCatalog,
+                    includeWmos,
+                    includeM2s,
+                    cache,
+                    warnings);
+
+                Pm4MprrTileFeatures? mprrFeatures = donorMprrProvider?.Invoke(tileX, tileY);
+                IReadOnlyList<Pm4ProvenanceTemplate> templates = Pm4ProvenanceObjectMatcher.ExtractTemplatesDirect(
+                    tileX,
+                    tileY,
+                    wmos,
+                    m2s,
+                    mprrFeatures,
+                    walkableNormalZ);
+
+                if (templates.Count > 0)
+                    result[(tileX, tileY)] = templates;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or ArgumentException)
+            {
+                warnings.Add($"Failed to extract templates for archive tile ({tileX}, {tileY}) from '{virtualRoot}': {ex.Message}");
+            }
+
+            onTileLoaded?.Invoke(idx + 1, total, tileX, tileY);
+        }
+
+        return result;
+    }
+
+    private static (List<Pm4WmoPlacementInput> Wmos, List<Pm4M2PlacementInput> M2s)
+        LoadAdtPlacementsFromBytes(
+            byte[] rootBytes,
+            byte[]? rawObj0Bytes,
+            int tileFileX,
+            int tileFileY,
+            IArchiveCatalog archiveCatalog,
+            bool includeWmos,
+            bool includeM2s,
+            AssetCache cache,
+            List<string> warnings)
+    {
+        byte[]? obj0Bytes = rawObj0Bytes is { Length: > 0 } ? StripHeaderlessObj0Mcnks(rawObj0Bytes) : null;
+        LkAdtData adt = LkAdtReader.Read(rootBytes, tex0Bytes: null, obj0Bytes, tileFileX, tileFileY);
+
+        List<Pm4WmoPlacementInput> wmos = [];
+        List<Pm4M2PlacementInput> m2s = [];
+
+        if (includeWmos)
+        {
+            for (int i = 0; i < adt.WorldModelPlacements.Count; i++)
+            {
+                LkModfEntry modf = adt.WorldModelPlacements[i];
+                if ((uint)modf.NameId >= (uint)adt.WorldModelNames.Count)
+                    continue;
+
+                string rawPath = adt.WorldModelNames[modf.NameId];
+                if (string.IsNullOrWhiteSpace(rawPath))
+                    continue;
+
+                CachedWmoModel? cached = LoadOrGetWmo(archiveCatalog, rawPath, cache, warnings);
+                if (cached is null || cached.Groups.Count == 0)
+                    continue;
+
+                float scale = modf.Scale > 0f && float.IsFinite(modf.Scale) ? modf.Scale : 1f;
+                wmos.Add(new Pm4WmoPlacementInput(
+                    ModelPath: rawPath,
+                    UniqueId: unchecked((uint)modf.UniqueId),
+                    Position: modf.Position,
+                    RotationDegrees: modf.Rotation,
+                    Scale: scale,
+                    BoundsMin: cached.BoundsMin,
+                    BoundsMax: cached.BoundsMax,
+                    Groups: cached.Groups));
+            }
+        }
+
+        if (includeM2s)
+        {
+            for (int i = 0; i < adt.ModelPlacements.Count; i++)
+            {
+                LkMddfEntry mddf = adt.ModelPlacements[i];
+                if ((uint)mddf.NameId >= (uint)adt.ModelNames.Count)
+                    continue;
+
+                string rawPath = adt.ModelNames[mddf.NameId];
+                if (string.IsNullOrWhiteSpace(rawPath))
+                    continue;
+
+                CachedM2Model? cached = LoadOrGetM2(archiveCatalog, rawPath, cache, warnings);
+                if (cached is null)
+                    continue;
+
+                int rawScale = mddf.Scale > 0f && float.IsFinite(mddf.Scale)
+                    ? Pm4AssetGeometryReaders.ToRawScale1024(mddf.Scale)
+                    : 1024;
+
+                m2s.Add(new Pm4M2PlacementInput(
+                    ModelPath: rawPath,
+                    UniqueId: unchecked((uint)mddf.UniqueId),
+                    Position: mddf.Position,
+                    RotationDegrees: mddf.Rotation,
+                    RawScale1024: rawScale,
+                    HeaderBoundsMin: cached.HeaderBoundsMin,
+                    HeaderBoundsMax: cached.HeaderBoundsMax,
+                    CollisionVertices: cached.CollisionVertices,
+                    CollisionIndices: cached.CollisionIndices));
+            }
+        }
+
+        return (wmos, m2s);
     }
 
     /// <summary>
@@ -262,6 +716,38 @@ public static partial class Pm4MapMasteringService
     }
 
     /// <summary>
+    /// Drops <c>MCNK</c>/<c>KNCM</c> chunks from a split <c>_obj0.adt</c> buffer while preserving
+    /// top-level placement chunks (<c>MVER</c>, <c>MMDX</c>, <c>MMID</c>, <c>MWMO</c>, <c>MWID</c>,
+    /// <c>MDDF</c>, <c>MODF</c>), preventing headerless split <c>KNCM</c> payloads from tripping
+    /// frozen <see cref="LkAdtReader"/>.
+    /// </summary>
+    private static byte[] StripHeaderlessObj0Mcnks(byte[] obj0Bytes)
+    {
+        if (obj0Bytes.Length < 8)
+            return obj0Bytes;
+
+        using MemoryStream output = new(obj0Bytes.Length);
+        int pos = 0;
+        while (pos + 8 <= obj0Bytes.Length)
+        {
+            uint size = BinaryPrimitives.ReadUInt32LittleEndian(obj0Bytes.AsSpan(pos + 4, 4));
+            long next = pos + 8L + size;
+            if (next > obj0Bytes.Length)
+                break;
+
+            ReadOnlySpan<byte> tag = obj0Bytes.AsSpan(pos, 4);
+            bool isMcnk = (tag[0] == 'M' && tag[1] == 'C' && tag[2] == 'N' && tag[3] == 'K')
+                || (tag[0] == 'K' && tag[1] == 'N' && tag[2] == 'C' && tag[3] == 'M');
+            if (!isMcnk)
+                output.Write(obj0Bytes, pos, (int)(next - pos));
+
+            pos = (int)next;
+        }
+
+        return output.ToArray();
+    }
+
+    /// <summary>
     /// Reads a root <c>.adt</c> (and split companions via <see cref="AdtTileFamilyResolver"/>)
     /// into a <see cref="Pm4TerrainTileInput"/> with <c>[y, x]</c> indexing, chunk flags/holes,
     /// <c>MH2O</c> liquid heights, and legacy <c>MCLQ</c> fallback when no <c>MH2O</c> is present.
@@ -279,10 +765,11 @@ public static partial class Pm4MapMasteringService
             throw new FileNotFoundException($"Root ADT file not found: '{family.RootPath}'.", family.RootPath);
 
         byte[] rootBytes = File.ReadAllBytes(family.RootPath);
-        byte[]? tex0Bytes = family.HasTex0 ? File.ReadAllBytes(family.Tex0Path) : null;
-        byte[]? obj0Bytes = family.HasObj0 ? File.ReadAllBytes(family.Obj0Path) : null;
+        byte[]? obj0Bytes = family.HasObj0 ? StripHeaderlessObj0Mcnks(File.ReadAllBytes(family.Obj0Path)) : null;
 
-        LkAdtData adt = LkAdtReader.Read(rootBytes, tex0Bytes, obj0Bytes, tileFileX, tileFileY);
+        // PM4 mastering never reads textures/alpha from _tex0.adt, and Cataclysm split _tex0/_obj0
+        // headerless KNCM payloads >= 128 bytes can overflow frozen LkAdtReader.ReadMcnkChunk.
+        LkAdtData adt = LkAdtReader.Read(rootBytes, tex0Bytes: null, obj0Bytes, tileFileX, tileFileY);
         return BuildTerrainTileInput(adt, rootBytes, tileFileX, tileFileY, warnings);
     }
 
@@ -298,10 +785,11 @@ public static partial class Pm4MapMasteringService
         bool writeProvenanceJson,
         AssetCache cache,
         HashSet<string>? writtenPd4Stems,
-        List<string> warnings)
+        List<string> warnings,
+        object? syncLock = null)
     {
         (Pm4TerrainTileInput terrain, List<Pm4WmoPlacementInput> wmos, List<Pm4M2PlacementInput> m2s) =
-            LoadAdtTileAndAssets(rootAdtPath, tileFileX, tileFileY, archiveCatalog, options.IncludeM2Hulls, cache, warnings);
+            LoadAdtTileAndAssets(rootAdtPath, tileFileX, tileFileY, archiveCatalog, options.IncludeM2Hulls, cache, warnings, syncLock);
 
         return MasterTileCore(
             terrain,
@@ -312,7 +800,8 @@ public static partial class Pm4MapMasteringService
             outputPm4Path,
             pd4OutputDir,
             writtenPd4Stems,
-            writeProvenanceJson);
+            writeProvenanceJson,
+            syncLock);
     }
 
     private static Pm4TileMasteringResult MasterTileCore(
@@ -324,7 +813,8 @@ public static partial class Pm4MapMasteringService
         string outputPm4Path,
         string? pd4OutputDir,
         HashSet<string>? writtenPd4Stems,
-        bool writeProvenanceJson)
+        bool writeProvenanceJson,
+        object? syncLock = null)
     {
         Pm4MasteredTile mastered = Pm4NavmeshMasterBuilder.BuildTile(terrain, wmos, m2s, destructibles, options);
 
@@ -347,7 +837,21 @@ public static partial class Pm4MapMasteringService
             {
                 Pm4WmoPlacementInput wmo = wmos[i];
                 string stem = SanitizeFileStem(Path.GetFileNameWithoutExtension(wmo.ModelPath));
-                if (string.IsNullOrEmpty(stem) || !localSeen.Add(stem))
+                if (string.IsNullOrEmpty(stem))
+                    continue;
+
+                bool claimed;
+                if (syncLock is not null && writtenPd4Stems is not null)
+                {
+                    lock (syncLock)
+                        claimed = localSeen.Add(stem);
+                }
+                else
+                {
+                    claimed = localSeen.Add(stem);
+                }
+
+                if (!claimed)
                     continue;
 
                 Pd4MasteredModel pd4 = Pm4NavmeshMasterBuilder.BuildPd4(wmo, options);
@@ -387,18 +891,52 @@ public static partial class Pm4MapMasteringService
             IArchiveCatalog? archiveCatalog,
             bool includeM2Hulls,
             AssetCache cache,
-            List<string> warnings)
+            List<string> warnings,
+            object? syncLock = null)
     {
         AdtTileFamily family = AdtTileFamilyResolver.Resolve(rootAdtPath);
         if (!family.HasRoot)
             throw new FileNotFoundException($"Root ADT file not found: '{family.RootPath}'.", family.RootPath);
 
         byte[] rootBytes = File.ReadAllBytes(family.RootPath);
-        byte[]? tex0Bytes = family.HasTex0 ? File.ReadAllBytes(family.Tex0Path) : null;
-        byte[]? obj0Bytes = family.HasObj0 ? File.ReadAllBytes(family.Obj0Path) : null;
+        byte[]? rawObj0Bytes = family.HasObj0 ? File.ReadAllBytes(family.Obj0Path) : null;
 
-        LkAdtData adt = LkAdtReader.Read(rootBytes, tex0Bytes, obj0Bytes, tileFileX, tileFileY);
-        Pm4TerrainTileInput terrain = BuildTerrainTileInput(adt, rootBytes, tileFileX, tileFileY, warnings);
+        return LoadAdtTileAndAssetsFromBytes(
+            rootBytes,
+            rawObj0Bytes,
+            tileFileX,
+            tileFileY,
+            archiveCatalog,
+            includeM2Hulls,
+            cache,
+            warnings,
+            syncLock);
+    }
+
+    private static (Pm4TerrainTileInput Terrain, List<Pm4WmoPlacementInput> Wmos, List<Pm4M2PlacementInput> M2s)
+        LoadAdtTileAndAssetsFromBytes(
+            byte[] rootBytes,
+            byte[]? rawObj0Bytes,
+            int tileFileX,
+            int tileFileY,
+            IArchiveCatalog? archiveCatalog,
+            bool includeM2Hulls,
+            AssetCache cache,
+            List<string> warnings,
+            object? syncLock = null)
+    {
+        byte[]? obj0Bytes = rawObj0Bytes is { Length: > 0 } ? StripHeaderlessObj0Mcnks(rawObj0Bytes) : null;
+
+        // PM4 mastering never reads textures/alpha from _tex0.adt, and Cataclysm split _tex0/_obj0
+        // headerless KNCM payloads >= 128 bytes can overflow frozen LkAdtReader.ReadMcnkChunk.
+        LkAdtData adt = LkAdtReader.Read(rootBytes, tex0Bytes: null, obj0Bytes, tileFileX, tileFileY);
+        List<string>? localWarnings = syncLock is not null ? [] : warnings;
+        Pm4TerrainTileInput terrain = BuildTerrainTileInput(adt, rootBytes, tileFileX, tileFileY, localWarnings);
+        if (syncLock is not null && localWarnings is { Count: > 0 })
+        {
+            lock (syncLock)
+                warnings.AddRange(localWarnings);
+        }
 
         List<Pm4WmoPlacementInput> wmos = [];
         List<Pm4M2PlacementInput> m2s = [];
@@ -406,65 +944,78 @@ public static partial class Pm4MapMasteringService
         if (archiveCatalog is null)
             return (terrain, wmos, m2s);
 
-        // Load MODF WMOs using shared cache.
-        for (int i = 0; i < adt.WorldModelPlacements.Count; i++)
+        void PopulateAssets()
         {
-            LkModfEntry modf = adt.WorldModelPlacements[i];
-            if ((uint)modf.NameId >= (uint)adt.WorldModelNames.Count)
-                continue;
-
-            string rawPath = adt.WorldModelNames[modf.NameId];
-            if (string.IsNullOrWhiteSpace(rawPath))
-                continue;
-
-            CachedWmoModel? cached = LoadOrGetWmo(archiveCatalog, rawPath, cache, warnings);
-            if (cached is null || cached.Groups.Count == 0)
-                continue;
-
-            float scale = modf.Scale > 0f && float.IsFinite(modf.Scale) ? modf.Scale : 1f;
-            wmos.Add(new Pm4WmoPlacementInput(
-                ModelPath: rawPath,
-                UniqueId: unchecked((uint)modf.UniqueId),
-                Position: modf.Position,
-                RotationDegrees: modf.Rotation,
-                Scale: scale,
-                BoundsMin: cached.BoundsMin,
-                BoundsMax: cached.BoundsMax,
-                Groups: cached.Groups));
-        }
-
-        // Load MDDF M2/MDX doodads using shared cache.
-        if (includeM2Hulls)
-        {
-            for (int i = 0; i < adt.ModelPlacements.Count; i++)
+            // Load MODF WMOs using shared cache.
+            for (int i = 0; i < adt.WorldModelPlacements.Count; i++)
             {
-                LkMddfEntry mddf = adt.ModelPlacements[i];
-                if ((uint)mddf.NameId >= (uint)adt.ModelNames.Count)
+                LkModfEntry modf = adt.WorldModelPlacements[i];
+                if ((uint)modf.NameId >= (uint)adt.WorldModelNames.Count)
                     continue;
 
-                string rawPath = adt.ModelNames[mddf.NameId];
+                string rawPath = adt.WorldModelNames[modf.NameId];
                 if (string.IsNullOrWhiteSpace(rawPath))
                     continue;
 
-                CachedM2Model? cached = LoadOrGetM2(archiveCatalog, rawPath, cache, warnings);
-                if (cached is null)
+                CachedWmoModel? cached = LoadOrGetWmo(archiveCatalog, rawPath, cache, warnings);
+                if (cached is null || cached.Groups.Count == 0)
                     continue;
 
-                int rawScale = mddf.Scale > 0f && float.IsFinite(mddf.Scale)
-                    ? Pm4AssetGeometryReaders.ToRawScale1024(mddf.Scale)
-                    : 1024;
-
-                m2s.Add(new Pm4M2PlacementInput(
+                float scale = modf.Scale > 0f && float.IsFinite(modf.Scale) ? modf.Scale : 1f;
+                wmos.Add(new Pm4WmoPlacementInput(
                     ModelPath: rawPath,
-                    UniqueId: unchecked((uint)mddf.UniqueId),
-                    Position: mddf.Position,
-                    RotationDegrees: mddf.Rotation,
-                    RawScale1024: rawScale,
-                    HeaderBoundsMin: cached.HeaderBoundsMin,
-                    HeaderBoundsMax: cached.HeaderBoundsMax,
-                    CollisionVertices: cached.CollisionVertices,
-                    CollisionIndices: cached.CollisionIndices));
+                    UniqueId: unchecked((uint)modf.UniqueId),
+                    Position: modf.Position,
+                    RotationDegrees: modf.Rotation,
+                    Scale: scale,
+                    BoundsMin: cached.BoundsMin,
+                    BoundsMax: cached.BoundsMax,
+                    Groups: cached.Groups));
             }
+
+            // Load MDDF M2/MDX doodads using shared cache.
+            if (includeM2Hulls)
+            {
+                for (int i = 0; i < adt.ModelPlacements.Count; i++)
+                {
+                    LkMddfEntry mddf = adt.ModelPlacements[i];
+                    if ((uint)mddf.NameId >= (uint)adt.ModelNames.Count)
+                        continue;
+
+                    string rawPath = adt.ModelNames[mddf.NameId];
+                    if (string.IsNullOrWhiteSpace(rawPath))
+                        continue;
+
+                    CachedM2Model? cached = LoadOrGetM2(archiveCatalog, rawPath, cache, warnings);
+                    if (cached is null)
+                        continue;
+
+                    int rawScale = mddf.Scale > 0f && float.IsFinite(mddf.Scale)
+                        ? Pm4AssetGeometryReaders.ToRawScale1024(mddf.Scale)
+                        : 1024;
+
+                    m2s.Add(new Pm4M2PlacementInput(
+                        ModelPath: rawPath,
+                        UniqueId: unchecked((uint)mddf.UniqueId),
+                        Position: mddf.Position,
+                        RotationDegrees: mddf.Rotation,
+                        RawScale1024: rawScale,
+                        HeaderBoundsMin: cached.HeaderBoundsMin,
+                        HeaderBoundsMax: cached.HeaderBoundsMax,
+                        CollisionVertices: cached.CollisionVertices,
+                        CollisionIndices: cached.CollisionIndices));
+                }
+            }
+        }
+
+        if (syncLock is not null)
+        {
+            lock (syncLock)
+                PopulateAssets();
+        }
+        else
+        {
+            PopulateAssets();
         }
 
         return (terrain, wmos, m2s);
@@ -866,6 +1417,53 @@ public static partial class Pm4MapMasteringService
 
         IReadOnlyList<MprrBlock16> blocks = Pm4MprrAnalyzer.ParseBlocks(buffer);
         return MprrTerrainGrid.Build(blocks);
+    }
+
+    private static bool HasExistingOutput(string outputPm4Path, bool writeProvenanceJson)
+    {
+        FileInfo pm4Info = new(outputPm4Path);
+        if (!pm4Info.Exists || pm4Info.Length == 0)
+            return false;
+
+        if (writeProvenanceJson)
+        {
+            FileInfo provInfo = new(outputPm4Path + ".provenance.json");
+            if (!provInfo.Exists || provInfo.Length == 0)
+                return false;
+        }
+
+        return true;
+    }
+
+    private static List<(int X, int Y)> TryEnumerateKnownArchiveTiles(IArchiveCatalog catalog, string mapName)
+    {
+        IReadOnlyList<string> knownFiles = catalog.GetAllKnownFiles();
+        if (knownFiles.Count == 0)
+            return [];
+
+        string prefix = $"World\\Maps\\{mapName}\\";
+        HashSet<(int X, int Y)> coords = [];
+        for (int i = 0; i < knownFiles.Count; i++)
+        {
+            string normalized = knownFiles[i].Replace('/', '\\');
+            if (!normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!normalized.EndsWith(".adt", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (IsSplitCompanionAdt(normalized))
+                continue;
+
+            string fileName = Path.GetFileName(normalized);
+            if (!fileName.StartsWith(mapName + "_", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (TryParseAdtTileCoordinates(fileName, out int tileX, out int tileY))
+                coords.Add((tileX, tileY));
+        }
+
+        if (coords.Count == 0)
+            return [];
+
+        return coords.OrderBy(static c => c.Y).ThenBy(static c => c.X).ToList();
     }
 
     private static bool IsNonEmptyBounds(Vector3 min, Vector3 max)
