@@ -186,14 +186,22 @@ internal sealed class SpatialPolyGrid2D
 {
     private const int MaxCellsPerPoly = 128;
 
+    // Giant slabs (whole-tile floors) exceed MaxCellsPerPoly in the fine grid. They used to go
+    // into one flat overflow list that every query scanned, which is O(N x overflow) on a dense
+    // raid tile. They now go into a coarse 32-yd grid so a query only scans nearby slabs.
+    private const float OverflowCellSize = 32f;
+
     private readonly float _invCellSize;
+    private readonly float _invOverflowCellSize;
     private readonly Dictionary<long, List<int>> _cells;
-    private readonly List<int> _overflow = [];
+    private readonly Dictionary<long, List<int>> _overflowCells;
 
     public SpatialPolyGrid2D(float cellSize = 4.0f, int initialCapacity = 64)
     {
         _invCellSize = 1f / MathF.Max(cellSize, 0.25f);
+        _invOverflowCellSize = 1f / OverflowCellSize;
         _cells = new Dictionary<long, List<int>>(Math.Max(16, initialCapacity));
+        _overflowCells = new Dictionary<long, List<int>>(Math.Max(16, initialCapacity / 8));
     }
 
     public void Insert(int polyIndex, Vector3 min, Vector3 max, float pad)
@@ -206,7 +214,7 @@ internal sealed class SpatialPolyGrid2D
         long span = (long)(x1 - x0 + 1) * (long)(y1 - y0 + 1);
         if (span > MaxCellsPerPoly)
         {
-            _overflow.Add(polyIndex);
+            InsertOverflow(polyIndex, min, max, pad);
             return;
         }
 
@@ -243,8 +251,7 @@ internal sealed class SpatialPolyGrid2D
         long span = (long)(nx1 - nx0 + 1) * (long)(ny1 - ny0 + 1);
         if (span > MaxCellsPerPoly)
         {
-            if (!_overflow.Contains(polyIndex))
-                _overflow.Add(polyIndex);
+            InsertOverflow(polyIndex, newMin, newMax, pad);
             return;
         }
 
@@ -293,13 +300,51 @@ internal sealed class SpatialPolyGrid2D
             }
         }
 
-        for (int i = 0; i < _overflow.Count; i++)
+        int ox0 = (int)MathF.Floor((min.X - pad) * _invOverflowCellSize);
+        int ox1 = (int)MathF.Floor((max.X + pad) * _invOverflowCellSize);
+        int oy0 = (int)MathF.Floor((min.Y - pad) * _invOverflowCellSize);
+        int oy1 = (int)MathF.Floor((max.Y + pad) * _invOverflowCellSize);
+
+        for (int cy = oy0; cy <= oy1; cy++)
         {
-            int idx = _overflow[i];
-            if (visitStamp[idx] != stamp)
+            for (int cx = ox0; cx <= ox1; cx++)
             {
-                visitStamp[idx] = stamp;
-                output.Add(idx);
+                if (!_overflowCells.TryGetValue(PackKey(cx, cy), out List<int>? bucket))
+                    continue;
+
+                for (int i = 0; i < bucket.Count; i++)
+                {
+                    int idx = bucket[i];
+                    if (visitStamp[idx] != stamp)
+                    {
+                        visitStamp[idx] = stamp;
+                        output.Add(idx);
+                    }
+                }
+            }
+        }
+    }
+
+    private void InsertOverflow(int polyIndex, Vector3 min, Vector3 max, float pad)
+    {
+        int x0 = (int)MathF.Floor((min.X - pad) * _invOverflowCellSize);
+        int x1 = (int)MathF.Floor((max.X + pad) * _invOverflowCellSize);
+        int y0 = (int)MathF.Floor((min.Y - pad) * _invOverflowCellSize);
+        int y1 = (int)MathF.Floor((max.Y + pad) * _invOverflowCellSize);
+
+        for (int cy = y0; cy <= y1; cy++)
+        {
+            for (int cx = x0; cx <= x1; cx++)
+            {
+                long key = PackKey(cx, cy);
+                if (!_overflowCells.TryGetValue(key, out List<int>? bucket))
+                {
+                    bucket = new List<int>(4);
+                    _overflowCells[key] = bucket;
+                }
+
+                if (!bucket.Contains(polyIndex))
+                    bucket.Add(polyIndex);
             }
         }
     }

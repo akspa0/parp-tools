@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using WowViewer.Core.PM4.Services;
 
@@ -62,7 +63,22 @@ public static class Pm4NavmeshMasterBuilder
     private const byte ClassFlag0x01 = 0x01;
     private const byte ClassM2 = 0x03;
 
-    private const int TileKdTreeDepth = 8;
+    // The cut/link k-d tree splits until a leaf holds <= 16 floors. A depth of 8 leaves ~140
+    // floors per leaf on a 36k-node raid tile, so every query returns thousands of candidates and
+    // the 8-pass cut becomes O(N x 4096). Depth 16 lets the count-threshold split actually reach
+    // small leaves, which is what Titi's fixed-depth TILE_DEPTH tree achieves.
+    private const int TileKdTreeDepth = 16;
+
+    private static readonly bool s_profile =
+        string.Equals(Environment.GetEnvironmentVariable("WOWVIEWER_PM4_PROFILE"), "1", StringComparison.Ordinal);
+
+    private static void Profile(string phase, Stopwatch watch)
+    {
+        if (!s_profile)
+            return;
+        Console.Error.WriteLine($"[pm4-profile] {phase}: {watch.ElapsedMilliseconds} ms");
+        Console.Error.Flush();
+    }
     private const float PortalClipTolerance = 0.01f;
     private const float ContactInsideTolerance = 0.05f;
     private const float ContactCandidateMargin = 2.0f;
@@ -135,12 +151,18 @@ public static class Pm4NavmeshMasterBuilder
         ArgumentNullException.ThrowIfNull(destructibles);
         ArgumentNullException.ThrowIfNull(options);
 
+        Stopwatch sw = Stopwatch.StartNew();
+
         // Compute MSHD drawn bounding box clipped horizontally to tile's float32 border planes.
         Pm4GenerationMshd mshd = ComputeMshd(terrain.TileFileX, terrain.TileFileY, wmos, m2s, options.IncludeM2Hulls, out float treeMinS1, out float treeMaxS1, out float treeMinS0, out float treeMaxS0, out float treeMinH, out float treeMaxH);
+        Profile("mshd", sw);
+        sw.Restart();
 
         // Prepare cover objects for MPRR cover ray tests (both MprrOnly and full paths).
         List<Pm4MprrCoverObject> coverObjects = Pm4TileSight.BuildMprrCoverObjects(wmos, m2s, options.IncludeM2Hulls);
         Pm4MprrBuildResult mprrBuild = Pm4MprrQuadtreeBuilder.Build(terrain, coverObjects, options.WalkableNormalZ);
+        Profile("mprr", sw);
+        sw.Restart();
 
         // Fast MPRR-only path: return full MPRR + MSHD with empty navmesh arrays.
         if (options.MprrOnly)
@@ -248,6 +270,9 @@ public static class Pm4NavmeshMasterBuilder
             }
         }
 
+        Profile("m2-floors", sw);
+        sw.Restart();
+
         // WMOs in MODF order: reuse precomputed Stage-1 in model space when available, place and fan from vertex 0.
         for (int i = 0; i < wmos.Count; i++)
         {
@@ -331,8 +356,13 @@ public static class Pm4NavmeshMasterBuilder
             }
         }
 
+        Profile("wmo-floors", sw);
+        sw.Restart();
+
         // Unified stage-2 merge, 8-level k-d cut (capped at 4096), second merge, finish.
         tilePolys = MergeCoplanarPolygons(tilePolys, options.WalkableNormalZ, isStage1: false);
+        Profile("merge-1", sw);
+        sw.Restart();
         tilePolys = CutWithKdTree(
             tilePolys,
             new Vector3(treeMinS0, treeMinS1, treeMinH),
@@ -340,8 +370,14 @@ public static class Pm4NavmeshMasterBuilder
             maxDepth: TileKdTreeDepth,
             leafSizeLimit: 0,
             options.WalkableNormalZ);
+        Profile("cut", sw);
+        sw.Restart();
         tilePolys = MergeCoplanarPolygons(tilePolys, options.WalkableNormalZ, isStage1: false);
+        Profile("merge-2", sw);
+        sw.Restart();
         tilePolys = FinishPolygons(tilePolys);
+        Profile("finish", sw);
+        sw.Restart();
 
         // Compute frames before the 10 mm corner pool (Titi PM4.md#frame).
         for (int i = 0; i < tilePolys.Count; i++)
@@ -356,6 +392,8 @@ public static class Pm4NavmeshMasterBuilder
         // Build links, portals (MSPV/MSPI), MSCN, and MSUR windows.
         uint tileId = 0xFFFF0000u | ((uint)terrain.TileFileY << 8) | (uint)terrain.TileFileX;
         Pm4FloorLinkResult linkResult = BuildFloorLinks(tilePolys, wmos, m2s, tileId);
+        Profile("links", sw);
+        sw.Restart();
         List<Pm4GenerationMslk> mslk = [.. linkResult.Mslk];
         List<Vector3> mspv = [.. linkResult.Mspv];
         List<uint> mspi = [.. linkResult.Mspi];
@@ -407,10 +445,14 @@ public static class Pm4NavmeshMasterBuilder
                 SurfaceClass: wp.SurfaceClass));
         }
 
+        Profile("msvt", sw);
+        sw.Restart();
+
         // Build ground contacts (MPRL) and attach ranges to MPRR leaves in DFS order.
         List<Pm4GenerationMprl> rawContacts = BuildGroundContacts(terrain, tilePolys, mprrBuild);
         (List<Pm4MprrNode16> finalMprr, List<Pm4GenerationMprl> orderedMprl) =
             Pm4MprrQuadtreeBuilder.AttachMprlRanges(mprrBuild.Nodes, rawContacts, terrain.TileFileX, terrain.TileFileY);
+        Profile("mprl", sw);
 
         // Destructible building state records (MDOS/MDSF) when MDBH entries match WMO uniqueIds.
         (List<Pm4GenerationMdos> mdos, List<Pm4GenerationMdsf> mdsf) = BuildDestructibleRecords(destructibles, provenance);
