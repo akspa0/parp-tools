@@ -1,6 +1,7 @@
 # PM4 Mastering Fix, Texture-Invariant Matching & Calm Inspector Plan
 
-**Status:** Written plan awaiting operator go-ahead (no code changes yet, 2026-12-31).
+**Status:** Written plan & Spec Kit ready for implementation in a fresh chat (2026-12-31, no code changes yet).
+**Spec Kit:** [spec.md](../../specs/330-deterministic-restoration-and-pm4-inspector/spec.md) · [plan.md](../../specs/330-deterministic-restoration-and-pm4-inspector/plan.md) · [tasks.md](../../specs/330-deterministic-restoration-and-pm4-inspector/tasks.md)
 **Architecture Overview:** [`development-restoration-architecture.md`](development-restoration-architecture.md)
 **Titi Upstream Authority:** [`titi-upstream-delta-2026-12-31b.md`](../../specs/279-decode-pm4-format/evidence/titi-upstream-delta-2026-12-31b.md)
 
@@ -87,17 +88,32 @@ flowchart TD
 
 ## 3. Phase-by-Phase Execution Plan
 
-### Phase 1 — Fix the 213 s Mastering Hang + Titi 2026-12-31b Rules (~30–45 min)
+### Phase 1 — Fix the 213 s Mastering Hang, Modularize `MakePathing` Rules & Add `1.0` (50°) WMO Mode (~30–45 min)
 
-**Goal:** Drop `AhnQiraj_29_48.pm4` from 121 MB / 213 s down to ~1–2 MB / < 1 s and bring liquid
-and unreachable-group semantics into exact parity with Titi's 2026-12-31 PM sync.
+**Goal:** Drop `AhnQiraj_29_48.pm4` from 121 MB / 213 s down to ~1–2 MB / < 1 s, extract modular
+Titi-aligned classes out of `Pm4NavmeshMasterBuilder.cs` (currently 1,984 lines, right at the
+2,000-line ceiling), sync Titi's 2026-12-31 PM mechanics, and expose `--pm4-version 1.0|3.3.5` for
+vanilla/0.5.3 WMO Stage-1 floors.
+
+> **Historical note on `.pd4` and `1.0` (50°):** Known `.pd4` files are from WoW 6.0 (2014). Whether
+> Blizzard already called their 2004–2010 Stage-1 WMO floor cache `.pd4` is **unproven** (per
+> Titi's `MakePathing.md`). Our `Pm4Pd4LibraryBuilder` uses `.pd4` strictly as a modern on-disk
+> cache container for Stage-1 WMO floors. What *is* proven from the vanilla–2010 `development` PM4s
+> is that Blizzard reused cached Stage-1 WMO floors across six historical builds: release 1.0 used
+> **50° (`cos 50° = 0.642788f`)** with x87 `'53'` rounding, and a 1.x patch raised the WMO cutoff
+> to **53° (`cos 53° = 0.601815f`)**. Terrain (`MPRR`) and M2s always stay at **53°**.
 
 | File | Bounded Change |
 |---|---|
-| `src/core/WowViewer.Core.PM4/Mastering/Pm4NavmeshMasterBuilder.cs` | Port `CPathPortalCover`, wall-quad clipping (`GetCollinearPortal` & `GetGapPortal` with `m_front` planes), real `CPathSight` ray occlusion (using existing tile blocker geometry), 3D `FLOOR_SEARCH_MARGIN = 1.0f` candidate check, safe `int` link cap inside the inner loop, and `DropOneWayLinks()`. |
-| `src/core/WowViewer.Core.PM4/Mastering/Pm4MprrQuadtreeBuilder.cs` | Implement Titi's `PATHCHUNKLIQUIDS` 9×9 vertex-wetness rule (last row/col maps to last cell; ADT cell wet if any of its 4 vertices is wet; format-2 ocean layers write no heights). |
-| `src/core/WowViewer.Core.PM4/Mastering/Pm4AssetGeometryReaders.cs` | Skip WMO groups flagged `MOGP 0x80` (unreachable groups ignored by client movement). |
-| `tests/WowViewer.Core.PM4.Tests/` | Add focused unit tests: (a) dense tiled multi-story raid floor never overflows link cap and stays within sane link/portal bounds; (b) `CPathPortalCover` rejects covered openings; (c) `PATHCHUNKLIQUIDS` 9×9 vertex wetness expands 1 cell up/left and leaves format-2 ocean heights intact. |
+| `src/core/WowViewer.Core.PM4/Mastering/Pm4FloorTree.cs` *(new)* | Extract 3D AABB k-d tree (`FLOOR_SEARCH_MARGIN = 1.0f`, `FIND_MAX = 4096`) matching Titi's `PathFloorTree.cpp`. |
+| `src/core/WowViewer.Core.PM4/Mastering/Pm4TileSight.cs` *(new)* | Extract 16-yd 2D blocker grid (`SIGHT_SQUARE_SIZE = 16.0f`) and real model-local ray-triangle occlusion (`LINK_EYE_HEIGHT = 0.33f`, `WMO_RAY_TOLERANCE = 0.01f`, `M2_RAY_TOLERANCE = 1e-6f`) matching Titi's `PathSight.cpp`. |
+| `src/core/WowViewer.Core.PM4/Mastering/Pm4FloorLinker.cs` *(new)* | Extract `CPathPortalCover`, 3-pass linker (`Shared` → `Collinear` → `Gap`), wall-quad room clipping (`GetCollinearPortal` & `GetGapPortal` with `m_front` planes), safe `int` link cap inside the inner loop, and `DropOneWayLinks()` matching Titi's `PathFloorLinks.cpp`. |
+| `src/core/WowViewer.Core.PM4/Mastering/Pm4VertexPool.cs` *(new)* | Extract O(1) 27-cell 3D spatial hash vertex pool (`VERTEX_MERGE_DISTANCE = 0.01f`) matching Titi's `PathVertexPool.cpp`. |
+| `src/core/WowViewer.Core.PM4/Mastering/Pm4NavmeshMasterBuilder.cs` | Delegate linking, sight, floor tree, and vertex pooling to the 4 extracted classes (bringing file well under 2,000 lines); wire `1.0` (50° `0.642788f`) vs `3.3.5` (53° `0.601815f`) cutoff strictly for WMO Stage-1 floors; use whole-map `floor(coord * 0.96f)` float32 cell lookup for `MPRL` ground contacts (`OO_COORD_TO_SUBCHUNK`). |
+| `src/core/WowViewer.Core.PM4/Mastering/Pm4MprrQuadtreeBuilder.cs` | Implement Titi's `PATHCHUNKLIQUIDS` 9×9 vertex-wetness rule (last row/col maps to last cell; ADT cell wet if any of its 4 vertices is wet; format-2 ocean layers write no heights) and double-precision normal length (`1 / length`) on WMO cover rays. |
+| `src/core/WowViewer.Core.IO/PM4Terrain/Pm4AssetGeometryReaders.cs` | Skip WMO groups flagged `MOGP 0x80` (unreachable groups ignored by client movement). |
+| `tools/minimap-lab/WowViewer.Tool.MinimapLab/Pm4MasterCommand.cs` *(and `Converter`/`Inspect` wrappers as thin passthroughs)* | Expose `--pm4-version 1.0\|3.3.5` (default `3.3.5`; selects `0.642788f` vs `0.601815f` for WMO Stage-1 floors only). |
+| `tests/WowViewer.Core.PM4.Tests/` | Add focused unit tests: (a) dense tiled multi-story raid floor stays bounded (no `byte` wraparound) with symmetric links; (b) `CPathPortalCover` rejects covered openings; (c) `Pm4TileSight` blocks occluded portals; (d) `PATHCHUNKLIQUIDS` 9×9 vertex wetness expands 1 cell up/left and leaves format-2 ocean heights intact; (e) `1.0` (50°) drops 50°–53° WMO faces while keeping terrain and M2s at 53°. |
 
 **Verification:**
 - `dotnet test tests/WowViewer.Core.PM4.Tests -c Debug` (all pass).
