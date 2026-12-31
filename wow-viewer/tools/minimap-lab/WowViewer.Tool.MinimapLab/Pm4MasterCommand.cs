@@ -49,7 +49,7 @@ public static partial class Pm4MasterCommand
 
         Action<Pm4TileMasteringProgress> progressHandler = p =>
         {
-            if (p.ElapsedMs < 500 && p.CompletedCount != p.TotalCount && p.CompletedCount % 10 != 0)
+            if (p.ElapsedMs < 250 && p.CompletedCount != p.TotalCount && p.CompletedCount % 5 != 0)
                 return;
 
             lock (consoleLock)
@@ -57,7 +57,7 @@ public static partial class Pm4MasterCommand
                 if (p.Skipped)
                     Console.WriteLine($"  [{p.MapName}] {p.CompletedCount}/{p.TotalCount} ({p.TileX}, {p.TileY}) skipped (resume)");
                 else
-                    Console.WriteLine($"  [{p.MapName}] {p.CompletedCount}/{p.TotalCount} ({p.TileX}, {p.TileY}) nodes={p.MprrNodeCount} wmos={p.WmoCount} m2s={p.M2Count} {p.ElapsedMs}ms");
+                    Console.WriteLine($"  [{p.MapName}] {p.CompletedCount}/{p.TotalCount} ({p.TileX}, {p.TileY}) saved nodes={p.MprrNodeCount} wmos={p.WmoCount} m2s={p.M2Count} {p.ElapsedMs}ms");
                 Console.Out.Flush();
             }
         };

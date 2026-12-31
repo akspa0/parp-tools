@@ -118,6 +118,19 @@ public static class Pm4NavmeshMasterBuilder
         IReadOnlyList<Pm4M2PlacementInput> m2s,
         IReadOnlyList<Pm4DestructibleBuilding> destructibles,
         Pm4MasteringOptions options)
+        => BuildTile(terrain, wmos, m2s, destructibles, options, precomputedStage1Wmos: null);
+
+    /// <summary>
+    /// Masters a complete PM4 tile reusing optional precomputed Stage-1 WMO results keyed by
+    /// normalized model path (<c>path.Replace('\\', '/').Trim()</c>, case-insensitive).
+    /// </summary>
+    public static Pm4MasteredTile BuildTile(
+        Pm4TerrainTileInput terrain,
+        IReadOnlyList<Pm4WmoPlacementInput> wmos,
+        IReadOnlyList<Pm4M2PlacementInput> m2s,
+        IReadOnlyList<Pm4DestructibleBuilding> destructibles,
+        Pm4MasteringOptions options,
+        IReadOnlyDictionary<string, Pm4Stage1WmoResult>? precomputedStage1Wmos)
     {
         ArgumentNullException.ThrowIfNull(terrain);
         ArgumentNullException.ThrowIfNull(wmos);
@@ -238,11 +251,17 @@ public static class Pm4NavmeshMasterBuilder
             }
         }
 
-        // WMOs in MODF order: run stage 1 in model space, place and fan from vertex 0.
+        // WMOs in MODF order: reuse precomputed Stage-1 in model space when available, place and fan from vertex 0.
         for (int i = 0; i < wmos.Count; i++)
         {
             Pm4WmoPlacementInput wmo = wmos[i];
-            Pm4Stage1WmoResult stage1 = BuildStage1WmoInternal(wmo.Groups, options, modfHeight: wmo.Position.Z);
+            string normPath = NormalizeModelPath(wmo.ModelPath);
+            Pm4Stage1WmoResult? cachedStage1 = null;
+            Pm4Stage1WmoResult stage1 = precomputedStage1Wmos is not null
+                && precomputedStage1Wmos.TryGetValue(normPath, out cachedStage1)
+                && cachedStage1 is not null
+                ? cachedStage1
+                : BuildStage1WmoInternal(wmo.Groups, options, modfHeight: wmo.Position.Z);
             float[] matrix = Pm4TitiPlacementMath.BuildPlacementMatrix(
                 [wmo.RotationDegrees.X, wmo.RotationDegrees.Y, wmo.RotationDegrees.Z], wmo.Scale);
             Vector3 storedPos = Pm4TitiPlacementMath.BuildStoredPosition(wmo.Position);
@@ -252,8 +271,6 @@ public static class Pm4NavmeshMasterBuilder
                 wmo.Position, wmo.RotationDegrees, wmo.Scale,
                 out Vector3 worldMin, out Vector3 worldMax, out _,
                 Pm4PlacementVertexOrder.Wmo);
-
-            string normPath = NormalizeModelPath(wmo.ModelPath);
 
             for (int p = 0; p < stage1.Polygons.Count; p++)
             {
@@ -834,66 +851,124 @@ public static class Pm4NavmeshMasterBuilder
 
     private static List<WorkPoly> MergeCoplanarPolygons(List<WorkPoly> input, float walkableNormalZ, bool isStage1)
     {
+        if (input.Count <= 1)
+            return input;
+
         List<WorkPoly> list = [.. input];
+        float pad = Pm4TitiPlacementMath.MergeJoinToleranceYards + 0.05f;
         bool mergedAny = true;
         int pass = 0;
-        while (mergedAny && pass < 8)
+        while (mergedAny && pass < 8 && list.Count > 1)
         {
             mergedAny = false;
             pass++;
 
-            for (int i = 0; i < list.Count; i++)
+            int n = list.Count;
+            bool[] removed = new bool[n];
+            (Vector3 Min, Vector3 Max)[] bounds = new (Vector3, Vector3)[n];
+            SpatialPolyGrid2D grid = new(cellSize: 4.0f, initialCapacity: n);
+            for (int i = 0; i < n; i++)
             {
+                bounds[i] = PolyBounds(list[i].Corners);
+                grid.Insert(i, bounds[i].Min, bounds[i].Max, pad);
+            }
+
+            int[] visitStamp = new int[n];
+            int stamp = 0;
+            List<int> candidates = new(32);
+
+            for (int i = 0; i < n; i++)
+            {
+                if (removed[i])
+                    continue;
+
                 WorkPoly a = list[i];
-                for (int j = i + 1; j < list.Count; j++)
+                bool keepScanning = true;
+                while (keepScanning)
                 {
-                    WorkPoly b = list[j];
-                    if (a.SurfaceClass != b.SurfaceClass)
-                        continue;
-                    if (isStage1 && a.GroupIndex != b.GroupIndex)
-                        continue;
-                    if (a.Corners.Count + b.Corners.Count - 2 > 12)
-                        continue;
-                    if (!TryMergeDirected(a, b, out List<Vector3>? mergedCorners))
-                        continue;
+                    keepScanning = false;
+                    stamp++;
+                    if (stamp == int.MaxValue) { Array.Clear(visitStamp); stamp = 1; }
+                    grid.QueryCandidates(bounds[i].Min, bounds[i].Max, pad, visitStamp, stamp, candidates);
+                    candidates.Sort();
 
-                    // Receiver-plane tolerance: every corner of b within 1/6 yd of a's plane.
-                    bool onPlane = true;
-                    for (int k = 0; k < b.Corners.Count; k++)
+                    for (int c = 0; c < candidates.Count; c++)
                     {
-                        float dist = MathF.Abs(Vector3.Dot(a.Normal, b.Corners[k]) + a.PlaneD);
-                        if (dist > Pm4TitiPlacementMath.MergePlaneToleranceYards)
+                        int j = candidates[c];
+                        if (j <= i || removed[j])
+                            continue;
+
+                        WorkPoly b = list[j];
+                        if (a.SurfaceClass != b.SurfaceClass)
+                            continue;
+                        if (isStage1 && a.GroupIndex != b.GroupIndex)
+                            continue;
+                        if (a.Corners.Count + b.Corners.Count - 2 > 12)
+                            continue;
+
+                        (Vector3 bMin, Vector3 bMax) = bounds[j];
+                        if (bMax.X + pad < bounds[i].Min.X || bMin.X - pad > bounds[i].Max.X
+                            || bMax.Y + pad < bounds[i].Min.Y || bMin.Y - pad > bounds[i].Max.Y
+                            || bMax.Z + pad < bounds[i].Min.Z || bMin.Z - pad > bounds[i].Max.Z)
+                            continue;
+
+                        if (!TryMergeDirected(a, b, out List<Vector3>? mergedCorners))
+                            continue;
+
+                        // Receiver-plane tolerance: every corner of b within 1/6 yd of a's plane.
+                        bool onPlane = true;
+                        for (int k = 0; k < b.Corners.Count; k++)
                         {
-                            onPlane = false;
-                            break;
+                            float dist = MathF.Abs(Vector3.Dot(a.Normal, b.Corners[k]) + a.PlaneD);
+                            if (dist > Pm4TitiPlacementMath.MergePlaneToleranceYards)
+                            {
+                                onPlane = false;
+                                break;
+                            }
                         }
+                        if (!onPlane)
+                            continue;
+
+                        if (!IsConvexXY(mergedCorners!))
+                            continue;
+
+                        (Vector3 norm, float d, Vector3 pt) = Pm4TitiPlacementMath.ComputeMergedPolygonFrame(mergedCorners!);
+                        float minNz = (a.SurfaceClass & ClassLiquidFloor) != 0
+                            ? Pm4TitiPlacementMath.WmoLiquidFloorMinNormalZ
+                            : walkableNormalZ;
+                        if (norm.Z < minNz)
+                            continue;
+
+                        (Vector3 oldMin, Vector3 oldMax) = bounds[i];
+                        a = a with
+                        {
+                            Corners = mergedCorners!,
+                            Normal = norm,
+                            PlaneD = d,
+                            GraphPoint = pt,
+                            WasMergedOrCut = true,
+                        };
+                        list[i] = a;
+                        removed[j] = true;
+                        (Vector3 newMin, Vector3 newMax) = PolyBounds(mergedCorners!);
+                        bounds[i] = (newMin, newMax);
+                        grid.InsertExpandedIfChanged(i, oldMin, oldMax, newMin, newMax, pad);
+                        mergedAny = true;
+                        keepScanning = true;
+                        break;
                     }
-                    if (!onPlane)
-                        continue;
-
-                    if (!IsConvexXY(mergedCorners!))
-                        continue;
-
-                    (Vector3 n, float d, Vector3 pt) = Pm4TitiPlacementMath.ComputeMergedPolygonFrame(mergedCorners!);
-                    float minNz = (a.SurfaceClass & ClassLiquidFloor) != 0
-                        ? Pm4TitiPlacementMath.WmoLiquidFloorMinNormalZ
-                        : walkableNormalZ;
-                    if (n.Z < minNz)
-                        continue;
-
-                    list[i] = a with
-                    {
-                        Corners = mergedCorners!,
-                        Normal = n,
-                        PlaneD = d,
-                        GraphPoint = pt,
-                        WasMergedOrCut = true,
-                    };
-                    list.RemoveAt(j);
-                    a = list[i];
-                    j = i;
-                    mergedAny = true;
                 }
+            }
+
+            if (mergedAny)
+            {
+                List<WorkPoly> compacted = new(n);
+                for (int i = 0; i < n; i++)
+                {
+                    if (!removed[i])
+                        compacted.Add(list[i]);
+                }
+                list = compacted;
             }
         }
 
@@ -982,22 +1057,26 @@ public static class Pm4NavmeshMasterBuilder
             anyCut = false;
             pass++;
 
-            // Build k-d tree over current polygon list.
-            KdNode root = BuildKdNode(rootBox, 0, maxDepth, leafSizeLimit);
-            for (int i = 0; i < list.Count; i++)
+            int n = list.Count;
+            (Vector3 Min, Vector3 Max)[] bounds = new (Vector3, Vector3)[n];
+            LazyKdTree tree = new(rootBox, maxDepth, leafSizeLimit, n);
+            for (int i = 0; i < n; i++)
             {
                 (Vector3 pMin, Vector3 pMax) = PolyBounds(list[i].Corners);
+                bounds[i] = (pMin, pMax);
                 KdBox expanded = new(
                     (int)MathF.Truncate(pMin.X - 1f), (int)MathF.Truncate(pMin.Y - 1f), (int)MathF.Truncate(pMin.Z - 1f),
                     (int)MathF.Truncate(pMax.X + 1f), (int)MathF.Truncate(pMax.Y + 1f), (int)MathF.Truncate(pMax.Z + 1f));
-                InsertKd(root, expanded, i);
+                tree.Insert(expanded, i);
             }
 
             List<WorkPoly> frontParts = [];
-            bool[] removed = new bool[list.Count];
-            HashSet<int> visited = [];
+            bool[] removed = new bool[n];
+            int[] visitStamp = new int[n];
+            int stamp = 0;
+            List<int> candidates = new(64);
 
-            for (int i = 0; i < list.Count; i++)
+            for (int i = 0; i < n; i++)
             {
                 if (removed[i])
                     continue;
@@ -1006,7 +1085,7 @@ public static class Pm4NavmeshMasterBuilder
                 float roomTopOffset = floor.LiquidHeightLimit.HasValue
                     ? Pm4TitiPlacementMath.WmoLiquidFloorClearanceOverSurfaceYards
                     : Pm4TitiPlacementMath.RoomHeightYards;
-                (Vector3 fMin, Vector3 fMax) = PolyBounds(floor.Corners);
+                (Vector3 fMin, Vector3 fMax) = bounds[i];
                 float roomTopZ = floor.LiquidHeightLimit.HasValue
                     ? floor.LiquidHeightLimit.Value + roomTopOffset
                     : fMax.Z + roomTopOffset;
@@ -1015,9 +1094,10 @@ public static class Pm4NavmeshMasterBuilder
                     (int)MathF.Truncate(fMin.X - 1f), (int)MathF.Truncate(fMin.Y - 1f), (int)MathF.Truncate(fMin.Z - 1f),
                     (int)MathF.Truncate(fMax.X + 1f), (int)MathF.Truncate(fMax.Y + 1f), (int)MathF.Truncate(roomTopZ + 1f));
 
-                visited.Clear();
-                List<int> candidates = new(64);
-                QueryKd(root, query, visited, candidates, Pm4TitiPlacementMath.SearchFindMax);
+                stamp++;
+                if (stamp == int.MaxValue) { Array.Clear(visitStamp); stamp = 1; }
+                candidates.Clear();
+                tree.Query(query, visitStamp, stamp, candidates, Pm4TitiPlacementMath.SearchFindMax);
 
                 for (int c = 0; c < candidates.Count; c++)
                 {
@@ -1026,7 +1106,8 @@ public static class Pm4NavmeshMasterBuilder
                         continue;
 
                     WorkPoly cutter = list[j];
-                    if (!TryCutFloorByCutter(floor, cutter, walkableNormalZ, out List<WorkPoly>? parts))
+                    (Vector3 cMin, Vector3 cMax) = bounds[j];
+                    if (!TryCutFloorByCutter(floor, fMin, fMax, cutter, cMin, cMax, walkableNormalZ, out List<WorkPoly>? parts))
                         continue;
 
                     removed[i] = true;
@@ -1057,15 +1138,17 @@ public static class Pm4NavmeshMasterBuilder
 
     private static bool TryCutFloorByCutter(
         WorkPoly floor,
+        Vector3 fMin,
+        Vector3 fMax,
         WorkPoly cutter,
+        Vector3 cMin,
+        Vector3 cMax,
         float walkableNormalZ,
         out List<WorkPoly>? parts)
     {
         parts = null;
 
         // Quick height range overlap: cutter must enter floor's room (2 yd or liquid surface + 0.5 yd).
-        (Vector3 fMin, Vector3 fMax) = PolyBounds(floor.Corners);
-        (Vector3 cMin, Vector3 cMax) = PolyBounds(cutter.Corners);
         float maxRoomZ = floor.LiquidHeightLimit.HasValue
             ? floor.LiquidHeightLimit.Value + Pm4TitiPlacementMath.WmoLiquidFloorClearanceOverSurfaceYards
             : fMax.Z + Pm4TitiPlacementMath.RoomHeightYards;
@@ -1245,12 +1328,31 @@ public static class Pm4NavmeshMasterBuilder
         uint nextConnId = 0;
         Dictionary<(int A, int B), uint> pairConnIds = new();
 
-        for (int i = 0; i < polys.Count; i++)
+        int polyCount = polys.Count;
+        (Vector3 Min, Vector3 Max)[] bounds = new (Vector3, Vector3)[polyCount];
+        float queryPad = MathF.Max(CollinearToleranceYards, Pm4TitiPlacementMath.CornerPoolRadiusYards) + 0.05f;
+        SpatialPolyGrid2D grid = new(cellSize: 4.0f, initialCapacity: polyCount);
+        for (int i = 0; i < polyCount; i++)
+        {
+            bounds[i] = PolyBounds(polys[i].Corners);
+            grid.Insert(i, bounds[i].Min, bounds[i].Max, queryPad);
+        }
+
+        int[] visitStamp = new int[polyCount];
+        int stamp = 0;
+        List<int> candidates = new(32);
+
+        for (int i = 0; i < polyCount; i++)
         {
             WorkPoly a = polys[i];
             int start = mslk.Count;
             byte count = 0;
             HashSet<int> linkedTargets = [];
+
+            stamp++;
+            if (stamp == int.MaxValue) { Array.Clear(visitStamp); stamp = 1; }
+            grid.QueryCandidates(bounds[i].Min, bounds[i].Max, queryPad, visitStamp, stamp, candidates);
+            candidates.Sort();
 
             // 1. Shared edges (flag 0x01, no portal).
             for (int ea = 0; ea < a.Corners.Count && count < 250; ea++)
@@ -1258,8 +1360,9 @@ public static class Pm4NavmeshMasterBuilder
                 Vector3 a0 = a.Corners[ea];
                 Vector3 a1 = a.Corners[(ea + 1) % a.Corners.Count];
 
-                for (int j = 0; j < polys.Count; j++)
+                for (int ci = 0; ci < candidates.Count; ci++)
                 {
+                    int j = candidates[ci];
                     if (j == i || linkedTargets.Contains(j))
                         continue;
 
@@ -1317,8 +1420,9 @@ public static class Pm4NavmeshMasterBuilder
                 Vector3 edgeN = new(-edgeDir.Y / edgeLen, edgeDir.X / edgeLen, 0f);
                 float edgeD = -((edgeN.X * a0.X) + (edgeN.Y * a0.Y));
 
-                for (int j = 0; j < polys.Count; j++)
+                for (int ci = 0; ci < candidates.Count; ci++)
                 {
+                    int j = candidates[ci];
                     if (j == i || linkedTargets.Contains(j))
                         continue;
 
@@ -1447,6 +1551,9 @@ public static class Pm4NavmeshMasterBuilder
         float originS0 = terrain.TileFileY * Pm4TitiPlacementMath.TileWidthFloat32;
         float step = Pm4TitiPlacementMath.TileWidthFloat32 / Pm4TitiPlacementMath.MprrGridSize;
 
+        MprrChunkLeafIndex leafIndex = new(mprrBuild.Nodes);
+        HashSet<int> visitedLeafBlocks = [];
+
         for (int i = 0; i < polys.Count; i++)
         {
             WorkPoly wp = polys[i];
@@ -1458,64 +1565,84 @@ public static class Pm4NavmeshMasterBuilder
             int minCellY = Math.Clamp((int)MathF.Floor((pMin.X - ContactCandidateMargin - originS0) / step), 0, 511);
             int maxCellY = Math.Clamp((int)MathF.Floor((pMax.X + ContactCandidateMargin - originS0) / step), 0, 511);
 
-            for (int nIdx = 0; nIdx < mprrBuild.Nodes.Count; nIdx++)
+            int cx0 = minCellX / 32;
+            int cx1 = maxCellX / 32;
+            int cy0 = minCellY / 32;
+            int cy1 = maxCellY / 32;
+            visitedLeafBlocks.Clear();
+
+            for (int cyIdx = cy0; cyIdx <= cy1; cyIdx++)
             {
-                Pm4MprrNode16 leaf = mprrBuild.Nodes[nIdx];
-                if (!leaf.IsLeaf || leaf.Type == Pm4MprrQuadtreeBuilder.TypeCovered)
-                    continue;
-                if (leaf.MaxX < minCellX || leaf.MinX > maxCellX || leaf.MaxY < minCellY || leaf.MinY > maxCellY)
-                    continue;
-
-                // Nearest cell center in leaf to polygon MSCN point.
-                float leafCX = originS1 + (((leaf.MinX + leaf.MaxX + 1) * 0.5f) * step);
-                float leafCY = originS0 + (((leaf.MinY + leaf.MaxY + 1) * 0.5f) * step);
-                int cx = Math.Clamp((int)MathF.Floor((leafCX - originS1) / step), leaf.MinX, leaf.MaxX);
-                int cy = Math.Clamp((int)MathF.Floor((leafCY - originS0) / step), leaf.MinY, leaf.MaxY);
-
-                float px = originS1 + ((cx + 0.5f) * step);
-                float py = originS0 + ((cy + 0.5f) * step);
-                float groundZ = terrain.CornerHeights[Math.Clamp(cy / 4, 0, 128), Math.Clamp(cx / 4, 0, 128)];
-
-                Vector3 testPt = new(py, px, groundZ); // MSVT stored frame (s0, s1, height)
-                short edgeIdx = -1;
-                Vector3 contactStored = testPt;
-
-                // Inside check: all side planes within 0.05 yd.
-                for (int e = 0; e < wp.Corners.Count; e++)
+                for (int cxIdx = cx0; cxIdx <= cx1; cxIdx++)
                 {
-                    Vector3 a = wp.Corners[e];
-                    Vector3 b = wp.Corners[(e + 1) % wp.Corners.Count];
-                    Vector3 en = BuildUprightEdgeNormal(a, b);
-                    float dist = Vector3.Dot(en, testPt - a);
-                    if (dist < -ContactInsideTolerance)
+                    List<Pm4MprrNode16>? chunkLeaves = leafIndex.GetChunkLeaves(cxIdx, cyIdx);
+                    if (chunkLeaves is null)
+                        continue;
+
+                    for (int lIdx = 0; lIdx < chunkLeaves.Count; lIdx++)
                     {
-                        edgeIdx = (short)e;
-                        contactStored = testPt - (en * dist);
+                        Pm4MprrNode16 leaf = chunkLeaves[lIdx];
+                        if (leaf.MaxX < minCellX || leaf.MinX > maxCellX || leaf.MaxY < minCellY || leaf.MinY > maxCellY)
+                            continue;
+                        if (cx1 > cx0 || cy1 > cy0)
+                        {
+                            int leafKey = (leaf.MinY << 18) | (leaf.MinX << 9) | leaf.MaxX;
+                            if (!visitedLeafBlocks.Add(leafKey))
+                                continue;
+                        }
+
+                        // Nearest cell center in leaf to polygon MSCN point.
+                        float leafCX = originS1 + (((leaf.MinX + leaf.MaxX + 1) * 0.5f) * step);
+                        float leafCY = originS0 + (((leaf.MinY + leaf.MaxY + 1) * 0.5f) * step);
+                        int cx = Math.Clamp((int)MathF.Floor((leafCX - originS1) / step), leaf.MinX, leaf.MaxX);
+                        int cy = Math.Clamp((int)MathF.Floor((leafCY - originS0) / step), leaf.MinY, leaf.MaxY);
+
+                        float px = originS1 + ((cx + 0.5f) * step);
+                        float py = originS0 + ((cy + 0.5f) * step);
+                        float groundZ = terrain.CornerHeights[Math.Clamp(cy / 4, 0, 128), Math.Clamp(cx / 4, 0, 128)];
+
+                        Vector3 testPt = new(py, px, groundZ); // MSVT stored frame (s0, s1, height)
+                        short edgeIdx = -1;
+                        Vector3 contactStored = testPt;
+
+                        // Inside check: all side planes within 0.05 yd.
+                        for (int e = 0; e < wp.Corners.Count; e++)
+                        {
+                            Vector3 a = wp.Corners[e];
+                            Vector3 b = wp.Corners[(e + 1) % wp.Corners.Count];
+                            Vector3 en = BuildUprightEdgeNormal(a, b);
+                            float dist = Vector3.Dot(en, testPt - a);
+                            if (dist < -ContactInsideTolerance)
+                            {
+                                edgeIdx = (short)e;
+                                contactStored = testPt - (en * dist);
+                            }
+                        }
+
+                        if (MathF.Abs(wp.Normal.Z) < 1e-6f)
+                            continue;
+                        float planeZ = -(((wp.Normal.X * contactStored.X) + (wp.Normal.Y * contactStored.Y) + wp.PlaneD) / wp.Normal.Z);
+
+                        if (edgeIdx == -1 && MathF.Abs(groundZ - planeZ) > 1.0f)
+                            continue;
+                        if (edgeIdx >= 0 && MathF.Abs(groundZ - planeZ) > 1.5f)
+                            continue;
+
+                        float contactZ = MathF.Max(groundZ, planeZ);
+                        // Convert MSVT stored (s0, s1, z) -> MPRL placement frame (s1, z, s0).
+                        Vector3 mprlPos = new(contactStored.Y, contactZ, contactStored.X);
+                        ushort marker = edgeIdx == -1 ? (ushort)0x3FFF : (ushort)0;
+
+                        contacts.Add(new Pm4GenerationMprl(
+                            Unk00: tileId,
+                            Unk02: -1,
+                            Unk04: (ushort)i,
+                            Unk06: 0x8000,
+                            Position: mprlPos,
+                            Unk14: edgeIdx,
+                            Unk16: marker));
                     }
                 }
-
-                if (MathF.Abs(wp.Normal.Z) < 1e-6f)
-                    continue;
-                float planeZ = -(((wp.Normal.X * contactStored.X) + (wp.Normal.Y * contactStored.Y) + wp.PlaneD) / wp.Normal.Z);
-
-                if (edgeIdx == -1 && MathF.Abs(groundZ - planeZ) > 1.0f)
-                    continue;
-                if (edgeIdx >= 0 && MathF.Abs(groundZ - planeZ) > 1.5f)
-                    continue;
-
-                float contactZ = MathF.Max(groundZ, planeZ);
-                // Convert MSVT stored (s0, s1, z) -> MPRL placement frame (s1, z, s0).
-                Vector3 mprlPos = new(contactStored.Y, contactZ, contactStored.X);
-                ushort marker = edgeIdx == -1 ? (ushort)0x3FFF : (ushort)0;
-
-                contacts.Add(new Pm4GenerationMprl(
-                    Unk00: tileId,
-                    Unk02: -1,
-                    Unk04: (ushort)i,
-                    Unk06: 0x8000,
-                    Position: mprlPos,
-                    Unk14: edgeIdx,
-                    Unk16: marker));
             }
         }
 
@@ -1791,110 +1918,6 @@ public static class Pm4NavmeshMasterBuilder
         for (int i = 0; i < pts.Count; i++)
             sum += pts[i];
         return pts.Count > 0 ? sum / pts.Count : Vector3.Zero;
-    }
-
-    private readonly record struct KdBox(int MinX, int MinY, int MinZ, int MaxX, int MaxY, int MaxZ)
-    {
-        public bool Overlaps(KdBox o)
-            => MinX <= o.MaxX && MaxX >= o.MinX
-            && MinY <= o.MaxY && MaxY >= o.MinY
-            && MinZ <= o.MaxZ && MaxZ >= o.MinZ;
-    }
-
-    private sealed class KdNode(KdBox box)
-    {
-        public KdBox Box { get; } = box;
-        public KdNode? Low { get; set; }
-        public KdNode? High { get; set; }
-        public List<int>? Items { get; set; }
-        public bool IsLeaf => Low is null && High is null;
-    }
-
-    private static KdNode BuildKdNode(KdBox box, int depth, int maxDepth, int leafSizeLimit)
-    {
-        KdNode node = new(box);
-        int dx = box.MaxX - box.MinX;
-        int dy = box.MaxY - box.MinY;
-        int dz = box.MaxZ - box.MinZ;
-
-        bool stop = depth >= maxDepth || (leafSizeLimit > 0 && dx <= leafSizeLimit && dy <= leafSizeLimit && dz <= leafSizeLimit);
-        if (stop || (dx <= 0 && dy <= 0 && dz <= 0))
-        {
-            node.Items = [];
-            return node;
-        }
-
-        // Longest axis (ties: y / s1 before height / z before x / s0).
-        int axis = 0;
-        int span = dx;
-        if (dy >= span) { axis = 1; span = dy; }
-        if (dz > span) { axis = 2; }
-
-        if (axis == 1 && dy > 0)
-        {
-            int mid = (box.MinY + box.MaxY) >> 1;
-            node.Low = BuildKdNode(box with { MaxY = mid }, depth + 1, maxDepth, leafSizeLimit);
-            node.High = BuildKdNode(box with { MinY = mid + 1 }, depth + 1, maxDepth, leafSizeLimit);
-        }
-        else if (axis == 2 && dz > 0)
-        {
-            int mid = (box.MinZ + box.MaxZ) >> 1;
-            node.Low = BuildKdNode(box with { MaxZ = mid }, depth + 1, maxDepth, leafSizeLimit);
-            node.High = BuildKdNode(box with { MinZ = mid + 1 }, depth + 1, maxDepth, leafSizeLimit);
-        }
-        else if (dx > 0)
-        {
-            int mid = (box.MinX + box.MaxX) >> 1;
-            node.Low = BuildKdNode(box with { MaxX = mid }, depth + 1, maxDepth, leafSizeLimit);
-            node.High = BuildKdNode(box with { MinX = mid + 1 }, depth + 1, maxDepth, leafSizeLimit);
-        }
-        else
-        {
-            node.Items = [];
-        }
-
-        return node;
-    }
-
-    private static void InsertKd(KdNode node, KdBox box, int itemIndex)
-    {
-        if (!node.Box.Overlaps(box))
-            return;
-
-        if (node.IsLeaf)
-        {
-            node.Items!.Add(itemIndex);
-            return;
-        }
-
-        InsertKd(node.Low!, box, itemIndex);
-        InsertKd(node.High!, box, itemIndex);
-    }
-
-    private static void QueryKd(KdNode node, KdBox box, HashSet<int> visited, List<int> results, int maxResults)
-    {
-        if (results.Count >= maxResults || !node.Box.Overlaps(box))
-            return;
-
-        if (node.IsLeaf)
-        {
-            List<int> items = node.Items!;
-            for (int i = 0; i < items.Count; i++)
-            {
-                int id = items[i];
-                if (visited.Add(id))
-                {
-                    results.Add(id);
-                    if (results.Count >= maxResults)
-                        return;
-                }
-            }
-
-            return;
-        }
-
-        QueryKd(node.Low!, box, visited, results, maxResults);
-        QueryKd(node.High!, box, visited, results, maxResults);
     }
 
     private sealed class CornerPool(float radius)

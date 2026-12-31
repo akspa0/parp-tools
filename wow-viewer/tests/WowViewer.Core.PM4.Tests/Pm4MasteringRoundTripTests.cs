@@ -516,6 +516,64 @@ public sealed class Pm4MasteringRoundTripTests
         Assert.Contains(raidResult.Nodes, n => n.IsLeaf && n.Type == Pm4MprrQuadtreeBuilder.TypeCovered);
         Assert.Contains(raidResult.Nodes, n => n.IsLeaf && n.Type == Pm4MprrQuadtreeBuilder.TypeWalkable);
 
+        // 1b. Full navmesh mastering (mprrOnly=False, GeneratePd4=True) on a large multi-story
+        // raid-scale WMO (29x28x2 = 1,624 quads = 3,248 floor tris across 2 stacked stories).
+        List<Vector3> wmoVerts = [];
+        List<ushort> wmoIndices = [];
+        List<byte> wmoFlags = [];
+        List<byte> wmoMats = [];
+        for (int story = 0; story < 2; story++)
+        {
+            float z = 12f + (story * 4f);
+            for (int gy = 0; gy < 28; gy++)
+            {
+                for (int gx = 0; gx < 29; gx++)
+                {
+                    float x0 = 20f + (gx * 6f);
+                    float y0 = 20f + (gy * 6f);
+                    ushort b = (ushort)wmoVerts.Count;
+                    wmoVerts.Add(new Vector3(x0, y0, z));
+                    wmoVerts.Add(new Vector3(x0 + 6f, y0, z));
+                    wmoVerts.Add(new Vector3(x0 + 6f, y0 + 6f, z));
+                    wmoVerts.Add(new Vector3(x0, y0 + 6f, z));
+                    wmoIndices.Add(b); wmoIndices.Add((ushort)(b + 1)); wmoIndices.Add((ushort)(b + 2));
+                    wmoIndices.Add(b); wmoIndices.Add((ushort)(b + 2)); wmoIndices.Add((ushort)(b + 3));
+                    wmoFlags.Add(0x20); wmoFlags.Add(0x20);
+                    wmoMats.Add(0); wmoMats.Add(0);
+                }
+            }
+        }
+        Pm4WmoGroupInput bigGroup = new(
+            GroupIndex: 0,
+            Flags: 0x08u,
+            BoundsMin: new Vector3(20f, 20f, 12f),
+            BoundsMax: new Vector3(194f, 188f, 20f),
+            Vertices: wmoVerts.ToArray(),
+            Indices: wmoIndices.ToArray(),
+            FaceFlags: wmoFlags.ToArray(),
+            FaceMaterials: wmoMats.ToArray(),
+            Liquid: null);
+        Pm4WmoPlacementInput bigWmo = new(
+            ModelPath: @"world\wmo\test\big_raid.wmo",
+            UniqueId: 42u,
+            Position: new Vector3(17066.6666667f - 250f, 17066.6666667f - 250f, 10f),
+            RotationDegrees: Vector3.Zero,
+            Scale: 1f,
+            BoundsMin: bigGroup.BoundsMin,
+            BoundsMax: bigGroup.BoundsMax,
+            Groups: [bigGroup]);
+
+        Pm4MasteringOptions fullOpts = new(MprrOnly: false, GeneratePd4: true, IncludeM2Hulls: false);
+        Stopwatch fullSw = Stopwatch.StartNew();
+        Pm4MasteredTile fullTile = Pm4NavmeshMasterBuilder.BuildTile(terrain, [bigWmo], [], [], fullOpts);
+        fullSw.Stop();
+
+        Assert.NotEmpty(fullTile.Msur);
+        Assert.NotEmpty(fullTile.Mprr);
+        Assert.NotEmpty(fullTile.Mslk);
+        Assert.True(fullSw.ElapsedMilliseconds < 5000,
+            $"Expected full navmesh mastering on multi-story WMO < 5000ms, got {fullSw.ElapsedMilliseconds}ms.");
+
         // 2. Equivalence: grid-accelerated path (> 32 tris) must match linear path (<= 32 tris)
         // bit-for-bit across all cells in the test region for both WMO and M2 (incl. tie-breaking).
         foreach (bool isWmo in new[] { true, false })

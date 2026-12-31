@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Numerics;
 using System.Text.Json;
@@ -257,7 +258,8 @@ public static partial class Pm4MapMasteringService
                     cache,
                     writtenPd4Stems,
                     warnings,
-                    dop > 1 ? syncLock : null);
+                    dop > 1 ? syncLock : null,
+                    clearProvenanceAfterWrite: writeProvenanceJson);
 
                 slotResults[index] = tileResult;
                 if (tileResult.WrittenPd4Paths.Count > 0)
@@ -461,7 +463,9 @@ public static partial class Pm4MapMasteringService
                     pd4OutputDir,
                     writtenPd4Stems,
                     writeProvenanceJson,
-                    dop > 1 ? syncLock : null);
+                    dop > 1 ? syncLock : null,
+                    cache: cache,
+                    clearProvenanceAfterWrite: writeProvenanceJson);
 
                 slotResults[index] = tileResult;
                 if (tileResult.WrittenPd4Paths.Count > 0)
@@ -846,7 +850,8 @@ public static partial class Pm4MapMasteringService
         AssetCache cache,
         HashSet<string>? writtenPd4Stems,
         List<string> warnings,
-        object? syncLock = null)
+        object? syncLock = null,
+        bool clearProvenanceAfterWrite = false)
     {
         (Pm4TerrainTileInput terrain, List<Pm4WmoPlacementInput> wmos, List<Pm4M2PlacementInput> m2s) =
             LoadAdtTileAndAssets(rootAdtPath, tileFileX, tileFileY, archiveCatalog, options.IncludeM2Hulls, cache, warnings, syncLock);
@@ -861,7 +866,9 @@ public static partial class Pm4MapMasteringService
             pd4OutputDir,
             writtenPd4Stems,
             writeProvenanceJson,
-            syncLock);
+            syncLock,
+            cache: cache,
+            clearProvenanceAfterWrite: clearProvenanceAfterWrite);
     }
 
     private static Pm4TileMasteringResult MasterTileCore(
@@ -874,9 +881,38 @@ public static partial class Pm4MapMasteringService
         string? pd4OutputDir,
         HashSet<string>? writtenPd4Stems,
         bool writeProvenanceJson,
-        object? syncLock = null)
+        object? syncLock = null,
+        AssetCache? cache = null,
+        bool clearProvenanceAfterWrite = false)
     {
-        Pm4MasteredTile mastered = Pm4NavmeshMasterBuilder.BuildTile(terrain, wmos, m2s, destructibles, options);
+        Dictionary<string, Pm4Stage1WmoResult>? stage1Map = null;
+        if (!options.MprrOnly && cache is not null && wmos.Count > 0)
+        {
+            stage1Map = new Dictionary<string, Pm4Stage1WmoResult>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < wmos.Count; i++)
+            {
+                Pm4WmoPlacementInput wmo = wmos[i];
+                string normKey = wmo.ModelPath.Replace('\\', '/').Trim();
+                if (string.IsNullOrEmpty(normKey) || stage1Map.ContainsKey(normKey))
+                    continue;
+
+                Pm4WmoPlacementInput canonicalWmo = wmo with
+                {
+                    Position = Vector3.Zero,
+                    RotationDegrees = Vector3.Zero,
+                    Scale = 1f,
+                };
+                Lazy<Pm4Stage1WmoResult> lazy = cache.Stage1Wmos.GetOrAdd(
+                    normKey,
+                    _ => new Lazy<Pm4Stage1WmoResult>(
+                        () => Pm4NavmeshMasterBuilder.BuildStage1Wmo(canonicalWmo, options),
+                        LazyThreadSafetyMode.ExecutionAndPublication));
+                stage1Map[normKey] = lazy.Value;
+            }
+        }
+
+        Pm4MasteredTile mastered = Pm4NavmeshMasterBuilder.BuildTile(
+            terrain, wmos, m2s, destructibles, options, stage1Map);
 
         string fullOutputPath = Path.GetFullPath(outputPm4Path);
         string? outputDir = Path.GetDirectoryName(fullOutputPath);
@@ -914,7 +950,10 @@ public static partial class Pm4MapMasteringService
                 if (!claimed)
                     continue;
 
-                Pd4MasteredModel pd4 = Pm4NavmeshMasterBuilder.BuildPd4(wmo, options);
+                string normKey = wmo.ModelPath.Replace('\\', '/').Trim();
+                Pd4MasteredModel pd4 = (stage1Map is not null && stage1Map.TryGetValue(normKey, out Pm4Stage1WmoResult? s1) && s1.Pd4Model is not null)
+                    ? s1.Pd4Model
+                    : Pm4NavmeshMasterBuilder.BuildPd4(wmo, options);
                 byte[] pd4Bytes = Pm4BinaryWriter.WritePd4(pd4);
                 string pd4Path = Path.Combine(fullPd4Dir, $"{stem}.pd4");
                 File.WriteAllBytes(pd4Path, pd4Bytes);
@@ -939,7 +978,7 @@ public static partial class Pm4MapMasteringService
             MprlCount: mastered.Mprl.Count,
             WmoCount: wmos.Count,
             M2Count: m2s.Count,
-            Provenance: mastered.Provenance,
+            Provenance: clearProvenanceAfterWrite ? [] : mastered.Provenance,
             WrittenPd4Paths: writtenPd4Paths);
     }
 
@@ -1595,5 +1634,6 @@ public static partial class Pm4MapMasteringService
     {
         public Dictionary<string, CachedWmoModel?> Wmos { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, CachedM2Model?> M2s { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public ConcurrentDictionary<string, Lazy<Pm4Stage1WmoResult>> Stage1Wmos { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 }

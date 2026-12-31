@@ -254,3 +254,24 @@ Tier 2 donor ADTs copied verbatim at their source continent's raw Z (`+300..+500
 - `dotnet test ...WowViewer.Tool.MinimapLab.Tests.csproj --no-build --filter "FullyQualifiedName~DevelopmentDeterministicRestore|FullyQualifiedName~Pm4"` — Exit 0 (**44/44 passed**, 1 s).
 
 > **Proof boundary (`AGENTS.md` §9.2):** Real-corpus `restore-development` visual inspection of aligned donor tiles and `WL*` shorelines in `WoWViewer` remains operator-owned.
+
+---
+
+## Follow-up 4 — Full-Navmesh Mastering Spatial Accelerators, Stage-1 WMO Cache & Disk-Flush Memory Relief (2026-12-31)
+
+### Root Cause (from operator screenshot of `AhnQiraj` `(30, 47)` taking `206,774 ms`)
+Full mastering (`mprrOnly=False`) ran eager `2^16`-node k-d tree allocations per pass, O(N²) `MergeCoplanarPolygons` + `List.RemoveAt`, O(N²) `BuildAdjacencyAndPools`, unindexed `BuildGroundContacts` scanning all 30,000+ MPRR leaves per polygon, repeated Stage-1 WMO builds across placements and PD4 export, and retained flushed `Provenance` lists in RAM for every tile in a map.
+
+### Files Created / Edited
+- `Pm4MasteringSpatialIndex.cs` (NEW) — `LazyKdTree` (splits only when leaf items > 16, zero per-query `HashSet<int>` allocs via `visitStamp`), `SpatialPolyGrid2D` (XY spatial hash grid with overflow list for giant slabs), and `MprrChunkLeafIndex` (`16×16` chunk binning of open MPRR leaves).
+- `Pm4NavmeshMasterBuilder.cs` — wired `LazyKdTree`, `SpatialPolyGrid2D`, and `MprrChunkLeafIndex`; added optional `precomputedStage1Wmos` parameter on `BuildTile` (keeping 5-arg overload for compatibility); removed dead eager k-d tree code.
+- `Pm4MapMasteringService.cs` — added thread-safe `ConcurrentDictionary<string, Lazy<Pm4Stage1WmoResult>> Stage1Wmos` cache on `AssetCache` (reused by both `BuildTile` and `WritePd4`), and cleared in-memory `Provenance` on `MasterMapDirectory`/`MasterMapFromArchive` once `.pm4.provenance.json` is flushed to disk.
+- `Pm4MasterCommand.cs` — prints `saved` per tile every 5 tiles or when `ElapsedMs >= 250`.
+- `Pm4MasteringRoundTripTests.cs` — added 3,248-tri 2-story raid WMO full-navmesh benchmark (`FullNavmeshMastering_LargeMultiFloorWmo_CompletesFastWithoutMemoryExplosion`, `< 5000 ms`).
+
+### Verification Receipt (exit 0, `BypassSandbox: true`)
+- `dotnet test ...WowViewer.Core.PM4.Tests.csproj -c Debug --no-build --filter "FullyQualifiedName~Pm4Mastering|FullyQualifiedName~Pm4Provenance|FullyQualifiedName~Pm4ExactPlacement|FullyQualifiedName~Pm4MprrDonor"` — Exit 0 (**57/57 passed**, 1 s).
+- `dotnet build ...WowViewer.Tool.MinimapLab.Tests.csproj -c Release` — Exit 0 (`0 Error(s)`, 61 pre-existing warnings). *(Debug copy of `MinimapLab.dll` was locked by operator's running PID 5204.)*
+- `dotnet test ...WowViewer.Tool.MinimapLab.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~DevelopmentDeterministicRestore|FullyQualifiedName~Pm4"` — Exit 0 (**44/44 passed**, 850 ms).
+
+> **Proof boundary (`AGENTS.md` §9.2):** Real-corpus `AhnQiraj` / all-maps `master-pm4` wall-clock speedup and RAM footprint remain operator-owned (run the `Release` binary with `--resume`).
