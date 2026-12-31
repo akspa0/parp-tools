@@ -31,11 +31,11 @@ public sealed class Pm4ColorCodingEngine
 {
     public static readonly Pm4ColorCodingEngine Instance = new();
 
-    public static readonly Vector3 ColorDoodad = new(0.96f, 0.48f, 0.22f);        // Coral/tangerine (0x03)
-    public static readonly Vector3 ColorFloorLowest = new(0.20f, 0.82f, 0.40f);    // Forest green (0x10)
-    public static readonly Vector3 ColorFloorCommon = new(0.15f, 0.75f, 0.90f);    // Cyan (0x11)
-    public static readonly Vector3 ColorFloorUpper = new(0.30f, 0.52f, 0.95f);     // Royal blue (0x13)
-    public static readonly Vector3 ColorFloorAngled = new(0.72f, 0.35f, 0.90f);    // Purple/violet (0x14)
+    public static readonly Vector3 ColorDoodad = new(0.96f, 0.48f, 0.22f);        // Coral/tangerine (0x03: M2 doodad)
+    public static readonly Vector3 ColorFloorLowest = new(0.20f, 0.82f, 0.40f);    // Forest green (0x10: WMO interior)
+    public static readonly Vector3 ColorFloorCommon = new(0.15f, 0.75f, 0.90f);    // Cyan (0x11/0x12: WMO interior +0x01 / exterior)
+    public static readonly Vector3 ColorFloorUpper = new(0.30f, 0.52f, 0.95f);     // Royal blue (0x13: WMO exterior +0x01)
+    public static readonly Vector3 ColorFloorAngled = new(0.72f, 0.35f, 0.90f);    // Purple/violet (0x14/0x15: WMO under-liquid floor)
     public static readonly Vector3 ColorWall = new(0.95f, 0.78f, 0.18f);           // Gold/amber (MSPV/MSPI)
     public static readonly Vector3 ColorConnector = new(0.10f, 0.95f, 0.85f);      // Turquoise (MSCN)
     public static readonly Vector3 ColorTerrainLinker = new(0.85f, 0.85f, 0.30f);   // Lime (MPRL)
@@ -81,9 +81,10 @@ public sealed class Pm4ColorCodingEngine
     }
 
     /// <summary>
-    /// Returns the semantic color based on surface class (MSUR.+0x00 dominantGroupKey) and fallback Ck24Type.
-    /// Maps 0x03 to doodads, 0x10 to lowest floor, 0x11/0x12 to standard floors, 0x13 to upper floors,
-    /// 0x14 to roofs, 0x01 to terrain linkers, and 0x02 to connectors (Spec 302).
+    /// Returns the semantic color based on surface class (MSUR+0x00 dominantGroupKey) and fallback Ck24Type.
+    /// Uses Titi's authoritative class flags: 0x03 M2 doodad, 0x10 WMO interior, 0x11 WMO interior (+MOGP 0x8000),
+    /// 0x12 WMO exterior, 0x13 WMO exterior (+MOGP 0x8000), 0x14/0x15 WMO floor under liquid.
+    /// Legacy field names on the static color constants are retained for compatibility.
     /// </summary>
     public Vector3 ComputeSemanticCategoryColor(byte ck24Type, byte dominantGroupKey)
     {
@@ -96,6 +97,7 @@ public sealed class Pm4ColorCodingEngine
             0x12 => ColorFloorCommon,
             0x13 => ColorFloorUpper,
             0x14 => ColorFloorAngled,
+            0x15 => ColorFloorAngled,
             0x01 => ColorTerrainLinker,
             0x02 => ColorConnector,
             _    => ck24Type switch
@@ -106,6 +108,7 @@ public sealed class Pm4ColorCodingEngine
                 0x12 => ColorFloorCommon,
                 0x13 => ColorFloorUpper,
                 0x14 => ColorFloorAngled,
+                0x15 => ColorFloorAngled,
                 _    => ColorGeneric
             }
         };

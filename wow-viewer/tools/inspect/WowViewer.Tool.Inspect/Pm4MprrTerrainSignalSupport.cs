@@ -598,12 +598,12 @@ internal static class Pm4MprrTerrainSignalSupport
             reports,
             [
                 "Read-only MPRR terrain-signal audit; no production reader or writer is changed.",
-                "MPRR steep is the leaf type 0x05 mask; the ADT steep mask is MCNR normal Z < 0.6018 (Titi 53 deg).",
+                "MPRR steep is the leaf type 0x05 mask; the ADT steep mask is MCNR normal Z < 0.601815 (Titi 53 deg).",
                 "MPRR cell (x, y) maps to the ADT 512x512 grid as (511-x, 511-y); the minimap is sampled at (x*width/512, y*height/512).",
                 "Corpus correlations are the mean of per-tile correlations; the shuffled control is the mean of per-tile shuffled correlations (seed 20261206), so the control is comparable to the true arm.",
                 "Every correlation carries a shuffled-label control and a wrong-tile control (next tile's ADT/minimap).",
                 "Rival: both MPRR steep and the ADT normal mask may derive from the same ADT normals; a correlation is not a causal claim.",
-                "The WDL-derived steep mask uses the 17x17 outer WDL heights with the same 0.6018 normal-Z threshold.",
+                "The WDL-derived steep mask uses the 17x17 outer WDL heights with the same 0.601815 normal-Z threshold.",
                 "Cataclysm split layout: the root ADT carries MCVT/MCNR only; the _tex0.adt carries MCLY/MCAL in headerless MCNK chunks; the _obj0.adt carries MDDF/MODF placements. Both companions are read for this probe.",
                 "MCAL/MCLY uses the _tex0.adt layer-1 alpha decoded with AdtMcalDecoder Cataclysm400; the object comparison maps _obj0.adt placement XY to MPRR cells and tests the MPRR object-cover bit (0x10) with shuffled and wrong-tile controls.",
             ]);

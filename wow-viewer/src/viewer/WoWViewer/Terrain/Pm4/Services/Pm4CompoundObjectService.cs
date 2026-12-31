@@ -75,7 +75,7 @@ internal static class Pm4CompoundObjectService
     }
 
     /// <summary>
-    /// Stitches per-tile compound objects across adjacent loaded tile seams using MSCN connector anchor points
+    /// Stitches per-tile compound objects across adjacent loaded tile seams using MSCN path-graph points
     /// and boundary spatial proximity (Spec 301).
     /// Returns unified compound objects per tile and an updated reverse lookup mapping each hull to its owning unified compound object.
     /// </summary>

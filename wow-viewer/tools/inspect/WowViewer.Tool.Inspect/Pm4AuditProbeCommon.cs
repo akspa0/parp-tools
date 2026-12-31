@@ -32,7 +32,7 @@ internal static class Pm4AuditProbeCommon
     public const int CellCount = GridSize * GridSize;
     public const float TileSize = 533.33333f;
     public const float MapOrigin = 17066.666f;
-    public const float SteepNormalZThreshold = 0.6018f;
+    public const float SteepNormalZThreshold = Pm4TitiPlacementMath.WalkableNormalZ;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

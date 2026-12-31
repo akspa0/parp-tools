@@ -33,15 +33,15 @@ Three color families, three jobs. Never mix them.
 1. **`InstanceCluster` (Default)**: Calls `ComputeInstanceColor(...)` using golden-ratio HSV (`s = 0.78, v = 0.92`) seeded by `ck24` when nonzero, or quantized `(X, Y, Z)` anchor when `ck24 == 0` so adjacent doodads receive distinct hues.
 2. **`SemanticCategory`**: Maps `MSUR.GroupKey` (`+0x00`, `DominantGroupKey`, fallback `Ck24Type`) via `ComputeSemanticCategoryColor`:
 
-| Constant (`Pm4ColorCodingEngine`) | Surface Class | RGB | Meaning |
+| Constant (`Pm4ColorCodingEngine`) | Surface Class | RGB | Meaning (Titi `PM4.md`, 2026-12-31) |
 |---|---|---|---|
-| `ColorDoodad` | `0x03` | `(0.96, 0.48, 0.22)` | M2 doodad walkable top (coral/tangerine) |
-| `ColorFloorLowest` | `0x10` | `(0.20, 0.82, 0.40)` | Lowest / ground-level WMO floor (forest green) |
-| `ColorFloorCommon` | `0x11`, `0x12` | `(0.15, 0.75, 0.90)` | Standard interior/WMO floors (cyan) |
-| `ColorFloorUpper` | `0x13` | `(0.30, 0.52, 0.95)` | Upper-level WMO floor (royal blue) |
-| `ColorFloorAngled` | `0x14` | `(0.72, 0.35, 0.90)` | Angled / roof surface (violet) |
-| `ColorTerrainLinker` | `0x01` | `(0.85, 0.85, 0.30)` | Terrain-linker class (lime) |
-| `ColorConnector` | `0x02` | `(0.10, 0.95, 0.85)` | Connector class (turquoise) |
+| `ColorDoodad` | `0x03` | `(0.96, 0.48, 0.22)` | M2 doodad walkable floor (`0x1C = 0`; coral/tangerine) |
+| `ColorFloorLowest` | `0x10` | `(0.20, 0.82, 0.40)` | WMO interior floor (forest green) |
+| `ColorFloorCommon` | `0x11`, `0x12` | `(0.15, 0.75, 0.90)` | WMO interior (+`MOGP 0x8000`) / WMO exterior floor (cyan) |
+| `ColorFloorUpper` | `0x13` | `(0.30, 0.52, 0.95)` | WMO exterior (+`MOGP 0x8000`) floor (royal blue) |
+| `ColorFloorAngled` | `0x14`, `0x15` | `(0.72, 0.35, 0.90)` | WMO floor under liquid (+`MOGP 0x8000` for `0x15`; `0x1C` = liquid surface; violet) |
+| `ColorTerrainLinker` | `0x01` | `(0.85, 0.85, 0.30)` | Legacy fallback class `0x01` (lime) |
+| `ColorConnector` | `0x02` | `(0.10, 0.95, 0.85)` | Legacy fallback class `0x02` (turquoise) |
 | `ColorGeneric` | other | `(0.65, 0.68, 0.72)` | Unclassified / generic surface (slate) |
 
 *(Spec 302: when `SemanticCategory` mode is active, `Pm4OverlayMeshRenderer` preserves the underlying semantic surface colors on selected objects instead of overwriting them flatly.)*
@@ -55,7 +55,7 @@ Three color families, three jobs. Never mix them.
 
 | Token | RGB | Use |
 |---|---|---|
-| `Pm4ColorMscn` / `ColorConnector` | `(0.10, 0.95, 1.00)` / `(0.10, 0.95, 0.85)` | `MSCN` ordered boundary contour chain points (all `MSCN` entries rendered directly; **not** indexed by `MSUR._0x18`) |
+| `Pm4ColorMscn` / `ColorConnector` | `(0.10, 0.95, 1.00)` / `(0.10, 0.95, 0.85)` | `MSCN` path-graph points (`MSCN[i<len(MSUR)]` polygon frame points + `MSCN[len(MSUR)+connectionId]` portal points; **not** indexed by `MSUR._0x18`) |
 | `Pm4ColorMspv` / `ColorWall` | `(1.00, 0.20, 0.80)` / `(0.95, 0.78, 0.18)` | `MSPV` portal/wall vertices (cubes via `Pm4OverlayColors`; wall segments via `Pm4ColorCodingEngine.ColorWall`) |
 | `Pm4ColorMprl` / `ColorTerrainLinker` | `(0.40, 0.80, 0.85)` / `(0.85, 0.85, 0.30)` | `MPRL` terrain-contact points |
 | `Pm4ColorCentroid` | `(0.70, 0.55, 0.50)` | Per-object centroid pin |

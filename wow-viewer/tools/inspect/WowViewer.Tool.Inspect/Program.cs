@@ -2422,6 +2422,9 @@ static void RunPm4(string[] args)
 case "export-adt-terrain":
 	Pm4AdtTerrainCommandSupport.Run(tail);
 	break;
+	case "master":
+		Environment.ExitCode = Pm4MasterCommandSupport.Run(tail);
+		break;
 	case "correlate-models":
 		RunPm4CorrelateModels(tail);
 		break;
@@ -11327,6 +11330,7 @@ static void ShowPm4Usage()
 	Console.WriteLine("  pm4 build-wmo-surface-db --archive-root <staged client dir> [--listfile <listfile.txt>] [--bin-size <1.0>] [--area-bin-size <1.0>] [--normal-alignment-bin-size <0.1>] [--planar-offset-bin-size <1.0>] [--limit <n>] [--output <db.json>]");
 	Console.WriteLine("  pm4 extract-pm4-surfaces --input <directory> [--bin-size <1.0>] [--area-bin-size <1.0>] [--normal-alignment-bin-size <0.1>] [--planar-offset-bin-size <1.0>] [--output <fp.json>]");
 	Console.WriteLine("  pm4 match-surfaces --pm4-surfaces <fp.json> --wmo-surface-db <db.json> [--min-score <0.0-1.0>] [--output <matches.json>]");
+	Console.WriteLine("  pm4 master (--map-dir <dir> | --root-adt <file>) --out <dir> [--map <name>] [--client-root <dir>] [--tiles <x_y,...>] [--mprr-only] [--pd4] [--no-m2] [--write-provenance] [--release-1x]");
 }
 
 static void RunPm4CrossTile(string[] args)

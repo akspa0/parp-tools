@@ -27,8 +27,9 @@ public sealed record Pm4MshdHeader(
     uint Field1C)
 {
     /// <summary>
-    /// Titi's <c>b</c> (<c>0x04</c>): constant over a group of neighbouring tiles, not a region id.
-    /// <c>1</c> marks an empty stub tile.
+    /// Titi's <c>b</c> (<c>0x04</c>): height span in whole yards of the placed MODF+MDDF drawn
+    /// bounding box (<c>MSHD</c> = <c>(s1, height, s0)</c>, clipped horizontally to the tile's
+    /// float32 border planes; <c>534, 1, 534</c> when empty). Root of the 8-level tile k-d tree.
     /// </summary>
     public uint B => Field04;
 
@@ -180,7 +181,7 @@ public enum MprrBlockKind : byte
     /// <summary>Internal quadtree node: four child block indices, all below the block count.</summary>
     InternalQuadtree = 1,
 
-    /// <summary>Liquid leaf variant: <c>Pair[1].Low != 0xFFFF</c> and type bit <c>0x08</c> set.</summary>
+    /// <summary>Liquid leaf variant: type bit <c>0x08</c> set and <c>Pair[1].High == 0</c> (<c>Pair[1].Low</c> is signed quarter-yard height truncated toward zero, so <c>0xFFFF</c> = <c>-0.25 yd</c> is valid).</summary>
     FlaggedVariant = 2,
 
     /// <summary>Block that matches none of the verified shapes.</summary>
@@ -214,7 +215,11 @@ public readonly record struct MprrBlock16(
     /// <summary>True when the leaf type carries the liquid bit (<c>0x08</c>).</summary>
     public bool IsLiquid => (HighFlags & 0x08) != 0;
 
-    /// <summary>Quarter-yard liquid height stored at <c>+0x04</c> (<c>-1</c> when absent).</summary>
+    /// <summary>
+    /// Quarter-yard liquid height stored at <c>+0x04</c> as <c>i16</c> truncated toward zero
+    /// (<c>int(4 * mean)</c>) on liquid leaves (bit <c>0x08</c> set); <c>0xFFFF</c> sentinel only
+    /// on non-liquid leaves. Note <c>-1</c> (<c>0xFFFF</c>) is a valid <c>-0.25 yd</c> liquid height.
+    /// </summary>
     public short LiquidHeightQuarterYards => unchecked((short)Pair1Low);
 
     /// <summary>True when the leaf rectangle is ordered and inside the 512x512 tile grid.</summary>
@@ -247,11 +252,12 @@ public readonly record struct MprrBlock16(
         bool hasLeafType = (pair0High >> 8) != 0;
         if (hasLeafType)
         {
-            if (pair1Low == 0xFFFF && pair1High == 0)
-                return MprrBlockKind.Leaf;
-
-            if (pair1Low != 0xFFFF && ((pair0High >> 8) & 0x08) != 0)
+            bool hasLiquidBit = ((pair0High >> 8) & 0x08) != 0;
+            if (hasLiquidBit && pair1High == 0)
                 return MprrBlockKind.FlaggedVariant;
+
+            if (!hasLiquidBit && pair1Low == 0xFFFF && pair1High == 0)
+                return MprrBlockKind.Leaf;
 
             return MprrBlockKind.Unclassified;
         }
@@ -378,12 +384,13 @@ public static class Pm4TerminologyCatalog
 {
     private static readonly IReadOnlyList<Pm4TerminologyEntry> InspectEntries =
     [
-        new("MSLK._0x00", "TypeFlags", "high", "Connection-role bitfield (operator-supplied PM4 research, 2026-12-04): bit 0 = fully shared edge with no portal; bit 1 = partly shared edge with a 2-yard vertical portal quad; bit 3 (0x08) = target is higher (median +0.98 yd); bit 2 (0x04) = non-collinear target edges; bit 4 (0x10) = local WMO-only. Spec 304 Phase 0 verified 672,246/672,246 flag-1 edge ordinals."),
-        new("MSUR._0x00", "ClassFlags (NOT elevation strata)", "high", "Flag byte: 0x10 = WMO surface, 0x02 = outdoor, 0x04 = WMO liquid floor (bottom of a WMO's water/slime where you swim — NOT 'too steep'), 0x01 = working/unexplained. Classes 16..21 are WMO surfaces; 0x14/0x15 (20/21) are unplaced WMO / WMO liquid floors; class 3 is M2 doodads. Earlier 'height strata' and 'class 20 = too steep' readings refuted by operator-supplied Titi research 2026-12-05; steepness is an MPRR cell classification (53°, normal Z < 0.6018)."),
-        new("MPRR", "16-byte quadtree nodes", "high", "NOT a 4k+3 sentinel list. Inner nodes hold four u32 child node indices; leaves hold an MPRL range, type byte at 0x03, quarter-yard liquid height at 0x04 (0xFFFF on non-liquid), and a 512x512 cell rectangle at 0x08..0x0F. 3,247,873 leaves / 1,039,787 inner nodes; leaf ranges partition all 178,588 MPRL records exactly once (Spec 304 Phase 0)."),
-        new("MPRL._0x04", "Touched MSUR polygon index", "high", "NOT an object-group id and NOT a packed angle. Always < len(MSUR); the point lies on that polygon's plane (operator-supplied research + Spec 304 Phase 0)."),
+        new("MSHD", "Tile object box (s1, height, s0)", "high", "Placed MODF+MDDF drawn bounding box dimensions in whole yards, clipped horizontally to the tile's float32 border planes (534, 1, 534 when empty). Root of the 8-level tile k-d tree (Titi PM4.md, 2026-12-29)."),
+        new("MSLK._0x00", "TypeFlags", "high", "Connection-role bitfield (Titi PM4.md, 2026-12-30): bit 0 (0x01) = fully shared edge with no portal (counterpart may be any kind); bit 1 (0x02) = collinear portal quad (ends and portal corners within 0.1 yd; square edges dot<=0 allowed); bit 2 (0x04) = non-collinear gap link; bit 3 (0x08) = portal height step > 2/3 yd; bit 4 (0x10) = destructible building (MDSF). Spec 304 Phase 0 verified 672,246/672,246 flag-1 edge ordinals."),
+        new("MSUR._0x00", "ClassFlags (NOT elevation strata)", "high", "Flag byte (Titi PM4.md, 2026-12-30): 0x10 = WMO surface, 0x02 = outdoor (MOGP 0x8), 0x04 = WMO floor under liquid (cut like others with 0.5 yd level clearance above liquid surface; walkable down to ~0.25 normal Z, observed [0.14472, 0.29955]), 0x01 = WMO group flag MOGP 0x8000. Class 3 is M2 doodads (0x1C = 0). Steepness is an MPRR cell classification (53 deg, normal Z < 0.601815 in float32)."),
+        new("MPRR", "16-byte quadtree nodes", "high", "NOT a 4k+3 sentinel list. Inner nodes hold four u32 child node indices; leaves hold an MPRL range, type byte at 0x03 (0x03 walkable, 0x05 steep, 0x09 deep liquid, 0x11 object/hole/impassable MCNK 0x2, 0x19 deep liquid + WMO cover, 0x29 deep liquid + M2 cover), quarter-yard liquid height at 0x04 as i16 truncated toward zero int(4*mean) (0xFFFF sentinel only when bit 0x08 clear; -1 = -0.25 yd is valid on liquid leaves), and a 512x512 cell rectangle at 0x08..0x0F."),
+        new("MPRL._0x04", "Touched MSUR polygon index", "high", "NOT an object-group id and NOT a packed angle. Always < len(MSUR); the point lies on that polygon's plane (pre-pool corners; operator-supplied research + Spec 304 Phase 0)."),
         new("MPRL._0x14", "Polygon edge ordinal", "high", "Edge index of the touched polygon (-1 = interior point). Spec 304 Phase 0: nearest polygon edge equals recorded ordinal for 91.23% of edge points vs 17.07% shuffled; 48,887/48,887 interior points carry the 0x3FFF marker in _0x16."),
-        new("MSCN", "Path-graph points (centroids + portals)", "high", "MSCN[i<len(MSUR)] is polygon i's centroid (68% exact area centroids); MSCN[len(MSUR)+connectionId] is the portal point. Count identity verified 309/309 files. Earlier 'boundary contour chain' reading superseded (Spec 304 Phase 0)."),
+        new("MSCN", "Path-graph points (frame points + portals)", "high", "MSCN[i<len(MSUR)] is polygon i's graph point from the frame (verified bit-exact); MSCN[len(MSUR)+connectionId] is the portal point. Count identity verified 309/309 files. Earlier 'boundary contour chain' reading superseded."),
         new("MSUR._0x02", "AttributeMask (MISNAMED — it is a COUNT)", "high", "FALSIFIED 2026-08-23 by `pm4 msur-window` over 309 non-empty files: this byte is the LENGTH of a running window into MSLK whose start is _0x18. 517,783/517,783 consecutive pairs satisfy _0x18[n] + _0x02[n] == _0x18[n+1]; the lengths sum to 1,273,335 = the MSLK entry count exactly, with zero out-of-range windows and 100% coverage. It is a scalar count, not a bit mask — the 'Mask' name invites bitwise reading and must go. Rename tracked by spec 185 FR-003."),
         new("MSUR._0x10", "Height", "medium", "Current corpus evidence says this float behaves like a signed plane-distance term, not a generic vertical height."),
         new("MSUR._0x18", "_0x18", "high", "wowdev.wiki calls this _0x18 and describes it as an index into MSCN. FALSIFIED 2026-08-23 by `pm4 msur-window`: it is the START of a running window into MSLK whose length is _0x02. Against MSLK the windows overrun ZERO times, sum to the MSLK count exactly and cover 100%; against MSCN the identical windows overrun 6,240 times and cover only 93.52%. The MscnRefIndex/MscnIndex accessors are therefore misnamed and are tracked for removal by spec 185 FR-003. MSLK.RefIndex inside the window names a NEIGHBOUR surface (98.76% reciprocity), so MSLK is the surface-adjacency graph."),

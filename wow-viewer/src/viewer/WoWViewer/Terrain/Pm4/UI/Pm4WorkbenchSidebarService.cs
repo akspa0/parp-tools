@@ -37,13 +37,13 @@ internal sealed class Pm4WorkbenchSidebarService
 
     private static readonly (byte Value, string Label, string Tooltip)[] SurfaceClassEntries =
     [
-        (0x03, "0x03  M2 Doodad / Outdoor Floor", "Titi: Outdoor Floor (0x02 + 0x01). Local findings: Z=0 — authoritative M2 doodad marker."),
-        (0x10, "0x10  WMO Interior", "Titi: WMO flag (0x10). Interior WMO walkable surface."),
-        (0x11, "0x11  WMO Interior + 0x01", "Titi: WMO flag (0x10) + bit 0x01. Interior WMO surface."),
-        (0x12, "0x12  WMO Exterior", "Titi: WMO (0x10) + Outdoor (0x02). Most common placed WMO exterior surface."),
-        (0x13, "0x13  WMO Exterior + 0x01", "Titi: WMO (0x10) + Outdoor (0x02) + bit 0x01."),
-        (0x14, "0x14  WMO Steep Interior", "Titi: WMO (0x10) + Steep (0x04). Sloped interior surface."),
-        (0x15, "0x15  WMO Steep Exterior", "Titi: WMO (0x10) + Steep (0x04) + bit 0x01.")
+        (0x03, "0x03  M2 Doodad Floor", "Titi: M2 doodad walkable floor (class 0x03; MSUR+0x1C = 0)."),
+        (0x10, "0x10  WMO Interior", "Titi: WMO (0x10). Interior WMO walkable floor."),
+        (0x11, "0x11  WMO Interior (+MOGP 0x8000)", "Titi: WMO (0x10) + MOGP 0x8000 (0x01). Interior WMO floor."),
+        (0x12, "0x12  WMO Exterior", "Titi: WMO (0x10) + Outdoor (0x02). Exterior WMO floor."),
+        (0x13, "0x13  WMO Exterior (+MOGP 0x8000)", "Titi: WMO (0x10) + Outdoor (0x02) + MOGP 0x8000 (0x01)."),
+        (0x14, "0x14  WMO Under-Liquid Floor", "Titi: WMO (0x10) + Under-Liquid (0x04). Floor >1.5 yd below group MLIQ (0x1C = liquid surface; cut at +0.5 yd clearance)."),
+        (0x15, "0x15  WMO Under-Liquid (+MOGP 0x8000)", "Titi: WMO (0x10) + Under-Liquid (0x04) + MOGP 0x8000 (0x01). Floor >1.5 yd below group MLIQ.")
     ];
 
     private Pm4WorkbenchSidebarService() { }
@@ -188,10 +188,10 @@ internal sealed class Pm4WorkbenchSidebarService
         if (SharedUiWidgets.SectionHeader("Nodes & Wireframe Styling", defaultOpen: false, id: "Pm4NodeStyling"))
         {
             bool showPm4Mscn = overlay.ShowPm4MscnNodes;
-            if (ImGui.Checkbox("MSCN Nodes (cyan, boundary chain / collision normals)", ref showPm4Mscn))
+            if (ImGui.Checkbox("MSCN Nodes (cyan, path-graph points)", ref showPm4Mscn))
                 overlay.ShowPm4MscnNodes = showPm4Mscn;
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("MSCN: Indexed exterior boundary contour / collision normal anchors referenced by MSLK.RefIndex (upper bits 0x8000 / 0x0FFF mask).");
+                ImGui.SetTooltip("MSCN (12 B) path-graph points: MSCN[i] for i < len(MSUR) is polygon i's point from the frame; MSCN[len(MSUR) + connectionId] is the portal point (middle of a shared edge, or mean of portal corners in x/y with z on the polygon's plane), indexed by MSLK+0x04 connection id.");
 
             bool showPm4Mspv = overlay.ShowPm4MspvNodes;
             if (ImGui.Checkbox("MSPV Nodes (magenta, MSLK wall vertices)", ref showPm4Mspv))

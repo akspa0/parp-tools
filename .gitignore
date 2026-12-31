@@ -972,3 +972,4 @@ plans/
 
 # Local UI layout state
 imgui.ini
+%OUT%/

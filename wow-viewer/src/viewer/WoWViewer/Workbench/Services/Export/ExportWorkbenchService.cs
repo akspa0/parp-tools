@@ -63,9 +63,23 @@ internal sealed class ExportWorkbenchService
     private void DrawPm4ExportSection()
     {
         var worldScene = _host.WorldScene;
-        if (worldScene == null || !worldScene.Pm4Overlay.ShowPm4Overlay)
+        if (worldScene == null)
         {
-            ImGui.TextDisabled("Load a world with PM4 overlay enabled to export navigation data.");
+            ImGui.TextDisabled("Load a world to master or export PM4 navigation data.");
+            return;
+        }
+
+        if (SharedUiWidgets.ActionButton("Master & Export PM4 Tile(s)...##Pm4MasterExport"))
+        {
+            _host.Pm4Workbench.RunPm4Export(_host.Pm4Workbench.ExportMasteredPm4Tiles);
+            _exportStatusMessage = "Opened PM4 mastering export folder picker.";
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Generate Titi-faithful mastered .pm4 tiles (with .provenance.json) from the loaded map's ADT/WMO/M2 data.");
+
+        if (!worldScene.Pm4Overlay.ShowPm4Overlay)
+        {
+            ImGui.TextDisabled("Enable the PM4 overlay to export existing loaded PM4 navigation data.");
             return;
         }
 

@@ -1856,7 +1856,7 @@ public sealed partial class Pm4OverlayScene
         return mode switch
         {
             Pm4OverlayColorMode.InstanceCluster => $"instance #{value} (spatial hash)",
-            Pm4OverlayColorMode.SemanticCategory => $"placement-Z exponent band 0x{(byte)value:X2} (not a semantic class; see MSUR._0x00)",
+            Pm4OverlayColorMode.SemanticCategory => $"MSUR._0x00 = 0x{(byte)value:X2} — {Pm4SemanticLabels.DescribeSurfaceClass((byte)value)}",
             Pm4OverlayColorMode.ElevationRamp => $"elevation Z {BitConverter.UInt32BitsToSingle(value):F1} yd",
             Pm4OverlayColorMode.MatchStatus => value switch
             {
@@ -1868,7 +1868,7 @@ public sealed partial class Pm4OverlayScene
                 ? "no placement height (doodad collision)"
                 : $"placement Z {BitConverter.UInt32BitsToSingle(value << 8):F2}",
             Pm4OverlayColorMode.Population     => value == 0 ? "doodad collision (no placement height)" : "placed object (has placement height)",
-            Pm4OverlayColorMode.MshdRegionId   => $"MSHD group {value}",
+            Pm4OverlayColorMode.MshdRegionId   => $"MSHD box height {value} yd",
             Pm4OverlayColorMode.SurfaceCount   => $"{value} surfaces",
             Pm4OverlayColorMode.GroupKey       => $"MSUR._0x00 = 0x{value:X2} — {Pm4SemanticLabels.DescribeSurfaceClass((byte)value)}",
             Pm4OverlayColorMode.TypeFlags      => $"placement-Z exponent band 0x{(byte)value:X2} (legacy TypeFlags; not a semantic class)",

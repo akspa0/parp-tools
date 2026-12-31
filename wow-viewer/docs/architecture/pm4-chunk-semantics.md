@@ -10,7 +10,7 @@
 
 | Stream | What it is | Verified Semantic | Reach / Join Path |
 |---|---|---|---|
-| **MSHD** | Tile header (`32B`) | `a` (`0x00`) and `c` (`0x08`) are clamped at `534` and follow the object geometry's extent (r = 0.72, about +28 yd margin); they behave like the overlap of a multi-tile rectangle with the tile. `b` (`0x04`) is constant over a group of neighbouring tiles (e.g. `b=974` on 27_38…31_42), **not** a region id; `b=1` marks empty stub tiles. `0x0C..0x1C` = `0` | Standalone tile header (`Pm4MshdHeader`) |
+| **MSHD** | Tile header (`32B`) | `(s1, height, s0)` dimensions in whole yards of the placed `MODF` + `MDDF` **drawn** bounding box, clipped horizontally to the tile's float32 border planes (`low = f32(index * f32(1600/3))`, `high = f32(low + f32(1600/3))`; capped at `534`). Empty tiles store `(534, 1, 534)`. Root of the tile's 8-level k-d tree. `0x0C..0x1C` = `0` | Standalone tile header (`Pm4MshdHeader`) |
 | **MSUR** | Surface record (`32B` per polygon fan) | Walkable or structural collision polygon (`GroupKey` `+0x00` = surface class; `_0x1C` = the WMO's MODF `position[1]` (height), `0` for M2s, and the liquid surface height on `0x04` floors) | `MSVI[MsviFirstIndex .. +IndexCount)` → `MSVT`; `MSLK[_0x18 .. +_0x02)` → `MSLK` |
 | **MSVI** | Surface-index stream (`4B`) | Indices into `MSVT` for each `MSUR` polygon fan (`77%` quads in PD4) | Reached via `MSUR.MsviFirstIndex` + `IndexCount` (`_0x01`) |
 | **MSVT** | Surface vertices (`12B`) | 3D vertex positions in raw YXZ pre-subtraction frame (`17066.666 - x/y`, `z`) | Reached via `MSVI` |
@@ -30,31 +30,30 @@ Earlier 2026-06 docs conflated `MSUR` surface classes with `MSLK.TypeFlags`. Cor
 
 1. **`MSUR.GroupKey` (`MSUR` offset `+0x00`) — Surface Class**
    - `0x03`: **M2 doodad walkable top** (`100%` carry `_0x1C == 0.0f`). Aligned vertically by `TopZ - modelTopZ * scale` in `Pm4DirectModelMatcher`.
-   - `0x10..0x15`: **Placed / WMO surfaces**, stratified by elevation (`0x10` lowest floor, `0x11/0x12` standard floors, `0x13` upper floor, `0x14` angled/roof).
+   - `0x10..0x15`: **WMO surface class flags** (`0x10` WMO, `0x02` outdoor / `MOGP 0x8`, `0x04` floor under WMO liquid with `0x1C` = liquid surface height and `0.5 yd` clearance, `0x01` `MOGP 0x8000`). Not elevation strata.
    - *(Note: Spec 302 comments in `Pm4ColorCodingEngine.cs` mention `MSUR.0x08` by typo; offset `+0x08` in `MSUR` is `Normal.Y`. Runtime code reads `DominantGroupKey` from `MSUR.GroupKey` at `+0x00`.)*
 
 2. **`MSLK.TypeFlags` (`MSLK` offset `+0x00`) — Connection Role Bitfield**
    - **Bit 0 (`0x01`)**: record carries **no** `MSPI`/`MSPV` wall geometry (`0x01` and `0x11` have `MspiFirstIndex == -1` `100%` of the time; open passage).
    - **Bits 1 & 2**: mutually exclusive two-state selector (`bits 3` and `4` act as modifiers).
-   - **Bit 4 (`0x10`)**: local-only link (`0` cross-tile links for `0x11/0x12/0x14/0x1A/0x1C`).
+   - **Bit 4 (`0x10`)**: destructible building (`MDSF` lists both polygons; 9,458/9,458 on `00_00`).
 
 ---
 
-## Generation (two-stage reconstruction, 2026-12-07)
+## Generation (two-stage reconstruction, updated 2026-12-31)
 
-Titi's 2026-12-07 upstream adds a `How the generator was built` section describing one directed merge and one cut run in two stages. This is an external claim, not a local receipt; the local stage-1 probe is `partially-answered`.
+Titi's 2026-12-31 `PM4.md` and `MakePathing.md` ([delta](../../specs/279-decode-pm4-format/evidence/titi-upstream-delta-2026-12-31.md)) confirm the two-stage pipeline: `MakePathing` reproduces **166 of 412** development tiles byte-for-byte (with 107 more differing only in ground `MPRL`/`MPRR`/`MSHD`).
 
-- **Stage 1 — per model, model coordinates, WMOs only.** Merge the kept walkable triangles per group, cut the merged polygons under the WMO's own merged floors, merge the pieces. Shared by every placement of the model.
-- **Stage 2 — per placement, float32 world coordinates, every object.** Cut the triangle list under its own merged floors (M2s) and other objects' merged floors, clip to tile, merge. M2 list = walkable triangles ≥1 yd²; WMO list = stage-1 polygons fanned from vertex 0.
-- **Exact collidable face rule.** `F_COLLISION (0x08) OR (F_RENDER (0x20) AND NOT F_DETAIL/no-collide (0x04))`, then keep the walkable ones (unit normal z ≥ 0.6). The walkable filter is a separate step; the liquid rule (bit `0x04`, >~1.5 yd under the group's own liquid) is separate again. Implementing the exact rule selects `60,904` faces and `30,934` rings vs `34,453` PM4 rings (near-match `0.0915`); a per-model rigid transform is ruled out. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2p-stage1-face-rule-transform-2026-12-07.md)
-- **Local result.** Reading real WMO source from MPQ archives (`251/251` models), the uncapped stage-1 reconstruction near-matches `4,288/435,806 = 0.0098` vs a `0.0043` unmerged baseline; the many-to-many shape audit leaves `57.15%` of non-matching rings unclassified. The two-stage claim is not established. [Receipts](../../specs/279-decode-pm4-format/evidence/phase-2n-stage1-performance-2026-12-07.md), [2R](../../specs/279-decode-pm4-format/evidence/phase-2r-stage1-ring-set-alignment-2026-12-07.md)
+- **Stage 1 — per model, model coordinates, WMOs only.** Merge walkable triangles (`normal Z >= cos 53° = 0.601815`; `cos 50°` for 1.0 release WMOs), cut under the WMO's own floors (liquid floors `0x04` cut with `0.5 yd` clearance over liquid surface, kept down to ~`0.25` normal Z), merge again, finish (sequential edge-collapse `< 0.1 yd`), and link. Unlinked floors drop. The two known 6.0 PD4s (`MVER 0x30`, `MCRC 0`) hold exactly this stage-1 output.
+- **Stage 2 — per tile, float32 world coordinates, every object.** Place WMO stage-1 floors and M2 walkable triangles using double-precision trig on float32 angles (`(y+z)+x` for WMO XYZ, `(x+y)+z` for M2 corner 0 XY and `(y+z)+x` for corner 0 Z, `(x+y)+z` for M2 corners 1/2 XYZ). Clip to float32 tile borders, merge (WMO and M2 share one class; touching boxes required), cut in one list (`_Search` capped at `4096`), merge, finish, pool corners (`10 mm`).
+- **Exact collidable face rule.** `F_COLLISION (0x08) OR (F_RENDER (0x20) AND NOT F_DETAIL/no-collide (0x04))`, then walkable (`normal Z >= 0.601815`). Local 2026-12-07 stage-1 probe receipts remain historical evidence of our earlier prototype (`Pm4Stage1ReconstructionProbe`). [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2p-stage1-face-rule-transform-2026-12-07.md)
 - **Byte-reversed WMO chunk tags.** The 3.3.5 WMOs in `H:\CLIENTS\WoW335` carry `REVM`/`PGOM`/`YPOM`/`IVOM`/`TVOM` (reversed `MVER`/`MOGP`/`MOPY`/`MOVI`/`MOVT`); a reader that only accepts forward tags sees zero groups. [Receipt](../../specs/279-decode-pm4-format/evidence/phase-2m-stage1-mpq-coverage-2026-12-07.md)
 
 ---
 
 ## What Cyan (`MSCN`) and Magenta (`MSPV`) Cubes Represent
 
-- **Cyan (`MSCN`)**: Ordered boundary contour polyline points (`Pm4ColorMscn` / `ColorConnector`). They are **not** one-per-`MSUR` connector anchors (`MSUR._0x18` indexes `MSLK`, not `MSCN`). Because consecutive entries form chains and short rings (`~1.25` yd off the mesh) that often extend across tile boundaries, coincident `MSCN` points (`<= 0.5` yd) stitch multi-tile `Pm4CompoundObject` structures (Spec 301).
+- **Cyan (`MSCN`)**: Path-graph points (`MSCN[i < len(MSUR)]` = polygon `i`'s frame point; `MSCN[len(MSUR) + connectionId]` = portal point). Count equals `len(MSUR) + number of MSLK connection ids` (309/309). Coincident `MSCN` points (`<= 0.5` yd) stitch multi-tile `Pm4CompoundObject` structures in the viewer (Spec 301).
 - **Magenta (`MSPV`)**: Portal/wall quad vertices (`Pm4ColorMspv`) reached via `MSLK` → `MSPI`. They stand vertically on blocked `MSUR` adjacency edges (`0%` Z-dominant normals) and also participate in cross-tile topological stitching alongside `MSLK` links (Spec 303).
 
 ---
@@ -65,7 +64,7 @@ Titi's 2026-12-07 upstream adds a `How the generator was built` section describi
 - **`MSUR._0x02` (`AttributeMask` alias) is `mslk_index_count`, NOT a bitmask.**
 - **`MSUR._0x1C` (`CK24` alias) is IEEE-754 `Placement.Z`, NOT a unique object ID.** Grouping solely by `CK24` collides whenever two objects sit at equal elevation `Z` on a plateau, and lumps all doodads into `0.0f`. Viewer selection and clustering use composite `(TileX, TileY, ComponentId)` identity (`Pm4ObjectIdentity`, Spec 296) and `Pm4CompoundObject` assembly (Specs 300–303).
 - **`MSUR._0x10` (`Height` alias) is signed plane distance `-dot(normal, v0)`** in raw `MSVT` space (`99.998%` exact).
-- **`MPRL.Unk04` is an object-group ID (`== MSLK.GroupObjectId`), NOT a heading angle.** Legacy `Pm4PlacementMath` / `Pm4OverlayMprlHelpers` angle-decode helpers are deprecated.
+- **`MPRL._0x04` (`TouchedMsurIndex`) is the touched `MSUR` polygon index, NOT an object-group ID or heading angle.** Legacy `Pm4PlacementMath` / `Pm4OverlayMprlHelpers` angle-decode helpers are deprecated.
 - **`MSLK.LinkId` (`+0x0C`) packs tile coordinates reversed relative to filename order:** `0xFFFF0000 | (tileY << 8) | tileX` (`targetTileX = LinkId & 0xFF`, `targetTileY = (LinkId >> 8) & 0xFF`).
 
 ---

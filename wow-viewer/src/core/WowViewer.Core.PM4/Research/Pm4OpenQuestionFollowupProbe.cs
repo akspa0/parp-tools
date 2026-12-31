@@ -47,7 +47,9 @@ public sealed record Pm4OpenQuestionFollowupReport(
 public static class Pm4OpenQuestionFollowupProbe
 {
     private const float MapOrigin = Pm4CoordinateService.MapOrigin;
-    // The MPRR node bounds run 0..767 over a 533.333-unit tile: a 768x768 grid.
+    // Historical probe constant retained unchanged for reproducibility. Titi's PM4.md
+    // (verified 2026-12-27) establishes the MPRR grid as 512x512 cells/tile, 1.0417 yd
+    // (Pm4TitiPlacementMath.MprrGridSize / MprrCellSizeYards); the 768 reading is superseded.
     private const float Grid = 533.333f / 768f;
 
     public static Pm4OpenQuestionFollowupReport Analyze(IReadOnlyList<Pm4PlacementAuditInput> input)

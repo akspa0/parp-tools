@@ -109,8 +109,7 @@ public static class Pm4MprrAnalyzer
                         if (block.IsLiquid)
                         {
                             liquidLeaves++;
-                            if (block.LiquidHeightQuarterYards != -1)
-                                liquidLeavesWithHeight++;
+                            liquidLeavesWithHeight++;
                         }
 
                         if (block.MprlCount > 0)
@@ -191,7 +190,7 @@ public static class Pm4MprrAnalyzer
             [
                 "MPRR is parsed as fixed 16-byte blocks; no 0xFFFF run slicing is performed.",
                 "Leaf type is the byte at +0x03 (high byte of Pair0High); 0 marks an internal quadtree node.",
-                "Leaf Pair[1] == (0xFFFF, 0x0000) is a non-liquid leaf; liquid leaves carry type bit 0x08 and a quarter-yard height at +0x04.",
+                "Leaf Pair[1] == (0xFFFF, 0x0000) is a non-liquid leaf; liquid leaves carry type bit 0x08 and a quarter-yard i16 height truncated toward zero at +0x04 (-1 = -0.25 yd is valid).",
                 "Internal nodes store four 16-byte block indices in the low words of each pair.",
                 "Leaf rectangles are 512x512 tile-grid cells (0..511), not 768x768."
             ]);

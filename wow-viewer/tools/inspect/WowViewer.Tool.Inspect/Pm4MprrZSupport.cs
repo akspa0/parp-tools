@@ -245,7 +245,7 @@ internal static class Pm4MprrZSupport
                     continue;
                 string key = $"0x{block.HighFlags:X2}";
                 leafTypes[key] = leafTypes.TryGetValue(key, out int existing) ? existing + 1 : 1;
-                if (block.IsLiquid && block.LiquidHeightQuarterYards != -1)
+                if (block.IsLiquid)
                     liquidHeights.Add(block.LiquidHeightQuarterYards / 4f);
             }
 
@@ -337,7 +337,7 @@ internal static class Pm4MprrZSupport
                     tileLeafPairs.Add((block.HighFlags, groundZ));
                     leafPairs.Add((block.HighFlags, groundZ));
 
-                    if (block.IsLiquid && block.LiquidHeightQuarterYards != -1)
+                    if (block.IsLiquid)
                     {
                         float liquidYards = block.LiquidHeightQuarterYards / 4f;
                         tileLiquidPairs.Add((liquidYards, groundZ));

@@ -42,7 +42,7 @@ public static class FieldTraceService
                     cellX, cellY, null, null, false, false,
                     $"MPRR+{offset} bounds=({block.MinX},{block.MinY})..({block.MaxX},{block.MaxY})"));
 
-                if (block.IsLiquid && block.LiquidHeightQuarterYards != -1)
+                if (block.IsLiquid)
                 {
                     observations.Add(new FieldObservation(
                         "H-02", ObservationKind.LiquidSurface, tileLabel, sourceDigest,

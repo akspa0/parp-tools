@@ -229,7 +229,7 @@ public static class Pm4Phase0ForensicProbe
         acc.Leaves++;
 
         bool liquid = leaf.IsLiquid;
-        bool hasHeight = leaf.LiquidHeightQuarterYards != -1;
+        bool hasHeight = liquid;
         if (liquid)
         {
             acc.LiquidLeaves++;
@@ -611,8 +611,8 @@ public static class Pm4Phase0ForensicProbe
             }
 
             // Historical Titi note: class 20 was called "too steep" (normal z ~0.3).
-            // Refuted 2026-12-05: class 20/21 are unplaced WMO / WMO liquid floors;
-            // steepness is an MPRR cell classification (53°, normal Z < 0.6018).
+            // Refuted 2026-12-05: class 20/21 are WMO floors under liquid (0x10 + 0x04 [+ 0x01]);
+            // steepness is an MPRR cell classification (53°, normal Z < 0.601815 in float32).
             if (type == 20)
             {
                 s2.SteepClassSurfaces++;

@@ -8,6 +8,9 @@ using WoWViewer.Terrain;
 using WoWViewer.UI;
 using WoWViewer.Workbench;
 using MslkEntry = WowViewer.Core.PM4.Models.Pm4MslkEntry;
+using WowViewer.Core.IO.Files;
+using WowViewer.Core.IO.PM4Terrain;
+using WowViewer.Core.PM4.Mastering;
 using static WoWViewer.ViewerApp;
 
 namespace WoWViewer;
@@ -184,6 +187,215 @@ internal sealed partial class Pm4WorkbenchService
     /// True while a background PM4 objects JSON dump is in flight.
     /// </summary>
     private bool _pm4JsonExportRunning;
+
+    /// <summary>
+    /// True while a background PM4 mastering export is in flight.
+    /// </summary>
+    private bool _pm4MasteringRunning;
+
+    /// <summary>
+    /// Spec 329 T012: Masters Titi-faithful <c>.pm4</c> tiles (and per-<c>MSUR</c> provenance JSON)
+    /// from the currently loaded map's loose root <c>.adt</c> directory using
+    /// <see cref="Pm4MapMasteringService"/> and the active <see cref="IDataSource"/>.
+    /// </summary>
+    public void ExportMasteredPm4Tiles()
+    {
+        if (_worldScene == null)
+        {
+            _statusMessage = "Load a world map before mastering PM4 tiles.";
+            return;
+        }
+
+        if (_pm4MasteringRunning)
+        {
+            _statusMessage = "PM4 mastering export is already running.";
+            return;
+        }
+
+        string mapName = ResolveLoadedMapName();
+        string? mapDir = TryResolveLoadedMapDirectory(mapName);
+        if (string.IsNullOrWhiteSpace(mapDir) || !Directory.Exists(mapDir))
+        {
+            _statusMessage = $"PM4 mastering requires a loose map directory with root .adt files (none resolved for '{mapName}').";
+            ViewerLog.Error(ViewerLog.Category.Terrain, $"[PM4 Master] {_statusMessage}");
+            return;
+        }
+
+        bool hasAdt = Directory.EnumerateFiles(mapDir, "*.adt", SearchOption.TopDirectoryOnly).Any();
+        if (!hasAdt)
+        {
+            _statusMessage = $"No loose .adt files found in '{mapDir}' for PM4 mastering.";
+            ViewerLog.Error(ViewerLog.Category.Terrain, $"[PM4 Master] {_statusMessage}");
+            return;
+        }
+
+        Directory.CreateDirectory(ExportDir);
+        string initialOutput = Path.Combine(ExportDir, "pm4_mastered", mapName);
+        Directory.CreateDirectory(initialOutput);
+
+        ImGuiPathPicker.Instance.Open(
+            "Choose output folder for mastered PM4 tile(s)",
+            pickFolder: true,
+            initialPath: initialOutput,
+            filterExtension: null,
+            picked =>
+            {
+                if (string.IsNullOrWhiteSpace(picked))
+                    return;
+
+                DataSourceArchiveCatalog? catalog = _host.DataSource is { } ds
+                    ? new DataSourceArchiveCatalog(ds)
+                    : null;
+
+                Pm4MasteringOptions options = Pm4MasteringOptions.Default;
+                _pm4MasteringRunning = true;
+                _statusMessage = $"Mastering PM4 tiles for '{mapName}'… (running in background; the viewer stays responsive)";
+                ViewerLog.Info(ViewerLog.Category.Terrain,
+                    $"[PM4 Master] Starting mastering for '{mapName}' from '{mapDir}' -> '{picked}'");
+
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        Pm4MapMasteringReport report = Pm4MapMasteringService.MasterMapDirectory(
+                            mapDirectory: mapDir,
+                            mapName: mapName,
+                            outputDirectory: picked,
+                            options: options,
+                            archiveCatalog: catalog,
+                            tileFilter: null,
+                            writeProvenanceJson: true);
+
+                        string warningSuffix = report.Warnings.Count > 0
+                            ? $" ({report.Warnings.Count} warning(s); see log)"
+                            : string.Empty;
+                        _statusMessage =
+                            $"Mastered {report.TilesMastered} PM4 tile(s) for '{report.MapName}' to {report.OutputDirectory} (skipped {report.TilesSkipped}){warningSuffix}.";
+                        ViewerLog.Info(ViewerLog.Category.Terrain,
+                            $"[PM4 Master] Finished '{report.MapName}': mastered={report.TilesMastered}, skipped={report.TilesSkipped}, pd4={report.Pd4Written}, warnings={report.Warnings.Count} -> {report.OutputDirectory}");
+                        for (int i = 0; i < report.Warnings.Count; i++)
+                            ViewerLog.Important(ViewerLog.Category.Terrain, $"[PM4 Master] {report.Warnings[i]}");
+                    }
+                    catch (Exception ex)
+                    {
+                        _statusMessage = $"PM4 mastering failed: {ex.Message}";
+                        ViewerLog.Error(ViewerLog.Category.Terrain, $"[PM4 Master] Mastering failed: {ex}");
+                    }
+                    finally
+                    {
+                        _pm4MasteringRunning = false;
+                    }
+                });
+            });
+    }
+
+    private string ResolveLoadedMapName()
+    {
+        string? sessionMap = _host.GetCurrentSessionMapName();
+        if (!string.IsNullOrWhiteSpace(sessionMap))
+            return sessionMap;
+
+        string?[] candidates =
+        [
+            _host.LoadedFileName,
+            _host.LastWorldSceneWdtPath,
+            _host.LoadedFilePath,
+        ];
+
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            string? candidate = candidates[i];
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                string stem = Path.GetFileNameWithoutExtension(candidate);
+                if (!string.IsNullOrWhiteSpace(stem))
+                    return stem;
+            }
+        }
+
+        return "development";
+    }
+
+    private string? TryResolveLoadedMapDirectory(string mapName)
+    {
+        string? localWdt = _host.TryGetLoadedLocalWdtPath();
+        if (!string.IsNullOrWhiteSpace(localWdt))
+        {
+            string? dir = Path.GetDirectoryName(localWdt);
+            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+                return dir;
+        }
+
+        string?[] wdtCandidates =
+        [
+            _host.LastWorldSceneWdtPath,
+            _host.LoadedFilePath,
+            !string.IsNullOrWhiteSpace(mapName) ? $@"World\Maps\{mapName}\{mapName}.wdt" : null,
+        ];
+
+        for (int i = 0; i < wdtCandidates.Length; i++)
+        {
+            string? candidate = wdtCandidates[i];
+            if (string.IsNullOrWhiteSpace(candidate))
+                continue;
+
+            if (File.Exists(candidate))
+            {
+                string? dir = Path.GetDirectoryName(candidate);
+                if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+                    return dir;
+            }
+
+            if (Directory.Exists(candidate))
+                return candidate;
+
+            if (_host.DataSource != null
+                && _host.DataSource.TryResolveWritablePath(candidate, out string? resolvedPath)
+                && !string.IsNullOrWhiteSpace(resolvedPath))
+            {
+                string? dir = Path.GetDirectoryName(resolvedPath);
+                if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+                    return dir;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Non-owning <see cref="IArchiveCatalog"/> adapter over the viewer's active <see cref="IDataSource"/>.
+    /// </summary>
+    private sealed class DataSourceArchiveCatalog : IArchiveCatalog
+    {
+        private readonly WoWViewer.DataSources.IDataSource _dataSource;
+
+        public DataSourceArchiveCatalog(WoWViewer.DataSources.IDataSource dataSource)
+        {
+            _dataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
+        }
+
+        public bool FileExists(string virtualPath) => _dataSource.FileExists(virtualPath);
+
+        public byte[]? ReadFile(string virtualPath) => _dataSource.ReadFile(virtualPath);
+
+        public IEnumerable<byte[]?> ReadFileCopiesLowestFirst(string virtualPath)
+            => _dataSource.ReadFileCopies(virtualPath);
+
+        public IReadOnlyList<string> GetAllKnownFiles() => _dataSource.GetFileList();
+
+        public IReadOnlyList<string> ExtractInternalListfiles() => [];
+
+        public void LoadArchives(IEnumerable<string> searchPaths) { }
+
+        public void LoadListfile(string path) { }
+
+        public void LoadListfileEntries(IEnumerable<string> entries) { }
+
+        public void Dispose()
+        {
+            // Non-owning wrapper: ViewerApp owns the IDataSource lifecycle.
+        }
+    }
 
     internal void ExportPm4ObjectsObjSet()
     {

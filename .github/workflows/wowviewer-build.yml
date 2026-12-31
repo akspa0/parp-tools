@@ -105,7 +105,8 @@ jobs:
           -o publish/${{ matrix.rid }}
       # Compile every CLI apphost into one shared tools output directory. This intentionally shares
       # common DBDs, listfiles, runtime assemblies, and project dependencies instead of copying them
-      # into ten per-tool folders; viewer output remains a separate artifact.
+      # into eleven per-tool folders; viewer output remains a separate artifact. Test projects are
+      # excluded: they are class libraries with no apphost and must not ship in the tools bundle.
       - name: Publish all CLI tools (${{ matrix.rid }})
         shell: bash
         run: |
@@ -130,8 +131,8 @@ jobs:
               test -x "${tools_output}/${tool_name}"
             fi
             tool_count=$((tool_count + 1))
-          done < <(find wow-viewer/tools -type f -name '*.csproj' -print | sort)
-          test "$tool_count" -eq 10
+          done < <(find wow-viewer/tools -type f -name '*.csproj' ! -name '*Tests.csproj' -print | sort)
+          test "$tool_count" -eq 11
           echo "Published and verified ${tool_count} CLI tools."
           if [[ "${{ matrix.rid }}" == win-* ]]; then
             "${tools_output}/WowViewer.Tool.Inspect.exe" --help >/dev/null

@@ -145,6 +145,35 @@ public sealed class MprrTerrainGridTitiStructureTests
         }
     }
 
+    [Fact]
+    public void NegativeQuarterYardLiquidLeaf_ClassifiedAsLiquidWithMinusQuarterYard()
+    {
+        // Titi PM4.md#liquid-height (2026-12-29): liquid height i16 is truncated toward zero,
+        // so 0xFFFF (-1) on a leaf with bit 0x08 set is a valid -0.25 yd surface height.
+        const ushort type0x09 = 0x09 << 8;
+        MprrBlockKind kind = MprrBlock16.Classify(
+            pair0Low: 0, pair0High: type0x09,
+            pair1Low: 0xFFFF, pair1High: 0,
+            pair2Low: 0, pair2High: 0,
+            pair3Low: 7, pair3High: 7,
+            blockCount: 1);
+        Assert.Equal(MprrBlockKind.FlaggedVariant, kind);
+
+        var block = new MprrBlock16(0, 0, type0x09, 0xFFFF, 0, 0, 0, 7, 7, kind);
+        MprrTerrainGrid grid = MprrTerrainGrid.Build([block]);
+        Assert.Single(grid.Leaves);
+        Assert.True(grid.Leaves[0].IsLiquid);
+        Assert.Equal((short)-1, grid.Leaves[0].LiquidHeightQuarterYards);
+        MprrTerrainCell cell = grid[0, 0];
+        Assert.True(cell.HasLiquid);
+        Assert.Equal(-0.25f, cell.LiquidHeightYards);
+
+        // Non-liquid leaf with 0xFFFF remains a non-liquid Leaf sentinel.
+        const ushort type0x03 = 0x03 << 8;
+        Assert.Equal(MprrBlockKind.Leaf, MprrBlock16.Classify(0, type0x03, 0xFFFF, 0, 0, 0, 7, 7, 1));
+        Assert.Equal(0.601815f, MprrTerrainGrid.SteepNormalZThreshold);
+    }
+
     private static MprrTerrainGrid BuildGrid(string tile)
         => MprrTerrainGrid.Build(Pm4MprrAnalyzer.ParseFile(FindPm4(tile)));
 

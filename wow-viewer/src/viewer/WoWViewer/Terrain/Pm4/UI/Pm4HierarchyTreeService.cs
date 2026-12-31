@@ -173,7 +173,7 @@ internal sealed class Pm4HierarchyTreeService
                             && hl.TileX == entry.TileX
                             && hl.TileY == entry.TileY
                             && hl.Leaf.BlockIndex == leaf.BlockIndex;
-                        string liquidSuffix = (leaf.Type & 0x08) != 0 && leaf.LiquidHeightQuarterYards != -1
+                        string liquidSuffix = leaf.IsLiquid
                             ? $"  Liq:{leaf.LiquidHeightQuarterYards / 4f:F2}yd"
                             : string.Empty;
                         string rowLabel = $"#{leaf.BlockIndex} [{leaf.FirstCellX},{leaf.FirstCellY}..{leaf.LastCellX},{leaf.LastCellY}] MPRL:{leaf.MprlCount}{liquidSuffix}##MprrLeaf_{tileX}_{tileY}_{leaf.BlockIndex}";

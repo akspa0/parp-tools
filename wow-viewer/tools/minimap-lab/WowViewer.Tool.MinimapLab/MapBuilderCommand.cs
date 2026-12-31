@@ -46,7 +46,10 @@ public sealed record MapBuilderOptions(
     string? DonorLockManifestPath = null,
     bool TransferTextures = true,
     float Alpha053WholeTileMinScore = WholeTileDonorCopyPolicy.Alpha053WholeTileMinScore,
-    bool DetectMinimapHoles = false);
+    bool DetectMinimapHoles = false,
+    bool MasterPm4 = false,
+    bool MasterPm4MprrOnly = false,
+    bool MasterPm4GeneratePd4 = false);
 
 public sealed record MapBuilderResult(
     string MapDirectory,
@@ -63,7 +66,8 @@ public sealed record MapBuilderResult(
     int CopiedWlOverlays = 0,
     MapObjectTransferReport? ObjectTransfer = null,
     MapSurfaceTransferReport? SurfaceTransfer = null,
-    DonorLockApplicationReport? LockTransfer = null);
+    DonorLockApplicationReport? LockTransfer = null,
+    int MasteredPm4Tiles = 0);
 
 /// <summary>
 /// Builds a playable/viewable LK v18 WoW loose map directory (<c>World/Maps/&lt;map&gt;</c>)
@@ -731,6 +735,15 @@ public static class MapBuilderCommand
             CopyGuideOverlayFiles(options.GuideMapDir!, mapDir, logOut, logErr, out copiedPm4Overlays, out copiedWlOverlays);
         }
 
+        int masteredPm4Tiles = 0;
+        if (options.MasterPm4)
+        {
+            masteredPm4Tiles = Pm4MasterCommand.RunPostBuildMaster(
+                mapDir, mapName, mapDir,
+                options.MasterPm4MprrOnly, options.MasterPm4GeneratePd4,
+                clientRoot: null, logOut, logErr);
+        }
+
         logOut.WriteLine(
             $"Guided fusion: Tier 1 (Real ADT)={fusion.RealAdtCount}, Tier 1.5 (Donor ADT)={fusion.DonorAdtCount}, Tier 2 (WDL+Minimap)={fusion.WdlPlusMinimapCount}, Tier 2b (Guide-Only)={fusion.GuideOnlyCount}, Tier 3 (PM4+Minimap)={fusion.Pm4PlusMinimapCount}, Tier 4 (Minimap-Only)={fusion.MinimapOnlyCount} | wlFiles={fusion.WlFileCount} wlTiles={fusion.WlTileCount} wlGrounded={fusion.WlGroundedTileCount} | scale={fusion.AppliedHeightScale:F4} (n={fusion.CalibrationSampleCount}) | anchoredComp={fusion.AnchoredComponentTiles} isolated={fusion.IsolatedComponentTiles} | maxSeamErr={fusion.MaxPostStitchSeamError:F5} yd | seamKink={fusion.MedianTileSeamKink:F3} chunkCrease={fusion.MedianChunkCreaseRatio:F3} innerDev={fusion.MedianInnerDevRatio:F3} mccvSeam={maxMccvSeamDiff:F3} | wdlErr(n={fusion.WdlEvaluatedTileCount}): mae={fusion.WdlMeanAbsErrorYards:F2} p95={fusion.WdlP95AbsErrorYards:F2} max={fusion.WdlMaxAbsErrorYards:F2} yd");
 
@@ -742,7 +755,7 @@ public static class MapBuilderCommand
         string skippedSuffix = skipped > 0 ? $", skipped={skipped}" : string.Empty;
         string wdlDisplay = wdlPath ?? "none";
         logOut.WriteLine(
-            $"Map built: tiles={tilesWritten}, mccv={mccvTilesWritten}, minimapHoleChunks={minimapHoleChunks}{skippedSuffix}, maxMccvSeamDiff={maxMccvSeamDiff:F3}, height=[{globalMinHeight:F2}, {globalMaxHeight:F2}], wdt={wdtPath}, wdl={wdlDisplay}");
+            $"Map built: tiles={tilesWritten}, mccv={mccvTilesWritten}, minimapHoleChunks={minimapHoleChunks}, masteredPm4={masteredPm4Tiles}{skippedSuffix}, maxMccvSeamDiff={maxMccvSeamDiff:F3}, height=[{globalMinHeight:F2}, {globalMaxHeight:F2}], wdt={wdtPath}, wdl={wdlDisplay}");
 
         if (!string.IsNullOrWhiteSpace(options.GuideReportPath))
         {
@@ -780,6 +793,7 @@ public static class MapBuilderCommand
                 wl_grounded_tile_count = fusion.WlGroundedTileCount,
                 copied_pm4_overlays = copiedPm4Overlays,
                 copied_wl_overlays = copiedWlOverlays,
+                mastered_pm4_tiles = masteredPm4Tiles,
                 object_transfer = objectTransferReport is null ? null : new
                 {
                     tier1_authored_tiles = objectTransferReport.Tier1AuthoredTiles, tier1_propagated_wmos = objectTransferReport.Tier1PropagatedWmos,
@@ -839,6 +853,9 @@ public static class MapBuilderCommand
                     donor_surface_min_score = options.DonorSurfaceMinScore,
                     donor_lock_manifest_path = options.DonorLockManifestPath,
                     detect_minimap_holes = options.DetectMinimapHoles,
+                    master_pm4 = options.MasterPm4,
+                    master_pm4_mprr_only = options.MasterPm4MprrOnly,
+                    master_pm4_generate_pd4 = options.MasterPm4GeneratePd4,
                 },
             };
 
@@ -854,7 +871,7 @@ public static class MapBuilderCommand
             MinHeight: globalMinHeight, MaxHeight: globalMaxHeight, GuidedFusion: fusion,
             MaxMccvSeamDiff: maxMccvSeamDiff, CopiedPm4Overlays: copiedPm4Overlays, CopiedWlOverlays: copiedWlOverlays,
             ObjectTransfer: objectTransferReport, SurfaceTransfer: surfaceTransferReport,
-            LockTransfer: lockTransferReport);
+            LockTransfer: lockTransferReport, MasteredPm4Tiles: masteredPm4Tiles);
     }
 
     private static (

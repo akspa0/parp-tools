@@ -30,7 +30,8 @@ internal static class Pm4TitiPlacementAdapter
             scale,
             out worldMin,
             out worldMax,
-            out Vector3[] worldCorners);
+            out Vector3[] worldCorners,
+            Pm4PlacementVertexOrder.M2Solid);
 
         footprintHull = Pm4CorrelationMath.BuildFootprintHull(worldCorners, maxSamples: worldCorners.Length);
     }
@@ -51,7 +52,8 @@ internal static class Pm4TitiPlacementAdapter
             scale: 1f,
             out worldMin,
             out worldMax,
-            out Vector3[] worldCorners);
+            out Vector3[] worldCorners,
+            Pm4PlacementVertexOrder.Wmo);
 
         footprintHull = Pm4CorrelationMath.BuildFootprintHull(worldCorners, maxSamples: worldCorners.Length);
     }

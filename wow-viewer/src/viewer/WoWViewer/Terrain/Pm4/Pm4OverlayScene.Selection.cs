@@ -758,7 +758,8 @@ public sealed partial class Pm4OverlayScene
 
     /// <summary>
     /// Lazily populate <see cref="_pm4TileMscnPoints"/> from the staged PM4 files.
-    /// MSCN = scene-graph connector anchors. One Vector3 per MSUR surface (placed via MSUR.MscnRefIndex).
+    /// MSCN = path-graph points: MSCN[i] for i < len(MSUR) is polygon i's point from the frame,
+    /// followed by one portal point per MSLK+0x04 connection id (MSCN[len(MSUR) + connectionId]).
     /// </summary>
     internal void EnsurePm4MscnData() => EnsurePm4NodeData(loadMscn: true, loadMspv: false);
 

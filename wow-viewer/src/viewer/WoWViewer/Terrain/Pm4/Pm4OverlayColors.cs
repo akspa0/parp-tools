@@ -108,7 +108,7 @@ internal static class Pm4OverlayColors
     /// <summary>Light pastel — MODF (WMO) instance bounds.</summary>
     internal static readonly Vector3 Pm4ColorModfBounds = new(0.75f, 0.95f, 1.00f);
 
-    /// <summary>Saturated — MSCN scene-graph connector anchor. Bright cyan.</summary>
+    /// <summary>Saturated — MSCN path-graph point (polygon point or portal point). Bright cyan.</summary>
     internal static readonly Vector3 Pm4ColorMscn = new(0.10f, 0.95f, 1.00f);
 
     /// <summary>Saturated — MSPV path-vertex position. Bright magenta.</summary>
@@ -154,9 +154,13 @@ internal static class Pm4OverlayColors
 
             string typeLabel = ck24Type switch
             {
-                0x03 => "M2 top",
-                0x10 => "interior WMO floor",
-                0x12 => "exterior WMO solid",
+                0x03 => "M2 doodad floor (0x03)",
+                0x10 => "WMO interior (0x10)",
+                0x11 => "WMO interior +MOGP 0x8000 (0x11)",
+                0x12 => "WMO exterior (0x12)",
+                0x13 => "WMO exterior +MOGP 0x8000 (0x13)",
+                0x14 => "WMO under-liquid floor (0x14)",
+                0x15 => "WMO under-liquid +MOGP 0x8000 (0x15)",
                 _ => $"0x{ck24Type:X2}",
             };
 

@@ -23,7 +23,9 @@ public readonly record struct MprrTerrainCell(byte TypeFlags, float LiquidHeight
 /// <param name="MprlCount">Titi's 0x02 "MPRL count".</param>
 /// <param name="Type">Titi's 0x03 "type (flags)"; never 0, which distinguishes a leaf from an inner node.</param>
 /// <param name="LiquidHeightQuarterYards">
-/// Titi's 0x04 "liquid surface height in quarter yards"; <c>0xFFFF</c> on non-liquid leaves.
+/// Titi's 0x04 "liquid surface height in quarter yards": <c>i16</c> truncated toward zero
+/// (<c>int(4 * mean)</c>) on liquid leaves (bit <c>0x08</c> set; <c>-1</c> = <c>-0.25 yd</c> is valid);
+/// <c>0xFFFF</c> sentinel only on non-liquid leaves.
 /// </param>
 /// <param name="FirstCellX">Titi's 0x08 first cell x.</param>
 /// <param name="FirstCellY">Titi's 0x08 first cell y.</param>
@@ -57,10 +59,10 @@ public sealed record MprrLeaf(
     /// <summary>Titi's type 0x05 "too steep".</summary>
     public bool IsTooSteep => Type == 0x05;
 
-    /// <summary>Titi's liquid types: 0x09 "liquid deep enough to swim", 0x29 "liquid with an object", 0x19 "liquid + object".</summary>
+    /// <summary>Titi's liquid types: 0x09 "deep liquid (&gt; 1.5 yd)", 0x19 "deep liquid + WMO cover", 0x29 "deep liquid + M2 cover".</summary>
     public bool IsLiquid => Type is 0x09 or 0x19 or 0x29;
 
-    /// <summary>Titi's object types: 0x11 "ground covered by an object", 0x29 "liquid with an object", 0x19 "liquid + object".</summary>
+    /// <summary>Titi's covered types: 0x11 "object, ADT hole, or impassable chunk (MCNK flag 0x2)", 0x19 "deep liquid + WMO cover", 0x29 "deep liquid + M2 cover".</summary>
     public bool IsCoveredByObject => Type is 0x11 or 0x19 or 0x29;
 }
 
@@ -88,10 +90,10 @@ public sealed class MprrTerrainGrid
     public const int CellsPerChunk = GridSize / 16; // 32
 
     /// <summary>
-    /// Titi's verified 53° steepness limit (normal Z < 0.6018), used when cross-checking
-    /// MPRR steep cells against donor ADT normals. The older 0.6 approximation is retired.
+    /// Titi's verified 53° steepness limit (normal Z &lt; 0.601815 in float32 from corners as stored;
+    /// sharp in [0.6018145, 0.601816], 2026-12-29). The older 0.6 / 0.6018 approximations are retired.
     /// </summary>
-    public const float SteepNormalZThreshold = 0.6018f;
+    public const float SteepNormalZThreshold = 0.601815f;
 
     public static bool IsSteepNormalZ(float normalZ) => normalZ < SteepNormalZThreshold;
 
@@ -138,7 +140,7 @@ public sealed class MprrTerrainGrid
                 continue;
 
             grid.LeafCount++;
-            bool hasLiquid = block.IsLiquid && block.LiquidHeightQuarterYards != -1;
+            bool hasLiquid = block.IsLiquid;
             float liquidYards = hasLiquid ? block.LiquidHeightQuarterYards / 4f : 0f;
             var cell = new MprrTerrainCell(block.HighFlags, liquidYards, hasLiquid);
 

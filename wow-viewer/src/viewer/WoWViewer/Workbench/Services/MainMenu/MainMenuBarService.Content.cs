@@ -160,7 +160,7 @@ internal sealed partial class MainMenuBarService
         if (ImGui.TreeNodeEx("Links, portals & path points (MSLK / MSPV / MSPI / MSCN)##ManualPm4Links", ImGuiTreeNodeFlags.DefaultOpen))
         {
             ImGui.TextWrapped("MSLK (20 B) directed adjacency edge. 0x00 flags: 0x01 fully shared edge, 0x02 partly shared collinear (2 yd portal quad), 0x08 target higher (>0.5 yd), 0x04 non-collinear (gap 0.3-1.3 yd), 0x10 WMO-only (open). 0x01 source edge ordinal, 0x04 connection id (dense from 0), 0x08..0x0B MSPI window, 0x0C target tile, 0x10 target MSUR index, 0x12 0x8000.");
-            ImGui.TextWrapped("MSPV (12 B) / MSPI (4 B) are vertical 2-yard portal quads on partly shared, stepped or non-collinear edges. MSCN (12 B) are path-graph points: MSCN[i] is polygon i's centroid; MSCN[len(MSUR) + connection id] is the portal centre.");
+            ImGui.TextWrapped("MSPV (12 B) / MSPI (4 B) are vertical 2-yard portal quads on partly shared, stepped or non-collinear edges. MSCN (12 B) are path-graph points: MSCN[i] for i < len(MSUR) is polygon i's point from the frame; MSCN[len(MSUR) + connection id] is the portal point (middle of a shared edge, or mean of portal corners in x/y with z on the polygon's plane).");
             ImGui.TreePop();
         }
 

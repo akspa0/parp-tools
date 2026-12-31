@@ -1,0 +1,1002 @@
+using System.Numerics;
+using WowViewer.Core.PM4.Services;
+
+namespace WowViewer.Core.PM4.Mastering;
+
+/// <summary>
+/// One collision triangle prepared for MPRR object-cover queries.
+/// World/stored positions use Titi's MSVT stored frame <c>(s0, s1, height)</c>;
+/// local positions are in object model space (for WMO <c>inside</c> rays and upright sign checks).
+/// </summary>
+public readonly record struct Pm4MprrCoverTriangle(
+    Vector3 V0,
+    Vector3 V1,
+    Vector3 V2,
+    Vector3 LocalV0,
+    Vector3 LocalV1,
+    Vector3 LocalV2,
+    bool IsWmo,
+    bool FacesUpInModel,
+    bool FacesUpInWorld,
+    int GroupIndex);
+
+/// <summary>
+/// Placed WMO or M2 collision object prepared for MPRR object-cover queries.
+/// Bounds are in Titi's MSVT stored frame <c>(s0, s1, height)</c>.
+/// </summary>
+public sealed record Pm4MprrCoverObject(
+    bool IsWmo,
+    Vector3 BoxMinStored,
+    Vector3 BoxMaxStored,
+    IReadOnlyList<Pm4MprrCoverTriangle> Triangles,
+    IReadOnlyList<(Vector3 Min, Vector3 Max)>? GroupBoxesStored = null);
+
+/// <summary>
+/// Result of building a tile's 512x512 <c>MPRR</c> quadtree.
+/// </summary>
+public sealed record Pm4MprrBuildResult(
+    List<Pm4MprrNode16> Nodes,
+    byte[] CellTypes,
+    float[] CellLiquidHeights);
+
+/// <summary>
+/// Titi-faithful 512x512 <c>MPRR</c> quadtree builder implementing:
+/// <list type="bullet">
+/// <item>5x5 <c>cell_ground</c> lattice per ADT cell with the 3 <c>b</c>-substitutions (<c>PM4.md#bake-ground</c>);</item>
+/// <item>float32 slope test (<c>normal.Z &lt; 0.601815f</c> -&gt; <c>0x05</c> steep vs <c>0x03</c> walkable);</item>
+/// <item>deep liquid (&gt; <c>1.5 yd</c>) setting bit <c>0x08</c> with quarter-yard truncation toward zero (<c>-0.25 yd -&gt; -1</c>);</item>
+/// <item>hole and impassable chunk (<c>MCNK 0x02</c>) marking as <c>0x11</c> (or <c>0x19</c>/<c>0x29</c> under deep liquid cover);</item>
+/// <item>object cover queries: box-touch + 6-plane box clip (<c>0.01 yd</c> tolerance) + 1,000 yd vertical ray (<c>WmoRaySlack</c>/<c>M2RaySlack</c>);</item>
+/// <item>steep/deep split rule for squares &gt;= 4 cells;</item>
+/// <item>empty-ground 256 <c>0x11</c> root leaves;</item>
+/// <item>minimal bottom-up collapse by type byte (liquid height and MPRL never prevent collapse);</item>
+/// <item>256 chunk roots at indices 0..255 followed by DFS children in quadrant order <c>(0,0), (1,0), (1,1), (0,1)</c>.</item>
+/// </list>
+/// </summary>
+public static class Pm4MprrQuadtreeBuilder
+{
+    public const int GridSize = Pm4TitiPlacementMath.MprrGridSize; // 512
+    public const int ChunkCountPerSide = Pm4TerrainTileInput.ChunksPerSide; // 16
+    public const int ChunkCellSize = GridSize / ChunkCountPerSide; // 32
+    public const int AdtCellsPerSide = Pm4TerrainTileInput.CellsPerTileSide; // 128
+    public const int MprrCellsPerAdtCell = GridSize / AdtCellsPerSide; // 4
+
+    public const byte TypeWalkable = 0x03;
+    public const byte TypeSteep = 0x05;
+    public const byte TypeDeepLiquid = 0x09;
+    public const byte TypeCovered = 0x11;
+    public const byte TypeDeepLiquidWmoCover = 0x19;
+    public const byte TypeDeepLiquidM2Cover = 0x29;
+
+    private const byte McnkFlagImpassable = 0x02;
+    private const float ClipTolerance = 0.01f;
+    private const float M2MinHeightAboveBottom = 0.1f;
+
+    /// <summary>
+    /// Builds the 512x512 <c>MPRR</c> quadtree for <paramref name="terrain"/> and optional placed cover objects.
+    /// </summary>
+    public static Pm4MprrBuildResult Build(
+        Pm4TerrainTileInput terrain,
+        IReadOnlyList<Pm4MprrCoverObject>? coverObjects = null,
+        float walkableNormalZ = Pm4TitiPlacementMath.WalkableNormalZ)
+    {
+        ArgumentNullException.ThrowIfNull(terrain);
+
+        byte[] cellTypes = new byte[GridSize * GridSize];
+        float[] cellLiquidHeights = new float[GridSize * GridSize];
+        Array.Fill(cellLiquidHeights, float.NaN);
+
+        // No-ground tile: emit 256 0x11 root leaves (32x32 each).
+        if (!terrain.HasAnyGround)
+        {
+            Array.Fill(cellTypes, TypeCovered);
+            List<Pm4MprrNode16> emptyNodes = new(ChunkCountPerSide * ChunkCountPerSide);
+            for (int cy = 0; cy < ChunkCountPerSide; cy++)
+            {
+                for (int cx = 0; cx < ChunkCountPerSide; cx++)
+                {
+                    ushort minX = (ushort)(cx * ChunkCellSize);
+                    ushort minY = (ushort)(cy * ChunkCellSize);
+                    emptyNodes.Add(Pm4MprrNode16.Leaf(
+                        firstMprl: 0,
+                        mprlCount: 0,
+                        type: TypeCovered,
+                        liquidQuarterYards: Pm4MprrNode16.DryLiquidSentinel,
+                        minX: minX,
+                        minY: minY,
+                        maxX: (ushort)(minX + ChunkCellSize - 1),
+                        maxY: (ushort)(minY + ChunkCellSize - 1)));
+                }
+            }
+
+            return new Pm4MprrBuildResult(emptyNodes, cellTypes, cellLiquidHeights);
+        }
+
+        // Precompute 512x512 cell ground heights using Titi's 5x5 lattice with 3 b-substitutions.
+        float[] cellGround = new float[GridSize * GridSize];
+        bool[] cellIsHoleOrImpassable = new bool[GridSize * GridSize];
+        bool[] cellIsDeepLiquid = new bool[GridSize * GridSize];
+        bool[] adtCellSteep2x2 = new bool[AdtCellsPerSide * 2 * AdtCellsPerSide * 2]; // 256x256 2x2 squares
+
+        float tileOriginX = terrain.TileFileX * Pm4TitiPlacementMath.TileWidthFloat32; // s1 / MPRL.X
+        float tileOriginY = terrain.TileFileY * Pm4TitiPlacementMath.TileWidthFloat32; // s0 / MPRL.Z
+        float adtCellStep = Pm4TitiPlacementMath.TileWidthFloat32 / AdtCellsPerSide;
+        float mprrCellStep = Pm4TitiPlacementMath.TileWidthFloat32 / GridSize;
+
+        Span<float> cornerLiquidHeights = stackalloc float[4];
+        Span<bool> cornerLiquidWet = stackalloc bool[4];
+
+        for (int ay = 0; ay < AdtCellsPerSide; ay++)
+        {
+            int chunkY = ay / Pm4TerrainTileInput.CellsPerChunkSide;
+            int localY = ay % Pm4TerrainTileInput.CellsPerChunkSide;
+
+            for (int ax = 0; ax < AdtCellsPerSide; ax++)
+            {
+                int chunkX = ax / Pm4TerrainTileInput.CellsPerChunkSide;
+                int localX = ax % Pm4TerrainTileInput.CellsPerChunkSide;
+                int chunkIdx = (chunkY * ChunkCountPerSide) + chunkX;
+
+                bool hasGround = terrain.ChunkHasGround(chunkX, chunkY);
+                bool impassable = (terrain.ChunkFlags[chunkIdx] & McnkFlagImpassable) != 0;
+                int holeBit = ((localY / 2) * 4) + (localX / 2);
+                bool isHole = (terrain.ChunkHoles[chunkIdx] & (1 << holeBit)) != 0;
+
+                float a = terrain.CornerHeights[ay, ax];
+                float b = terrain.CornerHeights[ay, ax + 1];
+                float c = terrain.CornerHeights[ay + 1, ax];
+                float d = terrain.CornerHeights[ay + 1, ax + 1];
+                float m = terrain.InnerHeights[ay, ax];
+
+                // Compute Titi's 5x5 lattice points (with the 3 b-substitutions).
+                float p00 = a;
+                float p02 = (a + b) * 0.5f;
+                float p04 = b;
+                float p11 = (a + m) * 0.5f;
+                float p13 = (b + m) * 0.5f;
+                float p20 = (b + c) * 0.5f; // substitution: b for a
+                float p22 = m;
+                float p24 = (b + d) * 0.5f;
+                float p31 = (b + m) * 0.5f; // substitution: b for c
+                float p33 = (d + m) * 0.5f;
+                float p40 = c;
+                float p42 = (b + d) * 0.5f; // substitution: b for c
+                float p44 = d;
+
+                // ADT cell liquid height (mean of wet corner cells).
+                cornerLiquidHeights[0] = terrain.LiquidHeights[ay, ax];
+                cornerLiquidHeights[1] = terrain.LiquidHeights[ay, ax + 1];
+                cornerLiquidHeights[2] = terrain.LiquidHeights[ay + 1, ax];
+                cornerLiquidHeights[3] = terrain.LiquidHeights[ay + 1, ax + 1];
+
+                cornerLiquidWet[0] = terrain.LiquidWet[ay, ax];
+                cornerLiquidWet[1] = ax + 1 < AdtCellsPerSide && terrain.LiquidWet[ay, ax + 1];
+                cornerLiquidWet[2] = ay + 1 < AdtCellsPerSide && terrain.LiquidWet[ay + 1, ax];
+                cornerLiquidWet[3] = ax + 1 < AdtCellsPerSide && ay + 1 < AdtCellsPerSide && terrain.LiquidWet[ay + 1, ax + 1];
+
+                float cellLiq = Pm4TitiPlacementMath.ComputeCellLiquidHeight(cornerLiquidHeights, cornerLiquidWet);
+
+                // 4 triangle normal Z values for float32 slope test (from stored tile origin + offset).
+                float x0 = tileOriginX + (ax * adtCellStep);
+                float x1 = tileOriginX + ((ax + 1) * adtCellStep);
+                float xm = tileOriginX + ((ax + 0.5f) * adtCellStep);
+                float y0 = tileOriginY + (ay * adtCellStep);
+                float y1 = tileOriginY + ((ay + 1) * adtCellStep);
+                float ym = tileOriginY + ((ay + 0.5f) * adtCellStep);
+
+                Vector3 va = new(x0, y0, a);
+                Vector3 vb = new(x1, y0, b);
+                Vector3 vc = new(x0, y1, c);
+                Vector3 vd = new(x1, y1, d);
+                Vector3 vm = new(xm, ym, m);
+
+                float nzNorth = TriangleNormalZ(va, vm, vb);
+                float nzEast = TriangleNormalZ(vb, vm, vd);
+                float nzSouth = TriangleNormalZ(vd, vm, vc);
+                float nzWest = TriangleNormalZ(vc, vm, va);
+
+                // 4 2x2 squares inside this ADT cell (each holds parts of the two triangles at its corner).
+                adtCellSteep2x2[((ay * 2) * 256) + (ax * 2)] = MathF.Min(nzNorth, nzWest) < walkableNormalZ;
+                adtCellSteep2x2[((ay * 2) * 256) + (ax * 2) + 1] = MathF.Min(nzNorth, nzEast) < walkableNormalZ;
+                adtCellSteep2x2[(((ay * 2) + 1) * 256) + (ax * 2)] = MathF.Min(nzSouth, nzWest) < walkableNormalZ;
+                adtCellSteep2x2[(((ay * 2) + 1) * 256) + (ax * 2) + 1] = MathF.Min(nzSouth, nzEast) < walkableNormalZ;
+
+                for (int r = 0; r < 4; r++)
+                {
+                    int gy = (ay * 4) + r;
+                    for (int col = 0; col < 4; col++)
+                    {
+                        int gx = (ax * 4) + col;
+                        int idx = (gy * GridSize) + gx;
+
+                        float g = EvaluateLatticeGround(
+                            r, col,
+                            p00, p02, p04,
+                            p11, p13,
+                            p20, p22, p24,
+                            p31, p33,
+                            p40, p42, p44);
+
+                        cellGround[idx] = g;
+                        cellLiquidHeights[idx] = cellLiq;
+
+                        bool holeOrBlocked = !hasGround || impassable || isHole;
+                        cellIsHoleOrImpassable[idx] = holeOrBlocked;
+                        cellIsDeepLiquid[idx] = !float.IsNaN(cellLiq)
+                            && (cellLiq - g) > Pm4TitiPlacementMath.WmoLiquidFloorMinDepthYards;
+                    }
+                }
+            }
+        }
+
+        // Convert cover objects into MPRR square frame (x = s1, y = s0, z = height) for fast queries.
+        List<CoverObjFrame> preparedCover = PrepareCoverObjects(coverObjects);
+
+        // Classify each chunk top-down using Titi's quadtree cover & steep/deep split rules.
+        for (int chunkY = 0; chunkY < ChunkCountPerSide; chunkY++)
+        {
+            for (int chunkX = 0; chunkX < ChunkCountPerSide; chunkX++)
+            {
+                int chunkIdx = (chunkY * ChunkCountPerSide) + chunkX;
+                if (!terrain.ChunkHasGround(chunkX, chunkY))
+                {
+                    FillSquareType(cellTypes, chunkX * ChunkCellSize, chunkY * ChunkCellSize, ChunkCellSize, TypeCovered);
+                    continue;
+                }
+
+                ClassifySquare(
+                    chunkX * ChunkCellSize,
+                    chunkY * ChunkCellSize,
+                    ChunkCellSize,
+                    tileOriginX,
+                    tileOriginY,
+                    mprrCellStep,
+                    cellGround,
+                    cellIsHoleOrImpassable,
+                    cellIsDeepLiquid,
+                    adtCellSteep2x2,
+                    preparedCover,
+                    cellTypes);
+            }
+        }
+
+        // Build minimal bottom-up quadtree nodes: 256 roots first (indices 0..255), then DFS children.
+        BuildNode?[] chunkTrees = new BuildNode?[ChunkCountPerSide * ChunkCountPerSide];
+        for (int chunkY = 0; chunkY < ChunkCountPerSide; chunkY++)
+        {
+            for (int chunkX = 0; chunkX < ChunkCountPerSide; chunkX++)
+            {
+                chunkTrees[(chunkY * ChunkCountPerSide) + chunkX] = BuildMinimalTree(
+                    chunkX * ChunkCellSize,
+                    chunkY * ChunkCellSize,
+                    ChunkCellSize,
+                    cellTypes,
+                    cellLiquidHeights);
+            }
+        }
+
+        List<Pm4MprrNode16> nodes = new(chunkTrees.Length * 4);
+        // Reserve indices 0..255 for chunk roots.
+        for (int i = 0; i < chunkTrees.Length; i++)
+            nodes.Add(default);
+
+        // Emit DFS children in counterclockwise quadrant order (0,0), (1,0), (1,1), (0,1).
+        for (int i = 0; i < chunkTrees.Length; i++)
+        {
+            BuildNode root = chunkTrees[i]!;
+            nodes[i] = EmitNode(root, nodes);
+        }
+
+        return new Pm4MprrBuildResult(nodes, cellTypes, cellLiquidHeights);
+    }
+
+    /// <summary>
+    /// Buckets <paramref name="contacts"/> to their owning DFS leaves in <paramref name="nodes"/>,
+    /// returns the contacts ordered in DFS leaf order, and stamps each leaf's
+    /// <c>(firstMprlIndex, mprlCount)</c>.
+    /// </summary>
+    public static (List<Pm4MprrNode16> Nodes, List<Pm4GenerationMprl> OrderedContacts) AttachMprlRanges(
+        IReadOnlyList<Pm4MprrNode16> nodes,
+        IReadOnlyList<Pm4GenerationMprl> contacts,
+        int tileFileX,
+        int tileFileY)
+    {
+        ArgumentNullException.ThrowIfNull(nodes);
+        ArgumentNullException.ThrowIfNull(contacts);
+
+        List<Pm4MprrNode16> updated = [.. nodes];
+        if (updated.Count < ChunkCountPerSide * ChunkCountPerSide)
+            return (updated, [.. contacts]);
+
+        Dictionary<int, List<Pm4GenerationMprl>> byLeafNode = new();
+        for (int i = 0; i < contacts.Count; i++)
+        {
+            Pm4GenerationMprl c = contacts[i];
+            (int cx, int cy) = Pm4TitiPlacementMath.MprrCellFromPlacementPoint(c.Position, tileFileX, tileFileY);
+            cx = Math.Clamp(cx, 0, GridSize - 1);
+            cy = Math.Clamp(cy, 0, GridSize - 1);
+            int leafIdx = FindLeafNodeIndex(updated, cx, cy);
+            if (leafIdx < 0)
+                continue;
+
+            if (!byLeafNode.TryGetValue(leafIdx, out List<Pm4GenerationMprl>? list))
+            {
+                list = [];
+                byLeafNode[leafIdx] = list;
+            }
+
+            list.Add(c);
+        }
+
+        List<Pm4GenerationMprl> ordered = new(contacts.Count);
+        for (int rootIdx = 0; rootIdx < ChunkCountPerSide * ChunkCountPerSide; rootIdx++)
+            AttachDfs(rootIdx, updated, byLeafNode, ordered);
+
+        return (updated, ordered);
+    }
+
+    private static void AttachDfs(
+        int nodeIdx,
+        List<Pm4MprrNode16> nodes,
+        Dictionary<int, List<Pm4GenerationMprl>> byLeafNode,
+        List<Pm4GenerationMprl> ordered)
+    {
+        Pm4MprrNode16 node = nodes[nodeIdx];
+        if (node.IsLeaf)
+        {
+            ushort first = (ushort)Math.Min(ordered.Count, ushort.MaxValue);
+            byte count = 0;
+            if (byLeafNode.TryGetValue(nodeIdx, out List<Pm4GenerationMprl>? bucket) && bucket.Count > 0)
+            {
+                count = (byte)Math.Min(bucket.Count, byte.MaxValue);
+                ordered.AddRange(bucket);
+            }
+
+            nodes[nodeIdx] = node.WithMprlRange(first, count);
+            return;
+        }
+
+        AttachDfs((int)node.Child0, nodes, byLeafNode, ordered);
+        AttachDfs((int)node.Child1, nodes, byLeafNode, ordered);
+        AttachDfs((int)node.Child2, nodes, byLeafNode, ordered);
+        AttachDfs((int)node.Child3, nodes, byLeafNode, ordered);
+    }
+
+    private static int FindLeafNodeIndex(IReadOnlyList<Pm4MprrNode16> nodes, int cellX, int cellY)
+    {
+        int chunkX = cellX / ChunkCellSize;
+        int chunkY = cellY / ChunkCellSize;
+        int idx = (chunkY * ChunkCountPerSide) + chunkX;
+        int ox = chunkX * ChunkCellSize;
+        int oy = chunkY * ChunkCellSize;
+        int size = ChunkCellSize;
+
+        while (idx >= 0 && idx < nodes.Count)
+        {
+            Pm4MprrNode16 n = nodes[idx];
+            if (n.IsLeaf)
+                return idx;
+
+            int half = size / 2;
+            bool right = cellX >= ox + half;
+            bool bottom = cellY >= oy + half;
+            if (right) ox += half;
+            if (bottom) oy += half;
+            size = half;
+
+            // Quadrant order: (0,0)=Child0, (1,0)=Child1, (1,1)=Child2, (0,1)=Child3.
+            idx = (right, bottom) switch
+            {
+                (false, false) => (int)n.Child0,
+                (true, false) => (int)n.Child1,
+                (true, true) => (int)n.Child2,
+                _ => (int)n.Child3,
+            };
+        }
+
+        return -1;
+    }
+
+    private static float EvaluateLatticeGround(
+        int r,
+        int col,
+        float p00, float p02, float p04,
+        float p11, float p13,
+        float p20, float p22, float p24,
+        float p31, float p33,
+        float p40, float p42, float p44)
+    {
+        static float Get(
+            int rr, int cc,
+            float q00, float q02, float q04,
+            float q11, float q13,
+            float q20, float q22, float q24,
+            float q31, float q33,
+            float q40, float q42, float q44)
+            => (rr, cc) switch
+            {
+                (0, 0) => q00,
+                (0, 2) => q02,
+                (0, 4) => q04,
+                (1, 1) => q11,
+                (1, 3) => q13,
+                (2, 0) => q20,
+                (2, 2) => q22,
+                (2, 4) => q24,
+                (3, 1) => q31,
+                (3, 3) => q33,
+                (4, 0) => q40,
+                (4, 2) => q42,
+                (4, 4) => q44,
+                _ => 0f,
+            };
+
+        if (((r + col) & 1) == 0)
+        {
+            float g0 = Get(r, col, p00, p02, p04, p11, p13, p20, p22, p24, p31, p33, p40, p42, p44);
+            float g1 = Get(r + 1, col + 1, p00, p02, p04, p11, p13, p20, p22, p24, p31, p33, p40, p42, p44);
+            return (g0 + g1) * 0.5f;
+        }
+        else
+        {
+            float g0 = Get(r, col + 1, p00, p02, p04, p11, p13, p20, p22, p24, p31, p33, p40, p42, p44);
+            float g1 = Get(r + 1, col, p00, p02, p04, p11, p13, p20, p22, p24, p31, p33, p40, p42, p44);
+            return (g0 + g1) * 0.5f;
+        }
+    }
+
+    private static float TriangleNormalZ(Vector3 a, Vector3 b, Vector3 c)
+    {
+        Vector3 cross = Vector3.Cross(b - a, c - a);
+        float lenSq = ((cross.X * cross.X) + (cross.Y * cross.Y)) + (cross.Z * cross.Z);
+        if (lenSq <= 1e-12f)
+            return 1f;
+        return MathF.Abs(cross.Z) / MathF.Sqrt(lenSq);
+    }
+
+    private static void ClassifySquare(
+        int minX,
+        int minY,
+        int size,
+        float tileOriginX,
+        float tileOriginY,
+        float mprrCellStep,
+        float[] cellGround,
+        bool[] cellIsHoleOrImpassable,
+        bool[] cellIsDeepLiquid,
+        bool[] adtCellSteep2x2,
+        IReadOnlyList<CoverObjFrame> coverObjects,
+        byte[] cellTypes)
+    {
+        bool anyHole = false;
+        bool allHole = true;
+        bool anyDeep = false;
+        bool allDeep = true;
+        bool anySteep = false;
+        float lowG = float.PositiveInfinity;
+        float highG = float.NegativeInfinity;
+
+        for (int y = minY; y < minY + size; y++)
+        {
+            for (int x = minX; x < minX + size; x++)
+            {
+                int idx = (y * GridSize) + x;
+                float g = cellGround[idx];
+                if (g < lowG) lowG = g;
+                if (g > highG) highG = g;
+
+                if (cellIsHoleOrImpassable[idx]) anyHole = true;
+                else allHole = false;
+
+                if (cellIsDeepLiquid[idx]) anyDeep = true;
+                else allDeep = false;
+
+                if (adtCellSteep2x2[((y / 2) * 256) + (x / 2)])
+                    anySteep = true;
+            }
+        }
+
+        // Box bounds in MPRR square frame (x = s1, y = s0, z = height).
+        float boxMinX = tileOriginX + (minX * mprrCellStep);
+        float boxMaxX = tileOriginX + ((minX + size) * mprrCellStep);
+        float boxMinY = tileOriginY + (minY * mprrCellStep);
+        float boxMaxY = tileOriginY + ((minY + size) * mprrCellStep);
+        float boxMinZ = lowG;
+        float boxMaxZ = highG + Pm4TitiPlacementMath.RoomHeightYards;
+
+        float centerX = (boxMinX + boxMaxX) * 0.5f;
+        float centerY = (boxMinY + boxMaxY) * 0.5f;
+
+        bool wmoNear = false;
+        bool m2Near = false;
+        bool wmoInside = false;
+        bool m2Inside = false;
+
+        if (coverObjects.Count > 0)
+        {
+            float rayMaxZ = lowG + Pm4TitiPlacementMath.CoverRayLengthYards;
+            for (int i = 0; i < coverObjects.Count; i++)
+            {
+                CoverObjFrame obj = coverObjects[i];
+                bool nearBox = BoxesTouch(boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ, obj.MinX, obj.MinY, obj.MinZ, obj.MaxX, obj.MaxY, obj.MaxZ);
+                bool rayBox = centerX >= obj.MinX && centerX <= obj.MaxX
+                    && centerY >= obj.MinY && centerY <= obj.MaxY
+                    && obj.MaxZ >= lowG && obj.MinZ <= rayMaxZ;
+                if (!nearBox && !rayBox)
+                    continue;
+
+                if (obj.IsWmo)
+                {
+                    if (nearBox && !wmoNear && AnyTriangleNear(obj.Triangles, boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ, isM2: false))
+                        wmoNear = true;
+                    if (rayBox && !wmoInside && RayCoversSquare(obj, centerX, centerY, lowG))
+                        wmoInside = true;
+                }
+                else
+                {
+                    if (nearBox && !m2Near && AnyTriangleNear(obj.Triangles, boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ, isM2: true))
+                        m2Near = true;
+                    if (rayBox && !m2Inside && RayCoversSquare(obj, centerX, centerY, lowG))
+                        m2Inside = true;
+                }
+
+                if (wmoNear && wmoInside && m2Near && m2Inside)
+                    break;
+            }
+        }
+
+        if (size == 1)
+        {
+            bool hole = cellIsHoleOrImpassable[(minY * GridSize) + minX];
+            bool deep = cellIsDeepLiquid[(minY * GridSize) + minX];
+            bool steep = adtCellSteep2x2[((minY / 2) * 256) + (minX / 2)];
+            bool coveredWmo = wmoInside || (wmoNear && !deep);
+            bool coveredM2 = m2Inside || m2Near;
+
+            byte type;
+            if (deep)
+            {
+                if (coveredWmo)
+                    type = TypeDeepLiquidWmoCover;
+                else if (coveredM2)
+                    type = TypeDeepLiquidM2Cover;
+                else if (hole)
+                    type = TypeCovered;
+                else
+                    type = TypeDeepLiquid;
+            }
+            else
+            {
+                if (hole || coveredWmo || coveredM2)
+                    type = TypeCovered;
+                else if (steep)
+                    type = TypeSteep;
+                else
+                    type = TypeWalkable;
+            }
+
+            cellTypes[(minY * GridSize) + minX] = type;
+            return;
+        }
+
+        bool anyCoverNearOrInside = wmoNear || m2Near || wmoInside || m2Inside;
+
+        // Pure hole/impassable square with no deep liquid splits or covers directly.
+        if (allHole && !anyDeep)
+        {
+            FillSquareType(cellTypes, minX, minY, size, TypeCovered);
+            return;
+        }
+
+        // At 2x2 cells: if nothing is near/inside and no hole mismatch, assign single 2x2 type.
+        if (size == 2 && !anyCoverNearOrInside && !(anyHole && !allHole))
+        {
+            byte type;
+            if (allDeep)
+                type = TypeDeepLiquid;
+            else if (anyHole)
+                type = TypeCovered;
+            else if (anySteep)
+                type = TypeSteep;
+            else
+                type = TypeWalkable;
+
+            FillSquareType(cellTypes, minX, minY, 2, type);
+            return;
+        }
+
+        // For squares >= 4 cells: open as a whole only when nothing is near, center is not inside,
+        // no hole/impassable mix, and all ground is walkable (steep/deep keeps splitting).
+        if (size >= 4 && !anyCoverNearOrInside && !anyHole && !anySteep && !anyDeep)
+        {
+            FillSquareType(cellTypes, minX, minY, size, TypeWalkable);
+            return;
+        }
+
+        // Otherwise split into 4 quadrants in counterclockwise order.
+        int half = size / 2;
+        ClassifySquare(minX, minY, half, tileOriginX, tileOriginY, mprrCellStep, cellGround, cellIsHoleOrImpassable, cellIsDeepLiquid, adtCellSteep2x2, coverObjects, cellTypes);
+        ClassifySquare(minX + half, minY, half, tileOriginX, tileOriginY, mprrCellStep, cellGround, cellIsHoleOrImpassable, cellIsDeepLiquid, adtCellSteep2x2, coverObjects, cellTypes);
+        ClassifySquare(minX + half, minY + half, half, tileOriginX, tileOriginY, mprrCellStep, cellGround, cellIsHoleOrImpassable, cellIsDeepLiquid, adtCellSteep2x2, coverObjects, cellTypes);
+        ClassifySquare(minX, minY + half, half, tileOriginX, tileOriginY, mprrCellStep, cellGround, cellIsHoleOrImpassable, cellIsDeepLiquid, adtCellSteep2x2, coverObjects, cellTypes);
+    }
+
+    private static void FillSquareType(byte[] cellTypes, int minX, int minY, int size, byte type)
+    {
+        for (int y = minY; y < minY + size; y++)
+        {
+            int row = y * GridSize;
+            for (int x = minX; x < minX + size; x++)
+                cellTypes[row + x] = type;
+        }
+    }
+
+    private static BuildNode BuildMinimalTree(int minX, int minY, int size, byte[] cellTypes, float[] cellLiquidHeights)
+    {
+        if (size == 1)
+        {
+            byte type = cellTypes[(minY * GridSize) + minX];
+            short liq = (type & 0x08) != 0
+                ? ComputeMeanLiquidQuarterYards(minX, minY, 1, cellLiquidHeights)
+                : Pm4MprrNode16.DryLiquidSentinel;
+            return BuildNode.MakeLeaf(type, liq, (ushort)minX, (ushort)minY, (ushort)minX, (ushort)minY);
+        }
+
+        int half = size / 2;
+        BuildNode c0 = BuildMinimalTree(minX, minY, half, cellTypes, cellLiquidHeights);
+        BuildNode c1 = BuildMinimalTree(minX + half, minY, half, cellTypes, cellLiquidHeights);
+        BuildNode c2 = BuildMinimalTree(minX + half, minY + half, half, cellTypes, cellLiquidHeights);
+        BuildNode c3 = BuildMinimalTree(minX, minY + half, half, cellTypes, cellLiquidHeights);
+
+        // Minimal by type: collapse 4 leaf children sharing the exact same type byte.
+        // Liquid height and MPRL never prevent collapse.
+        if (c0.IsLeaf && c1.IsLeaf && c2.IsLeaf && c3.IsLeaf
+            && c0.Type == c1.Type && c0.Type == c2.Type && c0.Type == c3.Type)
+        {
+            short liq = (c0.Type & 0x08) != 0
+                ? ComputeMeanLiquidQuarterYards(minX, minY, size, cellLiquidHeights)
+                : Pm4MprrNode16.DryLiquidSentinel;
+            return BuildNode.MakeLeaf(
+                c0.Type,
+                liq,
+                (ushort)minX,
+                (ushort)minY,
+                (ushort)(minX + size - 1),
+                (ushort)(minY + size - 1));
+        }
+
+        return BuildNode.MakeInner(c0, c1, c2, c3);
+    }
+
+    private static short ComputeMeanLiquidQuarterYards(int minX, int minY, int size, float[] cellLiquidHeights)
+    {
+        float sum = 0f;
+        int count = 0;
+        for (int y = minY; y < minY + size; y++)
+        {
+            int row = y * GridSize;
+            for (int x = minX; x < minX + size; x++)
+            {
+                float h = cellLiquidHeights[row + x];
+                if (!float.IsNaN(h))
+                {
+                    sum += h;
+                    count++;
+                }
+            }
+        }
+
+        float mean = count > 0 ? sum / count : 0f;
+        return Pm4TitiPlacementMath.EncodeMprrLiquidHeightQuarterYards(mean);
+    }
+
+    private static Pm4MprrNode16 EmitNode(BuildNode node, List<Pm4MprrNode16> outNodes)
+    {
+        if (node.IsLeaf)
+        {
+            return Pm4MprrNode16.Leaf(
+                firstMprl: 0,
+                mprlCount: 0,
+                type: node.Type,
+                liquidQuarterYards: node.LiquidQuarterYards,
+                minX: node.MinX,
+                minY: node.MinY,
+                maxX: node.MaxX,
+                maxY: node.MaxY);
+        }
+
+        int baseIdx = outNodes.Count;
+        outNodes.Add(default);
+        outNodes.Add(default);
+        outNodes.Add(default);
+        outNodes.Add(default);
+
+        outNodes[baseIdx + 0] = EmitNode(node.Child0!, outNodes);
+        outNodes[baseIdx + 1] = EmitNode(node.Child1!, outNodes);
+        outNodes[baseIdx + 2] = EmitNode(node.Child2!, outNodes);
+        outNodes[baseIdx + 3] = EmitNode(node.Child3!, outNodes);
+
+        return Pm4MprrNode16.Inner(baseIdx, baseIdx + 1, baseIdx + 2, baseIdx + 3);
+    }
+
+    private static List<CoverObjFrame> PrepareCoverObjects(IReadOnlyList<Pm4MprrCoverObject>? coverObjects)
+    {
+        List<CoverObjFrame> result = [];
+        if (coverObjects is null || coverObjects.Count == 0)
+            return result;
+
+        for (int i = 0; i < coverObjects.Count; i++)
+        {
+            Pm4MprrCoverObject obj = coverObjects[i];
+            if (obj.Triangles.Count == 0)
+                continue;
+
+            // Convert stored MSVT (s0, s1, height) -> MPRR frame (x = s1, y = s0, z = height).
+            float minX = obj.BoxMinStored.Y;
+            float maxX = obj.BoxMaxStored.Y;
+            float minY = obj.BoxMinStored.X;
+            float maxY = obj.BoxMaxStored.X;
+            float minZ = obj.BoxMinStored.Z;
+            float maxZ = obj.BoxMaxStored.Z;
+
+            CoverTriFrame[] tris = new CoverTriFrame[obj.Triangles.Count];
+            for (int t = 0; t < obj.Triangles.Count; t++)
+            {
+                Pm4MprrCoverTriangle tr = obj.Triangles[t];
+                Vector3 a = new(tr.V0.Y, tr.V0.X, tr.V0.Z);
+                Vector3 b = new(tr.V1.Y, tr.V1.X, tr.V1.Z);
+                Vector3 c = new(tr.V2.Y, tr.V2.X, tr.V2.Z);
+                Vector3 tMin = Vector3.Min(a, Vector3.Min(b, c));
+                Vector3 tMax = Vector3.Max(a, Vector3.Max(b, c));
+                tris[t] = new CoverTriFrame(a, b, c, tMin, tMax, tr.IsWmo, tr.FacesUpInModel, tr.FacesUpInWorld, tr.GroupIndex);
+            }
+
+            result.Add(new CoverObjFrame(obj.IsWmo, minX, minY, minZ, maxX, maxY, maxZ, tris));
+        }
+
+        return result;
+    }
+
+    private static bool BoxesTouch(
+        float aMinX, float aMinY, float aMinZ, float aMaxX, float aMaxY, float aMaxZ,
+        float bMinX, float bMinY, float bMinZ, float bMaxX, float bMaxY, float bMaxZ)
+        => aMinX <= bMaxX && aMaxX >= bMinX
+        && aMinY <= bMaxY && aMaxY >= bMinY
+        && aMinZ <= bMaxZ && aMaxZ >= bMinZ;
+
+    private static bool AnyTriangleNear(
+        CoverTriFrame[] tris,
+        float boxMinX, float boxMinY, float boxMinZ,
+        float boxMaxX, float boxMaxY, float boxMaxZ,
+        bool isM2)
+    {
+        for (int i = 0; i < tris.Length; i++)
+        {
+            CoverTriFrame tr = tris[i];
+            if (!BoxesTouch(
+                boxMinX - ClipTolerance, boxMinY - ClipTolerance, boxMinZ - ClipTolerance,
+                boxMaxX + ClipTolerance, boxMaxY + ClipTolerance, boxMaxZ + ClipTolerance,
+                tr.Min.X, tr.Min.Y, tr.Min.Z, tr.Max.X, tr.Max.Y, tr.Max.Z))
+                continue;
+
+            if (TriangleClipsIntoBox(tr.A, tr.B, tr.C, boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ, isM2))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Sutherland-Hodgman clip against the 6 box sides in Titi's exact order:
+    /// x low, y low, x high, y high, bottom, top, with 0.01 yd on-plane tolerance.
+    /// For M2 triangles, the clipped remainder must reach 0.1 yd above box bottom.
+    /// </summary>
+    private static bool TriangleClipsIntoBox(
+        Vector3 a, Vector3 b, Vector3 c,
+        float minX, float minY, float minZ,
+        float maxX, float maxY, float maxZ,
+        bool isM2)
+    {
+        List<Vector3> poly = [a, b, c];
+        poly = ClipAxis(poly, axis: 0, plane: minX, keepGreater: true);
+        if (poly.Count == 0) return false;
+        poly = ClipAxis(poly, axis: 1, plane: minY, keepGreater: true);
+        if (poly.Count == 0) return false;
+        poly = ClipAxis(poly, axis: 0, plane: maxX, keepGreater: false);
+        if (poly.Count == 0) return false;
+        poly = ClipAxis(poly, axis: 1, plane: maxY, keepGreater: false);
+        if (poly.Count == 0) return false;
+        poly = ClipAxis(poly, axis: 2, plane: minZ, keepGreater: true);
+        if (poly.Count == 0) return false;
+        poly = ClipAxis(poly, axis: 2, plane: maxZ, keepGreater: false);
+        if (poly.Count == 0) return false;
+
+        if (isM2)
+        {
+            float reqZ = minZ + M2MinHeightAboveBottom;
+            for (int i = 0; i < poly.Count; i++)
+            {
+                if (poly[i].Z >= reqZ)
+                    return true;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private static List<Vector3> ClipAxis(List<Vector3> poly, int axis, float plane, bool keepGreater)
+    {
+        List<Vector3> output = new(poly.Count + 1);
+        Vector3 prev = poly[^1];
+        float prevCoord = axis == 0 ? prev.X : axis == 1 ? prev.Y : prev.Z;
+        float prevDist = keepGreater ? (prevCoord - plane) : (plane - prevCoord);
+        bool prevIn = prevDist >= -ClipTolerance;
+
+        for (int i = 0; i < poly.Count; i++)
+        {
+            Vector3 curr = poly[i];
+            float currCoord = axis == 0 ? curr.X : axis == 1 ? curr.Y : curr.Z;
+            float currDist = keepGreater ? (currCoord - plane) : (plane - currCoord);
+            bool currIn = currDist >= -ClipTolerance;
+
+            if (currIn != prevIn)
+            {
+                float denom = prevDist - currDist;
+                float t = MathF.Abs(denom) > 1e-12f ? prevDist / denom : 0f;
+                output.Add(curr + ((prev - curr) * (1f - t)));
+            }
+
+            if (currIn)
+                output.Add(curr);
+
+            prev = curr;
+            prevDist = currDist;
+            prevIn = currIn;
+        }
+
+        return output;
+    }
+
+    private static bool RayCoversSquare(CoverObjFrame obj, float rayX, float rayY, float startZ)
+    {
+        if (rayX < obj.MinX - Pm4TitiPlacementMath.WmoRaySlack || rayX > obj.MaxX + Pm4TitiPlacementMath.WmoRaySlack
+            || rayY < obj.MinY - Pm4TitiPlacementMath.WmoRaySlack || rayY > obj.MaxY + Pm4TitiPlacementMath.WmoRaySlack)
+            return false;
+
+        float slack = obj.IsWmo ? Pm4TitiPlacementMath.WmoRaySlack : Pm4TitiPlacementMath.M2RaySlack;
+        float rayLen = Pm4TitiPlacementMath.CoverRayLengthYards;
+        Vector3 origin = new(rayX, rayY, startZ);
+        Vector3 dir = Vector3.UnitZ;
+
+        float bestT = float.PositiveInfinity;
+        bool bestFacesUp = false;
+        bool hit = false;
+
+        for (int i = 0; i < obj.Triangles.Length; i++)
+        {
+            CoverTriFrame tr = obj.Triangles[i];
+            if (rayX < tr.Min.X - slack || rayX > tr.Max.X + slack
+                || rayY < tr.Min.Y - slack || rayY > tr.Max.Y + slack
+                || tr.Max.Z < startZ)
+                continue;
+
+            if (!IntersectVerticalRay(origin, dir, tr.A, tr.B, tr.C, slack, out float dist))
+                continue;
+
+            if (obj.IsWmo)
+            {
+                if (dist < 0f || dist > rayLen)
+                    continue;
+
+                // WMO: last of equals wins.
+                if (dist <= bestT)
+                {
+                    bestT = dist;
+                    bestFacesUp = tr.FacesUpInModel;
+                    hit = true;
+                }
+            }
+            else
+            {
+                // M2: face at distance 0 does not count; first of equals wins.
+                if (dist <= 0f || dist > rayLen)
+                    continue;
+
+                if (dist < bestT)
+                {
+                    bestT = dist;
+                    bestFacesUp = tr.FacesUpInWorld;
+                    hit = true;
+                }
+            }
+        }
+
+        return hit && bestFacesUp;
+    }
+
+    private static bool IntersectVerticalRay(
+        Vector3 origin, Vector3 dir, Vector3 v0, Vector3 v1, Vector3 v2, float slack, out float t)
+    {
+        t = 0f;
+        Vector3 e1 = v1 - v0;
+        Vector3 e2 = v2 - v0;
+        Vector3 p = Vector3.Cross(dir, e2);
+        float det = Vector3.Dot(e1, p);
+        if (MathF.Abs(det) < 1e-8f)
+            return false;
+
+        float invDet = 1f / det;
+        Vector3 s = origin - v0;
+        float u = Vector3.Dot(s, p) * invDet;
+        if (u < -slack || u > 1f + slack)
+            return false;
+
+        Vector3 q = Vector3.Cross(s, e1);
+        float v = Vector3.Dot(dir, q) * invDet;
+        if (v < -slack || u + v > 1f + slack)
+            return false;
+
+        t = Vector3.Dot(e2, q) * invDet;
+        return true;
+    }
+
+    private sealed record CoverTriFrame(
+        Vector3 A,
+        Vector3 B,
+        Vector3 C,
+        Vector3 Min,
+        Vector3 Max,
+        bool IsWmo,
+        bool FacesUpInModel,
+        bool FacesUpInWorld,
+        int GroupIndex);
+
+    private sealed record CoverObjFrame(
+        bool IsWmo,
+        float MinX,
+        float MinY,
+        float MinZ,
+        float MaxX,
+        float MaxY,
+        float MaxZ,
+        CoverTriFrame[] Triangles);
+
+    private sealed class BuildNode
+    {
+        public bool IsLeaf { get; private init; }
+        public byte Type { get; private init; }
+        public short LiquidQuarterYards { get; private init; }
+        public ushort MinX { get; private init; }
+        public ushort MinY { get; private init; }
+        public ushort MaxX { get; private init; }
+        public ushort MaxY { get; private init; }
+        public BuildNode? Child0 { get; private init; }
+        public BuildNode? Child1 { get; private init; }
+        public BuildNode? Child2 { get; private init; }
+        public BuildNode? Child3 { get; private init; }
+
+        public static BuildNode MakeLeaf(byte type, short liq, ushort minX, ushort minY, ushort maxX, ushort maxY)
+            => new()
+            {
+                IsLeaf = true,
+                Type = type,
+                LiquidQuarterYards = liq,
+                MinX = minX,
+                MinY = minY,
+                MaxX = maxX,
+                MaxY = maxY,
+            };
+
+        public static BuildNode MakeInner(BuildNode c0, BuildNode c1, BuildNode c2, BuildNode c3)
+            => new()
+            {
+                IsLeaf = false,
+                Child0 = c0,
+                Child1 = c1,
+                Child2 = c2,
+                Child3 = c3,
+            };
+    }
+}

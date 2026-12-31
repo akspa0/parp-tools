@@ -64,22 +64,22 @@ internal static class Pm4SemanticLabels
     public static string DescribeMprrLeafType(byte mprrLeafType) => mprrLeafType switch
     {
         0x03 => "0x03 Walkable",
-        0x05 => "0x05 Too Steep",
-        0x09 => "0x09 Swim Liquid",
-        0x11 => "0x11 Object-Covered",
-        0x19 => "0x19 Liquid Under Object Floor",
-        0x29 => "0x29 Liquid + Object (M2 in Water)",
+        0x05 => "0x05 Too Steep (>53 deg)",
+        0x09 => "0x09 Deep Liquid (>1.5 yd)",
+        0x11 => "0x11 Covered (Object / Hole / Impassable)",
+        0x19 => "0x19 Deep Liquid + WMO Cover",
+        0x29 => "0x29 Deep Liquid + M2 Cover",
         _ => $"0x{mprrLeafType:X2} Other",
     };
 
     public static string DescribeMprrLeafTypeByShaderClass(int shaderClass) => shaderClass switch
     {
         1 => "0x03 Walkable",
-        2 => "0x05 Too Steep",
-        3 => "0x09 Swim Liquid",
-        4 => "0x11 Object-Covered",
-        5 => "0x19 Liquid Under Object Floor",
-        6 => "0x29 Liquid + Object (M2 in Water)",
+        2 => "0x05 Too Steep (>53 deg)",
+        3 => "0x09 Deep Liquid (>1.5 yd)",
+        4 => "0x11 Covered (Object / Hole / Impassable)",
+        5 => "0x19 Deep Liquid + WMO Cover",
+        6 => "0x29 Deep Liquid + M2 Cover",
         _ => "Other",
     };
 
@@ -138,7 +138,7 @@ internal static class Pm4SemanticLabels
         var sb = new StringBuilder();
         if ((flags & 0x01) != 0) Append(sb, "0x01 Full Edge (shared, no portal)");
         if ((flags & 0x02) != 0) Append(sb, "0x02 Portal Quad (partly shared, collinear)");
-        if ((flags & 0x04) != 0) Append(sb, "0x04 Non-Collinear Gap (0.3-1.3 yd)");
+        if ((flags & 0x04) != 0) Append(sb, "0x04 Non-Collinear Gap (portal)");
         if ((flags & 0x08) != 0) Append(sb, "0x08 Height Step (>2/3 yd at portal)");
         if ((flags & 0x10) != 0) Append(sb, "0x10 Destructible Building (MDSF)");
         byte extra = (byte)(flags & ~0x1F);

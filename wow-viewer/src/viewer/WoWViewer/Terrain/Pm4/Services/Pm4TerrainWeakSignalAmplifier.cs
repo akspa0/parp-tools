@@ -118,7 +118,7 @@ internal static class Pm4TerrainWeakSignalAmplifier
             var liq = new List<float>();
             foreach (MprrLeaf leaf in grid.Leaves)
             {
-                if ((leaf.Type & 0x08) == 0 || leaf.LiquidHeightQuarterYards == -1)
+                if (!leaf.IsLiquid)
                     continue;
                 liq.Add(leaf.LiquidHeightQuarterYards / 4f);
             }

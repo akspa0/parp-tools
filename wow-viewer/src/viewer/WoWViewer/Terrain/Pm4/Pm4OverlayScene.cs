@@ -323,7 +323,8 @@ public sealed partial class Pm4OverlayScene
     // BuildPm4TileObjects. Bounded by a simple LRU cap; cleared on
     // ReloadPm4Overlay().
     private readonly CorePm4PerFileCache _pm4PerFileInMemoryCache = new(capacity: 256);
-    // MSCN = scene-graph connector anchors; one per MSUR surface (placed via MSUR.MscnRefIndex).
+    // MSCN = path-graph points: polygon points (MSCN[i], i < len(MSUR)) from the frame, then
+    // portal points (MSCN[len(MSUR) + connectionId]) indexed by MSLK+0x04 connection id.
     // See wow-viewer/docs/architecture/pm4-chunk-semantics.md.
     internal readonly ConcurrentDictionary<(int tileX, int tileY), List<Vector3>> _pm4TileMscnPoints = new();
     // MSPV = path-vertex positions reached via MSPI from MSLK link records. Only present when surfaces are connected.
@@ -1207,7 +1208,7 @@ public sealed partial class Pm4OverlayScene
                         maxObjectZ = MathF.Max(maxObjectZ, obj.Center.Z);
                     }
 
-                    // Store MSCN points in global world space (X↔Y swapped relative to tile coords)
+                    // MSCN/MSPV points use the YXZ chunk frame: world = (17066.666 - x, 17066.666 - y, z).
                     // MSCN/MSPV extraction removed from construction path — too slow.
                     // Extracted on-demand via EnsurePm4MscnData() / EnsurePm4MspvData() when the
                     // "MSCN Nodes" / "MSPV Nodes" checkboxes are enabled. See
@@ -1864,10 +1865,9 @@ public sealed partial class Pm4OverlayScene
     /// surfaces carry no placement height, while every other class is ~99.5% in the placed
     /// population. It is therefore a second, independent identifier for the M2 population.
     ///
-    /// <para>The remaining classes stratify by height inside their own object rather than into
-    /// roof/wall/floor: 0x10 sits lowest at 0.291 of the object's Z extent, 0x13 at 0.427, 0x12 at
-    /// 0.474, 0x14 highest at 0.624. All are Z-dominant and up-facing (82-99%), because MSUR holds
-    /// FLOORS - walls live in MSPV/MSPI, so no MSUR class is a wall.</para>
+    /// <para>Per Titi's PM4.md, the remaining bits are flags rather than height strata:
+    /// <c>0x10</c> = WMO surface, <c>0x02</c> = outdoor (MOGP 0x8), <c>0x04</c> = floor under WMO
+    /// liquid (<c>0x1C</c> = liquid surface), <c>0x01</c> = MOGP 0x8000.</para>
     ///
     /// <para>Filtering is by the object's DOMINANT class, since the overlay carries one class per
     /// object rather than per surface. That separates doodads from placed objects and low-floor from

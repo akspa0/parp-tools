@@ -64,6 +64,7 @@ public sealed class Pm4ColorCodingServiceTests
         Vector3 standardFloor = _engine.ComputeSemanticCategoryColor(rawExpByte, 0x11);
         Vector3 upperFloor = _engine.ComputeSemanticCategoryColor(rawExpByte, 0x13);
         Vector3 roof = _engine.ComputeSemanticCategoryColor(rawExpByte, 0x14);
+        Vector3 underLiquidMogp = _engine.ComputeSemanticCategoryColor(rawExpByte, 0x15);
         Vector3 terrainLinker = _engine.ComputeSemanticCategoryColor(rawExpByte, 0x01);
         Vector3 connector = _engine.ComputeSemanticCategoryColor(rawExpByte, 0x02);
 
@@ -72,6 +73,7 @@ public sealed class Pm4ColorCodingServiceTests
         Assert.Equal(Pm4ColorCodingEngine.ColorFloorCommon, standardFloor);
         Assert.Equal(Pm4ColorCodingEngine.ColorFloorUpper, upperFloor);
         Assert.Equal(Pm4ColorCodingEngine.ColorFloorAngled, roof);
+        Assert.Equal(Pm4ColorCodingEngine.ColorFloorAngled, underLiquidMogp);
         Assert.Equal(Pm4ColorCodingEngine.ColorTerrainLinker, terrainLinker);
         Assert.Equal(Pm4ColorCodingEngine.ColorConnector, connector);
 

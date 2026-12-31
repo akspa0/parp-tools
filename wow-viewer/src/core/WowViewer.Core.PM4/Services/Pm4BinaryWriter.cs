@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
+using WowViewer.Core.PM4.Mastering;
 
 namespace WowViewer.Core.PM4.Services;
 
@@ -28,6 +29,60 @@ public static class Pm4BinaryWriter
         WriteMdbf(bw, data.Mdbf);
         WriteMdos(bw, data.Mdos);
         WriteMdsf(bw, data.Mdsf);
+
+        return ms.ToArray();
+    }
+
+    /// <summary>
+    /// Writes a Titi-faithful mastered PM4 tile in exact Blizzard chunk order:
+    /// <c>MVER MPRL MPRR MDBH [MDBI MDBF MDBF MDBF]* MSHD MSPV MSPI MSCN MSLK MSVT MSVI MSUR MDOS MDSF</c>.
+    /// </summary>
+    public static byte[] WriteMastered(Pm4MasteredTile tile)
+    {
+        ArgumentNullException.ThrowIfNull(tile);
+
+        using MemoryStream ms = new();
+        using BinaryWriter bw = new(ms);
+
+        WriteMver(bw, tile.Version);
+        WriteMprl(bw, tile.Mprl);
+        WriteMprrNodes(bw, tile.Mprr);
+        WriteDestructibleBuildings(bw, tile.DestructibleBuildings);
+        WriteMshd(bw, tile.Mshd);
+        WriteMspv(bw, tile.Mspv);
+        WriteMspi(bw, tile.Mspi);
+        WriteMscn(bw, tile.Mscn);
+        WriteMslk(bw, tile.Mslk);
+        WriteMsvt(bw, tile.Msvt);
+        WriteMsvi(bw, tile.Msvi);
+        WriteMsur(bw, tile.Msur);
+        WriteMdosAlways(bw, tile.Mdos);
+        WriteMdsfAlways(bw, tile.Mdsf);
+
+        return ms.ToArray();
+    }
+
+    /// <summary>
+    /// Writes a mastered per-WMO PD4 model compatible with <see cref="Pd4ResearchReader.Read"/>.
+    /// <c>MSVT</c> components are swapped <c>(v.Y, v.X, v.Z)</c> so read-back restores object-local <c>(v.X, v.Y, v.Z)</c>.
+    /// </summary>
+    public static byte[] WritePd4(Pd4MasteredModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+
+        using MemoryStream ms = new();
+        using BinaryWriter bw = new(ms);
+
+        WriteMver(bw, model.Version);
+        WriteChunkHeader(bw, "MCRC", 4);
+        bw.Write(model.Mcrc);
+        WriteMspv(bw, model.Mspv);
+        WriteMspi(bw, model.Mspi);
+        WriteMscn(bw, model.Mscn);
+        WritePd4Mslk(bw, model.Mslk);
+        WriteMsvi(bw, model.Msvi);
+        WritePd4Msvt(bw, model.LocalMsvt);
+        WriteMsur(bw, model.Msur);
 
         return ms.ToArray();
     }
@@ -214,6 +269,93 @@ public static class Pm4BinaryWriter
         {
             bw.Write(entries[i].MsurIndex);
             bw.Write(entries[i].MdosIndex);
+        }
+    }
+
+    private static void WriteMprrNodes(BinaryWriter bw, IReadOnlyList<Pm4MprrNode16> nodes)
+    {
+        int count = nodes.Count;
+        WriteChunkHeader(bw, "MPRR", count * Pm4MprrNode16.ByteSize);
+        Span<byte> buf = stackalloc byte[Pm4MprrNode16.ByteSize];
+        for (int i = 0; i < count; i++)
+        {
+            nodes[i].WriteTo(buf);
+            bw.Write(buf);
+        }
+    }
+
+    private static void WriteDestructibleBuildings(BinaryWriter bw, IReadOnlyList<Pm4DestructibleBuilding> buildings)
+    {
+        WriteChunkHeader(bw, "MDBH", 4);
+        bw.Write((uint)buildings.Count);
+
+        for (int i = 0; i < buildings.Count; i++)
+        {
+            Pm4DestructibleBuilding b = buildings[i];
+            WriteChunkHeader(bw, "MDBI", 4);
+            bw.Write(b.ModfUniqueId);
+            WriteNullTerminatedAsciiChunk(bw, "MDBF", b.DamagedPath ?? string.Empty);
+            WriteNullTerminatedAsciiChunk(bw, "MDBF", b.DestroyedPath ?? string.Empty);
+            WriteNullTerminatedAsciiChunk(bw, "MDBF", b.RebuildingPath ?? string.Empty);
+        }
+    }
+
+    private static void WriteNullTerminatedAsciiChunk(BinaryWriter bw, string signature, string value)
+    {
+        byte[] bytes = Encoding.ASCII.GetBytes(value);
+        WriteChunkHeader(bw, signature, bytes.Length + 1);
+        bw.Write(bytes);
+        bw.Write((byte)0);
+    }
+
+    private static void WriteMdosAlways(BinaryWriter bw, IReadOnlyList<Pm4GenerationMdos> entries)
+    {
+        WriteChunkHeader(bw, "MDOS", entries.Count * 8);
+        for (int i = 0; i < entries.Count; i++)
+        {
+            bw.Write(entries[i].DestructibleBuildingIndex);
+            bw.Write(entries[i].DestructionState);
+        }
+    }
+
+    private static void WriteMdsfAlways(BinaryWriter bw, IReadOnlyList<Pm4GenerationMdsf> entries)
+    {
+        WriteChunkHeader(bw, "MDSF", entries.Count * 8);
+        for (int i = 0; i < entries.Count; i++)
+        {
+            bw.Write(entries[i].MsurIndex);
+            bw.Write(entries[i].MdosIndex);
+        }
+    }
+
+    private static void WritePd4Mslk(BinaryWriter bw, IReadOnlyList<Pd4MslkRecord24> entries)
+    {
+        int count = entries.Count;
+        WriteChunkHeader(bw, "MSLK", count * 24);
+        for (int i = 0; i < count; i++)
+        {
+            Pd4MslkRecord24 e = entries[i];
+            bw.Write(e.TypeFlags);
+            bw.Write(e.Subtype);
+            bw.Write(e.Padding);
+            bw.Write(e.GroupObjectId);
+            bw.Write(e.MspiFirstIndex);
+            bw.Write(e.MspiIndexCount);
+            bw.Write(e.LinkId);
+            bw.Write(e.RefAndSystem);
+        }
+    }
+
+    private static void WritePd4Msvt(BinaryWriter bw, IReadOnlyList<Vector3> localVectors)
+    {
+        int count = localVectors.Count;
+        WriteChunkHeader(bw, "MSVT", count * 12);
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 v = localVectors[i];
+            bw.Write(v.Y);
+            bw.Write(v.X);
+            bw.Write(v.Z);
         }
     }
 

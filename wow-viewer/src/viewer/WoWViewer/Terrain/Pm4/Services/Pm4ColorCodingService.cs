@@ -124,13 +124,13 @@ internal sealed class Pm4ColorCodingService
                         else if (cls >= 0x14) count14++;
                     }
                 }
-                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorDoodad, "Doodad Mesh (0x03)", count03, "Level-designer doodad collision hulls (M2/MDX)"));
-                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorFloorLowest, "Lowest Floor (0x10)", count10, "Ground level interior floor surfaces"));
-                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorFloorCommon, "Standard Floor (0x11)", count11, "Navigable horizontal floor planes"));
-                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorFloorUpper, "Upper Floor (0x13)", count13, "Multi-story elevated floor planes"));
-                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorFloorAngled, "Angled / Roof (0x14)", count14, "Ramps, stairs, and sloped surfaces"));
-                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorWall, "Walls (MSPV/MSPI)", 0, "Vertical boundary and obstruction walls"));
-                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorConnector, "Connectors (MSCN)", 0, "Cross-tile scene graph anchor points"));
+                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorDoodad, "M2 Doodad Floor (0x03)", count03, "Walkable M2 doodad collision surfaces (0x1C = 0)"));
+                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorFloorLowest, "WMO Interior (0x10)", count10, "Interior WMO walkable surfaces"));
+                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorFloorCommon, "WMO Interior +0x01 / Exterior (0x11/0x12)", count11, "WMO interior (+MOGP 0x8000) and exterior surfaces"));
+                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorFloorUpper, "WMO Exterior +0x01 (0x13)", count13, "Exterior WMO surfaces with MOGP 0x8000"));
+                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorFloorAngled, "WMO Under-Liquid Floor (0x14/0x15)", count14, "WMO floors >1.5 yd under group MLIQ (0x1C = liquid surface)"));
+                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorWall, "Portals (MSPV/MSPI)", 0, "Vertical passage quads between non-shared adjacent floors"));
+                list.Add(new Pm4LegendEntry(Pm4ColorCodingEngine.ColorConnector, "Path points (MSCN)", 0, "Polygon points from the frame and portal points indexed by MSLK connection id"));
                 break;
             }
 
@@ -187,7 +187,7 @@ internal sealed class Pm4ColorCodingService
                 break;
 
             case Pm4ColorPalette.MshdRegion:
-                list.Add(new Pm4LegendEntry(new Vector3(0.8f, 0.4f, 0.6f), "MSHD Partition Region", 0, "Spatial partition domain"));
+                list.Add(new Pm4LegendEntry(new Vector3(0.8f, 0.4f, 0.6f), "MSHD Tile Object Box", 0, "Placed MODF/MDDF drawn box span (s1, height, s0) clipped to tile borders"));
                 break;
 
             case Pm4ColorPalette.SurfaceCount:

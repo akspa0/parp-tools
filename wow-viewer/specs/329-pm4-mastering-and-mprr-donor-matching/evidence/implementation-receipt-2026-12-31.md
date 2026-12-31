@@ -1,0 +1,198 @@
+# Spec 329 Implementation Receipt (2026-12-31)
+
+**Feature**: PM4/PD4 Mastering in Export, MPRR Donor Matching & Provenance-Tagged PM4 Object Identification & Placement  
+**Spec**: [spec.md](../spec.md) · **Plan**: [plan.md](../plan.md) · **Data Model**: [data-model.md](../data-model.md) · **Tasks**: [tasks.md](../tasks.md)
+
+> [!IMPORTANT]
+> Per `AGENTS.md` §9.2, this receipt covers **agent-owned build, unit, round-trip, and synthetic CLI verification only**. Real-client MPQ runs, real-corpus mastering/matching, and live `WoWViewer` visual acceptance remain **operator-owned** and are listed below as PowerShell 7 commands.
+
+## Files Created (Spec 329)
+
+### Core PM4 (`wow-viewer/src/core/WowViewer.Core.PM4/`)
+- `Mastering/Pm4MasteringModels.cs`
+- `Mastering/Pm4MprrQuadtreeBuilder.cs` (includes fix in `ClassifySquare` decoupling the 1,000 yd vertical `inside` cover ray from the `highG + 2.0f` `near` box ceiling, matching Titi `PM4.md`)
+- `Mastering/Pm4NavmeshMasterBuilder.cs`
+- `Matching/Pm4MprrDonorMatcher.cs` (599 lines)
+- `Matching/Pm4ProvenanceObjectMatcher.cs` (642 lines)
+
+### Core IO (`wow-viewer/src/core/WowViewer.Core.IO/`)
+- `PM4Terrain/Pm4AssetGeometryReaders.cs` (541 lines — read-only WMO `MLIQ`/`MOGP`/`MOBN`/`MOBR`, legacy `MCLQ` via `AdtMclqReader`, 0.5.3 MDX collision via `MdxCollisionReader`, raw `MDDF`/`MODF` scale1024; zero edits to frozen readers)
+- `PM4Terrain/Pm4MapMasteringService.cs`
+
+### CLIs (`wow-viewer/tools/`)
+- `minimap-lab/WowViewer.Tool.MinimapLab/Pm4MasterCommand.cs` (`master-pm4` + `RunPostBuildMaster`)
+- `minimap-lab/WowViewer.Tool.MinimapLab/MprrDonorMatchCommand.cs` (`match-mprr-donors` — Amendment A4 `3.3.5` guard, JSON + PNG)
+- `minimap-lab/WowViewer.Tool.MinimapLab/Pm4ProvenanceMatchCommand.cs` (`decode-pm4-objects` — `Pm4MatchedPlacementManifest`, optional `--apply-to-map-dir` Tier 1 skip guard)
+- `converter/WowViewer.Tool.Converter/Pm4MasterCommand.cs` (`master-pm4`)
+- `inspect/WowViewer.Tool.Inspect/Pm4MasterCommandSupport.cs` (`pm4 master`)
+
+### Tests
+- `wow-viewer/tests/WowViewer.Core.PM4.Tests/Pm4MasteringRoundTripTests.cs` (12 tests)
+- `wow-viewer/tests/WowViewer.Core.PM4.Tests/Pm4MprrDonorMatcherTests.cs` (23 tests)
+- `wow-viewer/tests/WowViewer.Core.PM4.Tests/Pm4ProvenanceObjectMatcherTests.cs` (12 tests)
+- `wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/Pm4MasteringAndMatchingCliTests.cs` (7 tests)
+
+### Spec Kit Docs
+- `wow-viewer/specs/329-pm4-mastering-and-mprr-donor-matching/{spec.md,plan.md,data-model.md,tasks.md,checklists/requirements.md}`
+- `wow-viewer/specs/329-pm4-mastering-and-mprr-donor-matching/evidence/implementation-receipt-2026-12-31.md` (this file)
+
+## Files Edited (Spec 329 Only)
+
+- `wow-viewer/src/core/WowViewer.Core.PM4/Services/Pm4BinaryWriter.cs` (legacy `Write` preserved unchanged; added `WriteMastered` and `WritePd4`)
+- `wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab/MapBuilderCommand.cs` (1,742 → 1,759 lines; added `MasterPm4`/`MasterPm4MprrOnly`/`MasterPm4GeneratePd4` + small post-`CopyGuideOverlayFiles` hook)
+- `wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab/Program.cs` (routed `master-pm4`, `match-mprr-donors`, `decode-pm4-objects`; wired `--master-pm4*` in `RunBuildMap`; updated usage)
+- `wow-viewer/tools/converter/WowViewer.Tool.Converter/Program.cs` (+4 lines: `master-pm4` route + usage)
+- `wow-viewer/tools/inspect/WowViewer.Tool.Inspect/Program.cs` (+4 lines: `pm4 master` route + usage)
+- `wow-viewer/src/viewer/WoWViewer/Workbench/Services/Pm4Workbench/Pm4WorkbenchService.Exports.cs` (added `ExportMasteredPm4Tiles()`)
+- `wow-viewer/src/viewer/WoWViewer/Workbench/Services/Export/ExportWorkbenchService.cs` (added `Master & Export PM4 Tile(s)...##Pm4MasterExport` button)
+- `wow-viewer/specs/STATUS.md` and `wow-viewer/memory-bank/activeContext.md`
+
+### Guardrails Verified
+- Zero edits to frozen MPQ/ADT/WMO/M2/MDX readers or `AlphaWdtWriter.cs`.
+- Zero new members in `WorldScene` or `ViewerApp`.
+- `MapBuilderCommand.cs` remains under 2,000 lines (1,759 lines).
+- Zero Python scripts created or modified.
+- `WowViewer.Core.PM4` has zero dependency on `WowViewer.Core.IO`.
+
+## Verification Commands & Output
+
+Ran unsandboxed (`BypassSandbox: true` required on Windows for .NET CLI telemetry registry access):
+
+```powershell
+dotnet build I:/parp/parp-tools/wow-viewer/WowViewer.slnx -c Debug --nologo --verbosity minimal
+dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.PM4.Tests/WowViewer.Core.PM4.Tests.csproj -c Debug --no-build --nologo --verbosity minimal --filter "FullyQualifiedName~Pm4MasteringRoundTripTests|FullyQualifiedName~Pm4MprrDonorMatcherTests|FullyQualifiedName~Pm4ProvenanceObjectMatcherTests|FullyQualifiedName~Pm4TitiPlacementMathTests|FullyQualifiedName~MprrTerrainGridTitiStructureTests"
+dotnet test I:/parp/parp-tools/wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/WowViewer.Tool.MinimapLab.Tests.csproj -c Debug --no-build --nologo --verbosity minimal
+dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug --no-build --nologo --verbosity minimal --filter "FullyQualifiedName~Pm4IdentityAndLeafTreeTests|FullyQualifiedName~Pm4AdtTerrainExportTests|FullyQualifiedName~Pm4TerrainWeakSignalAmplifierTests"
+```
+
+- **Exit code**: `0` (Duration: 47 s)
+- **`WowViewer.slnx` Debug build**: `0 Error(s)`, `402 Warning(s)` (all pre-existing; 0 warnings in new Spec 329 files; 12.72 s final stage)
+- **`WowViewer.Core.PM4.Tests` (filtered 5 classes)**: `Failed: 0, Passed: 82, Skipped: 0, Total: 82` (662 ms)
+- **`WowViewer.Tool.MinimapLab.Tests` (full)**: `Failed: 0, Passed: 223, Skipped: 0, Total: 223` (23 s)
+- **`WowViewer.Core.Tests` (filtered 3 PM4 classes)**: `Failed: 0, Passed: 15, Skipped: 0, Total: 15` (4 s)
+
+> [!NOTE]
+> `Pm4RegionObjectGrouperTests` was intentionally excluded from the filtered `WowViewer.Core.PM4.Tests` run because of a pre-existing >180 s hang on `AnalyzeDirectory_DevelopmentCorpus_NonEmptyRegionsHaveObjects` unrelated to Spec 329.
+
+## Criterion → Evidence Matrix
+
+| Criterion | Evidence | Real Output |
+|---|---|---|
+| **FR-001..005 / SC-001**: Exact Blizzard PM4 chunk order, 16-byte `MPRR`, legacy `Write` preserved | `Pm4MasteringRoundTripTests` (`WriteMastered_EmitsExactBlizzardChunkOrder_...`, `LegacyWrite_PreservesChunkSequenceAnd4ByteMprrEntries`) | 12/12 passed |
+| **FR-003 / SC-002**: PD4 `MVER = 0x30`, `MCRC`, 24-byte `MSLK`, swapped `(v.Y, v.X, v.Z)` `MSVT` round-trip | `Pm4MasteringRoundTripTests` (`BuildAndWritePd4_RoundTripsVersionMcrcMslk24AndSwappedMsvt`) | Passed (zero `Pd4ResearchReader` diagnostics) |
+| **FR-004 / SC-003**: MPRR leaf types (`0x03`/`0x05`/`0x09`/`0x11`/`0x19`/`0x29`), `-0.25 yd` truncation (`0xFFFF`), 256 `0x11` empty roots, minimal collapse, 1,000 yd `inside` ray | `Pm4MasteringRoundTripTests` + `Pm4MprrQuadtreeBuilder.ClassifySquare` fix | Passed |
+| **FR-006..008 / SC-006**: Read-only `MLIQ`/`MOGP`/`MOBN`/`MOBR`/`MCLQ`/`MDX` helpers, `Pm4MapMasteringService`, `MinimapLab`, `Converter`, `Inspect`, `WoWViewer` export wiring | `WowViewer.slnx` Debug build + `Pm4MasteringAndMatchingCliTests` (`Program_HelpAndMissingArgs_HandlesNewCommandsCleanly`) | Build 0 errors; CLI tests 7/7 passed |
+| **FR-009 / SC-004**: 4-channel D4 `MPRR` donor matching (macro + fine, JSON + PNG) | `Pm4MprrDonorMatcherTests` (23) + `Pm4MasteringAndMatchingCliTests` (`SyntheticTiles_WritesJsonAndPng_AndRecoversRank1Match`) | 23/23 + PNG/JSON rank-1 passed |
+| **FR-010**: Amendment A4 donor-era guard (reject `3.3.5` unless `--allow-any-era`) | `Pm4MasteringAndMatchingCliTests` (`MprrDonorMatchCommand_Rejects335DonorRoot_...`, `Pm4ProvenanceMatchCommand_Rejects335DonorRoot_ByDefault`) | Exit 2 + `"Amendment A4"` stderr verified |
+| **FR-011..012 / SC-005**: Provenance WMO + M2 templates, rigid D4 rebase, mirrored yaw sweep (`Scale > 0`), Chamfer + `MSUR+0x1C` + `MPRR` IoU, 4-yd dedup, `Pm4MatchedPlacementManifest`, Tier 1 skip guard | `Pm4ProvenanceObjectMatcherTests` (12) + `Pm4MasteringAndMatchingCliTests` (`EmitsValidPm4MatchedPlacementManifest_ForWmoAndM2`, `ApplyToMapDir_SkipsAuthenticTier1Tiles`) | 12/12 + manifest & Tier 1 skip passed |
+
+## Disclosed Simplifications
+
+- `Pm4NavmeshMasterBuilder.BuildAdjacencyAndPools`: `HasClearSight` is currently a lightweight non-blocking stub (no collision-ray occlusion during link generation).
+- `Pm4NavmeshMasterBuilder.BuildGroundContacts`: omits the 30-degree redundant-contact elimination pass.
+- `Pm4NavmeshMasterBuilder.BuildStage1WmoInternal`: retains lone unlinked polygons so single-room/minimal WMOs preserve their surfaces.
+
+## Operator-Owned Next Steps (PowerShell 7)
+
+Replace placeholder client/donor paths with your local approved roots (no machine-local paths are hardcoded in source or docs).
+
+```powershell
+# Variables (replace placeholders with approved 3.0.1 / 0.5.3 client & loose donor map paths)
+$Repo = "I:\parp\parp-tools\wow-viewer"
+$ClientRoot301 = "<path-to-3.0.1-client-root>"
+$DonorAdtDir = "<path-to-loose-donor-adt-dir>"
+$DonorMapName = "Northrend"
+$TargetPm4Dir = "$Repo\test_data\original_development\World\Maps\development"
+$OutRoot = "$Repo\output\spec329-run"
+
+# 1. Fast donor MPRR generation from donor ADTs + client MPQs
+dotnet run --project "$Repo\tools\minimap-lab\WowViewer.Tool.MinimapLab" -c Debug -- `
+  master-pm4 `
+  --map-dir "$DonorAdtDir" `
+  --map "$DonorMapName" `
+  --client-root "$ClientRoot301" `
+  --mprr-only `
+  --write-provenance `
+  --out "$OutRoot\donor-pm4\$DonorMapName"
+
+# 2. Match target development MPRR against donor MPRR (rejects 3.3.5 unless --allow-any-era)
+dotnet run --project "$Repo\tools\minimap-lab\WowViewer.Tool.MinimapLab" -c Debug -- `
+  match-mprr-donors `
+  --target-pm4-dir "$TargetPm4Dir" `
+  --donor-pm4-dir "$DonorMapName=$OutRoot\donor-pm4\$DonorMapName" `
+  --out "$OutRoot\mprr-matches"
+
+# 3. Decode provenance-tagged WMO + M2 placements onto target PM4 tiles (skips authentic Tier 1 tiles)
+dotnet run --project "$Repo\tools\minimap-lab\WowViewer.Tool.MinimapLab" -c Debug -- `
+  decode-pm4-objects `
+  --target-pm4-dir "$TargetPm4Dir" `
+  --donor-matches "$OutRoot\mprr-matches\mprr-donor-matches.json" `
+  --donor-map-dir "$DonorAdtDir" `
+  --client-root "$ClientRoot301" `
+  --target-map development `
+  --apply-to-map-dir "$OutRoot\applied-placements" `
+  --out "$OutRoot\pm4-placements.json"
+
+# 4. Rebuild map consuming PM4 placements and mastering PM4/PD4 output
+dotnet run --project "$Repo\tools\minimap-lab\WowViewer.Tool.MinimapLab" -c Debug -- `
+  build-map `
+  --pred-dir "<path-to-pred-dir>" `
+  --map development `
+  --guide-map-dir "$TargetPm4Dir" `
+  --pm4-placements "$OutRoot\pm4-placements.json" `
+  --master-pm4 `
+  --master-pm4-pd4 `
+  --out "$OutRoot\rebuilt-map"
+
+# 5. Standalone Converter / Inspect mastering wrappers
+dotnet run --project "$Repo\tools\converter\WowViewer.Tool.Converter" -c Debug -- `
+  master-pm4 --map-dir "$TargetPm4Dir" --map development --client-root "$ClientRoot301" --pd4 --write-provenance --out "$OutRoot\converter-pm4"
+
+dotnet run --project "$Repo\tools\inspect\WowViewer.Tool.Inspect" -c Debug -- `
+  pm4 master --map-dir "$TargetPm4Dir" --map development --client-root "$ClientRoot301" --mprr-only --out "$OutRoot\inspect-pm4"
+```
+
+**Live viewer proof (operator-owned):** Open `WoWViewer`, load a loose map directory, open the Export & Report Workbench, click **`Master & Export PM4 Tile(s)...`**, and confirm `.pm4` and `.provenance.json` outputs plus visual overlay parity.
+
+---
+
+## Amendment A1 — Exact 7-DOF Kabsch/Umeyama & `Pm4TitiPlacementMath` Inverse Placement Refinement (2026-12-31)
+
+**Amendment:** [AMENDMENT-2026-12-31-exact-7dof-placement-refinement.md](../AMENDMENT-2026-12-31-exact-7dof-placement-refinement.md)
+
+### Files Created / Edited (Amendment A1)
+- **CREATED** `wow-viewer/src/core/WowViewer.Core.PM4/Matching/Pm4ExactPlacementSolver.cs` (`WorldToStored`, `StoredToWorld`, `InvertPlacementToLocal`, `ExtractEulerDegrees`, double-precision Jacobi 7-DOF `Solve7DofUmeyama` with coplanar rank-2 `SO(3)` guarantee, trimmed ICP `RefineIcp`, WMO `MSUR+0x1C` Z lock, M2 integer `scale1024` snap with per-candidate rigid re-fit verified via `Pm4TitiPlacementMath`)
+- **CREATED** `wow-viewer/tests/WowViewer.Core.PM4.Tests/Pm4ExactPlacementSolverTests.cs` (7 tests)
+- **EDITED** `wow-viewer/src/core/WowViewer.Core.PM4/Matching/Pm4ProvenanceObjectMatcher.cs` (`EnableExact7DofRefinement = false` default, trailing defaulted fields on options/match records, `TryRefineMatch7Dof`, `ComputeConsensusWmoZ`)
+- **EDITED** `wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab/Pm4ProvenanceMatchCommand.cs` (7-DOF refinement ON by default; `--no-refine-7dof` and `--allow-wmo-scale` flags; refinement summary telemetry; `Pm4MatchedPlacementManifest` JSON schema unchanged)
+- **EDITED** `wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/Pm4MasteringAndMatchingCliTests.cs` (added `Pm4ProvenanceMatchCommand_Refine7Dof_EnabledByDefaultAndDisabledWithFlag` using a non-self-occluding 4-face walkable pyramid to avoid fixed 2.0 yd clearance cuts; synchronized `InvokeCapturingConsole` with non-disposed `StringWriter` to prevent concurrent `ObjectDisposedException` flakes)
+
+### Verification Receipt (Amendment A1, exit 0, `BypassSandbox: true`)
+```powershell
+dotnet build I:/parp/parp-tools/wow-viewer/WowViewer.slnx -c Debug --nologo --verbosity minimal
+dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.PM4.Tests/WowViewer.Core.PM4.Tests.csproj -c Debug --no-build --nologo --verbosity minimal --filter "FullyQualifiedName~Pm4ExactPlacementSolverTests|FullyQualifiedName~Pm4ProvenanceObjectMatcherTests|FullyQualifiedName~Pm4MasteringRoundTripTests|FullyQualifiedName~Pm4MprrDonorMatcherTests|FullyQualifiedName~Pm4TitiPlacementMathTests|FullyQualifiedName~MprrTerrainGridTitiStructureTests"
+dotnet test I:/parp/parp-tools/wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/WowViewer.Tool.MinimapLab.Tests.csproj -c Debug --no-build --nologo --verbosity minimal
+dotnet test I:/parp/parp-tools/wow-viewer/tests/WowViewer.Core.Tests/WowViewer.Core.Tests.csproj -c Debug --no-build --nologo --verbosity minimal --filter "FullyQualifiedName~Pm4IdentityAndLeafTreeTests|FullyQualifiedName~Pm4AdtTerrainExportTests|FullyQualifiedName~Pm4TerrainWeakSignalAmplifierTests"
+```
+- **Exit code:** `0` (Duration: 49 s)
+- **`WowViewer.slnx` Debug build:** `0 Error(s)`, `20 Warning(s)` (all pre-existing; 11.91 s)
+- **`WowViewer.Core.PM4.Tests` (filtered 6 classes):** `Failed: 0, Passed: 89, Skipped: 0, Total: 89` (693 ms)
+- **`WowViewer.Tool.MinimapLab.Tests` (full):** `Failed: 0, Passed: 224, Skipped: 0, Total: 224` (23 s)
+- **`WowViewer.Core.Tests` (filtered 3 PM4 classes):** `Failed: 0, Passed: 15, Skipped: 0, Total: 15` (5 s)
+
+> **Proof boundary (`AGENTS.md` §9.2):** Real-corpus `decode-pm4-objects` accuracy against `original_development` `.pm4` files and live `WoWViewer` visual inspection remain operator-owned. Pass `--no-refine-7dof` to disable refinement or `--allow-wmo-scale` to allow WMO scale fitting.
+
+---
+
+## Fix — Multi-Era `MD20`/`MD21` Collision & Bounds Reader for `3.0.1.8303` `v264` (`+0x0C` Header Shift, 2026-12-31)
+
+- **Root cause:** `3.0.1.8303` `MD20` v264 (`0x108`) models retain the pre-3.0.2 `+0x0C`-byte header layout (`vertices` at `0x44`/`0x48`, embedded `views` at `0x4C`/`0x50`, `colors` at `0x54`/`0x58`, `textures` at `0x5C`/`0x60`, `transparency` at `0x64`/`0x68`). Frozen `M2ModelReaderDispatcher` routed all `0x108` files to `M2ModelReader` (`Δ = 0x00`), causing `ofsVertices = 0x260` (608) to be read as `ColorCount` and `ofsTextures` (43008–50128) as `TextureTransformCount`.
+- **Files changed (zero edits to frozen M2 readers):**
+  - `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/Pm4AssetGeometryReaders.cs` — added `Pm4RawM2Collision` and `ReadM2Collision(ReadOnlySpan<byte>, string?)` auto-detecting `Δ ∈ {0x00, 0x0C, 0x14, 0x04}` and unwrapping `MD21` chunked headers without reading color/texture-transform animation tracks.
+  - `wow-viewer/src/core/WowViewer.Core.IO/PM4Terrain/Pm4MapMasteringService.cs` — routed `MD20`/`MD21` in `LoadOrGetM2` through `Pm4AssetGeometryReaders.ReadM2Collision` (retaining `BoundsMin`/`BoundsMax` even when collision arrays are empty for `MSHD` drawn-box fidelity).
+  - `wow-viewer/tools/minimap-lab/WowViewer.Tool.MinimapLab.Tests/Pm4M2CollisionReaderTests.cs` — 5 new tests covering `v264 Δ=0x00`, `v264 Δ=0x0C` (with realistic pre-3.0.2 traps), `v256 Δ=0x14`, zero-collision `Δ=0x0C`, and `MD21` unwrapping.
+- **Verification (exit 0, `BypassSandbox: true`, 47 s):**
+  - `WowViewer.slnx` Debug build: `0 Error(s)`, `602 Warning(s)` (pre-existing).
+  - `WowViewer.Tool.MinimapLab.Tests`: `Failed: 0, Passed: 229, Skipped: 0, Total: 229` (23 s).
+  - `WowViewer.Core.PM4.Tests` (`Pm4ExactPlacementSolverTests|Pm4ProvenanceObjectMatcherTests|Pm4MasteringRoundTripTests|Pm4MprrDonorMatcherTests`): `Failed: 0, Passed: 54, Skipped: 0, Total: 54` (372 ms).
+- **Follow-up fix (2026-12-31):** Expanded `ReadM2Collision` to `Δ ∈ {0x00, 0x0C, 0x14, 0x04, 0x08}`, recognized Blizzard's `(+FLT_MAX, -FLT_MAX)` empty `CAaBox` initializer (sanitizing to `Vector3.Zero`), scored radii softly, allowed degenerate `(0, 0, 0)` collision normals, and added `version=0x..., len=0x...` to any remaining parse warning. Added 3 tests in `Pm4M2CollisionReaderTests.cs` (`WowViewer.slnx` Debug: 0 errors / 602 pre-existing warnings; `WowViewer.Tool.MinimapLab.Tests`: **232/232 passed**, 22 s).

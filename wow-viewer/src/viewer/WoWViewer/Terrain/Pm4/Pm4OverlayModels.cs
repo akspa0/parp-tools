@@ -92,7 +92,7 @@ public enum Pm4OverlayColorMode
     /// <summary>Distinct hue per object/doodad instance based on spatial hash and part ID (Spec 288 default).</summary>
     InstanceCluster,
 
-    /// <summary>Semantic role: Doodad collision, WMO lowest floor, upper floor, angled roof, wall, connector.</summary>
+    /// <summary>Authoritative MSUR+0x00 surface class (0x03 M2, 0x10..0x13 WMO interior/exterior, 0x14/0x15 WMO under-liquid floor).</summary>
     SemanticCategory,
 
     /// <summary>Continuous perceptual gradient based on actual world elevation Z.</summary>

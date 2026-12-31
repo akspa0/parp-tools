@@ -115,7 +115,7 @@ public sealed class Pm4TerrainWeakSignalAmplifierTests
         };
         var blocks = new List<MprrBlock16>
         {
-            new(0, 0, (ushort)((0x09 << 8) | 1), 4, 0, 0, 0, 7, 7, MprrBlockKind.FlaggedVariant),     // 1.0 yd
+            new(0, 0, (ushort)((0x09 << 8) | 1), 0xFFFF, 0, 0, 0, 7, 7, MprrBlockKind.FlaggedVariant), // -0.25 yd (valid on bit 0x08)
             new(1, 1, (ushort)((0x19 << 8) | 1), 12, 0, 8, 0, 15, 7, MprrBlockKind.FlaggedVariant),   // 3.0 yd
             new(2, 2, (ushort)((0x03 << 8) | 1), 0xFFFF, 0, 16, 0, 23, 7, MprrBlockKind.Leaf),        // non-liquid
         };
@@ -125,7 +125,7 @@ public sealed class Pm4TerrainWeakSignalAmplifierTests
         Assert.Equal(-2.5f, stats.MinZ, 4);
         Assert.Equal(40.0f, stats.MaxZ, 4);
         Assert.Equal(2.5f, stats.MedianZ, 4);
-        Assert.Equal(1.0f, stats.LiquidMinZ!.Value, 4);
+        Assert.Equal(-0.25f, stats.LiquidMinZ!.Value, 4);
         Assert.Equal(3.0f, stats.LiquidMaxZ!.Value, 4);
         Assert.Equal(3, stats.MprlCount);
         Assert.Equal(-1.0f, stats.MprlMinZ!.Value, 4);
