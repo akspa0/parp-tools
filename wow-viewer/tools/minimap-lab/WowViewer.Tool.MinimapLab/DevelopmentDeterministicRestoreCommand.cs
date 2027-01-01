@@ -428,6 +428,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
                         bool albedoPass = !mmCorr.HasValue || mmCorr.Value >= minMinimapCorr;
                         bool geometryImagePass = geometrySim is not null && geometrySim.Score >= minGeometryScore;
                         bool coverOk = targetCoverFrac <= 0.01f || coverIoU >= 0.08f;
+                        bool steepOk = targetSteepFrac <= 0.01f || steepIoU >= 0.08f;
                         bool mprrStructuralOk = hasMprrScore && mprrScore >= minMprrScore;
                         bool macroStructuralOk = cand.FromMacro && cand.MacroR >= minMacroR;
 
@@ -435,8 +436,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
                         float jointScore;
                         if (hasNonTrivialPm4 && mmCorr.HasValue)
                         {
-                            // Geometry Gate: albedo-invariant Sobel/high-pass structure + MPRR or macro consensus + cover.
-                            pass = coverOk && geometryImagePass && (mprrStructuralOk || macroStructuralOk);
+                            // Geometry Gate: albedo-invariant Sobel/high-pass structure + MPRR or macro consensus + steep/cover.
+                            pass = steepOk && coverOk && geometryImagePass && (mprrStructuralOk || macroStructuralOk);
                             jointScore = (0.5f * mprrScore) + (0.5f * mmCorr.Value);
                         }
                         else if (mmCorr.HasValue)
@@ -462,12 +463,14 @@ public static partial class DevelopmentDeterministicRestoreCommand
                             continue;
                         }
 
-                        // Rank 3.0.1 and 4.0.x donors above 0.5.3 when scores are close:
-                        // 0.5.3 candidates need ~18% higher raw score to win a tie.
+                        // Rank whole donor tiles by era (3.0.1/4.0.x above 0.5.3) and MPRR steepness
+                        // agreement. Never mix chunks from different donors: that creates vertical
+                        // seams at chunk borders. Steepness selects the whole donor tile instead.
                         float eraWeight = eraRankWeightByMap.TryGetValue(cand.DonorMap, out float weight)
                             ? weight
                             : 1f;
-                        float rankedScore = jointScore * eraWeight;
+                        float steepWeight = 0.5f + (0.5f * steepIoU);
+                        float rankedScore = jointScore * eraWeight * steepWeight;
                         if (rankedScore > bestJoint)
                         {
                             bestJoint = rankedScore;
