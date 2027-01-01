@@ -125,7 +125,32 @@ public static partial class MprrDonorMatchCommand
                 return 2;
             }
 
-            donors.Add((mapName, fullDir, donorRequireAdt));
+            if (Directory.EnumerateFiles(fullDir, "*.pm4", SearchOption.TopDirectoryOnly).Any())
+            {
+                donors.Add((mapName, fullDir, donorRequireAdt));
+                continue;
+            }
+
+            // `master-pm4 --all-maps` writes `<out>/<map>/<map>_xx_yy.pm4`. Accept that layout
+            // here too, instead of silently matching against zero donor tiles.
+            string[] subDirs = Directory.GetDirectories(fullDir);
+            Array.Sort(subDirs, StringComparer.OrdinalIgnoreCase);
+            int expanded = 0;
+            foreach (string subDir in subDirs)
+            {
+                if (Directory.EnumerateFiles(subDir, "*.pm4", SearchOption.TopDirectoryOnly).Any())
+                {
+                    donors.Add((GetDirectoryLeafName(subDir), subDir, donorRequireAdt));
+                    expanded++;
+                }
+            }
+
+            if (expanded == 0)
+            {
+                Console.Error.WriteLine(
+                    $"Error: donor PM4 directory '{fullDir}' contains no .pm4 files (top level or one subdirectory down).");
+                return 2;
+            }
         }
 
         string fullTargetDir = Path.GetFullPath(targetPm4Dir);
@@ -164,6 +189,13 @@ public static partial class MprrDonorMatchCommand
                 fineRes,
                 requireCompanionAdt: requireAdt || isSelfDir);
             donorTiles.AddRange(loaded);
+        }
+
+        if (donorTiles.Count == 0)
+        {
+            Console.Error.WriteLine(
+                "Error: no donor MPRR tiles were loaded. Check that the donor directories contain mastered .pm4 files (and that the target/donor layout is flat or one map-directory deep).");
+            return 2;
         }
 
         Pm4MprrMatchOptions options = new(
