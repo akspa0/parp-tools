@@ -23,7 +23,7 @@ namespace WowViewer.Tool.MinimapLab;
 /// precedence order:
 /// <list type="number">
 ///   <item>Tier 1 â€” Authentic <c>original_development</c> split ADTs via <see cref="CataclysmSplitToLkConverter"/> (never overwritten).</item>
-///   <item>Tier 2 â€” Real 3.0.1 / 0.5.3 whole-tile donors (<c>Rot0</c> only, never 3.3.5) gated jointly by real minimap RGB correlation AND MPRR structural agreement.</item>
+///   <item>Tier 2 â€” Real 3.0.1 / 0.5.3 whole-tile donors (<c>Rot0</c> only, never 3.3.5) gated by an albedo-invariant Geometry Gate (Sobel + high-pass luminance NCC + MPRR/macro consensus); a separate RGB Albedo Gate governs donor MCLY/MCAL/MTEX transfer.</item>
 ///   <item>Tier 3 â€” PM4-only missing tiles: deterministic WDL + MPRL heights, MPRR liquid flag, minimap MCCV, and optional decoded PM4 WMO/M2 placements.</item>
 ///   <item>Tier 4 â€” Ghost tiles referenced by neighboring PM4 <c>MSLK -&gt; MSPI -&gt; MSPV</c> portals via <see cref="MuseumPm4MapMerger"/> helpers + WDL + minimap MCCV.</item>
 ///   <item>Tier 5 â€” Remaining WDL-only missing tiles: pure WDL heights + minimap MCCV (unless <c>--skip-wdl-only</c>).</item>
@@ -87,7 +87,9 @@ public static partial class DevelopmentDeterministicRestoreCommand
         int ModfCount = 0,
         float? ZScale = null,
         float? DeltaZ = null,
-        string? ZAnchorSource = null);
+        string? ZAnchorSource = null,
+        bool AlbedoAccepted = false,
+        float? GeometryScore = null);
 
     private sealed record PendingTier2Donor(
         int TileX,
@@ -101,7 +103,9 @@ public static partial class DevelopmentDeterministicRestoreCommand
         WdlTileSummary? WdlTile,
         GuidedTerrainFusionService.WlGuideData? WlGuide,
         IReadOnlyList<Vector3>? MprlWorld,
-        MprrTerrainGrid? MprrGrid);
+        MprrTerrainGrid? MprrGrid,
+        bool AlbedoAccepted,
+        float GeometryScore);
 
     public static int Run(string[] args)
     {
@@ -118,6 +122,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
         string? tilesSpec = GetOption(args, "--tiles");
         float minMprrScore = ParseFloat(args, "--min-mprr-score", 0.45f);
         float minMinimapCorr = ParseFloat(args, "--min-minimap-corr", 0.55f);
+        float minGeometryScore = ParseFloat(args, "--min-geometry-score", 0.55f);
         float minMacroR = ParseFloat(args, "--min-macro-r", 0.60f);
         float maxReliefNoWdl = ParseFloat(args, "--donor-max-relief-no-wdl", DevelopmentDonorZAligner.DefaultMaxReliefNoWdlYards);
         bool skipWdlOnly = HasFlag(args, "--skip-wdl-only");
@@ -310,6 +315,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
 
         // â”€â”€ Tier 2: Joint Minimap + MPRR Verified Whole-Tile Real Donors (Rot0 ONLY) â”€â”€
         int tier2Count = 0;
+        int tier2GeometryAccepted = 0;
+        int tier2AlbedoRejected = 0;
         int tier2Rejected = 0;
         int suppressedTier2Wmos = 0;
         int tier2WlAnchored = 0;
@@ -355,7 +362,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
                     return loaded;
                 }
 
-                Console.WriteLine($"  [Tier 2] Evaluating joint minimap+MPRR gates on {candidatesByTarget.Count} target tile(s)...");
+                Console.WriteLine($"  [Tier 2] Evaluating decoupled geometry/albedo gates on {candidatesByTarget.Count} target tile(s)...");
                 Console.Out.Flush();
 
                 foreach (((int tx, int ty), List<DonorCandidate> candidates) in candidatesByTarget
@@ -375,6 +382,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
                     float bestJoint = float.NegativeInfinity;
                     float bestMmCorr = 0f;
                     float bestMprrScore = 0f;
+                    bool bestAlbedoAccepted = false;
+                    float bestGeometryScore = 0f;
 
                     foreach (DonorCandidate cand in candidates)
                     {
@@ -389,6 +398,9 @@ public static partial class DevelopmentDeterministicRestoreCommand
                         float? mmCorr = (targetRgb is not null && donorRgb is not null)
                             ? ComputeRgbPearson(targetRgb, donorRgb)
                             : null;
+                        Pm4GeometrySimilarity? geometrySim = (targetRgb is not null && donorRgb is not null)
+                            ? Pm4GeometryDescriptor.ComputeGeometrySimilarity(targetRgb, donorRgb)
+                            : null;
 
                         float mprrScore = cand.MprrScore;
                         float steepIoU = cand.SteepIoU;
@@ -400,7 +412,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
                             Pm4MprrTileFeatures? donorMprr = GetDonorMprr(cand.DonorMap, cand.DonorTileX, cand.DonorTileY);
                             if (donorMprr is not null)
                             {
-                                var scored = Pm4MprrDonorMatcher.ComputeWeightedScore(
+                                var scored = Pm4MprrDonorMatcher.ComputeStructuralSimilarity(
                                     targetMprr, donorMprr, Pm4D4Transform.Rot0, DefaultMprrMatchOptions);
                                 mprrScore = scored.Score;
                                 steepIoU = scored.SteepIoU;
@@ -409,17 +421,25 @@ public static partial class DevelopmentDeterministicRestoreCommand
                             }
                         }
 
+                        // RGB Albedo Gate governs ONLY donor MCLY/MCAL/MTEX transfer; absence of RGB
+                        // evidence preserves the legacy MPRR-only donor texture behaviour.
+                        bool albedoPass = !mmCorr.HasValue || mmCorr.Value >= minMinimapCorr;
+                        bool geometryImagePass = geometrySim is not null && geometrySim.Score >= minGeometryScore;
+                        bool coverOk = targetCoverFrac <= 0.01f || coverIoU >= 0.08f;
+                        bool mprrStructuralOk = hasMprrScore && mprrScore >= minMprrScore;
+                        bool macroStructuralOk = cand.FromMacro && cand.MacroR >= minMacroR;
+
                         bool pass;
                         float jointScore;
                         if (hasNonTrivialPm4 && mmCorr.HasValue)
                         {
-                            bool coverOk = targetCoverFrac <= 0.01f || coverIoU >= 0.08f;
-                            pass = hasMprrScore && mprrScore >= minMprrScore && coverOk && mmCorr.Value >= minMinimapCorr;
+                            // Geometry Gate: albedo-invariant Sobel/high-pass structure + MPRR or macro consensus + cover.
+                            pass = coverOk && geometryImagePass && (mprrStructuralOk || macroStructuralOk);
                             jointScore = (0.5f * mprrScore) + (0.5f * mmCorr.Value);
                         }
                         else if (mmCorr.HasValue)
                         {
-                            pass = cand.FromMacro && cand.MacroR >= minMacroR && mmCorr.Value >= minMinimapCorr;
+                            pass = geometryImagePass && macroStructuralOk;
                             jointScore = mmCorr.Value;
                         }
                         else if (hasNonTrivialPm4 && hasMprrScore)
@@ -446,6 +466,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
                             bestCand = cand;
                             bestMmCorr = mmCorr ?? 0f;
                             bestMprrScore = mprrScore;
+                            bestAlbedoAccepted = albedoPass;
+                            bestGeometryScore = geometrySim?.Score ?? 0f;
                         }
                     }
 
@@ -523,12 +545,31 @@ public static partial class DevelopmentDeterministicRestoreCommand
                     }
 
                     bool painted = false;
+                    bool copyAlbedo = bestAlbedoAccepted;
                     List<LkMcnkData> relocatedChunks = new(donorAdt.Chunks.Count);
                     foreach (LkMcnkData chunk in donorAdt.Chunks)
                     {
                         (float cpx, float cpy) = ChunkPosition(chunk.IndexX, chunk.IndexY, tx, ty);
                         byte[]? mccv = chunk.MccvColors;
-                        if ((chunk.Layers.Count == 0 || chunk.NLayers == 0)
+                        int nLayers = chunk.NLayers;
+                        IReadOnlyList<LkMclyEntry> layers = chunk.Layers;
+                        byte[]? alphaMapData = chunk.AlphaMapData;
+                        int alphaMapSize = chunk.AlphaMapSize;
+
+                        if (!copyAlbedo)
+                        {
+                            // Geometry-only donor: withhold donor MCLY/MCAL/MTEX and bake target minimap into MCCV.
+                            nLayers = 0;
+                            layers = [];
+                            alphaMapData = null;
+                            alphaMapSize = 0;
+                            mccv = targetRgb is not null
+                                ? MacroRestoreCommand.PaintMccvFromMinimap(targetRgb, chunk.IndexX, chunk.IndexY)
+                                : null;
+                            if (mccv is not null)
+                                painted = true;
+                        }
+                        else if ((layers.Count == 0 || nLayers == 0)
                             && (mccv is null || mccv.Length < MccvByteCount)
                             && targetRgb is not null)
                         {
@@ -542,15 +583,15 @@ public static partial class DevelopmentDeterministicRestoreCommand
                             IndexY = chunk.IndexY,
                             Flags = mccv is { Length: >= MccvByteCount } ? chunk.Flags | MccvFlag : chunk.Flags,
                             AreaId = chunk.AreaId,
-                            NLayers = chunk.NLayers,
+                            NLayers = nLayers,
                             HoleMask = chunk.HoleMask,
                             BaseHeight = chunk.BaseHeight,
                             Heights = chunk.Heights,
                             Normals = chunk.Normals,
                             ShadowMap = chunk.ShadowMap,
-                            AlphaMapData = chunk.AlphaMapData,
-                            AlphaMapSize = chunk.AlphaMapSize,
-                            Layers = chunk.Layers,
+                            AlphaMapData = alphaMapData,
+                            AlphaMapSize = alphaMapSize,
+                            Layers = layers,
                             DoodadRefs = chunk.DoodadRefs,
                             WorldModelRefs = chunk.WorldModelRefs,
                             LiquidData = chunk.LiquidData,
@@ -568,7 +609,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
                         MapName = MapName,
                         TileX = tx,
                         TileY = ty,
-                        TextureNames = donorAdt.TextureNames,
+                        TextureNames = copyAlbedo ? donorAdt.TextureNames : [],
                         ModelNames = donorAdt.ModelNames,
                         WorldModelNames = donorAdt.WorldModelNames,
                         ModelPlacements = translatedMddf,
@@ -601,7 +642,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
                     pendingTier2.Add(new PendingTier2Donor(
                         tx, ty, bestCand, bestMprrScore, bestMmCorr, painted, relocated,
                         GuidedTerrainFusionService.AssembleDenseAdtHeight257(relocated),
-                        tileWdl, tileWl, tileMprl, tileMprrGrid));
+                        tileWdl, tileWl, tileMprl, tileMprrGrid,
+                        bestAlbedoAccepted, bestGeometryScore));
                 }
             }
             finally
@@ -654,6 +696,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
             if (item.Painted) totalMccvPainted++;
             if (finalSource.Contains("WL", StringComparison.Ordinal)) tier2WlAnchored++;
             tier2Count++;
+            tier2GeometryAccepted++;
+            if (!item.AlbedoAccepted) tier2AlbedoRejected++;
             records[(item.TileX, item.TileY)] = new TileRestoreRecord(
                 item.TileX, item.TileY, "Tier2_VerifiedDonor",
                 DonorMap: item.BestCand.DonorMap,
@@ -666,7 +710,9 @@ public static partial class DevelopmentDeterministicRestoreCommand
                 ModfCount: aligned.AlignedAdt.WorldModelPlacements.Count,
                 ZScale: MathF.Round(aligned.ZScale, 4),
                 DeltaZ: MathF.Round(aligned.DeltaZ, 3),
-                ZAnchorSource: aligned.AnchorSource);
+                ZAnchorSource: aligned.AnchorSource,
+                AlbedoAccepted: item.AlbedoAccepted,
+                GeometryScore: MathF.Round(item.GeometryScore, 4));
         }
 
         // Pass 1: align all Tier 2 donors with a direct anchor (WDL, WL*, MPRL, MPRR liquid, or Tier 1/WDL neighbor).
@@ -717,7 +763,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
         }
 
         Console.WriteLine(
-            $"  [Tier 2] accepted={tier2Count}, rejected={tier2Rejected}, suppressedWmos={suppressedTier2Wmos}, " +
+            $"  [Tier 2] accepted={tier2Count}, geometryAccepted={tier2GeometryAccepted}, albedoRejected={tier2AlbedoRejected}, " +
+            $"rejected={tier2Rejected}, suppressedWmos={suppressedTier2Wmos}, " +
             $"wlAnchored={tier2WlAnchored}, propagated={tier2Propagated}, isolated={tier2Isolated}");
         Console.Out.Flush();
 
@@ -955,6 +1002,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
             ["total_tiles_written"] = writtenAdtsByCoord.Count,
             ["tier1_authentic"] = tier1Families.Count,
             ["tier2_verified_donors"] = tier2Count,
+            ["tier2_geometry_accepted"] = tier2GeometryAccepted,
+            ["tier2_albedo_rejected"] = tier2AlbedoRejected,
             ["tier2_rejected_candidates"] = tier2Rejected,
             ["tier2_wl_anchored"] = tier2WlAnchored,
             ["tier2_propagated"] = tier2Propagated,
@@ -975,6 +1024,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
             {
                 min_mprr_score = minMprrScore,
                 min_minimap_corr = minMinimapCorr,
+                min_geometry_score = minGeometryScore,
                 min_macro_r = minMacroR,
                 donor_max_relief_no_wdl = maxReliefNoWdl,
                 skip_wdl_only = skipWdlOnly,
@@ -1007,6 +1057,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
                     ["ZScale"] = r.ZScale,
                     ["DeltaZ"] = r.DeltaZ,
                     ["ZAnchorSource"] = r.ZAnchorSource,
+                    ["AlbedoAccepted"] = r.AlbedoAccepted,
+                    ["GeometryScore"] = r.GeometryScore,
                 };
                 if (ghostAppliedByTile.TryGetValue((r.TileX, r.TileY), out GhostTileAppliedCounts? gc))
                     row["ghost_constraints"] = gc.ToReport();

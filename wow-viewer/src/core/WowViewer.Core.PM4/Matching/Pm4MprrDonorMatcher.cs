@@ -172,6 +172,25 @@ public sealed record Pm4MprrMacroRegionMatch(
     bool IsReflection, int Rank);
 
 /// <summary>
+/// Albedo-invariant MPRR structural similarity: weighted IoU plus a geometry-only score
+/// over the active steep, object-cover, and liquid channels (walkable excluded).
+/// </summary>
+public sealed record Pm4MprrStructuralSimilarity(
+    float Score,
+    float SteepIoU,
+    float LiquidIoU,
+    float CoverIoU,
+    float WalkableIoU,
+    float GeometryScore);
+
+/// <summary>
+/// Consensus across macro-region matches sharing the same donor map, tile offset, and D4 transform.
+/// </summary>
+public sealed record Pm4MprrMacroOffsetConsensus(
+    string DonorMap, int OffsetX, int OffsetY, Pm4D4Transform Transform,
+    int RegionCount, float MeanScore, float ConsensusScore);
+
+/// <summary>
 /// Multi-channel structural D4 matcher comparing target and donor MPRR footprints
 /// using soft weighted IoU across steep, liquid, object-cover, and walkable channels.
 /// </summary>
@@ -251,6 +270,97 @@ public static class Pm4MprrDonorMatcher
         float walkableIoU = AccumulateChannel(wMin, wMax, options.WalkableWeight, ref weightSum, ref weightedSum);
         float score = weightSum > 1e-6f ? weightedSum / weightSum : 0f;
         return (score, steepIoU, liquidIoU, coverIoU, walkableIoU);
+    }
+
+    /// <summary>
+    /// Exposes clean steep/cover/liquid structural similarity scores alongside the weighted score.
+    /// <see cref="Pm4MprrStructuralSimilarity.GeometryScore"/> is the weighted mean IoU over the
+    /// active steep (0.45), object-cover (0.35), and liquid (0.20) channels; walkable is excluded
+    /// because it is albedo- and object-independent ground classification.
+    /// </summary>
+    public static Pm4MprrStructuralSimilarity ComputeStructuralSimilarity(
+        Pm4MprrTileFeatures target,
+        Pm4MprrTileFeatures donor,
+        Pm4D4Transform transform,
+        Pm4MprrMatchOptions? options = null)
+    {
+        options ??= new Pm4MprrMatchOptions();
+        var (score, steepIoU, liquidIoU, coverIoU, walkableIoU) =
+            ComputeWeightedScore(target, donor, transform, options);
+
+        int size = target.Size;
+        Pm4D4Transform inv = transform.Inverse();
+        double sMax = 0, lMax = 0, cMax = 0;
+        for (int ty = 0; ty < size; ty++)
+        {
+            int tRow = ty * size;
+            for (int tx = 0; tx < size; tx++)
+            {
+                (int dx, int dy) = inv.TransformCoords(tx, ty, size);
+                int ti = tRow + tx;
+                int di = (dy * size) + dx;
+                sMax += MathF.Max(target.Steep[ti], donor.Steep[di]);
+                lMax += MathF.Max(target.Liquid[ti], donor.Liquid[di]);
+                cMax += MathF.Max(target.ObjectCover[ti], donor.ObjectCover[di]);
+            }
+        }
+
+        float weightSum = 0f, weightedSum = 0f;
+        AccumulateActive(sMax, steepIoU, 0.45f, ref weightSum, ref weightedSum);
+        AccumulateActive(cMax, coverIoU, 0.35f, ref weightSum, ref weightedSum);
+        AccumulateActive(lMax, liquidIoU, 0.20f, ref weightSum, ref weightedSum);
+        float geometryScore = weightSum > 1e-6f ? weightedSum / weightSum : 0f;
+        return new Pm4MprrStructuralSimilarity(score, steepIoU, liquidIoU, coverIoU, walkableIoU, geometryScore);
+    }
+
+    /// <summary>
+    /// Groups macro-region matches by (donor map, tile offset, D4 transform) and reports
+    /// offset consensus. Consensus reaches the mean score once at least <paramref name="minRegions"/>
+    /// independent regions agree on the same offset.
+    /// </summary>
+    public static IReadOnlyList<Pm4MprrMacroOffsetConsensus> ComputeMacroOffsetConsensus(
+        IReadOnlyList<Pm4MprrMacroRegionMatch> matches,
+        int minRegions = 2)
+    {
+        ArgumentNullException.ThrowIfNull(matches);
+        if (matches.Count == 0)
+            return [];
+
+        minRegions = Math.Max(1, minRegions);
+        Dictionary<(string Map, int OffsetX, int OffsetY, Pm4D4Transform Transform), (int Count, double ScoreSum)> groups = [];
+        foreach (Pm4MprrMacroRegionMatch m in matches)
+        {
+            var key = (m.DonorMap, m.DonorOriginX - m.TargetOriginX, m.DonorOriginY - m.TargetOriginY, m.Transform);
+            if (groups.TryGetValue(key, out var agg))
+                groups[key] = (agg.Count + 1, agg.ScoreSum + m.Score);
+            else
+                groups[key] = (1, m.Score);
+        }
+
+        return groups
+            .Select(kv =>
+            {
+                double mean = kv.Value.ScoreSum / kv.Value.Count;
+                double confidence = Math.Min(1.0, kv.Value.Count / (double)minRegions);
+                return new Pm4MprrMacroOffsetConsensus(
+                    kv.Key.Map, kv.Key.OffsetX, kv.Key.OffsetY, kv.Key.Transform,
+                    kv.Value.Count, (float)mean, (float)(mean * confidence));
+            })
+            .OrderByDescending(static c => c.ConsensusScore)
+            .ThenBy(static c => c.DonorMap, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static c => c.OffsetX)
+            .ThenBy(static c => c.OffsetY)
+            .ThenBy(static c => c.Transform)
+            .ToArray();
+    }
+
+    private static void AccumulateActive(double maxSum, float iou, float weight, ref float weightSum, ref float weightedSum)
+    {
+        if (maxSum >= EmptyChannelEpsilon && weight > 0f)
+        {
+            weightedSum += iou * weight;
+            weightSum += weight;
+        }
     }
 
     public static IReadOnlyList<Pm4MprrDonorMatch> MatchTilesFine(
