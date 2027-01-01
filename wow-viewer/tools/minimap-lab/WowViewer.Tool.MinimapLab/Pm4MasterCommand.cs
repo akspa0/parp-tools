@@ -211,16 +211,46 @@ public static partial class Pm4MasterCommand
                 Console.WriteLine($"[{map.Directory}] starting {effectiveFilter?.Count ?? 0} tile(s)...");
                 Console.Out.Flush();
 
-                Pm4MapMasteringReport mapReport = Pm4MapMasteringService.MasterMapFromArchive(
-                    catalog!,
-                    map.Directory,
-                    mapOutDir,
-                    options,
-                    effectiveFilter,
-                    writeProvenance,
-                    skipExisting: resume,
-                    maxDegreeOfParallelism: jobs,
-                    onTileProgress: progressHandler);
+                Pm4MapMasteringReport mapReport;
+                if (map.Format == ClientMapFormat.Alpha053)
+                {
+                    string wdtVirtual = $"World\\Maps\\{map.Directory}\\{map.Directory}.wdt";
+                    byte[]? wdtBytes = session!.ReadFile(wdtVirtual);
+                    mapReport = wdtBytes is { Length: > 0 }
+                        ? Pm4MapMasteringService.MasterMapFromAlphaWdt(
+                            wdtBytes,
+                            map.Directory,
+                            mapOutDir,
+                            options,
+                            effectiveFilter,
+                            writeProvenance,
+                            skipExisting: resume,
+                            maxDegreeOfParallelism: jobs,
+                            onTileProgress: progressHandler,
+                            archiveCatalog: catalog)
+                        : new Pm4MapMasteringReport(
+                            MapName: map.Directory,
+                            OutputDirectory: mapOutDir,
+                            MprrOnly: options.MprrOnly,
+                            TilesMastered: 0,
+                            TilesSkipped: 0,
+                            Pd4Written: 0,
+                            Tiles: [],
+                            Warnings: [$"Alpha WDT not found in archive: '{wdtVirtual}'."]);
+                }
+                else
+                {
+                    mapReport = Pm4MapMasteringService.MasterMapFromArchive(
+                        catalog!,
+                        map.Directory,
+                        mapOutDir,
+                        options,
+                        effectiveFilter,
+                        writeProvenance,
+                        skipExisting: resume,
+                        maxDegreeOfParallelism: jobs,
+                        onTileProgress: progressHandler);
+                }
 
                 string mapReportPath = WriteReport(mapOutDir, mapReport, options, clientRoot, writeProvenance, release1x, version);
                 Console.WriteLine(
@@ -271,27 +301,52 @@ public static partial class Pm4MasterCommand
         else
         {
             string resolvedMap = mapName!.Trim();
-            IReadOnlyCollection<(int X, int Y)>? effectiveFilter = tileFilter;
-            if (effectiveFilter is null)
-            {
-                DiscoveredMapInfo? info = session!.TryInspectMap(resolvedMap);
-                if (info?.OccupiedTiles is { Count: > 0 } occupied)
-                    effectiveFilter = occupied;
-            }
+            DiscoveredMapInfo? info = session!.TryInspectMap(resolvedMap);
+            IReadOnlyCollection<(int X, int Y)>? effectiveFilter = tileFilter
+                ?? (info?.OccupiedTiles is { Count: > 0 } occupied ? occupied : null);
 
             Console.WriteLine($"[{resolvedMap}] starting {effectiveFilter?.Count ?? 0} tile(s) (mprrOnly={options.MprrOnly}, jobs={jobs}, resume={resume})...");
             Console.Out.Flush();
 
-            report = Pm4MapMasteringService.MasterMapFromArchive(
-                catalog!,
-                resolvedMap,
-                fullOutDir,
-                options,
-                effectiveFilter,
-                writeProvenance,
-                skipExisting: resume,
-                maxDegreeOfParallelism: jobs,
-                onTileProgress: progressHandler);
+            if (info?.Format == ClientMapFormat.Alpha053)
+            {
+                string wdtVirtual = $"World\\Maps\\{resolvedMap}\\{resolvedMap}.wdt";
+                byte[]? wdtBytes = session!.ReadFile(wdtVirtual);
+                report = wdtBytes is { Length: > 0 }
+                    ? Pm4MapMasteringService.MasterMapFromAlphaWdt(
+                        wdtBytes,
+                        resolvedMap,
+                        fullOutDir,
+                        options,
+                        effectiveFilter,
+                        writeProvenance,
+                        skipExisting: resume,
+                        maxDegreeOfParallelism: jobs,
+                        onTileProgress: progressHandler,
+                        archiveCatalog: catalog)
+                    : new Pm4MapMasteringReport(
+                        MapName: resolvedMap,
+                        OutputDirectory: fullOutDir,
+                        MprrOnly: options.MprrOnly,
+                        TilesMastered: 0,
+                        TilesSkipped: 0,
+                        Pd4Written: 0,
+                        Tiles: [],
+                        Warnings: [$"Alpha WDT not found in archive: '{wdtVirtual}'."]);
+            }
+            else
+            {
+                report = Pm4MapMasteringService.MasterMapFromArchive(
+                    catalog!,
+                    resolvedMap,
+                    fullOutDir,
+                    options,
+                    effectiveFilter,
+                    writeProvenance,
+                    skipExisting: resume,
+                    maxDegreeOfParallelism: jobs,
+                    onTileProgress: progressHandler);
+            }
         }
 
         string reportPath = WriteReport(fullOutDir, report, options, clientRoot, writeProvenance, release1x, version);

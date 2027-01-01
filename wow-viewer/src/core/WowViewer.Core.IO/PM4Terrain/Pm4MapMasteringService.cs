@@ -1045,11 +1045,24 @@ public static partial class Pm4MapMasteringService
                 warnings.AddRange(localWarnings);
         }
 
+        (List<Pm4WmoPlacementInput> wmos, List<Pm4M2PlacementInput> m2s) = BuildPlacementsFromLkAdt(
+            adt, archiveCatalog, includeM2Hulls, cache, warnings, syncLock);
+        return (terrain, wmos, m2s);
+    }
+
+    private static (List<Pm4WmoPlacementInput> Wmos, List<Pm4M2PlacementInput> M2s) BuildPlacementsFromLkAdt(
+        LkAdtData adt,
+        IArchiveCatalog? archiveCatalog,
+        bool includeM2Hulls,
+        AssetCache cache,
+        List<string> warnings,
+        object? syncLock)
+    {
         List<Pm4WmoPlacementInput> wmos = [];
         List<Pm4M2PlacementInput> m2s = [];
 
         if (archiveCatalog is null)
-            return (terrain, wmos, m2s);
+            return (wmos, m2s);
 
         void PopulateAssets()
         {
@@ -1125,7 +1138,7 @@ public static partial class Pm4MapMasteringService
             PopulateAssets();
         }
 
-        return (terrain, wmos, m2s);
+        return (wmos, m2s);
     }
 
     private static Pm4TerrainTileInput BuildTerrainTileInput(
