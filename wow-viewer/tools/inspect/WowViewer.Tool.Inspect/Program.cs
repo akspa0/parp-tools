@@ -2437,6 +2437,9 @@ case "export-adt-terrain":
 	case "z-anchors":
 		Pm4ZAnchorCommand.Run(tail);
 		break;
+	case "ghost-inference":
+		Pm4GhostInferenceCommand.Run(tail);
+		break;
 	case "match-report":
 		RunPm4MatchReport(tail);
 		break;
@@ -11331,6 +11334,7 @@ static void ShowPm4Usage()
 	Console.WriteLine("  pm4 extract-pm4-surfaces --input <directory> [--bin-size <1.0>] [--area-bin-size <1.0>] [--normal-alignment-bin-size <0.1>] [--planar-offset-bin-size <1.0>] [--output <fp.json>]");
 	Console.WriteLine("  pm4 match-surfaces --pm4-surfaces <fp.json> --wmo-surface-db <db.json> [--min-score <0.0-1.0>] [--output <matches.json>]");
 	Console.WriteLine("  pm4 master (--map-dir <dir> | --root-adt <file>) --out <dir> [--map <name>] [--client-root <dir>] [--tiles <x_y,...>] [--mprr-only] [--pd4] [--no-m2] [--write-provenance] [--release-1x]");
+	Console.WriteLine("  pm4 ghost-inference --pm4-dir <dir> [--provenance-dir <dir>] --out <manifest.json>");
 }
 
 static void RunPm4CrossTile(string[] args)
