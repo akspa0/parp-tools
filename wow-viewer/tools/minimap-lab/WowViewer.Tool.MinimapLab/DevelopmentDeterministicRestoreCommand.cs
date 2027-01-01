@@ -126,6 +126,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
         float minMacroR = ParseFloat(args, "--min-macro-r", 0.60f);
         float maxReliefNoWdl = ParseFloat(args, "--donor-max-relief-no-wdl", DevelopmentDonorZAligner.DefaultMaxReliefNoWdlYards);
         bool skipWdlOnly = HasFlag(args, "--skip-wdl-only");
+        bool donorOnly = HasFlag(args, "--donor-only");
         bool allowAnyEra = HasFlag(args, "--allow-any-era");
 
         if (string.IsNullOrWhiteSpace(originalDevDir) || string.IsNullOrWhiteSpace(outDir))
@@ -325,6 +326,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
         List<PendingTier2Donor> pendingTier2 = [];
         Dictionary<(int X, int Y), List<DonorCandidate>> candidatesByTarget = LoadTier2Candidates(
             mprrMatchesPath, macroMatchesPath, tier1Families.Keys.ToHashSet());
+        Dictionary<string, float> eraRankWeightByMap = LoadEraRankWeights(mprrMatchesPath);
         if (tileFilter is not null)
         {
             foreach ((int cx, int cy) in candidatesByTarget.Keys.ToArray())
@@ -460,9 +462,15 @@ public static partial class DevelopmentDeterministicRestoreCommand
                             continue;
                         }
 
-                        if (jointScore > bestJoint)
+                        // Rank 3.0.1 and 4.0.x donors above 0.5.3 when scores are close:
+                        // 0.5.3 candidates need ~18% higher raw score to win a tie.
+                        float eraWeight = eraRankWeightByMap.TryGetValue(cand.DonorMap, out float weight)
+                            ? weight
+                            : 1f;
+                        float rankedScore = jointScore * eraWeight;
+                        if (rankedScore > bestJoint)
                         {
-                            bestJoint = jointScore;
+                            bestJoint = rankedScore;
                             bestCand = cand;
                             bestMmCorr = mmCorr ?? 0f;
                             bestMprrScore = mprrScore;
@@ -800,68 +808,71 @@ public static partial class DevelopmentDeterministicRestoreCommand
 
         int tier3Count = 0;
         int suppressedTier3Wmos = 0;
-        foreach (((int tx, int ty), string pm4Path) in pm4Files
-            .OrderBy(static kv => kv.Key.Y)
-            .ThenBy(static kv => kv.Key.X))
+        if (!donorOnly)
         {
-            if (tileFilter is not null && !tileFilter.Contains((tx, ty)))
-                continue;
-            if (records.ContainsKey((tx, ty)))
-                continue;
-
-            WdlTileSummary? wdlTile = null;
-            wdlSummary?.TryGetTile(tx, ty, out wdlTile);
-
-            Pm4ResearchDocument pm4Doc = Pm4ResearchReader.ReadFile(pm4Path);
-            List<Vector3> mprlWorld = pm4Doc.KnownChunks.Mprl
-                .Select(static p => Pm4CoordinateService.MprlToAdtPlacement(p.Position))
-                .ToList();
-
-            IReadOnlyList<MprrBlock16> blocks = Pm4MprrAnalyzer.ParseFile(pm4Path);
-            MprrTerrainGrid grid = MprrTerrainGrid.Build(blocks);
-
-            // Pure deterministic WDL + MPRL heights (or WL* bed/bank prior when WDL & MPRL are absent).
-            byte[]? targetRgb = GetTargetMinimapRgb(tx, ty);
-            LkAdtData adt;
-            bool painted;
-            if (wdlTile is null && mprlWorld.Count == 0 && wlGuides.TryGetValue((tx, ty), out GuidedTerrainFusionService.WlGuideData? tier3Wl))
+            foreach (((int tx, int ty), string pm4Path) in pm4Files
+                .OrderBy(static kv => kv.Key.Y)
+                .ThenBy(static kv => kv.Key.X))
             {
-                float[,] wlField = DevelopmentDonorZAligner.BuildWlOnlyField257(tier3Wl);
-                adt = BuildAdtFromDense257(tx, ty, wlField, targetRgb, out painted);
-            }
-            else
-            {
-                HybridTerrainHeightResolver resolver = HybridTerrainHeightResolver.FromFallback(wdlTile, mprlWorld, tx, ty);
-                adt = BuildDeterministicTerrainAdt(tx, ty, resolver, grid, targetRgb, out painted);
-            }
+                if (tileFilter is not null && !tileFilter.Contains((tx, ty)))
+                    continue;
+                if (records.ContainsKey((tx, ty)))
+                    continue;
 
-            int mddfCount = 0, modfCount = 0;
-            if (pm4PlacementsByTile.TryGetValue((tx, ty), out List<Pm4MatchedPlacementEntry>? entries) && entries.Count > 0)
-            {
-                protectedWmoBounds.TryGetValue((tx, ty), out List<(Vector3 Min, Vector3 Max)>? tileProtected);
-                TileObjectPlacements merged = MapObjectTransferService.MergePm4Placements(
-                    existing: null,
-                    entries,
-                    MapObjectTransferService.DefaultDuplicateRadiusYards,
-                    tileProtected,
-                    out int tileSuppressed);
-                suppressedTier3Wmos += tileSuppressed;
-                if (merged.ModelPlacements.Count > 0 || merged.WorldModelPlacements.Count > 0)
+                WdlTileSummary? wdlTile = null;
+                wdlSummary?.TryGetTile(tx, ty, out wdlTile);
+
+                Pm4ResearchDocument pm4Doc = Pm4ResearchReader.ReadFile(pm4Path);
+                List<Vector3> mprlWorld = pm4Doc.KnownChunks.Mprl
+                    .Select(static p => Pm4CoordinateService.MprlToAdtPlacement(p.Position))
+                    .ToList();
+
+                IReadOnlyList<MprrBlock16> blocks = Pm4MprrAnalyzer.ParseFile(pm4Path);
+                MprrTerrainGrid grid = MprrTerrainGrid.Build(blocks);
+
+                // Pure deterministic WDL + MPRL heights (or WL* bed/bank prior when WDL & MPRL are absent).
+                byte[]? targetRgb = GetTargetMinimapRgb(tx, ty);
+                LkAdtData adt;
+                bool painted;
+                if (wdlTile is null && mprlWorld.Count == 0 && wlGuides.TryGetValue((tx, ty), out GuidedTerrainFusionService.WlGuideData? tier3Wl))
                 {
-                    allPlacementsForIds[(tx, ty)] = merged;
-                    mddfCount = merged.ModelPlacements.Count;
-                    modfCount = merged.WorldModelPlacements.Count;
+                    float[,] wlField = DevelopmentDonorZAligner.BuildWlOnlyField257(tier3Wl);
+                    adt = BuildAdtFromDense257(tx, ty, wlField, targetRgb, out painted);
                 }
-            }
+                else
+                {
+                    HybridTerrainHeightResolver resolver = HybridTerrainHeightResolver.FromFallback(wdlTile, mprlWorld, tx, ty);
+                    adt = BuildDeterministicTerrainAdt(tx, ty, resolver, grid, targetRgb, out painted);
+                }
 
-            stagedAdts[(tx, ty)] = adt;
-            if (painted) totalMccvPainted++;
-            tier3Count++;
-            records[(tx, ty)] = new TileRestoreRecord(
-                tx, ty, "Tier3_Pm4WdlMprl",
-                MccvPainted: painted,
-                MddfCount: mddfCount,
-                ModfCount: modfCount);
+                int mddfCount = 0, modfCount = 0;
+                if (pm4PlacementsByTile.TryGetValue((tx, ty), out List<Pm4MatchedPlacementEntry>? entries) && entries.Count > 0)
+                {
+                    protectedWmoBounds.TryGetValue((tx, ty), out List<(Vector3 Min, Vector3 Max)>? tileProtected);
+                    TileObjectPlacements merged = MapObjectTransferService.MergePm4Placements(
+                        existing: null,
+                        entries,
+                        MapObjectTransferService.DefaultDuplicateRadiusYards,
+                        tileProtected,
+                        out int tileSuppressed);
+                    suppressedTier3Wmos += tileSuppressed;
+                    if (merged.ModelPlacements.Count > 0 || merged.WorldModelPlacements.Count > 0)
+                    {
+                        allPlacementsForIds[(tx, ty)] = merged;
+                        mddfCount = merged.ModelPlacements.Count;
+                        modfCount = merged.WorldModelPlacements.Count;
+                    }
+                }
+
+                stagedAdts[(tx, ty)] = adt;
+                if (painted) totalMccvPainted++;
+                tier3Count++;
+                records[(tx, ty)] = new TileRestoreRecord(
+                    tx, ty, "Tier3_Pm4WdlMprl",
+                    MccvPainted: painted,
+                    MddfCount: mddfCount,
+                    ModfCount: modfCount);
+            }
         }
 
         // Assign map-wide unique IDs (reserving authentic Tier 1 IDs untouched) and write Tier 2 & 3 ADTs.
@@ -875,7 +886,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
 
         void WriteRestoredAdt(int tx, int ty, LkAdtData adt, string outPath)
         {
-            if (fullGhostInferencePath is not null
+            if (!donorOnly
+                && fullGhostInferencePath is not null
                 && ghostInference.GhostTiles.TryGetValue((tx, ty), out GhostTileConstraints? tileConstraints)
                 && !tier1Families.ContainsKey((tx, ty)))
             {
@@ -905,45 +917,48 @@ public static partial class DevelopmentDeterministicRestoreCommand
 
         // â”€â”€ Tier 4: Ghost Tiles (absent tiles referenced by neighboring PM4 MSLK->MSPI->MSPV portals) â”€â”€
         int tier4Count = 0;
-        HashSet<(int X, int Y)> presentPm4 = pm4Files.Keys.ToHashSet();
-        var (ghostSamples, _) = MuseumPm4MapMerger.CollectGhostSamples(fullOrigDir, presentPm4, warnings);
-        foreach (((int tx, int ty), List<(float X, float Y, float Z)> samples) in ghostSamples
-            .OrderBy(static kv => kv.Key.Y)
-            .ThenBy(static kv => kv.Key.X))
+        if (!donorOnly)
         {
-            if (tileFilter is not null && !tileFilter.Contains((tx, ty)))
-                continue;
-            if (samples.Count == 0 || records.ContainsKey((tx, ty)))
-                continue;
-
-            float[,] neighbourField = MuseumPm4MapMerger.BuildNeighbourField(writtenAdtsByCoord, tx, ty);
-            float[,] idwField = MuseumPm4MapMerger.BuildIdwField(samples, tx, ty);
-
-            float[,]? wdlField = null;
-            if (wdlSummary is not null && wdlSummary.TryGetTile(tx, ty, out WdlTileSummary? wdlTile) && wdlTile is not null)
-                wdlField = SampleResolverTo257(HybridTerrainHeightResolver.FromFallback(wdlTile, [], tx, ty));
-
-            float[,] combined257 = new float[DenseSize, DenseSize];
-            for (int y = 0; y < DenseSize; y++)
+            HashSet<(int X, int Y)> presentPm4 = pm4Files.Keys.ToHashSet();
+            var (ghostSamples, _) = MuseumPm4MapMerger.CollectGhostSamples(fullOrigDir, presentPm4, warnings);
+            foreach (((int tx, int ty), List<(float X, float Y, float Z)> samples) in ghostSamples
+                .OrderBy(static kv => kv.Key.Y)
+                .ThenBy(static kv => kv.Key.X))
             {
-                for (int x = 0; x < DenseSize; x++)
-                {
-                    float n = neighbourField[y, x];
-                    if (float.IsFinite(n))
-                        combined257[y, x] = n;
-                    else if (wdlField is not null && float.IsFinite(wdlField[y, x]))
-                        combined257[y, x] = wdlField[y, x];
-                    else
-                        combined257[y, x] = idwField[y, x];
-                }
-            }
+                if (tileFilter is not null && !tileFilter.Contains((tx, ty)))
+                    continue;
+                if (samples.Count == 0 || records.ContainsKey((tx, ty)))
+                    continue;
 
-            byte[]? targetRgb = GetTargetMinimapRgb(tx, ty);
-            LkAdtData ghostAdt = BuildAdtFromDense257(tx, ty, combined257, targetRgb, out bool painted);
-            WriteRestoredAdt(tx, ty, ghostAdt, Path.Combine(outMapsDir, $"{MapName}_{tx}_{ty}.adt"));
-            if (painted) totalMccvPainted++;
-            tier4Count++;
-            records[(tx, ty)] = new TileRestoreRecord(tx, ty, "Tier4_GhostPortal", MccvPainted: painted);
+                float[,] neighbourField = MuseumPm4MapMerger.BuildNeighbourField(writtenAdtsByCoord, tx, ty);
+                float[,] idwField = MuseumPm4MapMerger.BuildIdwField(samples, tx, ty);
+
+                float[,]? wdlField = null;
+                if (wdlSummary is not null && wdlSummary.TryGetTile(tx, ty, out WdlTileSummary? wdlTile) && wdlTile is not null)
+                    wdlField = SampleResolverTo257(HybridTerrainHeightResolver.FromFallback(wdlTile, [], tx, ty));
+
+                float[,] combined257 = new float[DenseSize, DenseSize];
+                for (int y = 0; y < DenseSize; y++)
+                {
+                    for (int x = 0; x < DenseSize; x++)
+                    {
+                        float n = neighbourField[y, x];
+                        if (float.IsFinite(n))
+                            combined257[y, x] = n;
+                        else if (wdlField is not null && float.IsFinite(wdlField[y, x]))
+                            combined257[y, x] = wdlField[y, x];
+                        else
+                            combined257[y, x] = idwField[y, x];
+                    }
+                }
+
+                byte[]? targetRgb = GetTargetMinimapRgb(tx, ty);
+                LkAdtData ghostAdt = BuildAdtFromDense257(tx, ty, combined257, targetRgb, out bool painted);
+                WriteRestoredAdt(tx, ty, ghostAdt, Path.Combine(outMapsDir, $"{MapName}_{tx}_{ty}.adt"));
+                if (painted) totalMccvPainted++;
+                tier4Count++;
+                records[(tx, ty)] = new TileRestoreRecord(tx, ty, "Tier4_GhostPortal", MccvPainted: painted);
+            }
         }
 
         Console.WriteLine($"  [Tier 4] ghostPortalTiles={tier4Count}");
@@ -951,7 +966,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
 
         // â”€â”€ Tier 5: Remaining WDL-Only Missing Tiles â”€â”€
         int tier5Count = 0;
-        if (!skipWdlOnly && wdlSummary is not null)
+        if (!donorOnly && !skipWdlOnly && wdlSummary is not null)
         {
             for (int ty = 0; ty < 64; ty++)
             {
@@ -1000,6 +1015,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
             ["output_maps_dir"] = outMapsDir,
             ["wdt_path"] = wdtPath,
             ["total_tiles_written"] = writtenAdtsByCoord.Count,
+            ["donor_only"] = donorOnly,
             ["tier1_authentic"] = tier1Families.Count,
             ["tier2_verified_donors"] = tier2Count,
             ["tier2_geometry_accepted"] = tier2GeometryAccepted,
@@ -1028,6 +1044,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
                 min_macro_r = minMacroR,
                 donor_max_relief_no_wdl = maxReliefNoWdl,
                 skip_wdl_only = skipWdlOnly,
+                donor_only = donorOnly,
+                alpha_053_era_rank_weight = Alpha053EraRankWeight,
             },
         };
         if (fullGhostInferencePath is not null)
@@ -1317,6 +1335,44 @@ public static partial class DevelopmentDeterministicRestoreCommand
                 }
             }
         }
+    }
+
+    /// <summary>Rank multiplier for 0.5.3 donors so 3.0.1 and 4.0.x win close ties.</summary>
+    private const float Alpha053EraRankWeight = 0.85f;
+
+    /// <summary>
+    /// Reads the <c>donors</c> array of <c>mprr-donor-matches.json</c> and assigns a rank weight
+    /// per donor map: 0.85 for 0.5.3/alpha-053 roots, 1.0 for 3.0.1 and 4.0.x roots.
+    /// </summary>
+    private static Dictionary<string, float> LoadEraRankWeights(string? mprrMatchesPath)
+    {
+        Dictionary<string, float> weights = new(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(mprrMatchesPath) || !File.Exists(mprrMatchesPath))
+            return weights;
+
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(mprrMatchesPath));
+        if (!doc.RootElement.TryGetProperty("donors", out JsonElement donors)
+            || donors.ValueKind != JsonValueKind.Array)
+            return weights;
+
+        foreach (JsonElement entry in donors.EnumerateArray())
+        {
+            if (!entry.TryGetProperty("map", out JsonElement mapEl)
+                || mapEl.ValueKind != JsonValueKind.String)
+                continue;
+
+            string map = mapEl.GetString() ?? string.Empty;
+            string dir = entry.TryGetProperty("dir", out JsonElement dirEl)
+                && dirEl.ValueKind == JsonValueKind.String
+                ? dirEl.GetString() ?? string.Empty
+                : string.Empty;
+
+            bool is053 = dir.Contains("0.5.3", StringComparison.OrdinalIgnoreCase)
+                || Regex.IsMatch(dir, @"(?:^|[\\/])(?:0?5_3|053|3368)(?:$|[\\/])", RegexOptions.IgnoreCase);
+            weights[map] = is053 ? Alpha053EraRankWeight : 1f;
+        }
+
+        return weights;
     }
 
     private static Dictionary<(int X, int Y), List<DonorCandidate>> LoadTier2Candidates(
