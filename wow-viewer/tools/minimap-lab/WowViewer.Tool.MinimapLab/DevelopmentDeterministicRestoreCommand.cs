@@ -11,6 +11,7 @@ using WowViewer.Core.IO.PM4Terrain;
 using WowViewer.Core.Maps;
 using WowViewer.Core.PM4.Matching;
 using WowViewer.Core.PM4.Models;
+using WowViewer.Core.PM4.Recovery;
 using WowViewer.Core.PM4.Research;
 using WowViewer.Core.PM4.Services;
 
@@ -21,11 +22,11 @@ namespace WowViewer.Tool.MinimapLab;
 /// with zero ML inference and zero synthetic noise. Composes existing proven services in strict
 /// precedence order:
 /// <list type="number">
-///   <item>Tier 1 — Authentic <c>original_development</c> split ADTs via <see cref="CataclysmSplitToLkConverter"/> (never overwritten).</item>
-///   <item>Tier 2 — Real 3.0.1 / 0.5.3 whole-tile donors (<c>Rot0</c> only, never 3.3.5) gated jointly by real minimap RGB correlation AND MPRR structural agreement.</item>
-///   <item>Tier 3 — PM4-only missing tiles: deterministic WDL + MPRL heights, MPRR liquid flag, minimap MCCV, and optional decoded PM4 WMO/M2 placements.</item>
-///   <item>Tier 4 — Ghost tiles referenced by neighboring PM4 <c>MSLK -&gt; MSPI -&gt; MSPV</c> portals via <see cref="MuseumPm4MapMerger"/> helpers + WDL + minimap MCCV.</item>
-///   <item>Tier 5 — Remaining WDL-only missing tiles: pure WDL heights + minimap MCCV (unless <c>--skip-wdl-only</c>).</item>
+///   <item>Tier 1 â€” Authentic <c>original_development</c> split ADTs via <see cref="CataclysmSplitToLkConverter"/> (never overwritten).</item>
+///   <item>Tier 2 â€” Real 3.0.1 / 0.5.3 whole-tile donors (<c>Rot0</c> only, never 3.3.5) gated jointly by real minimap RGB correlation AND MPRR structural agreement.</item>
+///   <item>Tier 3 â€” PM4-only missing tiles: deterministic WDL + MPRL heights, MPRR liquid flag, minimap MCCV, and optional decoded PM4 WMO/M2 placements.</item>
+///   <item>Tier 4 â€” Ghost tiles referenced by neighboring PM4 <c>MSLK -&gt; MSPI -&gt; MSPV</c> portals via <see cref="MuseumPm4MapMerger"/> helpers + WDL + minimap MCCV.</item>
+///   <item>Tier 5 â€” Remaining WDL-only missing tiles: pure WDL heights + minimap MCCV (unless <c>--skip-wdl-only</c>).</item>
 /// </list>
 /// </summary>
 public static partial class DevelopmentDeterministicRestoreCommand
@@ -113,6 +114,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
         string? macroMatchesPath = GetOption(args, "--macro-matches");
         IReadOnlyList<string> pm4PlacementPaths = GetOptions(args, "--pm4-placements");
         string? outDir = GetOption(args, "--out", "-o");
+        string? ghostInferencePath = GetOption(args, "--ghost-inference");
+        string? tilesSpec = GetOption(args, "--tiles");
         float minMprrScore = ParseFloat(args, "--min-mprr-score", 0.45f);
         float minMinimapCorr = ParseFloat(args, "--min-minimap-corr", 0.55f);
         float minMacroR = ParseFloat(args, "--min-macro-r", 0.60f);
@@ -125,6 +128,31 @@ public static partial class DevelopmentDeterministicRestoreCommand
             Console.Error.WriteLine(
                 "Error: 'restore-development' requires --original-dev-dir <dir> and --out <dir>.");
             return 2;
+        }
+
+        HashSet<(int X, int Y)>? tileFilter = null;
+        if (!string.IsNullOrWhiteSpace(tilesSpec))
+        {
+            try
+            {
+                tileFilter = Program.ParseTileList(tilesSpec).ToHashSet();
+            }
+            catch (Exception ex) when (ex is ArgumentException or ArgumentOutOfRangeException)
+            {
+                Console.Error.WriteLine($"Error: invalid --tiles value: {ex.Message}");
+                return 2;
+            }
+        }
+
+        string? fullGhostInferencePath = null;
+        if (!string.IsNullOrWhiteSpace(ghostInferencePath))
+        {
+            fullGhostInferencePath = Path.GetFullPath(ghostInferencePath);
+            if (!File.Exists(fullGhostInferencePath))
+            {
+                Console.Error.WriteLine($"Error: --ghost-inference manifest not found: '{fullGhostInferencePath}'.");
+                return 2;
+            }
         }
 
         if (!allowAnyEra)
@@ -169,6 +197,11 @@ public static partial class DevelopmentDeterministicRestoreCommand
             GuidedTerrainFusionService.LoadWlGuides(fullOrigDir, Console.Error, out int wlFileCount);
         Dictionary<(int X, int Y), SplitFamilyPaths> tier1Families = IndexSplitFamilies(fullOrigDir);
         Dictionary<(int X, int Y), string> pm4Files = IndexPm4Files(fullOrigDir);
+        GhostInferenceData ghostInference = fullGhostInferencePath is not null
+            ? DevelopmentGhostConstraintLoader.Load(fullGhostInferencePath, tileFilter)
+            : new GhostInferenceData([], []);
+        GhostTileAppliedCounts ghostCounts = new();
+        Dictionary<(int X, int Y), GhostTileAppliedCounts> ghostAppliedByTile = [];
         Dictionary<(int X, int Y), string> targetMinimaps = IndexTargetMinimaps(resolvedMinimapDir);
         Dictionary<(int TileX, int TileY), List<(Vector3 Min, Vector3 Max)>> protectedWmoBounds =
             MapObjectTransferService.LoadAuthenticWmoBoundsByTouchedTile(fullOrigDir, MapName);
@@ -187,12 +220,15 @@ public static partial class DevelopmentDeterministicRestoreCommand
         List<string> warnings = [];
         int totalMccvPainted = 0;
 
-        // ── Tier 1: Authentic original_development (lossless split -> monolithic LK v18) ──
+        // â”€â”€ Tier 1: Authentic original_development (lossless split -> monolithic LK v18) â”€â”€
         int t1Done = 0;
         foreach (((int tx, int ty), SplitFamilyPaths family) in tier1Families
             .OrderBy(static kv => kv.Key.Y)
             .ThenBy(static kv => kv.Key.X))
         {
+            if (tileFilter is not null && !tileFilter.Contains((tx, ty)))
+                continue;
+
             LkAdtData adt = CataclysmSplitToLkConverter.Convert(family);
             string outPath = Path.Combine(outMapsDir, $"{MapName}_{tx}_{ty}.adt");
             LkAdtWriter.Write(outPath, adt, MapConversionTargetFormat.LkAdtV18);
@@ -272,7 +308,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
             return loaded;
         }
 
-        // ── Tier 2: Joint Minimap + MPRR Verified Whole-Tile Real Donors (Rot0 ONLY) ──
+        // â”€â”€ Tier 2: Joint Minimap + MPRR Verified Whole-Tile Real Donors (Rot0 ONLY) â”€â”€
         int tier2Count = 0;
         int tier2Rejected = 0;
         int suppressedTier2Wmos = 0;
@@ -282,6 +318,12 @@ public static partial class DevelopmentDeterministicRestoreCommand
         List<PendingTier2Donor> pendingTier2 = [];
         Dictionary<(int X, int Y), List<DonorCandidate>> candidatesByTarget = LoadTier2Candidates(
             mprrMatchesPath, macroMatchesPath, tier1Families.Keys.ToHashSet());
+        if (tileFilter is not null)
+        {
+            foreach ((int cx, int cy) in candidatesByTarget.Keys.ToArray())
+                if (!tileFilter.Contains((cx, cy)))
+                    candidatesByTarget.Remove((cx, cy));
+        }
 
         if (candidatesByTarget.Count > 0 && (clientRoots.Count > 0 || tier1Families.Count > 0))
         {
@@ -679,7 +721,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
             $"wlAnchored={tier2WlAnchored}, propagated={tier2Propagated}, isolated={tier2Isolated}");
         Console.Out.Flush();
 
-        // ── Tier 3: PM4-Only Missing Tiles (WDL + MPRL + Minimap MCCV + Decoded PM4 Objects) ──
+        // â”€â”€ Tier 3: PM4-Only Missing Tiles (WDL + MPRL + Minimap MCCV + Decoded PM4 Objects) â”€â”€
         Dictionary<(int X, int Y), List<Pm4MatchedPlacementEntry>> pm4PlacementsByTile = [];
         int pm4PlacementFilesLoaded = 0;
         int pm4PlacementEntriesLoaded = 0;
@@ -715,6 +757,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
             .OrderBy(static kv => kv.Key.Y)
             .ThenBy(static kv => kv.Key.X))
         {
+            if (tileFilter is not null && !tileFilter.Contains((tx, ty)))
+                continue;
             if (records.ContainsKey((tx, ty)))
                 continue;
 
@@ -778,6 +822,26 @@ public static partial class DevelopmentDeterministicRestoreCommand
             ? MapObjectTransferService.RenumberMapWideUniqueIds(allPlacementsForIds)
             : 0;
 
+        // Make every staged real neighbour visible before ghost border anchors are resolved.
+        foreach ((var coord, _) in stagedAdts)
+            writtenAdtsByCoord.TryAdd(coord, Path.Combine(outMapsDir, $"{MapName}_{coord.X}_{coord.Y}.adt"));
+
+        void WriteRestoredAdt(int tx, int ty, LkAdtData adt, string outPath)
+        {
+            if (fullGhostInferencePath is not null
+                && ghostInference.GhostTiles.TryGetValue((tx, ty), out GhostTileConstraints? tileConstraints)
+                && !tier1Families.ContainsKey((tx, ty)))
+            {
+                (adt, GhostTileAppliedCounts applied) = DevelopmentGhostConstraintApplier.Apply(
+                    adt, tileConstraints, ghostInference, writtenAdtsByCoord, wlGuides,
+                    protectedWmoBounds, allPlacementsForIds);
+                ghostCounts.AddFrom(applied);
+                ghostAppliedByTile[(tx, ty)] = applied;
+            }
+            LkAdtWriter.Write(outPath, adt, MapConversionTargetFormat.LkAdtV18);
+            writtenAdtsByCoord[(tx, ty)] = outPath;
+        }
+
         foreach (((int tx, int ty), LkAdtData staged) in stagedAdts
             .OrderBy(static kv => kv.Key.Y)
             .ThenBy(static kv => kv.Key.X))
@@ -785,16 +849,14 @@ public static partial class DevelopmentDeterministicRestoreCommand
             LkAdtData finalAdt = allPlacementsForIds.TryGetValue((tx, ty), out TileObjectPlacements? placements)
                 ? MapObjectTransferService.AttachPlacementsToAdt(staged, placements)
                 : staged;
-            string outPath = Path.Combine(outMapsDir, $"{MapName}_{tx}_{ty}.adt");
-            LkAdtWriter.Write(outPath, finalAdt, MapConversionTargetFormat.LkAdtV18);
-            writtenAdtsByCoord[(tx, ty)] = outPath;
+            WriteRestoredAdt(tx, ty, finalAdt, Path.Combine(outMapsDir, $"{MapName}_{tx}_{ty}.adt"));
         }
 
         Console.WriteLine(
             $"  [Tier 3] pm4OnlyTiles={tier3Count}, suppressedWmos={suppressedTier3Wmos}, renumberedIds={renumberedIds}");
         Console.Out.Flush();
 
-        // ── Tier 4: Ghost Tiles (absent tiles referenced by neighboring PM4 MSLK->MSPI->MSPV portals) ──
+        // â”€â”€ Tier 4: Ghost Tiles (absent tiles referenced by neighboring PM4 MSLK->MSPI->MSPV portals) â”€â”€
         int tier4Count = 0;
         HashSet<(int X, int Y)> presentPm4 = pm4Files.Keys.ToHashSet();
         var (ghostSamples, _) = MuseumPm4MapMerger.CollectGhostSamples(fullOrigDir, presentPm4, warnings);
@@ -802,6 +864,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
             .OrderBy(static kv => kv.Key.Y)
             .ThenBy(static kv => kv.Key.X))
         {
+            if (tileFilter is not null && !tileFilter.Contains((tx, ty)))
+                continue;
             if (samples.Count == 0 || records.ContainsKey((tx, ty)))
                 continue;
 
@@ -829,9 +893,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
 
             byte[]? targetRgb = GetTargetMinimapRgb(tx, ty);
             LkAdtData ghostAdt = BuildAdtFromDense257(tx, ty, combined257, targetRgb, out bool painted);
-            string outPath = Path.Combine(outMapsDir, $"{MapName}_{tx}_{ty}.adt");
-            LkAdtWriter.Write(outPath, ghostAdt, MapConversionTargetFormat.LkAdtV18);
-            writtenAdtsByCoord[(tx, ty)] = outPath;
+            WriteRestoredAdt(tx, ty, ghostAdt, Path.Combine(outMapsDir, $"{MapName}_{tx}_{ty}.adt"));
             if (painted) totalMccvPainted++;
             tier4Count++;
             records[(tx, ty)] = new TileRestoreRecord(tx, ty, "Tier4_GhostPortal", MccvPainted: painted);
@@ -840,7 +902,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
         Console.WriteLine($"  [Tier 4] ghostPortalTiles={tier4Count}");
         Console.Out.Flush();
 
-        // ── Tier 5: Remaining WDL-Only Missing Tiles ──
+        // â”€â”€ Tier 5: Remaining WDL-Only Missing Tiles â”€â”€
         int tier5Count = 0;
         if (!skipWdlOnly && wdlSummary is not null)
         {
@@ -848,6 +910,8 @@ public static partial class DevelopmentDeterministicRestoreCommand
             {
                 for (int tx = 0; tx < 64; tx++)
                 {
+                    if (tileFilter is not null && !tileFilter.Contains((tx, ty)))
+                        continue;
                     if (records.ContainsKey((tx, ty)))
                         continue;
                     if (!wdlSummary.TryGetTile(tx, ty, out WdlTileSummary? wdlTile) || wdlTile is null)
@@ -856,9 +920,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
                     HybridTerrainHeightResolver resolver = HybridTerrainHeightResolver.FromFallback(wdlTile, [], tx, ty);
                     byte[]? targetRgb = GetTargetMinimapRgb(tx, ty);
                     LkAdtData wdlAdt = BuildDeterministicTerrainAdt(tx, ty, resolver, grid: null, targetRgb, out bool painted);
-                    string outPath = Path.Combine(outMapsDir, $"{MapName}_{tx}_{ty}.adt");
-                    LkAdtWriter.Write(outPath, wdlAdt, MapConversionTargetFormat.LkAdtV18);
-                    writtenAdtsByCoord[(tx, ty)] = outPath;
+                    WriteRestoredAdt(tx, ty, wdlAdt, Path.Combine(outMapsDir, $"{MapName}_{tx}_{ty}.adt"));
                     if (painted) totalMccvPainted++;
                     tier5Count++;
                     records[(tx, ty)] = new TileRestoreRecord(tx, ty, "Tier5_WdlOnly", MccvPainted: painted);
@@ -882,34 +944,34 @@ public static partial class DevelopmentDeterministicRestoreCommand
 
         int overlaysCopied = CopyOverlayFiles(fullOrigDir, outMapsDir);
         string reportPath = Path.Combine(fullOutRoot, ReportFileName);
-        var report = new
+        var report = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            generated_utc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
-            original_dev_dir = fullOrigDir,
-            minimap_dir = resolvedMinimapDir,
-            wdl_path = File.Exists(resolvedWdlPath) ? resolvedWdlPath : null,
-            output_maps_dir = outMapsDir,
-            wdt_path = wdtPath,
-            total_tiles_written = writtenAdtsByCoord.Count,
-            tier1_authentic = tier1Families.Count,
-            tier2_verified_donors = tier2Count,
-            tier2_rejected_candidates = tier2Rejected,
-            tier2_wl_anchored = tier2WlAnchored,
-            tier2_propagated = tier2Propagated,
-            tier2_isolated = tier2Isolated,
-            wl_file_count = wlFileCount,
-            wl_tile_count = wlGuides.Count,
-            tier3_pm4_wdl_mprl = tier3Count,
-            tier4_ghost_portals = tier4Count,
-            tier5_wdl_only = tier5Count,
-            mccv_painted_tiles = totalMccvPainted,
-            suppressed_tier2_wmos = suppressedTier2Wmos,
-            suppressed_tier3_wmos = suppressedTier3Wmos,
-            renumbered_unique_ids = renumberedIds,
-            overlays_copied = overlaysCopied,
-            warning_count = warnings.Count,
-            warnings,
-            thresholds = new
+            ["generated_utc"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+            ["original_dev_dir"] = fullOrigDir,
+            ["minimap_dir"] = resolvedMinimapDir,
+            ["wdl_path"] = File.Exists(resolvedWdlPath) ? resolvedWdlPath : null,
+            ["output_maps_dir"] = outMapsDir,
+            ["wdt_path"] = wdtPath,
+            ["total_tiles_written"] = writtenAdtsByCoord.Count,
+            ["tier1_authentic"] = tier1Families.Count,
+            ["tier2_verified_donors"] = tier2Count,
+            ["tier2_rejected_candidates"] = tier2Rejected,
+            ["tier2_wl_anchored"] = tier2WlAnchored,
+            ["tier2_propagated"] = tier2Propagated,
+            ["tier2_isolated"] = tier2Isolated,
+            ["wl_file_count"] = wlFileCount,
+            ["wl_tile_count"] = wlGuides.Count,
+            ["tier3_pm4_wdl_mprl"] = tier3Count,
+            ["tier4_ghost_portals"] = tier4Count,
+            ["tier5_wdl_only"] = tier5Count,
+            ["mccv_painted_tiles"] = totalMccvPainted,
+            ["suppressed_tier2_wmos"] = suppressedTier2Wmos,
+            ["suppressed_tier3_wmos"] = suppressedTier3Wmos,
+            ["renumbered_unique_ids"] = renumberedIds,
+            ["overlays_copied"] = overlaysCopied,
+            ["warning_count"] = warnings.Count,
+            ["warnings"] = warnings,
+            ["thresholds"] = new
             {
                 min_mprr_score = minMprrScore,
                 min_minimap_corr = minMinimapCorr,
@@ -917,11 +979,40 @@ public static partial class DevelopmentDeterministicRestoreCommand
                 donor_max_relief_no_wdl = maxReliefNoWdl,
                 skip_wdl_only = skipWdlOnly,
             },
-            tiles = records.Values
-                .OrderBy(static r => r.TileY)
-                .ThenBy(static r => r.TileX)
-                .ToArray(),
         };
+        if (fullGhostInferencePath is not null)
+        {
+            report["ghost_inference_manifest"] = fullGhostInferencePath;
+            report["ghost_constraints_applied"] = ghostCounts.ToReport();
+            report["ghost_tiles_affected"] = ghostAppliedByTile.Count;
+        }
+        report["tiles"] = records.Values
+            .OrderBy(static r => r.TileY)
+            .ThenBy(static r => r.TileX)
+            .Select(r =>
+            {
+                var row = new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["TileX"] = r.TileX,
+                    ["TileY"] = r.TileY,
+                    ["Tier"] = r.Tier,
+                    ["DonorMap"] = r.DonorMap,
+                    ["DonorTileX"] = r.DonorTileX,
+                    ["DonorTileY"] = r.DonorTileY,
+                    ["MprrScore"] = r.MprrScore,
+                    ["MinimapCorr"] = r.MinimapCorr,
+                    ["MccvPainted"] = r.MccvPainted,
+                    ["MddfCount"] = r.MddfCount,
+                    ["ModfCount"] = r.ModfCount,
+                    ["ZScale"] = r.ZScale,
+                    ["DeltaZ"] = r.DeltaZ,
+                    ["ZAnchorSource"] = r.ZAnchorSource,
+                };
+                if (ghostAppliedByTile.TryGetValue((r.TileX, r.TileY), out GhostTileAppliedCounts? gc))
+                    row["ghost_constraints"] = gc.ToReport();
+                return row;
+            })
+            .ToArray();
         File.WriteAllText(reportPath, JsonSerializer.Serialize(report, JsonOptions));
 
         Console.WriteLine(

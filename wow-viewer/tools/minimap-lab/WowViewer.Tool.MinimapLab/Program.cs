@@ -1084,10 +1084,12 @@ public static class Program
         Console.WriteLine("  restore-development --original-dev-dir <dir> --out <dir>");
         Console.WriteLine("                      [--minimap-dir <dir>] [--wdl <file>] [--client-root <dir>] [...]");
         Console.WriteLine("                      [--mprr-matches <json>] [--donor-mprr-root <dir>] [...] [--macro-matches <json>]");
-        Console.WriteLine("                      [--pm4-placements <json>] [...] [--min-mprr-score 0.45] [--min-minimap-corr 0.55]");
+        Console.WriteLine("                      [--pm4-placements <json>] [...] [--ghost-inference <manifest.json>] [--tiles <x_y,...>]");
+        Console.WriteLine("                      [--min-mprr-score 0.45] [--min-minimap-corr 0.55]");
         Console.WriteLine("                      [--min-macro-r 0.60] [--donor-max-relief-no-wdl 75] [--skip-wdl-only] [--allow-any-era]");
         Console.WriteLine("      100% deterministic Amendment A4 restoration (zero ML): authentic split ADTs -> joint");
         Console.WriteLine("      minimap+MPRR real donors -> PM4 WDL+MPRL+MCCV+decoded objects -> ghost portal tiles -> WDL+MCCV.");
+        Console.WriteLine("      --ghost-inference applies recovered border/portal/MPRL/liquid/shared-model constraints to ghost tiles.");
         Console.WriteLine();
         Console.WriteLine("  curate-coreset --root <dir> [--root <dir> ...] --out <manifest.json>");
         Console.WriteLine("                 [--brush-clusters 144] [--object-quota 144] [--biome-quota 144]");
