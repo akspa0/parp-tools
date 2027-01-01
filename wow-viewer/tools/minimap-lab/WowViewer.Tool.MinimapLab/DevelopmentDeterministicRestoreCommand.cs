@@ -73,22 +73,6 @@ public static partial class DevelopmentDeterministicRestoreCommand
         bool FromMacro,
         float MacroR);
 
-    private sealed record RankedTier2Candidate(
-        DonorCandidate Candidate,
-        float RankedScore,
-        float MmCorr,
-        float MprrScore,
-        bool AlbedoAccepted,
-        float GeometryScore);
-
-    private sealed record ChunkSteepnessSummary(
-        int Agreed,
-        int Swapped,
-        int Unmatched,
-        float MeanAgreement,
-        float Tolerance,
-        int DonorCount);
-
     private sealed record TileRestoreRecord(
         int TileX,
         int TileY,
@@ -105,8 +89,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
         float? DeltaZ = null,
         string? ZAnchorSource = null,
         bool AlbedoAccepted = false,
-        float? GeometryScore = null,
-        ChunkSteepnessSummary? ChunkSteepness = null);
+        float? GeometryScore = null);
 
     private sealed record PendingTier2Donor(
         int TileX,
@@ -122,8 +105,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
         IReadOnlyList<Vector3>? MprlWorld,
         MprrTerrainGrid? MprrGrid,
         bool AlbedoAccepted,
-        float GeometryScore,
-        ChunkSteepnessSummary? ChunkSteepness = null);
+        float GeometryScore);
 
     public static int Run(string[] args)
     {
@@ -146,9 +128,6 @@ public static partial class DevelopmentDeterministicRestoreCommand
         bool skipWdlOnly = HasFlag(args, "--skip-wdl-only");
         bool donorOnly = HasFlag(args, "--donor-only");
         bool allowAnyEra = HasFlag(args, "--allow-any-era");
-        float chunkSteepnessTolerance = ParseFloat(args, "--chunk-steepness-tolerance", 0.25f);
-        bool chunkSteepnessFilter = HasFlag(args, "--chunk-steepness-filter")
-            || (!HasFlag(args, "--no-chunk-steepness-filter") && donorOnly);
 
         if (string.IsNullOrWhiteSpace(originalDevDir) || string.IsNullOrWhiteSpace(outDir))
         {
@@ -344,10 +323,6 @@ public static partial class DevelopmentDeterministicRestoreCommand
         int tier2WlAnchored = 0;
         int tier2Propagated = 0;
         int tier2Isolated = 0;
-        int chunkSteepnessAgreed = 0;
-        int chunkSteepnessSwapped = 0;
-        int chunkSteepnessUnmatched = 0;
-        int chunkSteepnessTiles = 0;
         List<PendingTier2Donor> pendingTier2 = [];
         Dictionary<(int X, int Y), List<DonorCandidate>> candidatesByTarget = LoadTier2Candidates(
             mprrMatchesPath, macroMatchesPath, tier1Families.Keys.ToHashSet());
@@ -389,38 +364,6 @@ public static partial class DevelopmentDeterministicRestoreCommand
                     return loaded;
                 }
 
-                LkAdtData? LoadTier2DonorAdt(DonorCandidate cand, int tx, int ty)
-                {
-                    if (string.Equals(cand.DonorMap, MapName, StringComparison.OrdinalIgnoreCase)
-                        && tier1Families.TryGetValue((cand.DonorTileX, cand.DonorTileY), out SplitFamilyPaths? selfFamily))
-                    {
-                        return CataclysmSplitToLkConverter.Convert(selfFamily);
-                    }
-
-                    byte[]? rootBytes = null, tex0Bytes = null, obj0Bytes = null;
-                    foreach (ViewerClientSession session in sessions)
-                    {
-                        if (MacroRestoreCommand.TryReadClientAdtFamily(
-                            session, cand.DonorMap, cand.DonorTileX, cand.DonorTileY,
-                            out rootBytes, out tex0Bytes, out obj0Bytes))
-                        {
-                            break;
-                        }
-                    }
-
-                    if (rootBytes is not { Length: > 0 })
-                    {
-                        warnings.Add($"Tier 2 donor ADT missing in client archives: {cand.DonorMap}_{cand.DonorTileX}_{cand.DonorTileY} -> ({tx},{ty})");
-                        return null;
-                    }
-
-                    return (tex0Bytes is { Length: > 0 } || obj0Bytes is { Length: > 0 })
-                        ? CataclysmSplitToLkConverter.Convert(
-                            rootBytes, tex0Bytes, obj0Bytes, tx, ty,
-                            $"{cand.DonorMap}_{cand.DonorTileX}_{cand.DonorTileY}")
-                        : LkAdtReader.Read(rootBytes, null, null, tx, ty);
-                }
-
                 Console.WriteLine($"  [Tier 2] Evaluating decoupled geometry/albedo gates on {candidatesByTarget.Count} target tile(s)...");
                 Console.Out.Flush();
 
@@ -437,7 +380,12 @@ public static partial class DevelopmentDeterministicRestoreCommand
                     float targetCoverFrac = targetMprr is not null ? ComputeMean(targetMprr.ObjectCover) : 0f;
                     bool hasNonTrivialPm4 = targetMprr is not null && (targetSteepFrac > 0.01f || targetCoverFrac > 0.01f);
 
-                    List<RankedTier2Candidate> rankedCandidates = [];
+                    DonorCandidate? bestCand = null;
+                    float bestJoint = float.NegativeInfinity;
+                    float bestMmCorr = 0f;
+                    float bestMprrScore = 0f;
+                    bool bestAlbedoAccepted = false;
+                    float bestGeometryScore = 0f;
 
                     foreach (DonorCandidate cand in candidates)
                     {
@@ -520,257 +468,163 @@ public static partial class DevelopmentDeterministicRestoreCommand
                             ? weight
                             : 1f;
                         float rankedScore = jointScore * eraWeight;
-                        rankedCandidates.Add(new RankedTier2Candidate(
-                            cand, rankedScore, mmCorr ?? 0f, mprrScore, albedoPass, geometrySim?.Score ?? 0f));
+                        if (rankedScore > bestJoint)
+                        {
+                            bestJoint = rankedScore;
+                            bestCand = cand;
+                            bestMmCorr = mmCorr ?? 0f;
+                            bestMprrScore = mprrScore;
+                            bestAlbedoAccepted = albedoPass;
+                            bestGeometryScore = geometrySim?.Score ?? 0f;
+                        }
                     }
 
-                    if (rankedCandidates.Count == 0)
+                    if (bestCand is null)
                         continue;
 
-                    rankedCandidates.Sort(static (a, b) =>
+                    LkAdtData donorAdt;
+                    if (string.Equals(bestCand.DonorMap, MapName, StringComparison.OrdinalIgnoreCase)
+                        && tier1Families.TryGetValue((bestCand.DonorTileX, bestCand.DonorTileY), out SplitFamilyPaths? selfFamily))
                     {
-                        int cmp = b.RankedScore.CompareTo(a.RankedScore);
-                        if (cmp != 0) return cmp;
-                        cmp = string.CompareOrdinal(a.Candidate.DonorMap, b.Candidate.DonorMap);
-                        if (cmp != 0) return cmp;
-                        cmp = a.Candidate.DonorTileX.CompareTo(b.Candidate.DonorTileX);
-                        return cmp != 0 ? cmp : a.Candidate.DonorTileY.CompareTo(b.Candidate.DonorTileY);
-                    });
-                    RankedTier2Candidate best = rankedCandidates[0];
-
-                    pm4Files.TryGetValue((tx, ty), out string? steepnessPm4Path);
-                    bool useChunkSteepness = chunkSteepnessFilter
-                        && steepnessPm4Path is not null
-                        && File.Exists(steepnessPm4Path);
-                    int maxDonors = useChunkSteepness ? Math.Min(4, rankedCandidates.Count) : 1;
-                    List<(RankedTier2Candidate Ranked, LkAdtData Adt)> loadedDonors = new(maxDonors);
-                    for (int d = 0; d < maxDonors; d++)
-                    {
-                        LkAdtData? loadedAdt = LoadTier2DonorAdt(rankedCandidates[d].Candidate, tx, ty);
-                        if (loadedAdt is null)
-                        {
-                            if (d == 0)
-                            {
-                                // Primary donor unavailable: skip this tile exactly as before.
-                                break;
-                            }
-                            continue;
-                        }
-                        loadedDonors.Add((rankedCandidates[d], loadedAdt));
-                    }
-                    if (loadedDonors.Count == 0)
-                        continue;
-
-                    DevelopmentSteepnessChunkFilter.ChunkSteepnessSelection? steepnessSelection = null;
-                    ChunkSteepnessSummary? tileChunkSteepness = null;
-                    if (useChunkSteepness)
-                    {
-                        float[,] targetSteep = DevelopmentSteepnessChunkFilter.BuildTargetChunkSteepness(steepnessPm4Path!);
-                        List<float[,]> donorSteepFields = loadedDonors
-                            .Select(static item => DevelopmentSteepnessChunkFilter.BuildDonorChunkSteepness(item.Adt))
-                            .ToList();
-                        steepnessSelection = DevelopmentSteepnessChunkFilter.SelectChunksBySteepness(
-                            targetSteep, donorSteepFields, chunkSteepnessTolerance);
-                        chunkSteepnessAgreed += steepnessSelection.Agreed;
-                        chunkSteepnessSwapped += steepnessSelection.Swapped;
-                        chunkSteepnessUnmatched += steepnessSelection.UnmatchedCount;
-                        chunkSteepnessTiles++;
-                        tileChunkSteepness = new ChunkSteepnessSummary(
-                            steepnessSelection.Agreed,
-                            steepnessSelection.Swapped,
-                            steepnessSelection.UnmatchedCount,
-                            MathF.Round(steepnessSelection.MeanAgreement, 4),
-                            chunkSteepnessTolerance,
-                            loadedDonors.Count);
-                    }
-
-                    // Index chunks by (IndexX, IndexY) for each loaded donor so per-chunk selection is O(1).
-                    List<LkMcnkData?[,]> donorChunksByCoord = new(loadedDonors.Count);
-                    foreach ((_, LkAdtData adt) in loadedDonors)
-                    {
-                        var byCoord = new LkMcnkData?[ChunksPerAxis, ChunksPerAxis];
-                        foreach (LkMcnkData c in adt.Chunks)
-                        {
-                            if ((uint)c.IndexX < ChunksPerAxis && (uint)c.IndexY < ChunksPerAxis)
-                                byCoord[c.IndexX, c.IndexY] = c;
-                        }
-                        donorChunksByCoord.Add(byCoord);
-                    }
-
-                    protectedWmoBounds.TryGetValue((tx, ty), out List<(Vector3 Min, Vector3 Max)>? tileProtected);
-                    List<string> mergedModelNames = [];
-                    Dictionary<string, int> mergedModelNameIndex = new(StringComparer.Ordinal);
-                    List<string> mergedWmoNames = [];
-                    Dictionary<string, int> mergedWmoNameIndex = new(StringComparer.Ordinal);
-                    List<LkMddfEntry> translatedMddf = [];
-                    List<LkModfEntry> translatedModf = [];
-
-                    HashSet<int> usedDonorIndices = [];
-                    if (steepnessSelection is null)
-                    {
-                        usedDonorIndices.Add(0);
+                        donorAdt = CataclysmSplitToLkConverter.Convert(selfFamily);
                     }
                     else
                     {
-                        for (int cy = 0; cy < ChunksPerAxis; cy++)
-                            for (int cx = 0; cx < ChunksPerAxis; cx++)
-                                usedDonorIndices.Add(steepnessSelection.DonorIndex[cx, cy]);
+                        byte[]? rootBytes = null, tex0Bytes = null, obj0Bytes = null;
+                        foreach (ViewerClientSession session in sessions)
+                        {
+                            if (MacroRestoreCommand.TryReadClientAdtFamily(
+                                session, bestCand.DonorMap, bestCand.DonorTileX, bestCand.DonorTileY,
+                                out rootBytes, out tex0Bytes, out obj0Bytes))
+                            {
+                                break;
+                            }
+                        }
+
+                        if (rootBytes is not { Length: > 0 })
+                        {
+                            warnings.Add($"Tier 2 donor ADT missing in client archives: {bestCand.DonorMap}_{bestCand.DonorTileX}_{bestCand.DonorTileY} -> ({tx},{ty})");
+                            continue;
+                        }
+
+                        donorAdt = (tex0Bytes is { Length: > 0 } || obj0Bytes is { Length: > 0 })
+                            ? CataclysmSplitToLkConverter.Convert(
+                                rootBytes, tex0Bytes, obj0Bytes, tx, ty,
+                                $"{bestCand.DonorMap}_{bestCand.DonorTileX}_{bestCand.DonorTileY}")
+                            : LkAdtReader.Read(rootBytes, null, null, tx, ty);
+                    }
+                    float deltaX = (bestCand.DonorTileY - ty) * TileSize;
+                    float deltaY = (bestCand.DonorTileX - tx) * TileSize;
+
+                    protectedWmoBounds.TryGetValue((tx, ty), out List<(Vector3 Min, Vector3 Max)>? tileProtected);
+                    List<LkMddfEntry> translatedMddf = new(donorAdt.ModelPlacements.Count);
+                    foreach (LkMddfEntry m in donorAdt.ModelPlacements)
+                    {
+                        translatedMddf.Add(m with
+                        {
+                            Position = new Vector3(m.Position.X + deltaX, m.Position.Y + deltaY, m.Position.Z),
+                        });
                     }
 
-                    foreach (int d in usedDonorIndices.Order())
+                    List<LkModfEntry> translatedModf = new(donorAdt.WorldModelPlacements.Count);
+                    foreach (LkModfEntry w in donorAdt.WorldModelPlacements)
                     {
-                        (RankedTier2Candidate ranked, LkAdtData sourceAdt) = loadedDonors[d];
-                        float deltaX = (ranked.Candidate.DonorTileY - ty) * TileSize;
-                        float deltaY = (ranked.Candidate.DonorTileX - tx) * TileSize;
+                        Vector3 newPos = new(w.Position.X + deltaX, w.Position.Y + deltaY, w.Position.Z);
+                        bool hasBounds = w.BoundsMin != Vector3.Zero || w.BoundsMax != Vector3.Zero;
+                        Vector3 newMin = hasBounds
+                            ? new Vector3(w.BoundsMin.X + deltaX, w.BoundsMin.Y + deltaY, w.BoundsMin.Z)
+                            : Vector3.Zero;
+                        Vector3 newMax = hasBounds
+                            ? new Vector3(w.BoundsMax.X + deltaX, w.BoundsMax.Y + deltaY, w.BoundsMax.Z)
+                            : Vector3.Zero;
 
-                        int[] mddfNameMap = new int[sourceAdt.ModelNames.Count];
-                        for (int i = 0; i < sourceAdt.ModelNames.Count; i++)
+                        if (MapObjectTransferService.ConflictsWithProtectedWmo(newPos, newMin, newMax, tileProtected))
                         {
-                            string name = sourceAdt.ModelNames[i];
-                            if (!mergedModelNameIndex.TryGetValue(name, out int mergedIdx))
-                            {
-                                mergedIdx = mergedModelNames.Count;
-                                mergedModelNameIndex[name] = mergedIdx;
-                                mergedModelNames.Add(name);
-                            }
-                            mddfNameMap[i] = mergedIdx;
+                            suppressedTier2Wmos++;
+                            continue;
                         }
 
-                        foreach (LkMddfEntry m in sourceAdt.ModelPlacements)
+                        translatedModf.Add(w with
                         {
-                            int nameId = (uint)m.NameId < (uint)mddfNameMap.Length ? mddfNameMap[m.NameId] : m.NameId;
-                            translatedMddf.Add(m with
-                            {
-                                NameId = nameId,
-                                Position = new Vector3(m.Position.X + deltaX, m.Position.Y + deltaY, m.Position.Z),
-                            });
-                        }
-
-                        int[] modfNameMap = new int[sourceAdt.WorldModelNames.Count];
-                        for (int i = 0; i < sourceAdt.WorldModelNames.Count; i++)
-                        {
-                            string name = sourceAdt.WorldModelNames[i];
-                            if (!mergedWmoNameIndex.TryGetValue(name, out int mergedIdx))
-                            {
-                                mergedIdx = mergedWmoNames.Count;
-                                mergedWmoNameIndex[name] = mergedIdx;
-                                mergedWmoNames.Add(name);
-                            }
-                            modfNameMap[i] = mergedIdx;
-                        }
-
-                        foreach (LkModfEntry w in sourceAdt.WorldModelPlacements)
-                        {
-                            Vector3 newPos = new(w.Position.X + deltaX, w.Position.Y + deltaY, w.Position.Z);
-                            bool hasBounds = w.BoundsMin != Vector3.Zero || w.BoundsMax != Vector3.Zero;
-                            Vector3 newMin = hasBounds
-                                ? new Vector3(w.BoundsMin.X + deltaX, w.BoundsMin.Y + deltaY, w.BoundsMin.Z)
-                                : Vector3.Zero;
-                            Vector3 newMax = hasBounds
-                                ? new Vector3(w.BoundsMax.X + deltaX, w.BoundsMax.Y + deltaY, w.BoundsMax.Z)
-                                : Vector3.Zero;
-
-                            if (MapObjectTransferService.ConflictsWithProtectedWmo(newPos, newMin, newMax, tileProtected))
-                            {
-                                suppressedTier2Wmos++;
-                                continue;
-                            }
-
-                            int nameId = (uint)w.NameId < (uint)modfNameMap.Length ? modfNameMap[w.NameId] : w.NameId;
-                            translatedModf.Add(w with
-                            {
-                                NameId = nameId,
-                                Position = newPos,
-                                BoundsMin = newMin,
-                                BoundsMax = newMax,
-                            });
-                        }
+                            Position = newPos,
+                            BoundsMin = newMin,
+                            BoundsMax = newMax,
+                        });
                     }
 
                     bool painted = false;
-                    bool copyAlbedo = best.AlbedoAccepted;
-                    List<LkMcnkData> relocatedChunks = new(ChunkCount);
-                    for (int cy = 0; cy < ChunksPerAxis; cy++)
+                    bool copyAlbedo = bestAlbedoAccepted;
+                    List<LkMcnkData> relocatedChunks = new(donorAdt.Chunks.Count);
+                    foreach (LkMcnkData chunk in donorAdt.Chunks)
                     {
-                        for (int cx = 0; cx < ChunksPerAxis; cx++)
+                        (float cpx, float cpy) = ChunkPosition(chunk.IndexX, chunk.IndexY, tx, ty);
+                        byte[]? mccv = chunk.MccvColors;
+                        int nLayers = chunk.NLayers;
+                        IReadOnlyList<LkMclyEntry> layers = chunk.Layers;
+                        byte[]? alphaMapData = chunk.AlphaMapData;
+                        int alphaMapSize = chunk.AlphaMapSize;
+
+                        if (!copyAlbedo)
                         {
-                            int donorIdx = steepnessSelection is not null ? steepnessSelection.DonorIndex[cx, cy] : 0;
-                            LkMcnkData? chunk = donorChunksByCoord[donorIdx][cx, cy];
-                            if (chunk is null)
-                                continue;
-
-                            (float cpx, float cpy) = ChunkPosition(chunk.IndexX, chunk.IndexY, tx, ty);
-                            byte[]? mccv = chunk.MccvColors;
-                            int nLayers = chunk.NLayers;
-                            IReadOnlyList<LkMclyEntry> layers = chunk.Layers;
-                            byte[]? alphaMapData = chunk.AlphaMapData;
-                            int alphaMapSize = chunk.AlphaMapSize;
-
-                            if (!copyAlbedo)
-                            {
-                                // Geometry-only donor: withhold donor MCLY/MCAL/MTEX and bake target minimap into MCCV.
-                                nLayers = 0;
-                                layers = [];
-                                alphaMapData = null;
-                                alphaMapSize = 0;
-                                mccv = targetRgb is not null
-                                    ? MacroRestoreCommand.PaintMccvFromMinimap(targetRgb, chunk.IndexX, chunk.IndexY)
-                                    : null;
-                                if (mccv is not null)
-                                    painted = true;
-                            }
-                            else if ((layers.Count == 0 || nLayers == 0)
-                                && (mccv is null || mccv.Length < MccvByteCount)
-                                && targetRgb is not null)
-                            {
-                                mccv = MacroRestoreCommand.PaintMccvFromMinimap(targetRgb, chunk.IndexX, chunk.IndexY);
+                            // Geometry-only donor: withhold donor MCLY/MCAL/MTEX and bake target minimap into MCCV.
+                            nLayers = 0;
+                            layers = [];
+                            alphaMapData = null;
+                            alphaMapSize = 0;
+                            mccv = targetRgb is not null
+                                ? MacroRestoreCommand.PaintMccvFromMinimap(targetRgb, chunk.IndexX, chunk.IndexY)
+                                : null;
+                            if (mccv is not null)
                                 painted = true;
-                            }
-
-                            // MCRF refs are recomputed from merged placement positions by AttachPlacementsToAdt.
-                            bool recomputeRefs = steepnessSelection is not null && loadedDonors.Count > 1;
-                            relocatedChunks.Add(new LkMcnkData
-                            {
-                                IndexX = chunk.IndexX,
-                                IndexY = chunk.IndexY,
-                                Flags = mccv is { Length: >= MccvByteCount } ? chunk.Flags | MccvFlag : chunk.Flags,
-                                AreaId = chunk.AreaId,
-                                NLayers = nLayers,
-                                HoleMask = chunk.HoleMask,
-                                BaseHeight = chunk.BaseHeight,
-                                Heights = chunk.Heights,
-                                Normals = chunk.Normals,
-                                ShadowMap = chunk.ShadowMap,
-                                AlphaMapData = alphaMapData,
-                                AlphaMapSize = alphaMapSize,
-                                Layers = layers,
-                                DoodadRefs = recomputeRefs ? [] : chunk.DoodadRefs,
-                                WorldModelRefs = recomputeRefs ? [] : chunk.WorldModelRefs,
-                                LiquidData = chunk.LiquidData,
-                                MccvColors = mccv,
-                                MclvLighting = chunk.MclvLighting,
-                                McseData = chunk.McseData,
-                                PosX = cpx,
-                                PosY = cpy,
-                                PosZ = chunk.BaseHeight,
-                            });
                         }
+                        else if ((layers.Count == 0 || nLayers == 0)
+                            && (mccv is null || mccv.Length < MccvByteCount)
+                            && targetRgb is not null)
+                        {
+                            mccv = MacroRestoreCommand.PaintMccvFromMinimap(targetRgb, chunk.IndexX, chunk.IndexY);
+                            painted = true;
+                        }
+
+                        relocatedChunks.Add(new LkMcnkData
+                        {
+                            IndexX = chunk.IndexX,
+                            IndexY = chunk.IndexY,
+                            Flags = mccv is { Length: >= MccvByteCount } ? chunk.Flags | MccvFlag : chunk.Flags,
+                            AreaId = chunk.AreaId,
+                            NLayers = nLayers,
+                            HoleMask = chunk.HoleMask,
+                            BaseHeight = chunk.BaseHeight,
+                            Heights = chunk.Heights,
+                            Normals = chunk.Normals,
+                            ShadowMap = chunk.ShadowMap,
+                            AlphaMapData = alphaMapData,
+                            AlphaMapSize = alphaMapSize,
+                            Layers = layers,
+                            DoodadRefs = chunk.DoodadRefs,
+                            WorldModelRefs = chunk.WorldModelRefs,
+                            LiquidData = chunk.LiquidData,
+                            MccvColors = mccv,
+                            MclvLighting = chunk.MclvLighting,
+                            McseData = chunk.McseData,
+                            PosX = cpx,
+                            PosY = cpy,
+                            PosZ = chunk.BaseHeight,
+                        });
                     }
 
-                    LkAdtData primaryAdt = loadedDonors[0].Adt;
                     LkAdtData relocated = new()
                     {
                         MapName = MapName,
                         TileX = tx,
                         TileY = ty,
-                        TextureNames = copyAlbedo ? primaryAdt.TextureNames : [],
-                        ModelNames = mergedModelNames,
-                        WorldModelNames = mergedWmoNames,
+                        TextureNames = copyAlbedo ? donorAdt.TextureNames : [],
+                        ModelNames = donorAdt.ModelNames,
+                        WorldModelNames = donorAdt.WorldModelNames,
                         ModelPlacements = translatedMddf,
                         WorldModelPlacements = translatedModf,
                         Chunks = relocatedChunks,
-                        MhdrFlags = primaryAdt.MhdrFlags,
-                        MfboFlightBounds = primaryAdt.MfboFlightBounds,
+                        MhdrFlags = donorAdt.MhdrFlags,
+                        MfboFlightBounds = donorAdt.MfboFlightBounds,
                     };
 
                     WdlTileSummary? tileWdl = null;
@@ -794,10 +648,10 @@ public static partial class DevelopmentDeterministicRestoreCommand
                     }
 
                     pendingTier2.Add(new PendingTier2Donor(
-                        tx, ty, best.Candidate, best.MprrScore, best.MmCorr, painted, relocated,
+                        tx, ty, bestCand, bestMprrScore, bestMmCorr, painted, relocated,
                         GuidedTerrainFusionService.AssembleDenseAdtHeight257(relocated),
                         tileWdl, tileWl, tileMprl, tileMprrGrid,
-                        best.AlbedoAccepted, best.GeometryScore, tileChunkSteepness));
+                        bestAlbedoAccepted, bestGeometryScore));
                 }
             }
             finally
@@ -866,8 +720,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
                 DeltaZ: MathF.Round(aligned.DeltaZ, 3),
                 ZAnchorSource: aligned.AnchorSource,
                 AlbedoAccepted: item.AlbedoAccepted,
-                GeometryScore: MathF.Round(item.GeometryScore, 4),
-                ChunkSteepness: item.ChunkSteepness);
+                GeometryScore: MathF.Round(item.GeometryScore, 4));
         }
 
         // Pass 1: align all Tier 2 donors with a direct anchor (WDL, WL*, MPRL, MPRR liquid, or Tier 1/WDL neighbor).
@@ -920,8 +773,7 @@ public static partial class DevelopmentDeterministicRestoreCommand
         Console.WriteLine(
             $"  [Tier 2] accepted={tier2Count}, geometryAccepted={tier2GeometryAccepted}, albedoRejected={tier2AlbedoRejected}, " +
             $"rejected={tier2Rejected}, suppressedWmos={suppressedTier2Wmos}, " +
-            $"wlAnchored={tier2WlAnchored}, propagated={tier2Propagated}, isolated={tier2Isolated}, " +
-            $"chunkSteepness(agreed={chunkSteepnessAgreed}, swapped={chunkSteepnessSwapped}, unmatched={chunkSteepnessUnmatched}, tolerance={chunkSteepnessTolerance})");
+            $"wlAnchored={tier2WlAnchored}, propagated={tier2Propagated}, isolated={tier2Isolated}");
         Console.Out.Flush();
 
         // â”€â”€ Tier 3: PM4-Only Missing Tiles (WDL + MPRL + Minimap MCCV + Decoded PM4 Objects) â”€â”€
@@ -1172,12 +1024,6 @@ public static partial class DevelopmentDeterministicRestoreCommand
             ["tier2_wl_anchored"] = tier2WlAnchored,
             ["tier2_propagated"] = tier2Propagated,
             ["tier2_isolated"] = tier2Isolated,
-            ["chunk_steepness_agreed"] = chunkSteepnessAgreed,
-            ["chunk_steepness_swapped"] = chunkSteepnessSwapped,
-            ["chunk_steepness_unmatched"] = chunkSteepnessUnmatched,
-            ["chunk_steepness_tolerance"] = chunkSteepnessTolerance,
-            ["chunk_steepness_filter"] = chunkSteepnessFilter,
-            ["chunk_steepness_tiles"] = chunkSteepnessTiles,
             ["wl_file_count"] = wlFileCount,
             ["wl_tile_count"] = wlGuides.Count,
             ["tier3_pm4_wdl_mprl"] = tier3Count,
@@ -1200,8 +1046,6 @@ public static partial class DevelopmentDeterministicRestoreCommand
                 skip_wdl_only = skipWdlOnly,
                 donor_only = donorOnly,
                 alpha_053_era_rank_weight = Alpha053EraRankWeight,
-                chunk_steepness_filter = chunkSteepnessFilter,
-                chunk_steepness_tolerance = chunkSteepnessTolerance,
             },
         };
         if (fullGhostInferencePath is not null)
@@ -1233,17 +1077,6 @@ public static partial class DevelopmentDeterministicRestoreCommand
                     ["ZAnchorSource"] = r.ZAnchorSource,
                     ["AlbedoAccepted"] = r.AlbedoAccepted,
                     ["GeometryScore"] = r.GeometryScore,
-                    ["ChunkSteepness"] = r.ChunkSteepness is null
-                        ? null
-                        : new
-                        {
-                            agreed = r.ChunkSteepness.Agreed,
-                            swapped = r.ChunkSteepness.Swapped,
-                            unmatched = r.ChunkSteepness.Unmatched,
-                            mean_agreement = r.ChunkSteepness.MeanAgreement,
-                            tolerance = r.ChunkSteepness.Tolerance,
-                            donor_count = r.ChunkSteepness.DonorCount,
-                        },
                 };
                 if (ghostAppliedByTile.TryGetValue((r.TileX, r.TileY), out GhostTileAppliedCounts? gc))
                     row["ghost_constraints"] = gc.ToReport();
