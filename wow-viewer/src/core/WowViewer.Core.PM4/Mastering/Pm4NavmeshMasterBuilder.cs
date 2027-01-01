@@ -69,6 +69,9 @@ public static class Pm4NavmeshMasterBuilder
     // small leaves, which is what Titi's fixed-depth TILE_DEPTH tree achieves.
     private const int TileKdTreeDepth = 16;
 
+    /// <summary>Post-cut merge is skipped above this polygon count to bound worst-case time.</summary>
+    private const int MaxStage2MergePolygons = 150_000;
+
     private static readonly bool s_profile =
         string.Equals(Environment.GetEnvironmentVariable("WOWVIEWER_PM4_PROFILE"), "1", StringComparison.Ordinal);
 
@@ -891,6 +894,11 @@ public static class Pm4NavmeshMasterBuilder
         if (input.Count <= 1)
             return input;
 
+        // Safety valve: the post-cut merge is O(N x candidates). A pathological cut output must
+        // not hang the box. Skipping the merge leaves more MSUR entries but is still valid PM4.
+        if (!isStage1 && input.Count > MaxStage2MergePolygons)
+            return input;
+
         List<WorkPoly> list = [.. input];
         float pad = Pm4TitiPlacementMath.MergeJoinToleranceYards + 0.05f;
         bool mergedAny = true;
@@ -1091,7 +1099,11 @@ public static class Pm4NavmeshMasterBuilder
 
         bool anyCut = true;
         int pass = 0;
-        while (anyCut && pass < 8)
+        // One pass. The 8-pass loop re-cut every part against every cutter and multiplied the
+        // polygon count on a dense raid tile (21.9 s cut, then a merge that never finished).
+        // A single pass cuts each floor by the first cutter that enters its room; the parts are
+        // then merged and finished. Titi's cut is a single ordered pass, not a re-cut loop.
+        while (anyCut && pass < 1)
         {
             anyCut = false;
             pass++;
