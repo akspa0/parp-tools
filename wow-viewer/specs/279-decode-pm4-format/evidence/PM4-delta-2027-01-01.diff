@@ -1,0 +1,131 @@
+diff --git a/.secrets/from_Titi/PM4.md b/wow-viewer/output/tmp/titi-upstream-2027-01-01/PM4.md
+index 3b5bd800..678cf34f 100644
+--- a/.secrets/from_Titi/PM4.md
++++ b/wow-viewer/output/tmp/titi-upstream-2027-01-01/PM4.md
+@@ -101,6 +101,11 @@ Verified on 502/502 files:
+ 
+ `MVER MPRL MPRR MDBH [MDBI MDBF MDBF MDBF]* MSHD MSPV MSPI MSCN MSLK MSVT MSVI MSUR MDOS MDSF`
+ 
++A PD4 has `MVER MCRC MSHD MSPV MSPI MSCN MSLK MSVT MSVI MSUR` (both files): no ground, no contacts, no buildings. Its MSUR flags are 0x00 and 0x02 only and its heights 0, so 0x10 and the height are put in when a tile places the model.
++
++<a id="every-byte"></a>**No byte is left without an explanation (2027-01-01; 502 PM4s and the two PD4s).** Every chunk's size is a multiple of its entries', nothing stands after the last one, and every count agrees: MSVI with the vertex counts, MSLK with the link counts, MSPI with the portal counts, MSCN with floors + connections, no vertex of MSVT or MSPV unused.
++What the files cannot tell, for they have one value only: MSHD's last 20 bytes, MSUR 0x03, MSLK 0x02 and a leaf's 0x06 (all 0), the [reference](#refs)'s type (2), MCRC (0), and why MVER is 0x3010 in a PM4 and 0x30 in a PD4 (0x30 is the high byte of the first).
++
+ Chunk ids are stored byte-reversed, as in ADTs. MDBI/MDBF appear only on tile 00_00.
+ 
+ ## Object navmesh
+@@ -131,12 +136,13 @@ Chunk ids are stored byte-reversed, as in ADTs. MDBI/MDBF appear only on tile 00
+ On the generator's own floors, bit for bit: points of 4 corners and more 1229 / 1229, 3834 / 3835, 538 / 538, 4770 / 4770 on 32_23, 29_18, 29_19, 46_52, 227 / 235 on 60_1; normals in the table of scores. On the file's polygons (`pm4diff.py --stage mscn`) 1211 of 1229: the others have a corner the pool moved later. It replaced a fit
+ (Newell normal; centroid of the triangles the merge joined, z right on 81–83%).
+ 
+-Class bits (the same bit set as the MPRR leaf types):
++Class bits (`PATHSURFACE_FLAGS`; not those of the [terrain's cells](#cell-flags): indoor floors are walkable without 0x02):
+ 
+ - `0x10`: a WMO surface. Class 3 (key 0) is M2 doodads.
+ - `0x02`: outdoor: class 18/19 lies in exterior groups (MOGP 0x8) 99–100%, class 16/17 in interior groups 90–100%.
+ - `0x04`: a floor **under WMO liquid** (the bottom of a WMO's water or slime, where an agent swims); 0x1C is the liquid
+   surface (MODF height + MLIQ height: Stormwind's canals 95.474, its moonwell 94.321, the Undead Ziggurat's slime pool).
++  <a id="terrain-water-floors"></a>**Under the terrain's water no floor has it (2027-01-01):** 1013 M2 floors on 29 tiles (49_39 alone 271) lie whole more than 1.5 yd under it and are 0x03 like all M2s', and so do 12,556 of WMOs, sunken ships among them, 0x10, 0x12 or 0x13. There the cell of the terrain tells of the liquid.
+   The bit is on every surface whose key matches no MODF and on none of the others (1061/1061). Links into the water are ordinary links.
+   <a id="liquid-floors"></a>**How it is made (verified on 49_51, 49_28 and 16_37; `pm4gen.wmo_floor_faces`):**
+   1. An up-facing face of a WMO is under water when a drawn tile of **its own group's MLIQ** lies more than **1.5 yd** over one of its corners, the depth of the [terrain's liquid](#cell-types). The recorded faces leave 1.494 (not) to 1.602 (is); none of 6195 faces of Stormwind, its harbour and the ziggurat is wrong.
+@@ -153,9 +159,16 @@ Class bits (the same bit set as the MPRR leaf types):
+   | collinear links found, too many | 397, 0 → 441 / 441, 6 | 1952 / 1953, 3 → 1994 / 1997, 7 | 8011, 4 → **8021 / 8026**, 4 |
+ 
+   The two polygons 49_51 still misses are M2 floors 0.02 yd off (DRAGONBLIGHT_SHARD). Open: three pairs of 49_51 we link and the file does not, 297-29, 295-294 and 335-334, whose flat portal lies on the slope at the waterline. The other tiles with the bit cannot be generated: 14_37, 15_36 and 15_37 have no root ADT here, and those of 34_24 and 34_25 hold no objects today.
+-- `0x01`: the WMO group's MOGP flag 0x8000. Terrain cells and M2 surfaces always carry it. The generator's class byte (0x10, + 0x02 exterior, + 0x01 for MOGP 0x8000) is right on all 185,776 WMO polygons of the corpus that it reproduces, in 779 groups; no other
++- `0x01`: the WMO group's MOGP flag 0x8000, [counts as outdoors](#outdoors). M2 surfaces always carry it. The generator's class byte (0x10, + 0x02 exterior, + 0x01 for MOGP 0x8000) is right on all 185,776 WMO polygons of the corpus that it reproduces, in 779 groups; no other
+   MOGP flag tells the bit.
+ 
++<a id="outdoors"></a>**MOGP 0x8000 most likely says "counts as outdoors", where one can mount (inferred, 2027-01-01).** The client does not read it. Of 3.3.5's 9346 WMO groups 1040 have it:
++
++- **Indoor groups with it are the ones that the client takes for outdoors.** `WMOAreaTable.dbc` has FORCE_OUTDOORS (0x4) for 201 of the 221 (neither MOGP 0x8 nor 0x40), against 345 of the 5651 without it.
++- They are ways through: the tunnels of Booty Bay, Blade's Edge and the caves of CaveTunnels, Ironforge's entrance halls, Shattrath's, Thunder Bluff's longhouses, Dire Maul's entrance. Of the outdoor ones many are bridges, roads, canals, walls and docks.
++- **The table had no such flags before 3.0:** its column is 0 in every row of 0.10 to 3.0.1, so the group's own flag would have been all there was. A server needs it where a unit stands, and the surface tells it.
++- Against it: two thirds of the outdoor groups lack it, so for those MOGP 0x8 has to be enough.
++
+ Walkable means normal z ≥ cos 53° = 0.601815, for objects and terrain alike (lowest polygon normal z 0.60182).
+ 
+ **No polygon is smaller than 0.01 yd² (3D area; verified).** 3 of 518092 are just under (0.0098–0.00996 yd²): the
+@@ -206,8 +219,13 @@ The order is a check that needs no ring score: before the [tree](#yard-tree) the
+ | 0x08 | i24 | first MSPI index; −1 = no portal | Verified |
+ | 0x0B | u8 | MSPI count: 4, sometimes 5–6 | Verified |
+ | 0x0C | u32 | target tile: `0xFFFF0000 \| y << 8 \| x` | Verified |
+-| 0x10 | u16 | target MSUR index, in the target tile's file | Verified: 7211/7211 cross-tile flag-1 links share the full edge in the neighbour file; 1114 point to missing tiles |
+-| 0x12 | u16 | 0x8000 | Verified |
++| 0x10 | u30 | target MSUR index, in the target tile's file | Verified: 7211/7211 cross-tile flag-1 links share the full edge in the neighbour file; 1114 point to missing tiles |
++| 0x13 | u2 | 2 ([a reference](#refs)) | Verified: all 1,273,335 |
++
++<a id="refs"></a>**A link's 0x0C to 0x13 and a [contact](#ground-contacts-mprl)'s 0x00 to 0x07 are the same eight bytes (2027-01-01; `SMPathRef`, inferred):** tile id with 0xFFFF above it, MSUR index, 0x8000 in the last word, in all 1,273,335 links and 178,588 contacts. So "0x8000" is the top of a 32-bit index. A contact's last dword tells how wide it is: inside a
++polygon the edge is 0x3FFFFFFF, −1 in 30 bits, with 0 in the two above. Read alike, a reference is a 30-bit index and a 2-bit type, always 2, a surface; MSLK 0x08 packs 24 + 8 bits the same way. In a PD4 the tile is 0xFFFFFFFF, the rest the same (25,668 links). What the types 0, 1 and 3 were (a terrain cell?) no file tells.
++
++**The link flags are bits (2027-01-01).** 0x01, 0x02 and 0x04 exclude each other, 0x08 comes with 0x02 or 0x04 only, 0x10 with any. None goes by the flags of the two surfaces, but 0x10: all 9458 links within a tile with both ends in MDSF have it, none of the other 1,248,104.
+ 
+ Same-tile links are reciprocal. Links cross objects that touch, and every state of a destructible building links to
+ its other states.
+@@ -334,7 +352,26 @@ subtree depth-first, children in quadrant order. MPRL records follow the leaves'
+ | 0x09 | liquid, more than 1.5 yd deep | [the depth rule](#cell-types) |
+ | 0x29 | deep liquid, the ground under it covered by an M2 | [the cover rule in water](#cover-water). Verified |
+ | 0x11 | ground covered by an object, a hole or an [impassable chunk](#impassable) | the cover rule below |
+-| 0x19 | deep liquid, the ground under it covered by a WMO | the same; the WMO wins where both cover (128 of 141 cells). Verified |
++| 0x19 | deep liquid, the ground under it covered by a WMO or a hole | the same; the WMO wins where both cover (128 of 141 cells). Verified |
++
++<a id="cell-flags"></a>**The type is made of bits (2027-01-01; `PATHCELL_FLAGS`, names inferred).** Only the six values above occur, on 616 files:
++
++| Bit | Meaning | Cells |
++|---|---|---|
++| 0x01 | every cell: 0 tells an inner node | all |
++| 0x02 | walkable | 106,040,327 |
++| 0x04 | steep | 13,192,365 |
++| 0x08 | deep liquid; then neither 0x02 nor 0x04, whatever the slope under it (127,194 cells of 0x09 over steep ground on the 53 tiles below) | 8,613,181 |
++| 0x10 | closed, no way over the ground: under a WMO, in a hole or an impassable chunk, and under an M2 on dry ground | 3,779,022 |
++| 0x20 | with 0x08 alone: an object in the water, the cell still open; an M2 in every file | 119,336 |
++
++- **0x10 is not "a WMO":** 283,157 of 283,174 dry cells that an M2 alone covers are 0x11 (53 tiles with the most covered cells), as are 221,594 of 221,595 under a WMO alone.
++- **Holes under deep liquid are 0x19, not 0x29:** all 226 cells, on 17_51 and 22_18, which have no WMO; the M2s' cells right beside them are 0x29. On the other maps 83 of 6006 tiles change with it, 2,726,889 cells, holes and impassable chunks, and lose 183 contacts.
++- **0x20 is the open counterpart of 0x10 (the use is inferred, the rest measured).** Leaves up to 4 cells wide with a floor within 2 yd that have a contact, on twelve tiles: 0x29 943 of 10,947 (8.6%), steep ground 675 of 8027 (8.4%), 0x09 1822 of 13,110, 0x11 and 0x19 **0 of 36,695**. So a closed cell is left out of the search for contacts and an obstructed one is not:
++  the way from the water onto an iceberg goes through cells that the iceberg covers. A WMO needs no such bit, as in water it closes only the cells inside it, not those its walls touch.
++- **What sets it is the kind of object and nothing else that was tried:** of the M2s' 34,031 such cells 24,821 have the M2 above the water, 6814 under it, 2396 within 2 yd of the bed; of the WMOs' 2194 cells of 0x19 756, 827, 611. Touched (5854), inside (23,836) or both (3757) all are 0x29. So it is not "one can swim over it".
++- Two thirds of the 0x29 cells are on tiles whose objects today's map lacks. They lie at M2 floors of the file, or beside them: 7453 of 7588 under one on 23_17, all 5236 on 47_39, 4126 of 4129 on 47_38; tiles with WMOs alone in the water (28_23, 54_22) have 0x19 only.
++- They are not the bits of [MSUR](#msur-polygons), which has 0x02 for outdoors and 0x04 for under liquid.
+ 
+ <a id="cell-types"></a>**One type per 2 × 2 cells, or per cell where the cover splits them (verified).** An ADT cell has four 2 × 2 squares, one per corner, each holding parts of the two ADT triangles that meet at that corner. A square is typed as a whole:
+ 
+@@ -454,13 +491,11 @@ one routine and tests an M2's placed triangles with another.
+ 
+ | Off | Type | Meaning | Status |
+ |---|---|---|---|
+-| 0x00 | u16 | tile id `y << 8 \| x` | Verified |
+-| 0x02 | i16 | −1 | Verified |
+-| 0x04 | u16 | the MSUR polygon touched | Verified |
+-| 0x06 | u16 | 0x8000 | Verified |
++| 0x00 | u32 | tile: `0xFFFF0000 \| y << 8 \| x` | Verified |
++| 0x04 | u30 + u2 | the MSUR polygon touched, 2: [a reference](#refs) like a link's | Verified |
+ | 0x08 | f32[3] | position, placement frame | Verified |
+-| 0x14 | i16 | the polygon's edge the point lies on; −1 inside | Verified: 97.8% within 0.05 yd of that edge |
+-| 0x16 | u16 | 0x3FFF when 0x14 = −1, else 0 | Verified |
++| 0x14 | i30 | the polygon's edge the point lies on; −1 inside | Verified: 97.8% within 0.05 yd of that edge |
++| 0x17 | u2 | 0 | Verified |
+ 
+ Each record is a **terrain leaf → object polygon connection**, at most one per (polygon, leaf), listed in its leaf's
+ range.
+@@ -1117,7 +1152,7 @@ Survey of 2026-12-30: 5774 ADTs of the other maps, 39 WDTs that place one WMO an
+ **A rule that one development tile alone shows:**
+ 
+ - <a id="impassable"></a>**An impassable chunk (MCNK flag 0x2) is covered as a whole (0x11; `pm4gen.terrain_types`, 2026-12-30).** Witness: 53_61, the only development tile with such chunks. Both, (3, 9) and (4, 9), are 0x11 in all 2048 cells, no cell of the ring around them is, and there is no hole, object or floor. In the whole corpus covered chunks with such a clean outline are only these, 60_1's chunk of holes and four of 2_2, whose ADT is missing. With the rule all 2048 cells are right and no other cell changes; the five tiles stay the same to the byte. The tile's other 2215 wrong cells are outlines of objects and water that today's ADT lacks, in chunks without the flag. One tile, so: **working**.
+-  Elsewhere 5794 chunks on 181 tiles have the flag (NorthrendBG 2098, Expansion01 1081, Azeroth 577). **Open:** the type under deep liquid (1615 of them have MH2O, 1293 MCLQ): 0x11, 0x19, 0x29 or 0x09. The generator treats it like a hole there, 0x29: a guess.
++  Elsewhere 5794 chunks on 181 tiles have the flag (NorthrendBG 2098, Expansion01 1081, Azeroth 577). **Open:** the type under deep liquid (1615 of them have MH2O, 1293 MCLQ). The generator treats it like a [hole](#cell-flags) there, 0x19: inferred.
+ 
+ **`pm4gen.py` cannot read or make yet** (`MakePathing` does; its [list](MakePathing.md#inferred-or-missing) says what of it is a guess):
+ 
+@@ -1471,6 +1506,10 @@ under the same words in [the history](../Tools/PM4Research/notes/wmo-floor-histo
+   the ADT (walkable pale green, steep red, liquid blue, liquid with an object darker blue, covered amber, liquid under an
+   object cyan), and ground contacts (orange for interior points). Files are read from the project folder or the MPQs as
+   `World\Maps\<map>\<map>_<xx>_<yy>.pm4` (two digits), then with the ADT naming.
++  This toggle and its toolbar button show the **classic view**, as the one known picture of Blizzard's (WoWEdit "Data
++  1.9.0", Scholomance): opaque gray floors with white edges, dark blue under liquid, white portals, red for a step up, a
++  cyan line on each link's point, in place of the WMOs, M2s and terrain, whose toggles then switch their pathing. Terrain,
++  ground contacts and M2s are not in the picture; their look is inferred. The colors above are the Pathing Tool's.
+ - **World > Pathing Tool** (main toolbar, right of the flight paths; `Tools/WowEditApp/PathingDlg.h`): layers on or off
+   (M2 floors, WMO floors, floors under WMO liquid, portals, path graph, ground contacts, terrain cells by kind), fills
+   and outlines, portal style, the destructible state, the tile under the camera with its counts and MSHD values, and the

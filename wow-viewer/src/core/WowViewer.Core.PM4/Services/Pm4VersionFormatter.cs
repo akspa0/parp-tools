@@ -6,9 +6,9 @@ namespace WowViewer.Core.PM4.Services;
 /// <remarks>
 /// The word is a FORMAT VERSION, not a client build and not a size. Measured 2026-08-23: it is a
 /// constant 12304 (0x3010) across corpus files spanning a 20x size range, with an identical 32-byte
-/// MSHD in every one - so it varies with neither file size nor chunk content. The low byte carries
-/// the version (0x10 = 16 for these PM4s, 0x30 = 48 for the WoD PD4); the 0x30 HIGH byte on PM4 is
-/// undecoded and should not be presented as meaning anything yet.
+/// MSHD in every one - so it varies with neither file size nor chunk content. Titi's 2027-01-01
+/// upstream delta confirms <c>0x3010</c> for PM4 and <c>0x30</c> for PD4: <c>0x30</c> is the high
+/// byte of PM4's <c>0x3010</c>, used alone as the PD4 version word (no longer "undecoded").
 /// </remarks>
 public static class Pm4VersionFormatter
 {

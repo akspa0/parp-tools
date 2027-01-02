@@ -147,28 +147,28 @@ internal sealed partial class MainMenuBarService
         if (!ImGui.TreeNodeEx("PM4 Format Reference##ManualPm4", ImGuiTreeNodeFlags.DefaultOpen))
             return;
 
-        ImGui.TextWrapped("PM4 (per-ADT tile) and PD4 (per-WMO) are server-side navigation-mesh files. Authoritative reference: docs/wowdev-wiki/pm4-pd4-draft.md and Titi's PM4.md (github.com/T1ti/wowdecomp).");
+        ImGui.TextWrapped("PM4 (per-ADT tile) and PD4 (per-WMO) are server-side navigation-mesh files. Authoritative reference: docs/wowdev-wiki/pm4-pd4-draft.md and Titi's PM4.md (github.com/T1ti/wowdecomp, 2027-01-01 delta).");
         ImGui.Spacing();
 
         if (ImGui.TreeNodeEx("Surfaces & meshes (MSUR / MSVT / MSVI)##ManualPm4Surfaces", ImGuiTreeNodeFlags.DefaultOpen))
         {
-            ImGui.TextWrapped("MSUR (32 B) - walkable floor polygon. 0x00 class bits: 0x10 WMO surface, 0x02 outdoor, 0x04 floor under WMO liquid, 0x01 working (tracks MOGP 0x8000). Class 0x03 is M2 doodads (key 0). 0x01 vertex count, 0x02 MSLK count, 0x04 Newell normal, 0x10 plane distance through vertex 0, 0x14 first MSVI index, 0x18 first MSLK index, 0x1C the WMO's MODF position[1] (height; 0 for M2s; liquid surface height on 0x04 floors).");
+            ImGui.TextWrapped("MSUR (32 B) - walkable floor polygon. 0x00 PATHSURFACE_FLAGS (distinct from MPRR's PATHCELL_FLAGS): 0x10 WMO surface, 0x02 outdoor, 0x04 floor under WMO liquid only (under terrain water no floor has it), 0x01 tracks MOGP 0x8000, most likely 'counts as outdoors' (inferred). Class 0x03 is M2 doodads (key 0). 0x01 vertex count, 0x02 MSLK count, 0x04 Newell normal, 0x10 plane distance through vertex 0, 0x14 first MSVI index, 0x18 first MSLK index, 0x1C the WMO's MODF position[1] (height; 0 for M2s; liquid surface height on 0x04 floors).");
             ImGui.TextWrapped("MSVT (12 B) vertices and MSVI (4 B) polygon-fan indices use YXZ axis order. MSVI and MSLK windows are back to back in MSUR order; MSVT holds every vertex once, in first-use order.");
             ImGui.TreePop();
         }
 
         if (ImGui.TreeNodeEx("Links, portals & path points (MSLK / MSPV / MSPI / MSCN)##ManualPm4Links", ImGuiTreeNodeFlags.DefaultOpen))
         {
-            ImGui.TextWrapped("MSLK (20 B) directed adjacency edge. 0x00 flags: 0x01 fully shared edge, 0x02 partly shared collinear (2 yd portal quad), 0x08 target higher (>0.5 yd), 0x04 non-collinear (gap 0.3-1.3 yd), 0x10 WMO-only (open). 0x01 source edge ordinal, 0x04 connection id (dense from 0), 0x08..0x0B MSPI window, 0x0C target tile, 0x10 target MSUR index, 0x12 0x8000.");
+            ImGui.TextWrapped("MSLK (20 B) directed adjacency edge. 0x00 flags are bits: 0x01 fully shared edge, 0x02 partly shared collinear (2 yd portal quad), 0x04 non-collinear (gap 0.3-1.3 yd) are mutually exclusive; 0x08 height step (>2/3 yd at portal) only with 0x02 or 0x04; 0x10 destructible-building link with any (all 9,458 intra-tile links with both ends in MDSF, none of the other 1,248,104). 0x01 source edge ordinal, 0x04 connection id (dense from 0), 0x08..0x0B MSPI window, 0x0C..0x13 SMPathRef: u32 tile 0xFFFF0000 | y<<8 | x (0xFFFFFFFF in PD4), u30 target MSUR index + u2 type 2.");
             ImGui.TextWrapped("MSPV (12 B) / MSPI (4 B) are vertical 2-yard portal quads on partly shared, stepped or non-collinear edges. MSCN (12 B) are path-graph points: MSCN[i] for i < len(MSUR) is polygon i's point from the frame; MSCN[len(MSUR) + connection id] is the portal point (middle of a shared edge, or mean of portal corners in x/y with z on the polygon's plane).");
             ImGui.TreePop();
         }
 
         if (ImGui.TreeNodeEx("Terrain, quadtree & destructibles (MPRL / MPRR / MSHD / MDB*)##ManualPm4Terrain", ImGuiTreeNodeFlags.DefaultOpen))
         {
-            ImGui.TextWrapped("MPRL (24 B) ground contact: 0x00 tile id, 0x04 touched MSUR polygon, 0x08 placement-frame position, 0x14 polygon edge (-1 interior), 0x16 0x3FFF when interior. Each record is a terrain leaf to object polygon connection.");
-            ImGui.TextWrapped("MPRR (16 B) implicit 512x512 quadtree: +0x03 node type (0 internal; leaf 0x03 walkable, 0x05 too steep, 0x09 swim liquid, 0x11 object-covered, 0x19 liquid under an object floor, 0x29 liquid with an object); +0x04 quarter-yard liquid height when bit 0x08 set. Terrain heights are not stored in PM4; they are the ADT's.");
-            ImGui.TextWrapped("MSHD (32 B) header: a (0x00) and c (0x08) follow the object geometry extent; b (0x04) is constant over a group of neighbouring tiles (b = 1 marks an empty stub). MDBH/MDBI/MDBF/MDOS/MDSF are the destructible tables and per-surface state links.");
+            ImGui.TextWrapped("MPRL (24 B) ground contact: 0x00..0x07 SMPathRef (same eight bytes as MSLK 0x0C..0x13): u32 tile 0xFFFF0000 | y<<8 | x, u30 touched MSUR index + u2 type 2; 0x08 placement-frame position; 0x14 i30 polygon edge (-1 inside) + u2 0, with 0x16 0x3FFF when interior. Each record is a terrain leaf to object polygon connection.");
+            ImGui.TextWrapped("MPRR (16 B) implicit 512x512 quadtree: +0x03 PATHCELL_FLAGS bitfield (0 internal; 0x01 every cell, 0x02 walkable, 0x04 steep, 0x08 deep liquid >1.5 yd and then neither 0x02 nor 0x04, 0x10 closed under WMO / hole / impassable chunk / M2 on dry ground — not 'a WMO', 0x20 with 0x08 alone = M2 obstacle in water where the cell stays open). Observed leaves: 0x03 walkable, 0x05 steep, 0x09 deep liquid, 0x11 closed, 0x19 deep liquid + closed/hole/WMO (holes under deep liquid are 0x19, not 0x29), 0x29 deep liquid + M2 obstacle (open). +0x04 quarter-yard liquid height when bit 0x08 set. Terrain heights are not stored in PM4; they are the ADT's.");
+            ImGui.TextWrapped("MSHD (32 B) header: a (0x00) and c (0x08) follow the object geometry extent; b (0x04) is constant over a group of neighbouring tiles (b = 1 marks an empty stub). MDBH/MDBI/MDBF/MDOS/MDSF are the destructible tables and per-surface state links. MVER is 0x3010 in a PM4 and 0x30 in a PD4 (0x30 is the high byte of 0x3010); PD4 chunk order is MVER MCRC MSHD MSPV MSPI MSCN MSLK MSVT MSVI MSUR, with MSUR flags 0x00/0x02 only and heights 0 (0x10 and the height are added when a tile places the model). Classic view (WoWEdit 'Data 1.9.0' Scholomance): opaque gray floors with white edges, dark blue under liquid, white portals, red step-up, cyan line on each link's point.");
             ImGui.TreePop();
         }
 

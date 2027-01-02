@@ -38,6 +38,20 @@ public sealed record Pm4MshdHeader(
     public bool IsEmptyStubRegion => RegionId == 1;
 }
 
+/// <summary>
+/// One 20-byte <c>MSLK</c> link record. Legacy field names are preserved; the 2027-01-01 upstream
+/// delta (<c>PM4.md#refs</c>) identifies <c>0x0C..0x13</c> as an <c>SMPathRef</c> and the
+/// <c>0x00</c> link flags as bits.
+/// </summary>
+/// <remarks>
+/// <c>0x00</c> link flags are bits: <c>0x01</c>, <c>0x02</c> and <c>0x04</c> are mutually
+/// exclusive, <c>0x08</c> occurs only with <c>0x02</c> or <c>0x04</c>, and <c>0x10</c> occurs with
+/// any of them (on all 9,458 intra-tile links with both ends in MDSF, none of the other 1,248,104).
+/// <c>0x0C..0x13</c> is an <c>SMPathRef</c>: <c>u32</c> target tile
+/// (<c>0xFFFF0000 | y << 8 | x</c>, or <c>0xFFFFFFFF</c> in a PD4) followed by a
+/// <c>u30</c> target MSUR index and <c>u2</c> type <c>2</c> (surface), packed as
+/// <c>RefIndex | (SystemFlag << 16)</c> with <c>SystemFlag == 0x8000</c>.
+/// </remarks>
 public sealed record Pm4MslkEntry(
     byte TypeFlags,
     byte Subtype,
@@ -56,6 +70,28 @@ public sealed record Pm4MslkEntry(
     /// <c>MSCN[len(MSUR) + id]</c> is its portal point.
     /// </summary>
     public uint ConnectionId => GroupObjectId;
+
+    /// <summary>
+    /// <c>SMPathRef</c> target tile at <c>0x0C</c>: <c>0xFFFF0000 | y << 8 | x</c> in a PM4,
+    /// <c>0xFFFFFFFF</c> in a PD4. Alias of <see cref="LinkId"/>.
+    /// </summary>
+    public uint RefTileId => LinkId;
+
+    /// <summary>
+    /// <c>SMPathRef</c> <c>u30</c> target MSUR index from <c>0x10..0x13</c>
+    /// (<c>RefIndex | (SystemFlag << 16)</c> masked to 30 bits; equals <see cref="RefIndex"/>
+    /// when <see cref="SystemFlag"/> is <c>0x8000</c>).
+    /// </summary>
+    public uint RefSurfaceIndex => (((uint)RefIndex | ((uint)SystemFlag << 16)) & 0x3FFF_FFFFu);
+
+    /// <summary>
+    /// <c>SMPathRef</c> <c>u2</c> type from the top two bits of <c>0x13</c>; <c>2</c> = surface
+    /// (all 1,273,335 links in Titi's corpus).
+    /// </summary>
+    public byte RefType => (byte)(((uint)RefIndex | ((uint)SystemFlag << 16)) >> 30);
+
+    /// <summary>True when <see cref="RefType"/> is <c>2</c> (a surface reference).</summary>
+    public bool IsSurfaceRef => RefType == 2;
 }
 
 public sealed record Pm4MsurEntry(
@@ -118,33 +154,44 @@ public sealed record Pm4MsurEntry(
 }
 
 /// <summary>
-/// One 24-byte <c>MPRL</c> record: a terrain cell to object polygon connection. A record is either
-/// an interior point (inside the polygon) or an edge point (on the polygon's edge). Field names follow
-/// Titi's PM4 reference verbatim; the byte order and widths below are unchanged.
+/// One 24-byte <c>MPRL</c> record: a terrain leaf to object polygon connection. A record is either
+/// an interior point (inside the polygon) or an edge point (on the polygon's edge). Legacy field
+/// names are preserved; the byte order and widths below are unchanged.
 /// </summary>
 /// <remarks>
-/// Naming authority: <see href="https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md"/> section
-/// "Ground contacts: MPRL". Local verification receipt:
+/// Naming authority: <see href="https://github.com/T1ti/wowdecomp/blob/t1ti_main/docs/PM4.md"/>
+/// sections "Ground contacts: MPRL" and "A link's 0x0C to 0x13 and a contact's 0x00 to 0x07 are the
+/// same eight bytes (<c>SMPathRef</c>, 2027-01-01)". Local verification receipt:
 /// <c>wow-viewer/specs/279-decode-pm4-format/evidence/phase-2e-mprl-0x14-2026-12-06.md</c>.
+/// <para>
+/// <c>0x00..0x07</c> is an <c>SMPathRef</c>: <c>u32</c> tile
+/// (<c>0xFFFF0000 | y << 8 | x</c>, from <c>TileId | (Unk02 << 16)</c>) plus a
+/// <c>u30</c> MSUR index and <c>u2</c> type <c>2</c> (surface, from
+/// <c>TouchedMsurIndex | (Unk06 << 16)</c> with <c>Unk06 == 0x8000</c>).
+/// <c>0x14..0x17</c> is an <c>i30</c> edge index (<c>-1</c> inside) plus a <c>u2</c> type <c>0</c>;
+/// <c>InteriorMarker == 0x3FFF</c> is the top 14 bits of <c>-1</c> in 30 bits.
+/// </para>
 /// </remarks>
 /// <param name="TileId">
-/// Titi's 0x00 "tile id": <c>y << 8 | x</c>. Verified 265/265 in Titi's corpus; the earlier
-/// "region/zone id" reading is refuted.
+/// Low 16 bits of the <c>SMPathRef</c> tile id: <c>y << 8 | x</c>. Verified 265/265 in Titi's
+/// corpus; the earlier "region/zone id" reading is refuted.
 /// </param>
-/// <param name="Unk02">Titi's 0x02: always <c>-1</c>; value recorded, meaning not named by Titi.</param>
+/// <param name="Unk02">High 16 bits of the <c>SMPathRef</c> tile id: always <c>-1</c> (<c>0xFFFF</c>).</param>
 /// <param name="TouchedMsurIndex">
-/// Titi's 0x04 "the MSUR polygon touched": always less than <c>len(MSUR)</c>, and the point lies on
-/// that polygon's plane. The earlier "object group id" and "packed angle" readings are refuted.
+/// Low 16 bits of the <c>SMPathRef</c> <c>u30</c> MSUR polygon index: always less than
+/// <c>len(MSUR)</c>, and the point lies on that polygon's plane. The earlier "object group id" and
+/// "packed angle" readings are refuted.
 /// </param>
-/// <param name="Unk06">Titi's 0x06: always <c>0x8000</c>; value recorded, meaning not named by Titi.</param>
+/// <param name="Unk06">High 16 bits of the <c>SMPathRef</c> index word: always <c>0x8000</c> (top two bits = type 2).</param>
 /// <param name="Position">Titi's 0x08 "position, placement frame": the ADT placement frame.</param>
 /// <param name="PolygonEdgeIndex">
-/// Titi's 0x14 "the polygon's edge the point lies on; -1 for a point inside the polygon". The earlier
-/// "floor level", "counter" and "node type" readings are refuted.
+/// Low 16 bits of the <c>i30</c> edge index: the polygon's edge the point lies on, or <c>-1</c> for
+/// a point inside the polygon. The earlier "floor level", "counter" and "node type" readings are refuted.
 /// </param>
 /// <param name="InteriorMarker">
-/// Titi's 0x16: <c>0x3FFF</c> when 0x14 is <c>-1</c> (an interior point), else <c>0</c>. Verified
-/// 265/265 in Titi's corpus and 2406/2406 locally.
+/// High 16 bits of the edge word: <c>0x3FFF</c> when 0x14 is <c>-1</c> (an interior point, i.e.
+/// <c>0x3FFFFFFF</c> = <c>-1</c> in 30 bits with type 0), else <c>0</c>. Verified 265/265 in
+/// Titi's corpus and 2406/2406 locally.
 /// </param>
 public sealed record Pm4MprlEntry(
     ushort TileId,
@@ -153,7 +200,44 @@ public sealed record Pm4MprlEntry(
     ushort Unk06,
     Vector3 Position,
     short PolygonEdgeIndex,
-    ushort InteriorMarker);
+    ushort InteriorMarker)
+{
+    /// <summary>
+    /// <c>SMPathRef</c> <c>u32</c> tile at <c>0x00..0x03</c>:
+    /// <c>0xFFFF0000 | y << 8 | x</c> (<c>TileId | (Unk02 << 16)</c>).
+    /// </summary>
+    public uint RefTileId => (uint)(ushort)TileId | ((uint)(ushort)Unk02 << 16);
+
+    /// <summary>
+    /// <c>SMPathRef</c> <c>u30</c> MSUR polygon index at <c>0x04..0x07</c>
+    /// (<c>TouchedMsurIndex | (Unk06 << 16)</c> masked to 30 bits).
+    /// </summary>
+    public uint RefSurfaceIndex => (((uint)TouchedMsurIndex | ((uint)Unk06 << 16)) & 0x3FFF_FFFFu);
+
+    /// <summary>
+    /// <c>SMPathRef</c> <c>u2</c> type at <c>0x07</c>; <c>2</c> = surface (all 178,588 contacts).
+    /// </summary>
+    public byte RefType => (byte)(((uint)TouchedMsurIndex | ((uint)Unk06 << 16)) >> 30);
+
+    /// <summary>
+    /// <c>i30</c> edge index at <c>0x14..0x17</c> (<c>-1</c> inside the polygon), sign-extended
+    /// from 30 bits; <c>0x3FFFFFFF</c> decodes to <c>-1</c>.
+    /// </summary>
+    public int EdgeIndex30
+    {
+        get
+        {
+            uint packed = (uint)(ushort)PolygonEdgeIndex | ((uint)InteriorMarker << 16);
+            return (int)packed << 2 >> 2;
+        }
+    }
+
+    /// <summary><c>u2</c> type at <c>0x17</c>; <c>0</c> on all 178,588 contacts.</summary>
+    public byte EdgeType => (byte)(((uint)(ushort)PolygonEdgeIndex | ((uint)InteriorMarker << 16)) >> 30);
+
+    /// <summary>True for an interior contact (<see cref="EdgeIndex30"/> == <c>-1</c> and <see cref="EdgeType"/> == <c>0</c>).</summary>
+    public bool IsInteriorContact => EdgeIndex30 == -1 && EdgeType == 0;
+}
 
 public sealed record Pm4MprrEntry(
     ushort Value1,
@@ -167,21 +251,26 @@ public sealed record Pm4MprrEntry(
 /// </summary>
 /// <remarks>
 /// <c>MPRR</c> is a 16-byte quadtree, not a <c>0xFFFF</c>-delimited run list. The byte at
-/// <c>+0x03</c> (the high byte of <see cref="MprrBlock16.Pair0High"/>) is the node type:
-/// <c>0</c> marks an internal quadtree node, any non-zero value marks a leaf. Liquid leaves
-/// carry bit <c>0x08</c> and a quarter-yard height at <c>+0x04</c>; non-liquid leaves store
-/// <c>0xFFFF</c> there. Internal nodes hold four 16-byte block indices in the low words of
-/// each pair.
+/// <c>+0x03</c> (the high byte of <see cref="MprrBlock16.Pair0High"/>) is the
+/// <c>PATHCELL_FLAGS</c> bitfield (Titi's 2027-01-01 upstream delta, <c>PM4.md#cell-flags</c>):
+/// <c>0x01</c> every cell (0 marks an internal quadtree node), <c>0x02</c> walkable,
+/// <c>0x04</c> steep, <c>0x08</c> deep liquid (then neither 0x02 nor 0x04), <c>0x10</c> closed
+/// (WMO, hole, impassable chunk, or M2 on dry ground), <c>0x20</c> with 0x08 alone = M2 obstacle
+/// in water where the cell stays open. Only six leaf values occur on 616 files: 0x03, 0x05, 0x09,
+/// 0x11, 0x19 (holes and impassable chunks under deep liquid, not 0x29) and 0x29. These are
+/// distinct from <c>PATHSURFACE_FLAGS</c> (the MSUR class byte). Liquid leaves carry bit
+/// <c>0x08</c> and a quarter-yard height at <c>+0x04</c>; non-liquid leaves store <c>0xFFFF</c>
+/// there. Internal nodes hold four 16-byte block indices in the low words of each pair.
 /// </remarks>
 public enum MprrBlockKind : byte
 {
     /// <summary>Non-liquid leaf: <c>Pair[1] == (0xFFFF, 0x0000)</c>; <c>Pair[2..3]</c> are 512x512 bounds.</summary>
     Leaf = 0,
 
-    /// <summary>Internal quadtree node: four child block indices, all below the block count.</summary>
+    /// <summary>Internal quadtree node: four child block indices, all below the block count (<c>PATHCELL_FLAGS 0x01</c> clear).</summary>
     InternalQuadtree = 1,
 
-    /// <summary>Liquid leaf variant: type bit <c>0x08</c> set and <c>Pair[1].High == 0</c> (<c>Pair[1].Low</c> is signed quarter-yard height truncated toward zero, so <c>0xFFFF</c> = <c>-0.25 yd</c> is valid).</summary>
+    /// <summary>Liquid leaf variant: <c>PATHCELL_FLAGS</c> bit <c>0x08</c> set and <c>Pair[1].High == 0</c> (<c>Pair[1].Low</c> is signed quarter-yard height truncated toward zero, so <c>0xFFFF</c> = <c>-0.25 yd</c> is valid).</summary>
     FlaggedVariant = 2,
 
     /// <summary>Block that matches none of the verified shapes.</summary>
@@ -189,7 +278,8 @@ public enum MprrBlockKind : byte
 }
 
 /// <summary>
-/// One fixed 16-byte <c>MPRR</c> block (<c>4 x (ushort, ushort)</c>).
+/// One fixed 16-byte <c>MPRR</c> block (<c>4 x (ushort, ushort)</c>); <c>+0x03</c> is a
+/// <c>PATHCELL_FLAGS</c> bitfield, not an opaque leaf type id.
 /// </summary>
 public readonly record struct MprrBlock16(
     int BlockIndex,
@@ -209,7 +299,7 @@ public readonly record struct MprrBlock16(
     /// <summary>Number of <c>MPRL</c> records owned by a leaf (low byte of <c>Pair0High</c>).</summary>
     public byte MprlCount => (byte)(Pair0High & 0x00FF);
 
-    /// <summary>High flag byte at <c>+0x03</c> (the node type byte).</summary>
+    /// <summary><c>PATHCELL_FLAGS</c> bitfield at <c>+0x03</c> (0 = inner node; non-zero = leaf).</summary>
     public byte HighFlags => (byte)(Pair0High >> 8);
 
     /// <summary>True when the leaf type carries the liquid bit (<c>0x08</c>).</summary>
@@ -385,11 +475,11 @@ public static class Pm4TerminologyCatalog
     private static readonly IReadOnlyList<Pm4TerminologyEntry> InspectEntries =
     [
         new("MSHD", "Tile object box (s1, height, s0)", "high", "Placed MODF+MDDF drawn bounding box dimensions in whole yards, clipped horizontally to the tile's float32 border planes (534, 1, 534 when empty). Root of the 8-level tile k-d tree (Titi PM4.md, 2026-12-29)."),
-        new("MSLK._0x00", "TypeFlags", "high", "Connection-role bitfield (Titi PM4.md, 2026-12-30): bit 0 (0x01) = fully shared edge with no portal (counterpart may be any kind); bit 1 (0x02) = collinear portal quad (ends and portal corners within 0.1 yd; square edges dot<=0 allowed); bit 2 (0x04) = non-collinear gap link; bit 3 (0x08) = portal height step > 2/3 yd; bit 4 (0x10) = destructible building (MDSF). Spec 304 Phase 0 verified 672,246/672,246 flag-1 edge ordinals."),
-        new("MSUR._0x00", "ClassFlags (NOT elevation strata)", "high", "Flag byte (Titi PM4.md, 2026-12-30): 0x10 = WMO surface, 0x02 = outdoor (MOGP 0x8), 0x04 = WMO floor under liquid (cut like others with 0.5 yd level clearance above liquid surface; walkable down to ~0.25 normal Z, observed [0.14472, 0.29955]), 0x01 = WMO group flag MOGP 0x8000. Class 3 is M2 doodads (0x1C = 0). Steepness is an MPRR cell classification (53 deg, normal Z < 0.601815 in float32)."),
-        new("MPRR", "16-byte quadtree nodes", "high", "NOT a 4k+3 sentinel list. Inner nodes hold four u32 child node indices; leaves hold an MPRL range, type byte at 0x03 (0x03 walkable, 0x05 steep, 0x09 deep liquid, 0x11 object/hole/impassable MCNK 0x2, 0x19 deep liquid + WMO cover, 0x29 deep liquid + M2 cover), quarter-yard liquid height at 0x04 as i16 truncated toward zero int(4*mean) (0xFFFF sentinel only when bit 0x08 clear; -1 = -0.25 yd is valid on liquid leaves), and a 512x512 cell rectangle at 0x08..0x0F."),
-        new("MPRL._0x04", "Touched MSUR polygon index", "high", "NOT an object-group id and NOT a packed angle. Always < len(MSUR); the point lies on that polygon's plane (pre-pool corners; operator-supplied research + Spec 304 Phase 0)."),
-        new("MPRL._0x14", "Polygon edge ordinal", "high", "Edge index of the touched polygon (-1 = interior point). Spec 304 Phase 0: nearest polygon edge equals recorded ordinal for 91.23% of edge points vs 17.07% shuffled; 48,887/48,887 interior points carry the 0x3FFF marker in _0x16."),
+        new("MSLK._0x00", "TypeFlags (link flag bits)", "high", "Link flags are bits (Titi PM4.md, 2027-01-01): 0x01, 0x02 and 0x04 are mutually exclusive (0x01 = fully shared edge with no portal; 0x02 = collinear portal quad; 0x04 = non-collinear gap link), 0x08 (portal height step > 2/3 yd) comes only with 0x02 or 0x04, and 0x10 (destructible building / MDSF) comes with any — on all 9,458 intra-tile links with both ends in MDSF and none of the other 1,248,104. Spec 304 Phase 0 verified 672,246/672,246 flag-1 edge ordinals. MSLK 0x0C..0x13 is an SMPathRef: u32 tile 0xFFFF0000 | y << 8 | x (0xFFFFFFFF in PD4), u30 target MSUR index + u2 type 2."),
+        new("MSUR._0x00", "ClassFlags / PATHSURFACE_FLAGS (NOT elevation strata, NOT PATHCELL_FLAGS)", "high", "PATHSURFACE_FLAGS (Titi PM4.md, 2027-01-01; distinct from MPRR's PATHCELL_FLAGS: indoor floors are walkable without 0x02): 0x10 = WMO surface, 0x02 = outdoor (MOGP 0x8), 0x04 = floor under WMO liquid only (cut like others with 0.5 yd level clearance above liquid surface; walkable down to ~0.25 normal Z, observed [0.14472, 0.29955]); under terrain water no floor has 0x04 (1013 M2 floors on 29 tiles and 12,556 WMO floors >1.5 yd under it lack it), 0x01 = WMO group flag MOGP 0x8000 (most likely 'counts as outdoors', inferred). Class 3 is M2 doodads (0x1C = 0). Steepness is an MPRR cell classification (53 deg, normal Z < 0.601815 in float32)."),
+        new("MPRR", "16-byte quadtree nodes (PATHCELL_FLAGS)", "high", "NOT a 4k+3 sentinel list. Inner nodes hold four u32 child node indices; leaves hold an MPRL range, PATHCELL_FLAGS bitfield at 0x03 (Titi PM4.md, 2027-01-01; distinct from MSUR's PATHSURFACE_FLAGS): 0x01 every cell (0 = inner node), 0x02 walkable, 0x04 steep, 0x08 deep liquid (then neither 0x02 nor 0x04), 0x10 closed (WMO, hole, impassable chunk MCNK 0x2, or M2 on dry ground; NOT 'a WMO'), 0x20 with 0x08 alone = M2 obstacle in water, cell stays open (open counterpart of 0x10). Only six leaf values occur on 616 files: 0x03, 0x05, 0x09, 0x11, 0x19 (holes and impassable chunks under deep liquid are 0x19, NOT 0x11 or 0x29), 0x29. Quarter-yard liquid height at 0x04 as i16 truncated toward zero int(4*mean) (0xFFFF sentinel only when bit 0x08 clear; -1 = -0.25 yd is valid on liquid leaves), and a 512x512 cell rectangle at 0x08..0x0F."),
+        new("MPRL._0x04", "SMPathRef u30 MSUR polygon index + u2 type 2", "high", "NOT an object-group id and NOT a packed angle. MPRL 0x00..0x07 is an SMPathRef (Titi PM4.md, 2027-01-01), identical to MSLK 0x0C..0x13: u32 tile 0xFFFF0000 | y << 8 | x (0x00..0x03), then u30 MSUR index + u2 type 2 (0x04..0x07, 0x8000 in the last word = top of the 32-bit index, all 178,588 contacts). The u30 index is always < len(MSUR); the point lies on that polygon's plane (pre-pool corners; operator-supplied research + Spec 304 Phase 0)."),
+        new("MPRL._0x14", "i30 polygon edge ordinal (-1 inside) + u2 type 0", "high", "MPRL 0x14..0x17 packs an i30 edge index (the polygon's edge the point lies on; -1 = interior point, encoded 0x3FFFFFFF) plus u2 type 0 (all 178,588 contacts). Spec 304 Phase 0: nearest polygon edge equals recorded ordinal for 91.23% of edge points vs 17.07% shuffled; 48,887/48,887 interior points carry the 0x3FFF marker in _0x16 (the top 14 bits of -1 in 30 bits)."),
         new("MSCN", "Path-graph points (frame points + portals)", "high", "MSCN[i<len(MSUR)] is polygon i's graph point from the frame (verified bit-exact); MSCN[len(MSUR)+connectionId] is the portal point. Count identity verified 309/309 files. Earlier 'boundary contour chain' reading superseded."),
         new("MSUR._0x02", "AttributeMask (MISNAMED — it is a COUNT)", "high", "FALSIFIED 2026-08-23 by `pm4 msur-window` over 309 non-empty files: this byte is the LENGTH of a running window into MSLK whose start is _0x18. 517,783/517,783 consecutive pairs satisfy _0x18[n] + _0x02[n] == _0x18[n+1]; the lengths sum to 1,273,335 = the MSLK entry count exactly, with zero out-of-range windows and 100% coverage. It is a scalar count, not a bit mask — the 'Mask' name invites bitwise reading and must go. Rename tracked by spec 185 FR-003."),
         new("MSUR._0x10", "Height", "medium", "Current corpus evidence says this float behaves like a signed plane-distance term, not a generic vertical height."),

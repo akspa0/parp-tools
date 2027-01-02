@@ -1,0 +1,342 @@
+diff --git a/.secrets/from_Titi/PM4-odd-cases.md b/wow-viewer/output/tmp/titi-upstream-2027-01-01/PM4-odd-cases.md
+index 4bb30d19..3a7f614a 100644
+--- a/.secrets/from_Titi/PM4-odd-cases.md
++++ b/wow-viewer/output/tmp/titi-upstream-2027-01-01/PM4-odd-cases.md
+@@ -6,6 +6,8 @@ console. Tiles where the terrain matches the bake: 14_50, 15_50, 16_51, 17_51, 1
+ 
+ ## Terrain changed since the bake (MPRL median |dz| > 1 yd)
+ 
++Ground contacts (ticks) floating above or sunk into the ground: the ADT was edited after the bake.
++
+ - tile 1_1: median |dz| 1.4 yd, worst 4.1 yd at 16170.7 16524.0 53.7; `camGoto 16130.7 16524.0 83.7 0 -35`
+ - tile 21_38: median |dz| 8.3 yd, worst 16.9 yd at -3632.1 5836.9 32.7; `camGoto -3672.1 5836.9 62.7 0 -35`
+ - tile 28_22: median |dz| 1.4 yd, worst 11.7 yd at 4810.9 1665.7 11.7; `camGoto 4770.9 1665.7 41.7 0 -35`
+@@ -19,7 +21,9 @@ console. Tiles where the terrain matches the bake: 14_50, 15_50, 16_51, 17_51, 1
+ - tile 49_40: median |dz| 14.6 yd, worst 93.8 yd at -4477.8 -9102.1 -0.3; `camGoto -4517.8 -9102.1 29.7 0 -35`
+ - tile 51_60: median |dz| 4.4 yd, worst 4.4 yd at -15147.2 -10253.6 31.5; `camGoto -15187.2 -10253.6 61.5 0 -35`
+ 
+-## Type 0x19 cells (liquid + object, unexplained)
++## Type 0x19 cells (liquid under an object floor)
++
++Liquid under object floors (0x08 + 0x10, as 0x11 is ground under an object). In the editor most of these are boats, docks and buildings that are not in the ADT any more, or never were (on 34_24 and 34_25, Undead Ziggurats).
+ 
+ - tile 14_50: 39 cells around -10081.8 9231.9 -1.6; `camGoto -10121.8 9231.9 28.4 0 -35`
+ - tile 14_50: 31 cells around -10126.4 9308.6 -2.9; `camGoto -10166.4 9308.6 27.1 0 -35`
+@@ -41,6 +45,8 @@ console. Tiles where the terrain matches the bake: 14_50, 15_50, 16_51, 17_51, 1
+ 
+ ## Type 0x29 cells (liquid, object in it)
+ 
++M2 collision standing in the water (bit 0x20). Look for rocks or doodads in the water; empty water means the object was removed since the bake.
++
+ - tile 14_50: 2258 cells around -10049.8 9329.7 2.8; `camGoto -10089.8 9329.7 32.8 0 -35`
+ - tile 14_50: 1373 cells around -10060.4 9127.9 2.0; `camGoto -10100.4 9127.9 32.0 0 -35`
+ - tile 15_50: 164 cells around -10123.7 9054.4 -10.0; `camGoto -10163.7 9054.4 20.0 0 -35`
+@@ -68,52 +74,16 @@ console. Tiles where the terrain matches the bake: 14_50, 15_50, 16_51, 17_51, 1
+ - tile 47_38: 1986 cells around -3503.6 -8232.6 -66.7; `camGoto -3543.6 -8232.6 -36.7 0 -35`
+ - tile 47_39: 5236 cells around -3851.1 -8194.6 -48.4; `camGoto -3891.1 -8194.6 -18.4 0 -35`
+ 
+-## Extra steep cells (type 0x05 on ground the slope rule calls walkable)
+-
+-- tile 15_50: 17 cells around -9863.6 8821.1 18.8; `camGoto -9903.6 8821.1 48.8 0 -35`
+-- tile 15_50: 9 cells around -9863.6 8785.7 18.4; `camGoto -9903.6 8785.7 48.4 0 -35`
+-- tile 15_50: 6 cells around -9865.5 8886.3 21.3; `camGoto -9905.5 8886.3 51.3 0 -35`
+-- tile 15_50: 6 cells around -10001.2 8884.5 20.3; `camGoto -10041.2 8884.5 50.3 0 -35`
+-- tile 16_51: 13 cells around -10600.9 8006.6 165.4; `camGoto -10640.9 8006.6 195.4 0 -35`
+-- tile 16_51: 10 cells around -10447.9 8192.4 30.5; `camGoto -10487.9 8192.4 60.5 0 -35`
+-- tile 16_51: 9 cells around -10615.8 8006.2 182.3; `camGoto -10655.8 8006.2 212.3 0 -35`
+-- tile 16_51: 9 cells around -10648.2 8176.1 212.9; `camGoto -10688.2 8176.1 242.9 0 -35`
+-- tile 17_51: 19 cells around -10658.9 7881.9 248.8; `camGoto -10698.9 7881.9 278.8 0 -35`
+-- tile 17_51: 17 cells around -10606.9 7985.4 190.0; `camGoto -10646.9 7985.4 220.0 0 -35`
+-- tile 17_51: 16 cells around -10211.5 7641.7 324.5; `camGoto -10251.5 7641.7 354.5 0 -35`
+-- tile 17_51: 12 cells around -10155.9 7560.1 349.3; `camGoto -10195.9 7560.1 379.3 0 -35`
+-- tile 17_52: 17 cells around -10962.9 7729.9 437.1; `camGoto -11002.9 7729.9 467.1 0 -35`
+-- tile 17_52: 14 cells around -10996.8 7687.6 403.6; `camGoto -11036.8 7687.6 433.6 0 -35`
+-- tile 17_52: 12 cells around -10689.9 7918.4 255.6; `camGoto -10729.9 7918.4 285.6 0 -35`
+-- tile 17_52: 12 cells around -11063.7 7725.0 398.4; `camGoto -11103.7 7725.0 428.4 0 -35`
+-- tile 19_39: 11 cells around -4264.0 6493.5 3.9; `camGoto -4304.0 6493.5 33.9 0 -35`
+-- tile 19_39: 9 cells around -3964.9 6876.2 9.5; `camGoto -4004.9 6876.2 39.5 0 -35`
+-- tile 19_39: 8 cells around -4235.4 6851.0 5.3; `camGoto -4275.4 6851.0 35.3 0 -35`
+-- tile 19_39: 8 cells around -3835.4 6851.0 5.3; `camGoto -3875.4 6851.0 35.3 0 -35`
+-- tile 22_18: 9 cells around 7244.0 5090.6 74.2; `camGoto 7204.0 5090.6 104.2 0 -35`
+-- tile 22_18: 8 cells around 7149.0 5156.3 68.4; `camGoto 7109.0 5156.3 98.4 0 -35`
+-- tile 22_18: 8 cells around 7231.3 4961.5 64.5; `camGoto 7191.3 4961.5 94.5 0 -35`
+-- tile 22_18: 6 cells around 6940.5 5092.9 61.9; `camGoto 6900.5 5092.9 91.9 0 -35`
+-- tile 23_17: 8 cells around 7914.6 4657.3 141.9; `camGoto 7874.6 4657.3 171.9 0 -35`
+-- tile 23_17: 6 cells around 7947.0 4547.0 4.6; `camGoto 7907.0 4547.0 34.6 0 -35`
+-- tile 23_17: 6 cells around 7936.3 4680.4 134.1; `camGoto 7896.3 4680.4 164.1 0 -35`
+-- tile 26_34: 13 cells around -1594.1 3047.8 -218.2; `camGoto -1634.1 3047.8 -188.2 0 -35`
+-- tile 26_34: 12 cells around -1548.3 3006.6 -343.3; `camGoto -1588.3 3006.6 -313.3 0 -35`
+-- tile 26_34: 10 cells around -1519.7 2727.1 -262.9; `camGoto -1559.7 2727.1 -232.9 0 -35`
+-- tile 26_34: 10 cells around -1484.6 3064.6 -461.2; `camGoto -1524.6 3064.6 -431.2 0 -35`
+-- tile 29_41: 12 cells around -5218.7 1559.2 -59.0; `camGoto -5258.7 1559.2 -29.0 0 -35`
+-- tile 29_41: 10 cells around -4871.6 1452.1 -541.3; `camGoto -4911.6 1452.1 -511.3 0 -35`
+-- tile 29_41: 9 cells around -5302.0 1440.8 -72.3; `camGoto -5342.0 1440.8 -42.3 0 -35`
+-- tile 29_41: 9 cells around -4902.4 1223.9 37.0; `camGoto -4942.4 1223.9 67.0 0 -35`
+-- tile 30_40: 9 cells around -4393.5 1042.9 157.1; `camGoto -4433.5 1042.9 187.1 0 -35`
+-- tile 30_40: 9 cells around -4411.6 1052.0 178.8; `camGoto -4451.6 1052.0 208.8 0 -35`
+-- tile 30_40: 8 cells around -4678.1 772.9 87.2; `camGoto -4718.1 772.9 117.2 0 -35`
+-- tile 31_22: 18 cells around 5153.6 359.0 60.1; `camGoto 5113.6 359.0 90.1 0 -35`
+-- tile 31_22: 14 cells around 5166.7 280.9 10.5; `camGoto 5126.7 280.9 40.5 0 -35`
+-- ... 46 more
++## Extra steep cells (type 0x05 on ground the quadrant rule calls walkable)
++
++Red cells with no ADT triangle steeper than 53 degrees in their 2x2-cell square. Expected: none but the threshold cases (normal z 0.600-0.602) and squares next to liquid or objects.
++
++- none
+ 
+ ## Liquid cells with no MH2O under them
+ 
++Water in the pathing data with no MH2O: mostly water removed or cropped when the ADTs were rebuilt.
++
+ - tile 17_51: 16 cells around -10323.1 7527.0 295.5; `camGoto -10363.1 7527.0 325.5 0 -35`
+ - tile 17_51: 5 cells around -10634.3 7598.6 272.4; `camGoto -10674.3 7598.6 302.4 0 -35`
+ - tile 17_51: 1 cells around -10321.4 7532.8 127.6; `camGoto -10361.4 7532.8 157.6 0 -35`
+@@ -134,12 +104,31 @@ console. Tiles where the terrain matches the bake: 14_50, 15_50, 16_51, 17_51, 1
+ 
+ ## Liquid cells whose stored height is off the MH2O height
+ 
++Sloped liquid (waterfalls): a pathing leaf holds one flat height; MH2O slopes.
++
+ - tile 17_51: 17 cells around -10327.4 7527.2 298.8; `camGoto -10367.4 7527.2 328.8 0 -35`
+ - tile 17_51: 5 cells around -10575.9 7527.8 289.5; `camGoto -10615.9 7527.8 319.5 0 -35`
+ - tile 17_51: 5 cells around -10600.9 7552.8 293.2; `camGoto -10640.9 7552.8 323.2 0 -35`
+ 
++## MSUR bit 0x04: floors under WMO liquid
++
++Violet floors, the Pathing Tool's four under liquid (0x14 to 0x17): the bottom of a WMO's water or slime. 0x1C on them is the liquid's surface height (MODF height + MLIQ height). Look for WMO liquid with no violet floor under it, or violet with no liquid above.
++
++- tile 14_37: class 21, 0x1C = 94.321, 39 surfaces, 18 x 20 yd, z 91.8 to 93.8, centre -2889.1 9105.2; `camGoto -2929.1 9105.2 123.8 0 -35`
++- tile 15_36: class 21, 0x1C = 95.474, 9 surfaces, 67 x 79 yd, z 85.9 to 85.9, centre -2633.0 8683.8; `camGoto -2673.0 8683.8 115.9 0 -35`
++- tile 15_37: class 21, 0x1C = 95.474, 179 surfaces, 388 x 455 yd, z 85.8 to 94.2, centre -2860.5 8760.9; `camGoto -2900.5 8760.9 124.2 0 -35`
++- tile 16_37: class 21, 0x1C = 95.474, 4 surfaces, 53 x 53 yd, z 85.9 to 85.9, centre -2902.7 8501.5; `camGoto -2942.7 8501.5 115.9 0 -35`
++- tile 16_37: class 21, 0x1C = 95.474, 12 surfaces, 227 x 61 yd, z 85.9 to 93.6, centre -2791.0 8502.7; `camGoto -2831.0 8502.7 123.6 0 -35`
++- tile 34_24: class 20, 0x1C = 5.045, 21 surfaces, 14 x 15 yd, z 1.5 to 5.0, centre 3918.7 -1207.4; `camGoto 3878.7 -1207.4 35.0 0 -35`
++- tile 34_24: class 20, 0x1C = 8.987, 21 surfaces, 14 x 15 yd, z 5.4 to 9.0, centre 3957.9 -1469.6; `camGoto 3917.9 -1469.6 39.0 0 -35`
++- tile 34_25: class 20, 0x1C = 4.709, 21 surfaces, 13 x 15 yd, z 1.1 to 4.7, centre 3609.4 -1317.9; `camGoto 3569.4 -1317.9 34.7 0 -35`
++- tile 49_28: class 20, 0x1C = 172.275, 21 surfaces, 14 x 14 yd, z 168.7 to 172.3, centre 2063.4 -9088.8; `camGoto 2023.4 -9088.8 202.3 0 -35`
++- tile 49_51: class 20, 0x1C = 107.622, 21 surfaces, 13 x 14 yd, z 104.0 to 107.6, centre -10408.4 -9530.7; `camGoto -10448.4 -9530.7 137.6 0 -35`
++
+ ## MSCN polygon points off the area centroid
+ 
++Path graph lines (pathingGraph 1) starting away from the middle of their floor polygon.
++
+ - tile 0_0: MSUR 2357 off by 0.26 yd (2 of 4110 polygons off > 0.15) at 16740.4 16978.8 22.0; `camGoto 16700.4 16978.8 52.0 0 -35`
+ - tile 0_0: MSUR 2546 off by 0.26 yd (2 of 4110 polygons off > 0.15) at 16712.6 16978.7 21.4; `camGoto 16672.6 16978.7 51.4 0 -35`
+ - tile 17_51: MSUR 2085 off by 6.26 yd (3291 of 7132 polygons off > 0.15) at -10663.8 7779.0 141.3; `camGoto -10703.8 7779.0 171.3 0 -35`
+@@ -160,112 +149,86 @@ console. Tiles where the terrain matches the bake: 14_50, 15_50, 16_51, 17_51, 1
+ 
+ ## MSLK flag 0x04 (target edge not collinear)
+ 
++Pale cyan portals, on objects that are still placed. What the two polygons share at that edge.
++
+ - tile 0_0: MSLK 4 (flags 0x14) from MSUR 0 to 1 at 16744.4 16917.2 5.4; `camGoto 16704.4 16917.2 35.4 0 -35`
+-- tile 0_0: MSLK 5 (flags 0x14) from MSUR 1 to 0 at 16741.4 16912.6 5.4; `camGoto 16701.4 16912.6 35.4 0 -35`
+-- tile 0_0: MSLK 15 (flags 0x14) from MSUR 3 to 4 at 16744.4 16917.2 5.4; `camGoto 16704.4 16917.2 35.4 0 -35`
+-- tile 17_51: MSLK 14 (flags 0x04) from MSUR 9 to 29 at -10515.3 7521.3 93.4; `camGoto -10555.3 7521.3 123.4 0 -35`
+-- tile 17_51: MSLK 22 (flags 0x04) from MSUR 14 to 16 at -10229.6 7805.4 303.7; `camGoto -10269.6 7805.4 333.7 0 -35`
+-- tile 17_51: MSLK 27 (flags 0x04) from MSUR 16 to 14 at -10231.5 7803.2 303.6; `camGoto -10271.5 7803.2 333.6 0 -35`
+-- tile 22_18: MSLK 2 (flags 0x04) from MSUR 42 to 19527 at 6992.9 4973.8 184.8; `camGoto 6952.9 4973.8 214.8 0 -35`
+-- tile 22_18: MSLK 7 (flags 0x04) from MSUR 137 to 350 at 6969.7 4988.7 184.7; `camGoto 6929.7 4988.7 214.7 0 -35`
+-- tile 22_18: MSLK 12 (flags 0x04) from MSUR 138 to 137 at 6971.8 4988.7 184.8; `camGoto 6931.8 4988.7 214.8 0 -35`
+-- tile 42_49: MSLK 22 (flags 0x04) from MSUR 20 to 112 at -9424.2 -5638.0 271.7; `camGoto -9464.2 -5638.0 301.7 0 -35`
+-- tile 42_49: MSLK 29 (flags 0x04) from MSUR 25 to 121 at -9242.5 -5595.3 288.4; `camGoto -9282.5 -5595.3 318.4 0 -35`
+-- tile 42_49: MSLK 34 (flags 0x04) from MSUR 40 to 655 at -9243.5 -5594.2 288.3; `camGoto -9283.5 -5594.2 318.3 0 -35`
+-
+-## MSLK bit 0x10 (WMO-only, unexplained)
++- tile 0_0: MSLK 3508 (flags 0x14) from MSUR 1473 to 1541 at 16830.4 16931.0 53.1; `camGoto 16790.4 16931.0 83.1 0 -35`
++- tile 0_0: MSLK 8125 (flags 0x1c) from MSUR 2783 to 2731 at 16689.6 16978.3 6.7; `camGoto 16649.6 16978.3 36.7 0 -35`
++- tile 0_2: MSLK 74 (flags 0x04) from MSUR 23 to 86 at 15693.7 16592.2 50.8; `camGoto 15653.7 16592.2 80.8 0 -35`
++- tile 0_2: MSLK 3459 (flags 0x04) from MSUR 1188 to 1082 at 15837.3 16716.1 50.1; `camGoto 15797.3 16716.1 80.1 0 -35`
++- tile 0_2: MSLK 6427 (flags 0x0c) from MSUR 2135 to 2261 at 15681.5 16841.1 30.6; `camGoto 15641.5 16841.1 60.6 0 -35`
++- tile 1_1: MSLK 106 (flags 0x0c) from MSUR 49 to 172 at 16218.9 16190.2 70.5; `camGoto 16178.9 16190.2 100.5 0 -35`
++- tile 1_1: MSLK 338 (flags 0x04) from MSUR 128 to 158 at 16211.3 16178.6 71.0; `camGoto 16171.3 16178.6 101.0 0 -35`
++- tile 1_1: MSLK 429 (flags 0x04) from MSUR 155 to 129 at 16211.3 16180.7 71.3; `camGoto 16171.3 16180.7 101.3 0 -35`
++- tile 1_2: MSLK 69 (flags 0x04) from MSUR 18 to 550 at 15681.9 16189.6 18.6; `camGoto 15641.9 16189.6 48.6 0 -35`
++- tile 1_2: MSLK 1427 (flags 0x0c) from MSUR 461 to 596 at 15666.3 16190.0 25.5; `camGoto 15626.3 16190.0 55.5 0 -35`
++- tile 1_2: MSLK 2015 (flags 0x0c) from MSUR 649 to 698 at 15691.1 16180.7 18.7; `camGoto 15651.1 16180.7 48.7 0 -35`
++- tile 2_1: MSLK 4 (flags 0x04) from MSUR 0 to 1 at 16000.7 15973.9 53.7; `camGoto 15960.7 15973.9 83.7 0 -35`
++- tile 2_1: MSLK 11 (flags 0x04) from MSUR 1 to 0 at 16000.7 15985.7 53.7; `camGoto 15960.7 15985.7 83.7 0 -35`
++- tile 2_2: MSLK 43 (flags 0x04) from MSUR 14 to 82 at 15964.6 15971.7 15.8; `camGoto 15924.6 15971.7 45.8 0 -35`
++- tile 2_2: MSLK 341 (flags 0x04) from MSUR 106 to 99 at 15978.7 15987.3 19.5; `camGoto 15938.7 15987.3 49.5 0 -35`
++- tile 2_2: MSLK 2027 (flags 0x04) from MSUR 652 to 653 at 15665.5 15951.5 23.4; `camGoto 15625.5 15951.5 53.4 0 -35`
++
++## MSLK bit 0x10 (destructible buildings)
++
++Links whose two polygons both belong to a destructible building (MDSF lists them); only 00_00 has them. Bit 0x10 has no colour of its own; the portal is red, blue or pale cyan by its other bits.
+ 
+ - tile 0_0: MSLK 0 (flags 0x12) from MSUR 0 to 3818 at 16744.4 16917.2 5.4; `camGoto 16704.4 16917.2 35.4 0 -35`
+-- tile 0_0: MSLK 1 (flags 0x12) from MSUR 0 to 4029 at 16744.4 16917.2 5.4; `camGoto 16704.4 16917.2 35.4 0 -35`
+-- tile 0_0: MSLK 2 (flags 0x12) from MSUR 0 to 5 at 16744.4 16917.2 5.4; `camGoto 16704.4 16917.2 35.4 0 -35`
+-
+-## MSUR classes 20/21 (steep bit 0x04 on a WMO surface)
+-
+-- tile 14_37: MSUR 2691 class 21 at -2883.5 9109.2 92.7; `camGoto -2923.5 9109.2 122.7 0 -35`
+-- tile 14_37: MSUR 2701 class 21 at -2883.3 9110.9 93.1; `camGoto -2923.3 9110.9 123.1 0 -35`
+-- tile 14_37: MSUR 2702 class 21 at -2881.9 9110.3 93.2; `camGoto -2921.9 9110.3 123.2 0 -35`
+-- tile 14_37: MSUR 2703 class 21 at -2889.5 9097.2 93.0; `camGoto -2929.5 9097.2 123.0 0 -35`
+-- tile 14_37: MSUR 2704 class 21 at -2891.6 9105.6 92.5; `camGoto -2931.6 9105.6 122.5 0 -35`
+-- tile 14_37: MSUR 2705 class 21 at -2890.9 9108.2 92.4; `camGoto -2930.9 9108.2 122.4 0 -35`
+-- tile 14_37: MSUR 2706 class 21 at -2888.5 9106.5 92.1; `camGoto -2928.5 9106.5 122.1 0 -35`
+-- tile 14_37: MSUR 2707 class 21 at -2889.3 9107.9 92.2; `camGoto -2929.3 9107.9 122.2 0 -35`
+-- tile 15_36: MSUR 1578 class 21 at -2665.8 8647.2 85.9; `camGoto -2705.8 8647.2 115.9 0 -35`
+-- tile 15_36: MSUR 2275 class 21 at -2610.8 8711.3 85.9; `camGoto -2650.8 8711.3 115.9 0 -35`
+-- tile 15_36: MSUR 2336 class 21 at -2637.2 8692.6 85.9; `camGoto -2677.2 8692.6 115.9 0 -35`
+-- tile 15_36: MSUR 2337 class 21 at -2619.9 8707.8 85.9; `camGoto -2659.9 8707.8 115.9 0 -35`
+-- tile 15_36: MSUR 2338 class 21 at -2627.0 8701.8 85.9; `camGoto -2667.0 8701.8 115.9 0 -35`
+-- tile 15_36: MSUR 2339 class 21 at -2639.0 8682.0 85.9; `camGoto -2679.0 8682.0 115.9 0 -35`
+-- tile 15_36: MSUR 2340 class 21 at -2647.3 8675.3 85.9; `camGoto -2687.3 8675.3 115.9 0 -35`
+-- tile 15_36: MSUR 2370 class 21 at -2657.4 8669.6 85.9; `camGoto -2697.4 8669.6 115.9 0 -35`
+-- tile 15_37: MSUR 1115 class 21 at -2707.1 8642.1 85.9; `camGoto -2747.1 8642.1 115.9 0 -35`
+-- tile 15_37: MSUR 1594 class 21 at -2934.7 8775.5 85.9; `camGoto -2974.7 8775.5 115.9 0 -35`
+-- tile 15_37: MSUR 1595 class 21 at -2939.7 8774.7 85.9; `camGoto -2979.7 8774.7 115.9 0 -35`
+-- tile 15_37: MSUR 1596 class 21 at -2936.1 8776.1 85.9; `camGoto -2976.1 8776.1 115.9 0 -35`
+-- tile 15_37: MSUR 1837 class 21 at -2704.9 8638.1 85.9; `camGoto -2744.9 8638.1 115.9 0 -35`
+-- tile 15_37: MSUR 1838 class 21 at -2713.8 8646.4 85.9; `camGoto -2753.8 8646.4 115.9 0 -35`
+-- tile 15_37: MSUR 2009 class 21 at -2727.1 8642.8 85.9; `camGoto -2767.1 8642.8 115.9 0 -35`
+-- tile 15_37: MSUR 2010 class 21 at -2723.8 8643.6 85.9; `camGoto -2763.8 8643.6 115.9 0 -35`
+-- tile 16_37: MSUR 2697 class 21 at -2913.6 8487.5 85.9; `camGoto -2953.6 8487.5 115.9 0 -35`
+-- tile 16_37: MSUR 2698 class 21 at -2889.5 8513.1 85.9; `camGoto -2929.5 8513.1 115.9 0 -35`
+-- tile 16_37: MSUR 2699 class 21 at -2898.7 8511.8 85.9; `camGoto -2938.7 8511.8 115.9 0 -35`
+-- tile 16_37: MSUR 2700 class 21 at -2902.4 8505.8 85.9; `camGoto -2942.4 8505.8 115.9 0 -35`
+-- tile 16_37: MSUR 2826 class 21 at -2899.5 8521.9 92.5; `camGoto -2939.5 8521.9 122.5 0 -35`
+-- tile 16_37: MSUR 2829 class 21 at -2877.3 8521.8 85.9; `camGoto -2917.3 8521.8 115.9 0 -35`
+-- tile 16_37: MSUR 2830 class 21 at -2857.0 8529.4 85.9; `camGoto -2897.0 8529.4 115.9 0 -35`
+-- tile 16_37: MSUR 2917 class 21 at -2860.1 8517.7 85.9; `camGoto -2900.1 8517.7 115.9 0 -35`
+-- tile 34_24: MSUR 1121 class 20 at 3958.1 -1471.1 6.6; `camGoto 3918.1 -1471.1 36.6 0 -35`
+-- tile 34_24: MSUR 1124 class 20 at 3958.7 -1467.1 5.4; `camGoto 3918.7 -1467.1 35.4 0 -35`
+-- tile 34_24: MSUR 1125 class 20 at 3956.0 -1471.9 5.4; `camGoto 3916.0 -1471.9 35.4 0 -35`
+-- tile 34_24: MSUR 1126 class 20 at 3955.7 -1467.6 6.0; `camGoto 3915.7 -1467.6 36.0 0 -35`
+-- tile 34_24: MSUR 1127 class 20 at 3954.8 -1469.1 6.0; `camGoto 3914.8 -1469.1 36.0 0 -35`
+-- tile 34_24: MSUR 1137 class 20 at 3954.6 -1474.8 8.0; `camGoto 3914.6 -1474.8 38.0 0 -35`
+-- tile 34_24: MSUR 1139 class 20 at 3959.2 -1475.8 8.5; `camGoto 3919.2 -1475.8 38.5 0 -35`
+-- tile 34_24: MSUR 1140 class 20 at 3960.1 -1474.6 7.7; `camGoto 3920.1 -1474.6 37.7 0 -35`
+-- ... 24 more
+-
+-## MPRL contacts far from the ADT ground (> 2 yd)
+-
+-- tile 14_50: MPRL 471 (MSUR 431, edge -1) 30.3 yd from the ground at -10049.2 9071.7 0.0; `camGoto -10089.2 9071.7 30.0 0 -35`
+-- tile 14_50: MPRL 472 (MSUR 432, edge -1) 30.3 yd from the ground at -10049.2 9071.6 0.0; `camGoto -10089.2 9071.6 30.0 0 -35`
+-- tile 14_50: MPRL 276 (MSUR 423, edge -1) 30.3 yd from the ground at -10043.4 9241.4 0.0; `camGoto -10083.4 9241.4 30.0 0 -35`
+-- tile 17_51: MPRL 476 (MSUR 2942, edge 1) 62.3 yd from the ground at -10284.8 7707.1 190.0; `camGoto -10324.8 7707.1 220.0 0 -35`
+-- tile 17_51: MPRL 2614 (MSUR 1731, edge 2) 28.0 yd from the ground at -10483.8 7518.1 157.9; `camGoto -10523.8 7518.1 187.9 0 -35`
+-- tile 17_51: MPRL 2615 (MSUR 1732, edge -1) 25.0 yd from the ground at -10484.9 7516.1 158.7; `camGoto -10524.9 7516.1 188.7 0 -35`
+-- tile 17_52: MPRL 14 (MSUR 215, edge -1) -3.6 yd from the ground at -10669.3 7699.5 306.8; `camGoto -10709.3 7699.5 336.8 0 -35`
+-- tile 17_52: MPRL 15 (MSUR 215, edge -1) -2.2 yd from the ground at -10669.3 7698.4 307.3; `camGoto -10709.3 7698.4 337.3 0 -35`
+-- tile 17_52: MPRL 13 (MSUR 215, edge -1) -2.2 yd from the ground at -10670.3 7697.4 306.9; `camGoto -10710.3 7697.4 336.9 0 -35`
+-- tile 22_18: MPRL 698 (MSUR 30466, edge -1) 19.5 yd from the ground at 7174.8 5008.4 59.8; `camGoto 7134.8 5008.4 89.8 0 -35`
+-- tile 22_18: MPRL 692 (MSUR 30466, edge -1) 19.5 yd from the ground at 7174.8 5008.4 59.8; `camGoto 7134.8 5008.4 89.8 0 -35`
+-- tile 22_18: MPRL 688 (MSUR 30461, edge -1) 19.5 yd from the ground at 7175.6 5006.7 59.8; `camGoto 7135.6 5006.7 89.8 0 -35`
+-- tile 23_17: MPRL 158 (MSUR 2145, edge 4) 2.1 yd from the ground at 7763.7 4640.7 139.7; `camGoto 7723.7 4640.7 169.7 0 -35`
+-- tile 23_17: MPRL 296 (MSUR 2198, edge 2) 2.1 yd from the ground at 7649.4 4645.8 138.5; `camGoto 7609.4 4645.8 168.5 0 -35`
+-- tile 23_18: MPRL 150 (MSUR 733, edge 0) 118.0 yd from the ground at 7340.5 4570.6 118.0; `camGoto 7300.5 4570.6 148.0 0 -35`
+-- tile 23_18: MPRL 152 (MSUR 733, edge 0) 118.0 yd from the ground at 7339.5 4570.4 118.0; `camGoto 7299.5 4570.4 148.0 0 -35`
+-- tile 23_18: MPRL 148 (MSUR 733, edge 0) 82.6 yd from the ground at 7345.7 4571.6 118.1; `camGoto 7305.7 4571.6 148.1 0 -35`
+-- tile 29_41: MPRL 193 (MSUR 791, edge 3) -7.0 yd from the ground at -5178.5 1494.7 -115.1; `camGoto -5218.5 1494.7 -85.1 0 -35`
+-- tile 29_41: MPRL 194 (MSUR 791, edge 3) -5.6 yd from the ground at -5177.6 1494.6 -114.0; `camGoto -5217.6 1494.6 -84.0 0 -35`
+-- tile 29_41: MPRL 22 (MSUR 33, edge -1) -4.8 yd from the ground at -5024.5 1556.8 -118.1; `camGoto -5064.5 1556.8 -88.1 0 -35`
+-- tile 31_22: MPRL 551 (MSUR 315, edge 1) 41.7 yd from the ground at 4983.3 161.5 72.0; `camGoto 4943.3 161.5 102.0 0 -35`
+-- tile 31_22: MPRL 10 (MSUR 1361, edge 2) 37.0 yd from the ground at 5274.6 32.4 197.1; `camGoto 5234.6 32.4 227.1 0 -35`
+-- tile 31_22: MPRL 558 (MSUR 1324, edge 3) 36.5 yd from the ground at 4951.3 120.1 96.5; `camGoto 4911.3 120.1 126.5 0 -35`
+-- tile 31_23: MPRL 105 (MSUR 25, edge 1) 28.2 yd from the ground at 4785.6 161.6 189.7; `camGoto 4745.6 161.6 219.7 0 -35`
+-- tile 31_23: MPRL 18 (MSUR 65, edge -1) 8.1 yd from the ground at 4765.8 367.4 0.0; `camGoto 4725.8 367.4 30.0 0 -35`
+-- tile 31_23: MPRL 72 (MSUR 4, edge -1) 8.1 yd from the ground at 4784.1 364.0 0.0; `camGoto 4744.1 364.0 30.0 0 -35`
+-- tile 34_24: MPRL 416 (MSUR 618, edge -1) 36.9 yd from the ground at 3858.9 -1097.4 55.3; `camGoto 3818.9 -1097.4 85.3 0 -35`
+-- tile 34_24: MPRL 493 (MSUR 804, edge 1) 33.6 yd from the ground at 3751.5 -1133.8 67.9; `camGoto 3711.5 -1133.8 97.9 0 -35`
+-- tile 34_24: MPRL 172 (MSUR 1087, edge 0) 12.4 yd from the ground at 3981.4 -1486.1 12.6; `camGoto 3941.4 -1486.1 42.6 0 -35`
+-- tile 34_25: MPRL 5 (MSUR 355, edge 1) 30.7 yd from the ground at 3727.9 -1141.7 53.1; `camGoto 3687.9 -1141.7 83.1 0 -35`
+-- tile 34_25: MPRL 249 (MSUR 309, edge 0) 26.4 yd from the ground at 3563.9 -1532.5 36.1; `camGoto 3523.9 -1532.5 66.1 0 -35`
+-- tile 34_25: MPRL 54 (MSUR 499, edge 0) 14.5 yd from the ground at 3686.9 -1541.9 25.1; `camGoto 3646.9 -1541.9 55.1 0 -35`
+-- tile 42_24: MPRL 310 (MSUR 2272, edge 5) 2.6 yd from the ground at 3953.7 -5805.0 6.8; `camGoto 3913.7 -5805.0 36.8 0 -35`
+-- tile 42_24: MPRL 670 (MSUR 1978, edge 2) 2.2 yd from the ground at 3869.7 -5532.4 80.8; `camGoto 3829.7 -5532.4 110.8 0 -35`
+-- tile 42_24: MPRL 668 (MSUR 1978, edge 2) 2.0 yd from the ground at 3870.2 -5531.9 80.6; `camGoto 3830.2 -5531.9 110.6 0 -35`
+-- tile 43_25: MPRL 1430 (MSUR 2460, edge -1) 18.6 yd from the ground at 3595.5 -6142.3 -0.0; `camGoto 3555.5 -6142.3 30.0 0 -35`
+-- tile 43_25: MPRL 1460 (MSUR 1938, edge -1) 18.6 yd from the ground at 3595.9 -6170.0 -0.0; `camGoto 3555.9 -6170.0 30.0 0 -35`
+-- tile 43_25: MPRL 1459 (MSUR 1938, edge -1) 18.6 yd from the ground at 3595.9 -6170.0 -0.0; `camGoto 3555.9 -6170.0 30.0 0 -35`
+-- tile 43_42: MPRL 787 (MSUR 769, edge 0) 2.7 yd from the ground at -5424.1 -6186.7 12.0; `camGoto -5464.1 -6186.7 42.0 0 -35`
+-- tile 43_42: MPRL 10 (MSUR 1057, edge 1) 2.5 yd from the ground at -5348.7 -6192.0 30.0; `camGoto -5388.7 -6192.0 60.0 0 -35`
+-- ... 15 more
++- tile 0_0: MSLK 6514 (flags 0x11) from MSUR 2247 to 2245 at 16847.9 16921.0 17.7; `camGoto 16807.9 16921.0 47.7 0 -35`
++- tile 0_0: MSLK 9666 (flags 0x12) from MSUR 3318 to 3261 at 16729.0 16938.8 40.5; `camGoto 16689.0 16938.8 70.5 0 -35`
++
++## MPRL contacts far from the ground (> 2 yd along the ground normal)
++
++Ground contacts well off a not-too-steep ground. On near-vertical cliffs a vertical gap is expected, so the distance is measured along the ground normal; contacts on a liquid surface are left out.
++
++- tile 17_51: MPRL 476 (MSUR 2942, edge 1) 9.6 yd from the ground (62.3 vertically) at -10284.8 7707.1 190.0; `camGoto -10324.8 7707.1 220.0 0 -35`
++- tile 17_51: MPRL 704 (MSUR 3304, edge 0) 3.1 yd from the ground (3.6 vertically) at -10325.7 7895.6 133.9; `camGoto -10365.7 7895.6 163.9 0 -35`
++- tile 17_51: MPRL 708 (MSUR 3304, edge 0) 3.1 yd from the ground (3.6 vertically) at -10325.7 7895.5 133.9; `camGoto -10365.7 7895.5 163.9 0 -35`
++- tile 17_52: MPRL 14 (MSUR 215, edge -1) -2.4 yd from the ground (-3.6 vertically) at -10669.3 7699.5 306.8; `camGoto -10709.3 7699.5 336.8 0 -35`
++- tile 22_18: MPRL 418 (MSUR 20646, edge 1) 3.2 yd from the ground (18.9 vertically) at 7276.3 4945.1 180.8; `camGoto 7236.3 4945.1 210.8 0 -35`
++- tile 22_18: MPRL 423 (MSUR 20646, edge 1) 3.0 yd from the ground (17.4 vertically) at 7276.7 4945.9 180.9; `camGoto 7236.7 4945.9 210.9 0 -35`
++- tile 22_18: MPRL 1474 (MSUR 30374, edge 3) 2.7 yd from the ground (4.3 vertically) at 6983.8 4813.6 61.0; `camGoto 6943.8 4813.6 91.0 0 -35`
++- tile 23_18: MPRL 150 (MSUR 733, edge 0) 118.0 yd from the ground (118.0 vertically) at 7340.5 4570.6 118.0; `camGoto 7300.5 4570.6 148.0 0 -35`
++- tile 23_18: MPRL 152 (MSUR 733, edge 0) 118.0 yd from the ground (118.0 vertically) at 7339.5 4570.4 118.0; `camGoto 7299.5 4570.4 148.0 0 -35`
++- tile 23_18: MPRL 153 (MSUR 732, edge -1) -11.4 yd from the ground (-41.7 vertically) at 7339.1 4573.4 118.5; `camGoto 7299.1 4573.4 148.5 0 -35`
++- tile 29_41: MPRL 193 (MSUR 791, edge 3) -6.0 yd from the ground (-7.0 vertically) at -5178.5 1494.7 -115.1; `camGoto -5218.5 1494.7 -85.1 0 -35`
++- tile 29_41: MPRL 194 (MSUR 791, edge 3) -4.8 yd from the ground (-5.6 vertically) at -5177.6 1494.6 -114.0; `camGoto -5217.6 1494.6 -84.0 0 -35`
++- tile 31_22: MPRL 542 (MSUR 677, edge 3) 7.2 yd from the ground (32.0 vertically) at 4997.2 187.6 37.2; `camGoto 4957.2 187.6 67.2 0 -35`
++- tile 31_22: MPRL 551 (MSUR 315, edge 1) 4.7 yd from the ground (41.7 vertically) at 4983.3 161.5 72.0; `camGoto 4943.3 161.5 102.0 0 -35`
++- tile 31_22: MPRL 558 (MSUR 1324, edge 3) 2.9 yd from the ground (36.5 vertically) at 4951.3 120.1 96.5; `camGoto 4911.3 120.1 126.5 0 -35`
++- tile 34_24: MPRL 172 (MSUR 1087, edge 0) 12.1 yd from the ground (12.4 vertically) at 3981.4 -1486.1 12.6; `camGoto 3941.4 -1486.1 42.6 0 -35`
++- tile 34_24: MPRL 491 (MSUR 804, edge 1) -6.2 yd from the ground (-7.0 vertically) at 3752.2 -1130.0 66.3; `camGoto 3712.2 -1130.0 96.3 0 -35`
++- tile 34_24: MPRL 269 (MSUR 1223, edge 1) 4.3 yd from the ground (4.7 vertically) at 3923.8 -1215.0 5.6; `camGoto 3883.8 -1215.0 35.6 0 -35`
++- tile 34_25: MPRL 64 (MSUR 531, edge 1) 11.5 yd from the ground (11.5 vertically) at 3670.7 -1554.6 16.8; `camGoto 3630.7 -1554.6 46.8 0 -35`
++- tile 34_25: MPRL 224 (MSUR 364, edge -1) -11.2 yd from the ground (-11.2 vertically) at 3575.5 -1373.4 62.5; `camGoto 3535.5 -1373.4 92.5 0 -35`
++- tile 34_25: MPRL 222 (MSUR 850, edge 0) 8.3 yd from the ground (8.3 vertically) at 3580.3 -1317.8 8.3; `camGoto 3540.3 -1317.8 38.3 0 -35`
++- tile 42_24: MPRL 310 (MSUR 2272, edge 5) 2.4 yd from the ground (2.6 vertically) at 3953.7 -5805.0 6.8; `camGoto 3913.7 -5805.0 36.8 0 -35`
++- tile 42_24: MPRL 670 (MSUR 1978, edge 2) 2.1 yd from the ground (2.2 vertically) at 3869.7 -5532.4 80.8; `camGoto 3829.7 -5532.4 110.8 0 -35`
++- tile 43_25: MPRL 217 (MSUR 1518, edge 2) 2.1 yd from the ground (2.1 vertically) at 3706.9 -5991.6 -2.3; `camGoto 3666.9 -5991.6 27.7 0 -35`
++- tile 43_42: MPRL 276 (MSUR 846, edge 3) 2.5 yd from the ground (2.5 vertically) at -5335.9 -6331.6 31.6; `camGoto -5375.9 -6331.6 61.6 0 -35`
++- tile 43_42: MPRL 10 (MSUR 1057, edge 1) 2.3 yd from the ground (2.5 vertically) at -5348.7 -6192.0 30.0; `camGoto -5388.7 -6192.0 60.0 0 -35`
++- tile 43_42: MPRL 503 (MSUR 894, edge 0) 2.2 yd from the ground (2.4 vertically) at -5373.4 -6263.4 6.0; `camGoto -5413.4 -6263.4 36.0 0 -35`
++- tile 47_38: MPRL 174 (MSUR 290, edge 2) 2.5 yd from the ground (5.4 vertically) at -3399.3 -8142.6 -37.6; `camGoto -3439.3 -8142.6 -7.6 0 -35`
++- tile 47_38: MPRL 609 (MSUR 325, edge -1) 2.1 yd from the ground (9.8 vertically) at -3595.3 -8276.6 16.3; `camGoto -3635.3 -8276.6 46.3 0 -35`
++- tile 47_38: MPRL 59 (MSUR 149, edge 4) 2.1 yd from the ground (2.1 vertically) at -3366.2 -8078.3 22.9; `camGoto -3406.2 -8078.3 52.9 0 -35`
++- tile 47_39: MPRL 379 (MSUR 142, edge 2) 2.6 yd from the ground (6.2 vertically) at -3989.1 -8008.0 19.3; `camGoto -4029.1 -8008.0 49.3 0 -35`
++- tile 49_38: MPRL 59 (MSUR 68, edge -1) -2.5 yd from the ground (-3.1 vertically) at -3341.1 -9139.1 81.5; `camGoto -3381.1 -9139.1 111.5 0 -35`
++- tile 60_1: MPRL 295 (MSUR 214, edge 2) 22.4 yd from the ground (22.4 vertically) at 16273.8 -15132.4 22.4; `camGoto 16233.8 -15132.4 52.4 0 -35`
++
++## Destructible buildings on 00_00 (states with surfaces)
++
++With pathingState 0..3, the floors of each state (intact, damaged, destroyed, rebuilding) where the building stands. The model itself may be missing in the editor: the placement comes from the newer _obj0.
++
++- GuardTower_intact.wmo uid 2156383: states [0, 1, 2, 3] at 16837.6 16936.2 17.7; `camGoto 16797.6 16936.2 47.7 0 -35`
++- WG_Wall01.wmo uid 2540836: states [0, 1, 2] at 16745.8 16982.7 5.5; `camGoto 16705.8 16982.7 35.5 0 -35`
++- WG_Wall01.wmo uid 2540837: states [0, 1, 2] at 16718.1 16982.6 5.0; `camGoto 16678.1 16982.6 35.0 0 -35`
++- WG_Wall02.wmo uid 2540838: states [0, 1] at 16689.6 16983.0 6.8; `camGoto 16649.6 16983.0 36.8 0 -35`
++- WG_WALL03.WMO uid 2540842: states [1] at 16774.4 16983.0 4.0; `camGoto 16734.4 16983.0 34.0 0 -35`
++- ND_HUMAN_WALL.WMO uid 2541467: states [0, 1] at 16667.4 16953.0 6.7; `camGoto 16627.4 16953.0 36.7 0 -35`
++- ND_HUMAN_WALL_END.WMO uid 2541468: states [0, 1] at 16666.5 16927.1 15.6; `camGoto 16626.5 16927.1 45.6 0 -35`
++- ND_HUMAN_WALL_END.WMO uid 2541949: states [0, 1] at 16667.1 16978.3 4.3; `camGoto 16627.1 16978.3 34.3 0 -35`
++- WG_GATE01.WMO uid 3050888: states [0] at 16583.0 16619.9 24.1; `camGoto 16543.0 16619.9 54.1 0 -35`
++- GuardTower_intact.wmo uid 4015658: states [0, 1, 2, 3] at 16723.0 16930.7 5.3; `camGoto 16683.0 16930.7 35.3 0 -35`
+ 
+ ## Cross-tile links to missing or empty tiles
+ 
+@@ -290,26 +253,6 @@ console. Tiles where the terrain matches the bake: 14_50, 15_50, 16_51, 17_51, 1
+ - tile 55_22 -> 55_23: 19 links
+ - tile 22_18 -> 22_17: 18 links
+ 
+-## MSUR 0x1C with no MODF height in the tile or its neighbours (object moved or removed since the bake?)
+-
+-- tile 16_37: 0x1C = 95.474 (4 surfaces) at -2913.6 8487.5 85.9; `camGoto -2953.6 8487.5 115.9 0 -35`
+-- tile 16_37: 0x1C = 95.474 (12 surfaces) at -2899.5 8521.9 92.5; `camGoto -2939.5 8521.9 122.5 0 -35`
+-- tile 49_28: 0x1C = 172.275 (21 surfaces) at 2063.3 -9087.3 169.9; `camGoto 2023.3 -9087.3 199.9 0 -35`
+-- tile 49_51: 0x1C = 107.622 (21 surfaces) at -10409.0 -9529.7 105.2; `camGoto -10449.0 -9529.7 135.2 0 -35`
+-
+-## Destructible buildings on 00_00 (states with surfaces)
+-
+-- GuardTower_intact.wmo uid 2156383: states [0, 1, 2, 3] at 16837.6 16936.2 17.7; `camGoto 16797.6 16936.2 47.7 0 -35`
+-- WG_Wall01.wmo uid 2540836: states [0, 1, 2] at 16745.8 16982.7 5.5; `camGoto 16705.8 16982.7 35.5 0 -35`
+-- WG_Wall01.wmo uid 2540837: states [0, 1, 2] at 16718.1 16982.6 5.0; `camGoto 16678.1 16982.6 35.0 0 -35`
+-- WG_Wall02.wmo uid 2540838: states [0, 1] at 16689.6 16983.0 6.8; `camGoto 16649.6 16983.0 36.8 0 -35`
+-- WG_WALL03.WMO uid 2540842: states [1] at 16774.4 16983.0 4.0; `camGoto 16734.4 16983.0 34.0 0 -35`
+-- ND_HUMAN_WALL.WMO uid 2541467: states [0, 1] at 16667.4 16953.0 6.7; `camGoto 16627.4 16953.0 36.7 0 -35`
+-- ND_HUMAN_WALL_END.WMO uid 2541468: states [0, 1] at 16666.5 16927.1 15.6; `camGoto 16626.5 16927.1 45.6 0 -35`
+-- ND_HUMAN_WALL_END.WMO uid 2541949: states [0, 1] at 16667.1 16978.3 4.3; `camGoto 16627.1 16978.3 34.3 0 -35`
+-- WG_GATE01.WMO uid 3050888: states [0] at 16583.0 16619.9 24.1; `camGoto 16543.0 16619.9 54.1 0 -35`
+-- GuardTower_intact.wmo uid 4015658: states [0, 1, 2, 3] at 16723.0 16930.7 5.3; `camGoto 16683.0 16930.7 35.3 0 -35`
+-
+ ## MSHD b values shared by several tiles
+ 
+ - b = 974: 27_38 (a=534 c=376), 28_38 (a=534 c=376), 29_38 (a=534 c=485), 30_38 (a=534 c=376), 30_39 (a=534 c=534), 30_40 (a=534 c=534), 30_41 (a=534 c=534), 30_42 (a=534 c=440), 31_38 (a=209 c=376), 31_39 (a=209 c=534), 31_40 (a=209 c=534), 31_41 (a=209 c=534), 31_42 (a=209 c=440)

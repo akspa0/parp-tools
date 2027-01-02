@@ -12,7 +12,7 @@ The primary development and runtime workspace for `parp-tools`. This project pro
 An interactive desktop viewer built with Silk.NET, OpenGL, and ImGui:
 - **Modern CASC Clients**: File → Open CASC Install (local, or local + CDN fill), then pick the game version. Tested with WoW: Forever (`wow_classic_beta` 1.60.1.69876); this is not a claim of compatibility with every later build. Covers supported FileDataID-era maps (`MAID`, `MDID`, FileDataID placements), chunked `MD21` M2s, `GFID`/`MODI` WMOs, and DB2 tables. Terrain blends up to 8 tileset layers per chunk with 64-bit high-resolution holes.
 - **Archaeology: phase maps & map layering**: the Archaeology destination's **Layers & Provenance** page composes any map over any other map, with per-layer enable, lock, ordering, and offset/rotation/mirror alignment.
-- **Development-map restoration (partial)**: PM4 collision meshes are matched to museum object placements (persistent association ledger), minimap-only terrain is baked to vertex colour, and restored tiles are written as monolithic LK 3.3.5 ADTs. Objects on adjacent tiles are still missing. Spec 293 adds a zoomable donor-tile picker and per-tile Z settings; operator visual/save-load proof remains owed. See the [restoration guide](docs/WoWViewer/development-map-restoration.md) and [status router](specs/STATUS.md).
+- **Development-map restoration (partial, deterministic MinimapLab pipeline)**: `master-pm4` builds Titi-aligned PM4/PD4 files (`MVER 0x3010` / PD4 `0x30`, `PATHCELL_FLAGS` bit-flag MPRR leaves), `match-mprr-donors` aligns donor MPRR footprints (use `--macro-block-size 1 --no-reflections` on large donor pools), `decode-pm4-objects` recovers WMO/M2 placements with 7-DOF refinement, and `restore-development` writes deterministic monolithic LK v18 ADTs across five tiers. The legacy v0.7.3 `Inspect restore-unauthored` association-ledger workflow is superseded; operator visual/save-load proof remains owed. See the [restoration guide](docs/WoWViewer/development-map-restoration.md) and [status router](specs/STATUS.md).
 - **DAT v26 Terrain (alpha)**: File → Open DAT Terrain Folder... renders the raw terrain project files that shipped in that build — heights (inches), normals, vertex colours, layers and `ACDO` objects — and **Right Action Bar > Exports > World & Terrain Geometry > DAT Conversion** writes them back ([format write-up](docs/architecture/adt-v26-format.md)).
 - **Terrain Streaming**: Bounded camera-centered tile streaming with directional lookahead and WDL low-detail horizon fallback.
 - **WMO Portals & Interiors**: Fail-safe group visibility and bounded portal traversal. Aggressive portal occlusion is quarantined; no portal-culling correctness or performance claim is made until its dedicated proof gate passes.
@@ -27,7 +27,7 @@ An interactive desktop viewer built with Silk.NET, OpenGL, and ImGui:
 ### 2. Shared Core Libraries (`src/core`)
 - **`WowViewer.Core`**: Data contracts, vertex/index buffers, terrain tensor layouts, WL\* liquid models, and coordinate transformations.
 - **`WowViewer.Core.IO`**: Binary readers and writers for ADT, WDT, WDL, WL\* (`WLW`/`WLM`/`WLL`/`WLQ`), WMO (v14/v17), supported-era M2/MDX layouts, BLP, LIT, PHYS, MPQ archives, CASC installs (via TACTSharp), and DAT v26 terrain.
-- **`WowViewer.Core.PM4`**: Deep PM4/PD4 chunk decoding (`MSCN`, `MSPV`, `MSUR`, `MSHD`, `MSLK`, `MPRL`, `MPRR`), geometry segment construction, and signature extractors.
+- **`WowViewer.Core.PM4`**: Deep PM4/PD4 chunk decoding (`MSCN`, `MSPV`, `MSUR`, `MSHD`, `MSLK`, `MPRL`, `MPRR`), geometry segment construction, and signature extractors. PM4 `MVER 0x3010` / PD4 `0x30`, `PATHCELL_FLAGS` bit semantics, `SMPathRef` (`u30+u2`), MSLK bit rules, and PD4 chunk order follow the 2027-01-01 Titi alignment ([receipt](specs/279-decode-pm4-format/evidence/titi-2027-01-01-alignment-receipt.md)).
 - **`WowViewer.Core.Runtime`**: M2 animation evaluators, bone matrices, world visibility, and skin profile resolvers.
 - **`WowViewer.Core.Anim`**: Animation helpers and compatibility surfaces.
 - **`WowViewer.Core.Editor`**: Transactional placement manipulation, history stacks, ID allocation with high-water marks, and provenance metadata tracking.
@@ -48,7 +48,7 @@ once. The viewer ZIP stays smaller and independent. See
 
 ## Pre-Alpha Restoration Project (PARP)
 
-PARP — the Pre-Alpha Restoration Project — works to recover World of Warcraft's pre-2003 game world from surviving files and historical evidence. Current development-map recovery combines museum-era base terrain and placements with PM4 collision data and minimap-derived colors; the restoration is partial, with known placement and terrain gaps. Longer-term reconstruction aims to use early-game screenshots and even minimaps printed in period magazines to recover lost geography, cross-checking those sources against surviving client and map data. See the [development-map restoration guide](docs/WoWViewer/development-map-restoration.md) for the current tooling workflow.
+PARP — the Pre-Alpha Restoration Project — works to recover World of Warcraft's pre-2003 game world from surviving files and historical evidence. Current development-map recovery is a deterministic five-tier pipeline combining authentic split ADTs, PM4 MPRR donor matching, decoded WMO/M2 placements, WDL/MPRL terrain constraints, and minimap-derived colors; the restoration is partial, with known placement and terrain gaps. Longer-term reconstruction aims to use early-game screenshots and even minimaps printed in period magazines to recover lost geography, cross-checking those sources against surviving client and map data. See the [development-map restoration guide](docs/WoWViewer/development-map-restoration.md) for the current tooling workflow.
 
 ---
 
@@ -117,7 +117,7 @@ The 3D scene is framed by compact left and right pictogram action rails (`[` and
 - **Bottom toolbar & status bar**: non-scrolling toolbar with per-liquid-family toggles (`Water`, `Ocean`, `Magma`, `Slime`), `Doodads`, `WMOs`, `Terrain`, `PM4`, `Tile`/`Chunk`/`Cell` grids, `Mute` (muted by default), `Layers`, and `M2/MDX` + `WMO` opacity sliders; status bar below with coordinates and FPS-hover diagnostics disclosure.
 
 The control catalog is [`eng/ui/ui-controls.json`](eng/ui/ui-controls.json); the generated
-[`UI-REFERENCE.md`](docs/WoWViewer/UI-REFERENCE.md) (198 controls, searchable via `Help > UI Reference`) is build-enforced.
+[`UI-REFERENCE.md`](docs/WoWViewer/UI-REFERENCE.md) (208 controls, searchable via `Help > UI Reference`) is build-enforced.
 
 See the **[Desktop Viewer User Guide](docs/WoWViewer/USERGUIDE.md)** for a full manual detailing every keybinding, destination, and workflow, and the **[UI reference](docs/WoWViewer/UI-REFERENCE.md)** for the generated list of every control.
 

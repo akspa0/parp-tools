@@ -18,15 +18,22 @@ public sealed class Pm4IdentityAndLeafTreeTests
         Assert.Equal("M2 Doodad", Pm4SemanticLabels.DescribeSurfaceClassShort(0x03));
         Assert.Contains("WMO Interior", Pm4SemanticLabels.DescribeSurfaceClass(0x10));
         Assert.Contains("0x01", Pm4SemanticLabels.DescribeSurfaceClass(0x11));
+        Assert.Contains("counts as outdoors", Pm4SemanticLabels.DescribeSurfaceClass(0x11));
         Assert.Contains("WMO Exterior", Pm4SemanticLabels.DescribeSurfaceClass(0x12));
         Assert.Contains("0x01", Pm4SemanticLabels.DescribeSurfaceClass(0x13));
+        Assert.Contains("counts as outdoors", Pm4SemanticLabels.DescribeSurfaceClass(0x13));
         Assert.Contains("Under Liquid", Pm4SemanticLabels.DescribeSurfaceClass(0x14));
+        Assert.Contains("WMO liquid only", Pm4SemanticLabels.DescribeSurfaceClass(0x14));
         Assert.Contains("Under Liquid", Pm4SemanticLabels.DescribeSurfaceClass(0x15));
+        Assert.Contains("WMO liquid only", Pm4SemanticLabels.DescribeSurfaceClass(0x15));
+        Assert.Contains("counts as outdoors", Pm4SemanticLabels.DescribeSurfaceClass(0x15));
 
         string custom = Pm4SemanticLabels.DescribeSurfaceClass(0x16);
         Assert.Contains("WMO 0x10", custom);
         Assert.Contains("Under-Liquid 0x04", custom);
+        Assert.Contains("WMO liquid only", custom);
         Assert.Contains("Outdoor 0x02", custom);
+        Assert.Contains("counts as outdoors", Pm4SemanticLabels.DescribeSurfaceClass(0x01));
     }
 
     [Fact]
@@ -37,6 +44,11 @@ public sealed class Pm4IdentityAndLeafTreeTests
         Assert.Contains("0x01 Full Edge", combined);
         Assert.Contains("0x02 Portal Quad", combined);
         Assert.Contains("0x10 Destructible Building", combined);
+        Assert.Contains("both ends in MDSF", combined);
+
+        string stepped = Pm4SemanticLabels.DescribeMslkFlags(0x02 | 0x08);
+        Assert.Contains("0x08 Height Step", stepped);
+        Assert.Contains("with 0x02 or 0x04", stepped);
     }
 
     [Fact]
@@ -58,6 +70,32 @@ public sealed class Pm4IdentityAndLeafTreeTests
 
             Assert.Equal(Pm4SemanticLabels.DescribeMprrLeafType(leafType), Pm4SemanticLabels.DescribeMprrLeafTypeByShaderClass(shaderClass));
         }
+    }
+
+    [Fact]
+    public void SemanticLabels_PathCellFlagsDescribeBitSemantics()
+    {
+        Assert.Contains("0x01 | 0x02", Pm4SemanticLabels.DescribeMprrLeafType(0x03));
+        Assert.Contains("0x01 | 0x04", Pm4SemanticLabels.DescribeMprrLeafType(0x05));
+        Assert.Contains("0x01 | 0x08", Pm4SemanticLabels.DescribeMprrLeafType(0x09));
+
+        string closed = Pm4SemanticLabels.DescribeMprrLeafType(0x11);
+        Assert.Contains("0x01 | 0x10", closed);
+        Assert.Contains("Closed", closed);
+        Assert.Contains("dry M2", closed);
+
+        string liquidClosed = Pm4SemanticLabels.DescribeMprrLeafType(0x19);
+        Assert.Contains("0x01 | 0x08 | 0x10", liquidClosed);
+        Assert.Contains("hole", liquidClosed);
+
+        string liquidObstacle = Pm4SemanticLabels.DescribeMprrLeafType(0x29);
+        Assert.Contains("0x01 | 0x08 | 0x20", liquidObstacle);
+        Assert.Contains("M2 Obstacle", liquidObstacle);
+        Assert.Contains("cell stays open", liquidObstacle);
+
+        Assert.Equal(closed, Pm4SemanticLabels.DescribeMprrLeafTypeByShaderClass(4));
+        Assert.Equal(liquidClosed, Pm4SemanticLabels.DescribeMprrLeafTypeByShaderClass(5));
+        Assert.Equal(liquidObstacle, Pm4SemanticLabels.DescribeMprrLeafTypeByShaderClass(6));
     }
 
     [Fact]

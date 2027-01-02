@@ -6,16 +6,23 @@ namespace WowViewer.Core.PM4.Mastering;
 
 /// <summary>
 /// Format version constants and mastering release selection verified against Titi's PM4 and PD4
-/// reference corpus. The nested <see cref="Release"/> enum keeps the existing
-/// <c>Pm4MasteringVersion.Pm4Version</c> / <c>Pd4Version</c> constants source-compatible while
-/// exposing <c>Pm4MasteringVersion.Vanilla10</c> and <c>Pm4MasteringVersion.Wrath335</c>.
+/// reference corpus (2027-01-01 upstream delta: PM4 <c>MVER</c> is <c>0x3010</c>, PD4 <c>MVER</c>
+/// is <c>0x30</c>, the high byte of the PM4 word). The nested <see cref="Release"/> enum keeps the
+/// existing <c>Pm4MasteringVersion.Pm4Version</c> / <c>Pd4Version</c> constants source-compatible
+/// while exposing <c>Pm4MasteringVersion.Vanilla10</c> and <c>Pm4MasteringVersion.Wrath335</c>.
 /// </summary>
 public static class Pm4MasteringVersion
 {
-    /// <summary>PM4 <c>MVER</c> version constant (<c>0x30</c>).</summary>
-    public const uint Pm4Version = 0x30;
+    /// <summary>
+    /// PM4 <c>MVER</c> version constant (<c>0x3010</c> = 12304). Verified across the 502 PM4s in
+    /// Titi's corpus; <c>0x30</c> is its high byte and is the entire PD4 <see cref="Pd4Version"/>.
+    /// </summary>
+    public const uint Pm4Version = 0x3010;
 
-    /// <summary>PD4 <c>MVER</c> version constant (<c>0x30</c>).</summary>
+    /// <summary>
+    /// PD4 <c>MVER</c> version constant (<c>0x30</c> = 48), the high byte of PM4's
+    /// <see cref="Pm4Version"/> (<c>0x3010</c>). PD4s carry no ground, contacts or buildings.
+    /// </summary>
     public const uint Pd4Version = 0x30;
 
     /// <summary>

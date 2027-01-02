@@ -45,13 +45,21 @@ public sealed record Pm4MprrBuildResult(
 /// <item>5x5 <c>cell_ground</c> lattice per ADT cell with the 3 <c>b</c>-substitutions (<c>PM4.md#bake-ground</c>);</item>
 /// <item>float32 slope test (<c>normal.Z &lt; 0.601815f</c> -&gt; <c>0x05</c> steep vs <c>0x03</c> walkable);</item>
 /// <item>deep liquid (&gt; <c>1.5 yd</c>) setting bit <c>0x08</c> with quarter-yard truncation toward zero (<c>-0.25 yd -&gt; -1</c>);</item>
-/// <item>hole and impassable chunk (<c>MCNK 0x02</c>) marking as <c>0x11</c> (or <c>0x19</c>/<c>0x29</c> under deep liquid cover);</item>
+/// <item>hole and impassable chunk (<c>MCNK 0x02</c>) marking as <c>0x11</c> (or <c>0x19</c> under deep liquid, before WMO/M2 cover checks);</item>
 /// <item>object cover queries: box-touch + 6-plane box clip (<c>0.01 yd</c> tolerance) + 1,000 yd vertical ray (<c>WmoRaySlack</c>/<c>M2RaySlack</c>), with WMO plane-crossing distance from a double-precision normal length (<c>PathTerrain.cpp:GetPlaneCrossing</c>);</item>
 /// <item>steep/deep split rule for squares &gt;= 4 cells;</item>
 /// <item>empty-ground 256 <c>0x11</c> root leaves;</item>
 /// <item>minimal bottom-up collapse by type byte (liquid height and MPRL never prevent collapse);</item>
 /// <item>256 chunk roots at indices 0..255 followed by DFS children in quadrant order <c>(0,0), (1,0), (1,1), (0,1)</c>.</item>
 /// </list>
+/// <para>
+/// Leaf type bytes are <c>PATHCELL_FLAGS</c> bitfields (Titi's 2027-01-01 upstream delta,
+/// <c>PM4.md#cell-flags</c>), distinct from <c>PATHSURFACE_FLAGS</c> on MSUR: <c>0x01</c> every cell
+/// (0 marks an inner node), <c>0x02</c> walkable, <c>0x04</c> steep, <c>0x08</c> deep liquid (then
+/// neither 0x02 nor 0x04), <c>0x10</c> closed (WMO, hole, impassable chunk, or M2 on dry ground),
+/// <c>0x20</c> with 0x08 alone = M2 obstacle in water where the cell stays open. Holes and
+/// impassable chunks under deep liquid are <c>0x19</c> (0x08 + 0x10), not <c>0x11</c> or <c>0x29</c>.
+/// </para>
 /// </summary>
 public static class Pm4MprrQuadtreeBuilder
 {
@@ -61,12 +69,71 @@ public static class Pm4MprrQuadtreeBuilder
     public const int AdtCellsPerSide = Pm4TerrainTileInput.CellsPerTileSide; // 128
     public const int MprrCellsPerAdtCell = GridSize / AdtCellsPerSide; // 4
 
-    public const byte TypeWalkable = 0x03;
-    public const byte TypeSteep = 0x05;
-    public const byte TypeDeepLiquid = 0x09;
-    public const byte TypeCovered = 0x11;
-    public const byte TypeDeepLiquidWmoCover = 0x19;
-    public const byte TypeDeepLiquidM2Cover = 0x29;
+    /// <summary><c>PATHCELL_FLAGS</c> bit 0: set on every leaf cell; 0 tells an inner quadtree node.</summary>
+    public const byte PathCellFlagEveryCell = 0x01;
+
+    /// <summary><c>PATHCELL_FLAGS</c> bit 1: walkable ground (mutually exclusive with steep and deep liquid).</summary>
+    public const byte PathCellFlagWalkable = 0x02;
+
+    /// <summary><c>PATHCELL_FLAGS</c> bit 2: steep ground (mutually exclusive with walkable and deep liquid).</summary>
+    public const byte PathCellFlagSteep = 0x04;
+
+    /// <summary><c>PATHCELL_FLAGS</c> bit 3: deep liquid (> 1.5 yd); then neither 0x02 nor 0x04, whatever the slope.</summary>
+    public const byte PathCellFlagDeepLiquid = 0x08;
+
+    /// <summary>
+    /// <c>PATHCELL_FLAGS</c> bit 4: closed, no way over the ground (under a WMO, in a hole or
+    /// impassable chunk, or under an M2 on dry ground). Not "a WMO": closed cells are excluded
+    /// from the contact search.
+    /// </summary>
+    public const byte PathCellFlagClosed = 0x10;
+
+    /// <summary>
+    /// <c>PATHCELL_FLAGS</c> bit 5: with <see cref="PathCellFlagDeepLiquid"/> alone, an M2 object
+    /// in the water; the cell stays open (the open counterpart of <see cref="PathCellFlagClosed"/>).
+    /// </summary>
+    public const byte PathCellFlagWaterObstacle = 0x20;
+
+    /// <summary>0x03 = every cell + walkable (legacy alias, source-compatible).</summary>
+    public const byte TypeWalkable = PathCellFlagEveryCell | PathCellFlagWalkable;
+
+    /// <summary>0x05 = every cell + steep (legacy alias, source-compatible).</summary>
+    public const byte TypeSteep = PathCellFlagEveryCell | PathCellFlagSteep;
+
+    /// <summary>0x09 = every cell + deep liquid (legacy alias, source-compatible).</summary>
+    public const byte TypeDeepLiquid = PathCellFlagEveryCell | PathCellFlagDeepLiquid;
+
+    /// <summary>0x11 = every cell + closed (legacy alias, source-compatible).</summary>
+    public const byte TypeCovered = PathCellFlagEveryCell | PathCellFlagClosed;
+
+    /// <summary>
+    /// 0x19 = every cell + deep liquid + closed: WMO cover, hole or impassable chunk under deep
+    /// liquid (legacy alias, source-compatible). Holes under deep liquid are 0x19, not 0x29.
+    /// </summary>
+    public const byte TypeDeepLiquidWmoCover = PathCellFlagEveryCell | PathCellFlagDeepLiquid | PathCellFlagClosed;
+
+    /// <summary>
+    /// 0x29 = every cell + deep liquid + water obstacle: an M2 in the water, cell stays open
+    /// (legacy alias, source-compatible).
+    /// </summary>
+    public const byte TypeDeepLiquidM2Cover = PathCellFlagEveryCell | PathCellFlagDeepLiquid | PathCellFlagWaterObstacle;
+
+    /// <summary>
+    /// Describes an <c>MPRR</c> leaf type byte in terms of Titi's 2027-01-01
+    /// <c>PATHCELL_FLAGS</c> bits. Only six leaf values occur in the 616-file corpus; 0x00 marks
+    /// an inner quadtree node.
+    /// </summary>
+    public static string DescribePathCellFlags(byte flags) => flags switch
+    {
+        0x00 => "0x00 inner node (PATHCELL_FLAGS 0x01 clear)",
+        TypeWalkable => "0x03 walkable (0x01 every cell | 0x02 walkable)",
+        TypeSteep => "0x05 steep (0x01 every cell | 0x04 steep)",
+        TypeDeepLiquid => "0x09 deep liquid (0x01 every cell | 0x08 deep liquid)",
+        TypeCovered => "0x11 closed (0x01 every cell | 0x10 closed: WMO, hole, impassable chunk, or M2 on dry ground)",
+        TypeDeepLiquidWmoCover => "0x19 deep liquid + closed (0x01 every cell | 0x08 deep liquid | 0x10 closed: WMO, hole, or impassable chunk)",
+        TypeDeepLiquidM2Cover => "0x29 deep liquid + water obstacle (0x01 every cell | 0x08 deep liquid | 0x20 M2 in water, cell stays open)",
+        _ => $"0x{flags:X2} unclassified PATHCELL_FLAGS",
+    };
 
     private const byte McnkFlagImpassable = 0x02;
     private const float ClipTolerance = 0.01f;
@@ -594,12 +661,14 @@ public static class Pm4MprrQuadtreeBuilder
             byte type;
             if (deep)
             {
-                if (coveredWmo)
+                // 2027-01-01 PATHCELL_FLAGS: a hole or impassable chunk under deep liquid is
+                // 0x19 (0x08 + 0x10), not 0x11 or 0x29; check it before WMO/M2 cover.
+                if (hole)
+                    type = TypeDeepLiquidWmoCover;
+                else if (coveredWmo)
                     type = TypeDeepLiquidWmoCover;
                 else if (coveredM2)
                     type = TypeDeepLiquidM2Cover;
-                else if (hole)
-                    type = TypeCovered;
                 else
                     type = TypeDeepLiquid;
             }
@@ -631,7 +700,7 @@ public static class Pm4MprrQuadtreeBuilder
         {
             byte type;
             if (allDeep)
-                type = TypeDeepLiquid;
+                type = anyHole ? TypeDeepLiquidWmoCover : TypeDeepLiquid;
             else if (anyHole)
                 type = TypeCovered;
             else if (anySteep)

@@ -15,7 +15,7 @@ public sealed class Pm4MasteringRoundTripTests
     private const byte McnkFlagImpassable = 0x02;
 
     [Fact]
-    public void WriteMastered_EmitsExactBlizzardChunkOrder_16ByteMprrStride_Version0x30_ZeroDiagnostics()
+    public void WriteMastered_EmitsExactBlizzardChunkOrder_16ByteMprrStride_Version0x3010_ZeroDiagnostics()
     {
         Pm4TerrainTileInput terrain = CreateUniformTerrain(tileFileX: 0, tileFileY: 0, height: 10f);
         Pm4WmoPlacementInput wmo = CreateWmoWithWalkableFloorAndLiquidSlope(
@@ -44,7 +44,7 @@ public sealed class Pm4MasteringRoundTripTests
         Pm4ResearchDocument doc = Pm4ResearchReader.Read(bytes, "synthetic_00_00.pm4");
 
         Assert.Empty(doc.Diagnostics);
-        Assert.Equal(0x30u, doc.Version);
+        Assert.Equal(Pm4MasteringVersion.Pm4Version, doc.Version); // 0x3010 (2027-01-01 upstream delta)
 
         string[] expectedOrder =
         [
